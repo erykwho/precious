@@ -61,10 +61,15 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 ### INV-BIZ-04: Permadeath (Roguelike de Vida Real)
 - Quando `health <= 0` (ou ao atingir a expectativa máxima de vida configurada para a run), o status da vida transita **irreversivelmente** para `'dead'`.
 - Ao morrer:
-  - A causa da morte é registrada (`'starvation'`, `'exhaustion'`, `'old_age'`, etc.).
+  - A causa da morte é registrada (`'starvation'`, `'exhaustion'`, `'old_age'`, `'health_failure'`, `'npc_attack'`).
   - Um resumo imutável (`LifeSummary`) é gerado com seed, dias vividos, idade final, dinheiro acumulado, passos dados e causa da morte.
   - Nenhuma ação de movimento, trabalho ou cura altera o estado de uma vida com status `'dead'`.
   - O jogador só pode prosseguir iniciando uma **Nova Vida** (nova run com nova seed).
+
+### INV-BIZ-05: Eventos Aleatórios Determinísticos
+- Eventos aleatórios são sorteados periodicamente durante `step(dt)` quando `status === 'alive'` e `speed > 0`, usando exclusivamente o PRNG determinístico (`seed` + contador persistido `eventRollCounter`), respeitando `INV-ARCH-02`.
+- Enquanto um evento aleatório estiver ativo (`activeEvent !== null`), o relógio, movimento, ações de POI e decaimento de necessidades permanecem congelados até o jogador escolher uma opção via `resolveEventChoice(choiceId)`.
+- Primeiro evento implementado: **`hostile_stranger`** (Encontro Perigoso) — um NPC hostil surge adjacente ao jogador e apresenta escolhas (`flee`, `bribe`, `fight`) que podem resultar em morte imediata (`causeOfDeath: 'npc_attack'`). Probabilidade inicial propositalmente alta (`45%` a cada 20 minutos de jogo, cooldown de 90 minutos) para validação rápida do conceito.
 
 ---
 
@@ -77,3 +82,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-09 | PR 3 | Canvas isométrico PixiJS v8 com streaming de chunks, controles touch-first (tap, drag, pinch-zoom) e ciclo visual dia/noite. |
 | 2026-12-09 | PR 4 | HUD mobile-first, autosave via `LocalStorageAdapter`, memorial de vidas encerradas e modal de permadeath (MVP 0.1 jogável). |
 | 2026-12-09 | PR 6 | Transformação de `apps/web` em PWA instalável offline (`vite-plugin-pwa`, ícones, service worker, botão Instalar no HUD) e correção do output directory no `vercel.json`. |
+| 2026-12-09 | PR 7 | Sistema de eventos aleatórios determinísticos (`INV-BIZ-05`) e primeiro evento letal `hostile_stranger` com NPC visível no mapa e `DeathCause: 'npc_attack'`. |

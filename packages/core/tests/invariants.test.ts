@@ -72,7 +72,7 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
 
 describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', () => {
   it('walks to a POI and completes work shift to earn money', () => {
-    const engine = new GameEngine({ seed: 'poi-work' });
+    const engine = new GameEngine({ seed: 'poi-work', enableRandomEvents: false });
     const initialMoney = engine.getNeeds().money;
 
     // Starter work is at (3, 11)
@@ -90,12 +90,12 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
   });
 
   it('prevents market purchase when money is below meal cost', () => {
-    const engine = new GameEngine({ seed: 'broke-market' });
+    const engine = new GameEngine({ seed: 'broke-market', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.money = MARKET_MEAL_COST - 1;
     saved.tileX = 5;
     saved.tileY = 2; // adjacent to starter market (5, 3)
-    const broke = GameEngine.deserialize(saved);
+    const broke = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
     const started = broke.setTargetTile(5, 3);
     expect(started).toBe(false);
@@ -103,14 +103,14 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
   });
 
   it('keeps health, energy, and hunger clamped in [0, 100]', () => {
-    const engine = new GameEngine({ seed: 'clamp-test' });
+    const engine = new GameEngine({ seed: 'clamp-test', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.energy = 99;
     saved.needs.hunger = 99;
     saved.needs.health = 99;
     saved.tileX = 3;
     saved.tileY = 2; // adjacent to starter home (3, 3)
-    const rested = GameEngine.deserialize(saved);
+    const rested = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
     rested.setTargetTile(3, 3);
     for (let i = 0; i < 150; i += 1) {
@@ -129,11 +129,11 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
 
 describe('INV-BIZ-04: Permadeath and irreversible dead state', () => {
   it('transitions irreversibly to dead when health reaches 0 from starvation', () => {
-    const engine = new GameEngine({ seed: 'permadeath-starve' });
+    const engine = new GameEngine({ seed: 'permadeath-starve', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.hunger = 0;
     saved.needs.health = 2;
-    const dying = GameEngine.deserialize(saved);
+    const dying = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
     for (let i = 0; i < 50; i += 1) {
       dying.step(0.2);

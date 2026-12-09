@@ -4,6 +4,7 @@ import { IsometricRenderer } from './engine/IsometricRenderer';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { DeathModal } from './ui/DeathModal';
+import { EventModal } from './ui/EventModal';
 import { Hud } from './ui/Hud';
 import { MemorialModal } from './ui/MemorialModal';
 
@@ -180,6 +181,29 @@ export function App() {
     setSnapshot(engine.getSnapshot());
   }, []);
 
+  const handleResolveEvent = useCallback((choiceId: string) => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.resolveEventChoice(choiceId);
+    const updated = engine.getSnapshot();
+    setSnapshot(updated);
+    void storage.saveCurrentLife(engine.serialize());
+
+    if (
+      updated.status === 'dead' &&
+      updated.summary &&
+      recordedDeathSeedRef.current !== updated.seed
+    ) {
+      recordedDeathSeedRef.current = updated.seed;
+      void storage.appendMemorial(updated.summary).then(async () => {
+        const list = await storage.loadMemorial();
+        setMemorial(list);
+      });
+    }
+  }, []);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -222,6 +246,10 @@ export function App() {
           ◎
         </button>
       </div>
+
+      {snapshot?.status === 'alive' && snapshot.activeEvent && (
+        <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
+      )}
 
       {snapshot?.status === 'dead' && snapshot.summary && (
         <DeathModal summary={snapshot.summary} onStartNewLife={startNewLife} />

@@ -17,6 +17,16 @@ import {
   Needs,
   PlayerState,
 } from '../entities/types.js';
+import {
+  EVENT_CHECK_INTERVAL_MINUTES,
+  EVENT_COOLDOWN_MINUTES,
+  HOSTILE_STRANGER_CHANCE,
+  createHostileStrangerEvent,
+  deterministicEventRoll,
+  findNpcSpawnTile,
+  resolveHostileStrangerChoice,
+} from '../events/randomEvents.js';
+import { ActiveRandomEvent } from '../events/types.js';
 import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import { WorldMap } from '../world/chunkGenerator.js';
@@ -52,20 +62,26 @@ export function clampNeed(value: number): number {
 
 export interface CreateEngineOptions {
   seed: string;
+  enableRandomEvents?: boolean;
 }
 
 export class GameEngine {
   public readonly world: WorldMap;
+  private readonly enableRandomEvents: boolean;
   private status: LifeStatus;
   private speed: GameSpeed;
   private clock: GameClock;
   private player: PlayerState;
+  private activeEvent: ActiveRandomEvent | null;
+  private eventRollCounter: number;
+  private nextEventCheckMinute: number;
   private summary: LifeSummary | null;
   private logs: LogEntry[];
   private nextLogId: number;
 
   constructor(options: CreateEngineOptions) {
     this.world = new WorldMap(options.seed);
+    this.enableRandomEvents = options.enableRandomEvents ?? true;
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
@@ -85,6 +101,9 @@ export class GameEngine {
       },
       stepsTaken: 0,
     };
+    this.activeEvent = null;
+    this.eventRollCounter = 0;
+    this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
     this.summary = null;
     this.logs = [];
     this.nextLogId = 1;
@@ -92,8 +111,14 @@ export class GameEngine {
     this.pushLog('Uma nova vida começou. Toque no mapa para explorar o bairro.');
   }
 
-  public static deserialize(saved: SavedLifeState): GameEngine {
-    const engine = new GameEngine({ seed: saved.seed });
+  public static deserialize(
+    saved: SavedLifeState,
+    options?: { enableRandomEvents?: boolean },
+  ): GameEngine {
+    const engine = new GameEngine({
+      seed: saved.seed,
+      enableRandomEvents: options?.enableRandomEvents ?? true,
+    });
     engine.status = saved.status;
     engine.speed = saved.speed;
     engine.clock = createClock(saved.elapsedMinutes);
@@ -113,6 +138,10 @@ export class GameEngine {
       },
       stepsTaken: Math.max(0, saved.stepsTaken),
     };
+    engine.activeEvent = null;
+    engine.eventRollCounter = saved.eventRollCounter ?? 0;
+    engine.nextEventCheckMinute =
+      saved.nextEventCheckMinute ?? engine.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
     engine.summary = saved.summary ? { ...saved.summary } : null;
     engine.logs = saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }));
     engine.nextLogId =
@@ -131,6 +160,8 @@ export class GameEngine {
       tileY: this.player.tileY,
       needs: { ...this.player.needs },
       stepsTaken: this.player.stepsTaken,
+      eventRollCounter: this.eventRollCounter,
+      nextEventCheckMinute: this.nextEventCheckMinute,
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -148,6 +179,13 @@ export class GameEngine {
         activeAction: this.player.activeAction ? { ...this.player.activeAction } : null,
         needs: { ...this.player.needs },
       },
+      activeEvent: this.activeEvent
+        ? {
+            ...this.activeEvent,
+            npc: this.activeEvent.npc ? { ...this.activeEvent.npc } : null,
+            choices: this.activeEvent.choices.map((c) => ({ ...c })),
+          }
+        : null,
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -162,7 +200,7 @@ export class GameEngine {
   }
 
   public setTargetTile(tx: number, ty: number): boolean {
-    if (this.status === 'dead') {
+    if (this.status === 'dead' || this.activeEvent !== null) {
       return false;
     }
 
@@ -192,7 +230,7 @@ export class GameEngine {
   }
 
   public triggerPoiAction(poiId: string): boolean {
-    if (this.status === 'dead') {
+    if (this.status === 'dead' || this.activeEvent !== null) {
       return false;
     }
 
@@ -224,7 +262,7 @@ export class GameEngine {
   }
 
   public cancelAction(): void {
-    if (this.status === 'dead') {
+    if (this.status === 'dead' || this.activeEvent !== null) {
       return;
     }
     this.player.activeAction = null;
@@ -233,10 +271,51 @@ export class GameEngine {
   }
 
   /**
+   * Resolves the currently active random event using the deterministic seeded PRNG (INV-BIZ-05).
+   */
+  public resolveEventChoice(choiceId: string): boolean {
+    if (this.status === 'dead' || !this.activeEvent) {
+      return false;
+    }
+
+    const current = this.activeEvent;
+    if (current.id !== 'hostile_stranger') {
+      return false;
+    }
+
+    const roll = deterministicEventRoll(this.world.seed, this.eventRollCounter, 919);
+    this.eventRollCounter += 1;
+
+    const outcome = resolveHostileStrangerChoice(choiceId, this.player.needs, roll);
+    if (!outcome) {
+      return false;
+    }
+
+    this.player.needs.health = clampNeed(this.player.needs.health + outcome.healthDelta);
+    this.player.needs.energy = clampNeed(this.player.needs.energy + outcome.energyDelta);
+    this.player.needs.money = Math.max(0, this.player.needs.money + outcome.moneyDelta);
+    this.pushLog(outcome.message);
+
+    this.activeEvent = null;
+    this.nextEventCheckMinute = this.clock.elapsedMinutes + EVENT_COOLDOWN_MINUTES;
+
+    if (outcome.killed || this.player.needs.health <= 0) {
+      this.triggerPermadeath(outcome.deathCause ?? 'npc_attack');
+    }
+
+    return true;
+  }
+
+  /**
    * Advances simulation by dtSeconds (INV-SIM-01).
    */
   public step(dtSeconds: number): void {
-    if (this.status === 'dead' || this.speed === 0 || dtSeconds <= 0) {
+    if (
+      this.status === 'dead' ||
+      this.speed === 0 ||
+      this.activeEvent !== null ||
+      dtSeconds <= 0
+    ) {
       return;
     }
 
@@ -255,6 +334,35 @@ export class GameEngine {
 
     this.applyNeedChanges(deltaHours);
     this.checkPermadeath();
+
+    if (this.status === 'alive') {
+      this.checkRandomEvents();
+    }
+  }
+
+  private checkRandomEvents(): void {
+    if (!this.enableRandomEvents || this.activeEvent !== null) {
+      return;
+    }
+    if (this.clock.elapsedMinutes < this.nextEventCheckMinute) {
+      return;
+    }
+
+    const roll = deterministicEventRoll(this.world.seed, this.eventRollCounter, 313);
+    this.eventRollCounter += 1;
+    this.nextEventCheckMinute = this.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
+
+    if (roll < HOSTILE_STRANGER_CHANCE) {
+      const npcTile = findNpcSpawnTile(
+        { tx: this.player.tileX, ty: this.player.tileY },
+        (tx, ty) => this.world.isWalkable(tx, ty),
+      );
+      this.player.path = [];
+      this.player.pendingPoiId = null;
+      this.player.activeAction = null;
+      this.activeEvent = createHostileStrangerEvent(npcTile, this.player.needs);
+      this.pushLog('Um desconhecido armado surgiu no seu caminho!');
+    }
   }
 
   private startPoiAction(poi: Poi): boolean {
@@ -394,20 +502,28 @@ export class GameEngine {
     }
 
     if (cause) {
-      this.status = 'dead';
-      this.player.path = [];
-      this.player.pendingPoiId = null;
-      this.player.activeAction = null;
-      this.summary = {
-        seed: this.world.seed,
-        daysLived: this.clock.day,
-        finalAge: this.clock.ageYears,
-        finalMoney: Math.round(this.player.needs.money),
-        stepsTaken: this.player.stepsTaken,
-        causeOfDeath: cause,
-      };
-      this.pushLog('Fim da vida. Sua história foi registrada.');
+      this.triggerPermadeath(cause);
     }
+  }
+
+  private triggerPermadeath(cause: DeathCause): void {
+    if (this.status === 'dead') {
+      return;
+    }
+    this.status = 'dead';
+    this.activeEvent = null;
+    this.player.path = [];
+    this.player.pendingPoiId = null;
+    this.player.activeAction = null;
+    this.summary = {
+      seed: this.world.seed,
+      daysLived: this.clock.day,
+      finalAge: this.clock.ageYears,
+      finalMoney: Math.round(this.player.needs.money),
+      stepsTaken: this.player.stepsTaken,
+      causeOfDeath: cause,
+    };
+    this.pushLog('Fim da vida. Sua história foi registrada.');
   }
 
   private pushLog(message: string): void {

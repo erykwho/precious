@@ -403,3 +403,63 @@ body,
   font-size: 0.74rem;
   color: #94a3b8;
 }
+
+/* --- Random Event Modal (Bottom-aligned so player can glimpse NPC on map) --- */
+.event-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: linear-gradient(to top, rgba(2, 6, 23, 0.84) 35%, rgba(2, 6, 23, 0.25) 100%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 16px max(18px, env(safe-area-inset-bottom));
+}
+
+.event-card {
+  max-width: 420px;
+  text-align: left;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.event-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.event-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.choice-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.choice-btn:active {
+  transform: scale(0.98);
+  background: rgba(30, 41, 59, 0.95);
+  border-color: #38bdf8;
+}
+
+.choice-label {
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.choice-desc {
+  font-size: 0.76rem;
+  color: #94a3b8;
+}

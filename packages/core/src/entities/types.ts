@@ -1,4 +1,5 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
+import { ActiveRandomEvent } from '../events/types.js';
 import { PoiKind, TileCoord } from '../world/types.js';
 
 export interface Needs {
@@ -14,7 +15,7 @@ export interface Needs {
 
 export type LifeStatus = 'alive' | 'dead';
 
-export type DeathCause = 'starvation' | 'exhaustion' | 'old_age' | 'health_failure';
+export type DeathCause = 'starvation' | 'exhaustion' | 'old_age' | 'health_failure' | 'npc_attack';
 
 export interface LifeSummary {
   seed: string;
@@ -60,6 +61,7 @@ export interface GameSnapshot {
   speed: GameSpeed;
   clock: GameClock;
   player: PlayerState;
+  activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
   logs: ReadonlyArray<LogEntry>;
 }
