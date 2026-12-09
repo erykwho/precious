@@ -1,0 +1,74 @@
+# INVARIANTS.md — Invariantes Técnicas e Regras de Negócio
+
+Este documento é a **fonte única de verdade** para todas as invariantes arquiteturais e regras de negócio de **Precious**. Qualquer alteração nas regras abaixo deve ser refletida aqui no mesmo PR em que o código for alterado.
+
+---
+
+## 1. Invariantes Arquiteturais (Técnicas)
+
+### INV-ARCH-01: Pureza do Núcleo de Simulação (`packages/core`)
+- `packages/core` não pode importar bibliotecas de UI, renderização ou browser (`pixi.js`, `react`, `window`, `document`, `localStorage`).
+- Toda execução de simulação depende apenas de estado explícito, `seed` e deltas de tempo (`dt`).
+
+### INV-ARCH-02: Determinismo do Mundo Procedural
+- Dado a mesma `seed` (string ou inteiro) e coordenadas de chunk `(cx, cy)`, o gerador procedural **sempre** produz exatamente os mesmos tiles e Pontos de Interesse (POIs).
+- Nenhum código de geração de mundo pode usar `Math.random()`. Deve-se usar exclusivamente o PRNG determinístico do core.
+
+### INV-ARCH-03: Persistência Desacoplada
+- O jogo não acessa `localStorage`, `IndexedDB` ou endpoints HTTP diretamente dentro da simulação ou dos componentes de HUD.
+- Toda persistência (save da vida atual e histórico/memorial de vidas encerradas) ocorre exclusivamente através da interface `StorageAdapter`.
+
+### INV-ARCH-04: Compatibilidade Mobile-First e Portabilidade PC/Steam
+- Todo fluxo jogável (mover, interagir, controlar câmera, pausar/acelerar tempo, iniciar nova vida) deve ser operável 100% por toque em telas mobile.
+- Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios.
+
+---
+
+## 2. Invariantes de Tempo e Simulação
+
+### INV-SIM-01: Avanço Exclusivo via `step(dt)`
+- O tempo de jogo só avança através de chamadas explícitas a `step(dt)` com `dt >= 0` (em segundos reais, limitado internamente contra saltos grandes de frame, ex: `dt` clamped).
+- Velocidades suportadas: `0` (Pausado), `1` (Normal), `2` (Acelerado).
+- Quando velocidade = `0`, o relógio do jogo, o movimento do personagem, o decaimento de necessidades e ações contínuas permanecem congelados.
+
+### INV-SIM-02: Calendário e Envelhecimento
+- 1 minuto de jogo corresponde a uma fração determinística de tempo real configurada nas constantes da simulação.
+- O jogador inicia cada vida como jovem adulto (18 anos, Dia 1, 08:00) e envelhece progressivamente conforme os dias passam.
+
+---
+
+## 3. Regras de Negócio — Personagem, Necessidades e Mundo
+
+### INV-BIZ-01: Limites de Atributos (Clamping)
+- `health` (Saúde): sempre no intervalo `[0, 100]`.
+- `energy` (Energia): sempre no intervalo `[0, 100]`.
+- `hunger` (Saciedade / Alimentação — 100 = satisfeito, 0 = faminto): sempre no intervalo `[0, 100]`.
+- `money` (Dinheiro): número finito; não pode ficar abaixo de `0` ao realizar compras (ações pagas são bloqueadas se não houver saldo suficiente).
+
+### INV-BIZ-02: Decaimento e Consequências das Necessidades
+- Com o tempo correndo (`speed > 0`), `hunger` e `energy` decaem continuamente (e mais rápido quando o personagem está se movendo ou trabalhando).
+- Se `hunger === 0` ou `energy === 0`, a `health` começa a cair continuamente até que a necessidade seja atendida.
+- Se `hunger > 50` e `energy > 50` e o personagem estiver descansando, a `health` recupera lentamente.
+
+### INV-BIZ-03: Interação com Pontos de Interesse (POIs)
+- O mundo procedural gera blocos urbanos com ruas/calçadas caminháveis e POIs básicos:
+  - **Casa (`home`)**: permite descansar (recupera `energy` e, se bem alimentado, `health`, avançando o tempo).
+  - **Trabalho (`work`)**: permite trabalhar (consome `energy` e `hunger`, gera `money`, avançando o tempo).
+  - **Mercado (`market`)**: permite comprar comida (consome `money`, restaura `hunger`).
+- O jogador precisa estar adjacente ou sobre o tile do POI para executar sua ação (ao tocar em um POI distante, o personagem caminha até lá automaticamente e interage ao chegar).
+
+### INV-BIZ-04: Permadeath (Roguelike de Vida Real)
+- Quando `health <= 0` (ou ao atingir a expectativa máxima de vida configurada para a run), o status da vida transita **irreversivelmente** para `'dead'`.
+- Ao morrer:
+  - A causa da morte é registrada (`'starvation'`, `'exhaustion'`, `'old_age'`, etc.).
+  - Um resumo imutável (`LifeSummary`) é gerado com seed, dias vividos, idade final, dinheiro acumulado, passos dados e causa da morte.
+  - Nenhuma ação de movimento, trabalho ou cura altera o estado de uma vida com status `'dead'`.
+  - O jogador só pode prosseguir iniciando uma **Nova Vida** (nova run com nova seed).
+
+---
+
+## 4. Histórico de Alterações de Invariantes
+
+| Data | PR | Resumo |
+| :--- | :--- | :--- |
+| 2026-12-09 | PR 1 | Definição inicial das invariantes arquiteturais, de simulação e regras de negócio do MVP 0.1. |
