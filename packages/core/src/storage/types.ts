@@ -1,0 +1,30 @@
+import { GameSpeed } from '../clock/clock.js';
+import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
+
+export const SAVE_SCHEMA_VERSION = 1;
+
+export interface SavedLifeState {
+  schemaVersion: number;
+  seed: string;
+  status: LifeStatus;
+  speed: GameSpeed;
+  elapsedMinutes: number;
+  tileX: number;
+  tileY: number;
+  needs: Needs;
+  stepsTaken: number;
+  summary: LifeSummary | null;
+  logs: LogEntry[];
+}
+
+/**
+ * Decoupled persistence contract (INV-ARCH-03).
+ * V1 uses browser local storage; future versions can plug in Vercel API + Neon.
+ */
+export interface StorageAdapter {
+  loadCurrentLife(): Promise<SavedLifeState | null>;
+  saveCurrentLife(state: SavedLifeState): Promise<void>;
+  clearCurrentLife(): Promise<void>;
+  loadMemorial(): Promise<LifeSummary[]>;
+  appendMemorial(summary: LifeSummary): Promise<void>;
+}

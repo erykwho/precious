@@ -1,0 +1,49 @@
+export type GameSpeed = 0 | 1 | 2;
+
+export const STARTING_AGE_YEARS = 18;
+export const MAX_AGE_YEARS = 80;
+export const DAYS_PER_YEAR = 12;
+export const MINUTES_PER_DAY = 24 * 60;
+export const STARTING_MINUTE_OF_DAY = 8 * 60; // 08:00
+export const GAME_MINUTES_PER_REAL_SECOND = 15; // 1 in-game day = 96 real seconds at 1x
+
+export interface GameClock {
+  /** Elapsed game minutes since start of life (day 1, 08:00 = 0). */
+  elapsedMinutes: number;
+  day: number;
+  hour: number;
+  minute: number;
+  ageYears: number;
+}
+
+export function createClock(elapsedMinutes = 0): GameClock {
+  const safeMinutes = Math.max(0, elapsedMinutes);
+  const absoluteMinutes = STARTING_MINUTE_OF_DAY + safeMinutes;
+  const totalDaysElapsed = Math.floor(absoluteMinutes / MINUTES_PER_DAY);
+  const minuteOfDay = Math.floor(absoluteMinutes % MINUTES_PER_DAY);
+  const hour = Math.floor(minuteOfDay / 60);
+  const minute = minuteOfDay % 60;
+  const day = totalDaysElapsed + 1;
+  const ageYears = STARTING_AGE_YEARS + Math.floor(totalDaysElapsed / DAYS_PER_YEAR);
+
+  return {
+    elapsedMinutes: safeMinutes,
+    day,
+    hour,
+    minute,
+    ageYears,
+  };
+}
+
+export function advanceClock(clock: GameClock, deltaGameMinutes: number): GameClock {
+  if (deltaGameMinutes <= 0) {
+    return clock;
+  }
+  return createClock(clock.elapsedMinutes + deltaGameMinutes);
+}
+
+export function formatClockTime(clock: GameClock): string {
+  const hh = String(clock.hour).padStart(2, '0');
+  const mm = String(clock.minute).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
