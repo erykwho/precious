@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
+import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { DeathModal } from './ui/DeathModal';
 import { Hud } from './ui/Hud';
@@ -21,6 +22,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
   const [memorialOpen, setMemorialOpen] = useState(false);
+  const { canInstall, promptInstall } = usePwaInstall();
 
   const persistEngine = useCallback(() => {
     const engine = engineRef.current;
@@ -186,6 +188,8 @@ export function App() {
         <Hud
           snapshot={snapshot}
           memorialCount={memorial.length}
+          canInstallPwa={canInstall}
+          onInstallPwa={() => void promptInstall()}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
           onOpenMemorial={() => setMemorialOpen(true)}

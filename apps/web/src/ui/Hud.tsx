@@ -3,6 +3,8 @@ import { GameSnapshot, GameSpeed, formatClockTime } from '@precious/core';
 interface HudProps {
   snapshot: GameSnapshot;
   memorialCount: number;
+  canInstallPwa: boolean;
+  onInstallPwa: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
   onOpenMemorial: () => void;
@@ -35,6 +37,8 @@ function NeedBar({
 export function Hud({
   snapshot,
   memorialCount,
+  canInstallPwa,
+  onInstallPwa,
   onSetSpeed,
   onCancelAction,
   onOpenMemorial,
@@ -74,6 +78,17 @@ export function Hud({
             >
               🪦{memorialCount > 0 ? ` ${memorialCount}` : ''}
             </button>
+            {canInstallPwa && (
+              <button
+                type="button"
+                className="speed-btn active"
+                onClick={onInstallPwa}
+                aria-label="Instalar aplicativo"
+                title="Instalar Precious como app"
+              >
+                Instalar
+              </button>
+            )}
           </div>
         </div>
 
