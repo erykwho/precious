@@ -73,3 +73,5 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | :--- | :--- | :--- |
 | 2026-12-09 | PR 1 | Definição inicial das invariantes arquiteturais, de simulação e regras de negócio do MVP 0.1. |
 | 2026-12-09 | PR 2 | Implementação do `@precious/core`: PRNG determinístico, chunks 16x16, A*, relógio (15 min/s, 12 dias/ano, idade 18-80), POIs (Casa/Trabalho/Mercado) e permadeath com testes de invariantes. |
+| 2026-12-09 | PR 3 | Canvas isométrico PixiJS v8 com streaming de chunks, controles touch-first (tap, drag, pinch-zoom) e ciclo visual dia/noite. |
+| 2026-12-09 | PR 4 | HUD mobile-first, autosave via `LocalStorageAdapter`, memorial de vidas encerradas e modal de permadeath (MVP 0.1 jogável). |
