@@ -394,6 +394,40 @@ export class IsometricRenderer {
         .roundRect(bx + 1, by + 1, Math.max(2, (barW - 2) * progress), barH - 2, 2)
         .fill(0x38bdf8);
     }
+
+    // Active random event NPC (e.g., hostile stranger)
+    const eventNpc = snapshot.activeEvent?.npc;
+    if (eventNpc) {
+      const npcPos = tileToWorld(eventNpc.tx, eventNpc.ty);
+      const pulse = Math.sin(this.animTime * 8) * 2.5;
+
+      this.playerGraphic
+        .ellipse(npcPos.x, npcPos.y + 2, 12, 6)
+        .fill({ color: 0x020617, alpha: 0.55 });
+
+      // Dark crimson hostile silhouette
+      this.playerGraphic
+        .roundRect(npcPos.x - 8, npcPos.y - 24, 16, 22, 6)
+        .fill(eventNpc.hostile ? 0x991b1b : 0x64748b)
+        .stroke({ color: 0xfef08a, width: 1.8 });
+
+      this.playerGraphic
+        .circle(npcPos.x, npcPos.y - 30, 6.5)
+        .fill(0x1e293b)
+        .stroke({ color: 0xef4444, width: 1.5 });
+
+      // Alert indicator badge above hostile NPC
+      this.playerGraphic
+        .circle(npcPos.x, npcPos.y - 46 + pulse, 8)
+        .fill(0xef4444)
+        .stroke({ color: 0xffffff, width: 1.5 });
+      this.playerGraphic
+        .rect(npcPos.x - 1.2, npcPos.y - 50 + pulse, 2.4, 5)
+        .fill(0xffffff);
+      this.playerGraphic
+        .circle(npcPos.x, npcPos.y - 42.5 + pulse, 1.3)
+        .fill(0xffffff);
+    }
   }
 
   private updateCamera(snapshot: GameSnapshot): void {

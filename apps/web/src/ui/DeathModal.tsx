@@ -10,6 +10,7 @@ const CAUSE_LABEL: Record<DeathCause, string> = {
   exhaustion: 'Exaustão severa',
   old_age: 'Velhice natural',
   health_failure: 'Falência de saúde',
+  npc_attack: 'Assassinado por um desconhecido',
 };
 
 export function DeathModal({ summary, onStartNewLife }: DeathModalProps) {

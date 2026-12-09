@@ -13,6 +13,8 @@ export interface SavedLifeState {
   tileY: number;
   needs: Needs;
   stepsTaken: number;
+  eventRollCounter?: number;
+  nextEventCheckMinute?: number;
   summary: LifeSummary | null;
   logs: LogEntry[];
 }
