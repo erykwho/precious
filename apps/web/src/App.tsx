@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { GameEngine, GameSnapshot } from '@precious/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
+import { LocalStorageAdapter } from './storage/localStorageAdapter';
+import { DeathModal } from './ui/DeathModal';
+import { Hud } from './ui/Hud';
+import { MemorialModal } from './ui/MemorialModal';
+
+const storage = new LocalStorageAdapter();
 
 function generateRandomSeed(): string {
   return `vida-${Math.random().toString(36).slice(2, 8)}`;
@@ -10,8 +16,29 @@ export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const rendererRef = useRef<IsometricRenderer | null>(null);
+  const recordedDeathSeedRef = useRef<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
+  const [memorial, setMemorial] = useState<LifeSummary[]>([]);
+  const [memorialOpen, setMemorialOpen] = useState(false);
+
+  const persistEngine = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    void storage.saveCurrentLife(engine.serialize());
+  }, []);
+
+  const startNewLife = useCallback(() => {
+    const fresh = new GameEngine({ seed: generateRandomSeed() });
+    engineRef.current = fresh;
+    recordedDeathSeedRef.current = null;
+    const snap = fresh.getSnapshot();
+    setSnapshot(snap);
+    rendererRef.current?.recenterOnPlayer();
+    void storage.saveCurrentLife(fresh.serialize());
+  }, []);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -19,52 +46,151 @@ export function App() {
       return;
     }
 
-    const engine = new GameEngine({ seed: generateRandomSeed() });
-    engineRef.current = engine;
-    setSnapshot(engine.getSnapshot());
+    let cancelled = false;
+    let rafId = 0;
 
     const renderer = new IsometricRenderer({
       onTileTap: (tx, ty) => {
+        const engine = engineRef.current;
+        if (!engine) {
+          return;
+        }
         engine.setTargetTile(tx, ty);
+        setSnapshot(engine.getSnapshot());
       },
     });
     rendererRef.current = renderer;
 
-    let rafId = 0;
-    let lastTime = performance.now();
-    let uiAccumulator = 0;
+    const init = async () => {
+      const [savedLife, savedMemorial] = await Promise.all([
+        storage.loadCurrentLife(),
+        storage.loadMemorial(),
+      ]);
 
-    void renderer.mount(host).then(() => {
+      if (cancelled) {
+        return;
+      }
+
+      setMemorial(savedMemorial);
+
+      const engine =
+        savedLife && savedLife.status === 'alive'
+          ? GameEngine.deserialize(savedLife)
+          : new GameEngine({ seed: generateRandomSeed() });
+
+      engineRef.current = engine;
+      setSnapshot(engine.getSnapshot());
+
+      await renderer.mount(host);
+      if (cancelled) {
+        renderer.destroy();
+        return;
+      }
+
+      let lastTime = performance.now();
+      let uiAccumulator = 0;
+      let saveAccumulator = 0;
+
       const loop = (now: number) => {
+        if (cancelled) {
+          return;
+        }
         const dt = Math.min((now - lastTime) / 1000, 0.25);
         lastTime = now;
 
-        engine.step(dt);
-        const current = engine.getSnapshot();
-        renderer.render(current, engine.getVisibleChunks(1), dt);
+        const currentEngine = engineRef.current;
+        if (currentEngine) {
+          currentEngine.step(dt);
+          const current = currentEngine.getSnapshot();
+          renderer.render(current, currentEngine.getVisibleChunks(1), dt);
 
-        uiAccumulator += dt;
-        if (uiAccumulator >= 0.15) {
-          uiAccumulator = 0;
-          setSnapshot(current);
+          if (
+            current.status === 'dead' &&
+            current.summary &&
+            recordedDeathSeedRef.current !== current.seed
+          ) {
+            recordedDeathSeedRef.current = current.seed;
+            setSnapshot(current);
+            void storage.saveCurrentLife(currentEngine.serialize());
+            void storage.appendMemorial(current.summary).then(async () => {
+              const updated = await storage.loadMemorial();
+              if (!cancelled) {
+                setMemorial(updated);
+              }
+            });
+          } else {
+            uiAccumulator += dt;
+            if (uiAccumulator >= 0.15) {
+              uiAccumulator = 0;
+              setSnapshot(current);
+            }
+
+            saveAccumulator += dt;
+            if (saveAccumulator >= 3.0) {
+              saveAccumulator = 0;
+              void storage.saveCurrentLife(currentEngine.serialize());
+            }
+          }
         }
 
         rafId = requestAnimationFrame(loop);
       };
+
       rafId = requestAnimationFrame(loop);
-    });
+    };
+
+    void init();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        persistEngine();
+      }
+    };
+    window.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('beforeunload', persistEngine);
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(rafId);
+      window.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('beforeunload', persistEngine);
+      persistEngine();
       renderer.destroy();
       rendererRef.current = null;
-      engineRef.current = null;
     };
+  }, [persistEngine]);
+
+  const handleSetSpeed = useCallback((speed: GameSpeed) => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.setSpeed(speed);
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
+  const handleCancelAction = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.cancelAction();
+    setSnapshot(engine.getSnapshot());
   }, []);
 
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
+
+      {snapshot && (
+        <Hud
+          snapshot={snapshot}
+          memorialCount={memorial.length}
+          onSetSpeed={handleSetSpeed}
+          onCancelAction={handleCancelAction}
+          onOpenMemorial={() => setMemorialOpen(true)}
+        />
+      )}
 
       <div className="camera-controls">
         <button
@@ -93,10 +219,12 @@ export function App() {
         </button>
       </div>
 
-      {snapshot && (
-        <div className="mini-coords">
-          Tile ({snapshot.player.tileX}, {snapshot.player.tileY}) • Seed {snapshot.seed}
-        </div>
+      {snapshot?.status === 'dead' && snapshot.summary && (
+        <DeathModal summary={snapshot.summary} onStartNewLife={startNewLife} />
+      )}
+
+      {memorialOpen && (
+        <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
       )}
     </div>
   );
