@@ -6,3 +6,12 @@ export function createBootstrapInfo(): { name: string; version: string } {
     version: CORE_VERSION,
   };
 }
+
+export * from './rng/prng.js';
+export * from './world/types.js';
+export * from './world/chunkGenerator.js';
+export * from './pathfinding/astar.js';
+export * from './clock/clock.js';
+export * from './entities/types.js';
+export * from './storage/types.js';
+export * from './simulation/engine.js';

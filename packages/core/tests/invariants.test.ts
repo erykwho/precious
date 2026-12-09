@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DAYS_PER_YEAR,
+  GameEngine,
+  MARKET_MEAL_COST,
+  MAX_AGE_YEARS,
+  STARTING_AGE_YEARS,
+  WORK_SHIFT_PAY,
+  generateChunk,
+} from '../src/index.js';
+
+describe('INV-ARCH-02: Deterministic procedural world', () => {
+  it('generates identical chunks for the same seed and coordinates', () => {
+    const a = generateChunk('seed-alpha', 2, -1);
+    const b = generateChunk('seed-alpha', 2, -1);
+    expect(a).toEqual(b);
+  });
+
+  it('generates starter POIs in chunk (0, 0)', () => {
+    const starter = generateChunk('any-seed', 0, 0);
+    const kinds = new Set(starter.pois.map((p) => p.kind));
+    expect(kinds.has('home')).toBe(true);
+    expect(kinds.has('work')).toBe(true);
+    expect(kinds.has('market')).toBe(true);
+  });
+});
+
+describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
+  it('freezes clock, movement, and needs when speed is 0 (paused)', () => {
+    const engine = new GameEngine({ seed: 'pause-test' });
+    engine.setTargetTile(1, 4);
+    engine.setSpeed(0);
+
+    const before = engine.getSnapshot();
+    for (let i = 0; i < 20; i += 1) {
+      engine.step(0.1);
+    }
+    const after = engine.getSnapshot();
+
+    expect(after.clock.elapsedMinutes).toBe(before.clock.elapsedMinutes);
+    expect(after.player.x).toBe(before.player.x);
+    expect(after.player.y).toBe(before.player.y);
+    expect(after.player.needs).toEqual(before.player.needs);
+  });
+
+  it('advances twice as fast at 2x speed compared to 1x', () => {
+    const e1 = new GameEngine({ seed: 'speed-test' });
+    const e2 = new GameEngine({ seed: 'speed-test' });
+    e1.setSpeed(1);
+    e2.setSpeed(2);
+
+    e1.step(0.2);
+    e2.step(0.2);
+
+    expect(e2.getSnapshot().clock.elapsedMinutes).toBeCloseTo(
+      e1.getSnapshot().clock.elapsedMinutes * 2,
+      5,
+    );
+  });
+
+  it('starts at age 18 and ages as days pass', () => {
+    const engine = new GameEngine({ seed: 'aging-test' });
+    expect(engine.getSnapshot().clock.ageYears).toBe(STARTING_AGE_YEARS);
+
+    // Deserialize state after DAYS_PER_YEAR full days
+    const saved = engine.serialize();
+    saved.elapsedMinutes = DAYS_PER_YEAR * 24 * 60;
+    const aged = GameEngine.deserialize(saved);
+    expect(aged.getSnapshot().clock.ageYears).toBe(STARTING_AGE_YEARS + 1);
+  });
+});
+
+describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', () => {
+  it('walks to a POI and completes work shift to earn money', () => {
+    const engine = new GameEngine({ seed: 'poi-work' });
+    const initialMoney = engine.getNeeds().money;
+
+    // Starter work is at (3, 11)
+    const accepted = engine.setTargetTile(3, 11);
+    expect(accepted).toBe(true);
+
+    // Step enough time to walk and complete 4h work shift
+    for (let i = 0; i < 300; i += 1) {
+      engine.step(0.2);
+    }
+
+    const snap = engine.getSnapshot();
+    expect(snap.player.needs.money).toBe(initialMoney + WORK_SHIFT_PAY);
+    expect(snap.player.stepsTaken).toBeGreaterThan(0);
+  });
+
+  it('prevents market purchase when money is below meal cost', () => {
+    const engine = new GameEngine({ seed: 'broke-market' });
+    const saved = engine.serialize();
+    saved.needs.money = MARKET_MEAL_COST - 1;
+    saved.tileX = 5;
+    saved.tileY = 2; // adjacent to starter market (5, 3)
+    const broke = GameEngine.deserialize(saved);
+
+    const started = broke.setTargetTile(5, 3);
+    expect(started).toBe(false);
+    expect(broke.getNeeds().money).toBe(MARKET_MEAL_COST - 1);
+  });
+
+  it('keeps health, energy, and hunger clamped in [0, 100]', () => {
+    const engine = new GameEngine({ seed: 'clamp-test' });
+    const saved = engine.serialize();
+    saved.needs.energy = 99;
+    saved.needs.hunger = 99;
+    saved.needs.health = 99;
+    saved.tileX = 3;
+    saved.tileY = 2; // adjacent to starter home (3, 3)
+    const rested = GameEngine.deserialize(saved);
+
+    rested.setTargetTile(3, 3);
+    for (let i = 0; i < 150; i += 1) {
+      rested.step(0.2);
+    }
+
+    const needs = rested.getNeeds();
+    expect(needs.health).toBeLessThanOrEqual(100);
+    expect(needs.health).toBeGreaterThanOrEqual(0);
+    expect(needs.energy).toBeLessThanOrEqual(100);
+    expect(needs.energy).toBeGreaterThanOrEqual(0);
+    expect(needs.hunger).toBeLessThanOrEqual(100);
+    expect(needs.hunger).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('INV-BIZ-04: Permadeath and irreversible dead state', () => {
+  it('transitions irreversibly to dead when health reaches 0 from starvation', () => {
+    const engine = new GameEngine({ seed: 'permadeath-starve' });
+    const saved = engine.serialize();
+    saved.needs.hunger = 0;
+    saved.needs.health = 2;
+    const dying = GameEngine.deserialize(saved);
+
+    for (let i = 0; i < 50; i += 1) {
+      dying.step(0.2);
+    }
+
+    const snap = dying.getSnapshot();
+    expect(snap.status).toBe('dead');
+    expect(snap.summary).not.toBeNull();
+    expect(snap.summary?.causeOfDeath).toBe('starvation');
+
+    // Further commands or steps must be no-ops
+    expect(dying.setTargetTile(1, 2)).toBe(false);
+    const deadTime = snap.clock.elapsedMinutes;
+    dying.step(0.2);
+    expect(dying.getSnapshot().clock.elapsedMinutes).toBe(deadTime);
+  });
+
+  it('triggers old_age permadeath when reaching MAX_AGE_YEARS', () => {
+    const engine = new GameEngine({ seed: 'permadeath-age' });
+    const saved = engine.serialize();
+    saved.elapsedMinutes = (MAX_AGE_YEARS - STARTING_AGE_YEARS) * DAYS_PER_YEAR * 24 * 60;
+    const elder = GameEngine.deserialize(saved);
+
+    elder.step(0.1);
+    const snap = elder.getSnapshot();
+    expect(snap.status).toBe('dead');
+    expect(snap.summary?.causeOfDeath).toBe('old_age');
+  });
+});
