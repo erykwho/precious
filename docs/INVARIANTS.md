@@ -18,9 +18,10 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - O jogo não acessa `localStorage`, `IndexedDB` ou endpoints HTTP diretamente dentro da simulação ou dos componentes de HUD.
 - Toda persistência (save da vida atual e histórico/memorial de vidas encerradas) ocorre exclusivamente através da interface `StorageAdapter`.
 
-### INV-ARCH-04: Compatibilidade Mobile-First e Portabilidade PC/Steam
+### INV-ARCH-04: Compatibilidade Mobile-First, PWA e Portabilidade PC/Steam
 - Todo fluxo jogável (mover, interagir, controlar câmera, pausar/acelerar tempo, iniciar nova vida) deve ser operável 100% por toque em telas mobile.
 - Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios.
+- O cliente web (`apps/web`) é distribuído como **PWA instalável** (`manifest.webmanifest` + Service Worker com cache offline dos assets estáticos), mantendo a jogabilidade offline no celular.
 
 ---
 
@@ -75,3 +76,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-09 | PR 2 | Implementação do `@precious/core`: PRNG determinístico, chunks 16x16, A*, relógio (15 min/s, 12 dias/ano, idade 18-80), POIs (Casa/Trabalho/Mercado) e permadeath com testes de invariantes. |
 | 2026-12-09 | PR 3 | Canvas isométrico PixiJS v8 com streaming de chunks, controles touch-first (tap, drag, pinch-zoom) e ciclo visual dia/noite. |
 | 2026-12-09 | PR 4 | HUD mobile-first, autosave via `LocalStorageAdapter`, memorial de vidas encerradas e modal de permadeath (MVP 0.1 jogável). |
+| 2026-12-09 | PR 6 | Transformação de `apps/web` em PWA instalável offline (`vite-plugin-pwa`, ícones, service worker, botão Instalar no HUD) e correção do output directory no `vercel.json`. |

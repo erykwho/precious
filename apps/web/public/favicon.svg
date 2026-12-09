@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <!-- Ground isometric diamond -->
+  <polygon points="256,368 408,292 256,216 104,292" fill="#1e293b" stroke="#334155" stroke-width="8"/>
+  <!-- Isometric cube: top face -->
+  <polygon points="256,120 356,170 256,220 156,170" fill="#38bdf8"/>
+  <!-- Isometric cube: left face -->
+  <polygon points="156,170 256,220 256,324 156,274" fill="#0284c7"/>
+  <!-- Isometric cube: right face -->
+  <polygon points="356,170 256,220 256,324 356,274" fill="#0369a1"/>
+  <!-- Accent sparkle / life heart dot -->
+  <circle cx="256" cy="170" r="20" fill="#f8fafc"/>
+</svg>
