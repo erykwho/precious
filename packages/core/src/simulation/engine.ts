@@ -1932,6 +1932,8 @@ export class GameEngine {
       Math.abs(this.car.steeringAngle) > 0.005;
 
     if (!isActive) {
+      this.car.brakeLightsOn = false;
+      this.car.reverseLightsOn = false;
       return;
     }
 

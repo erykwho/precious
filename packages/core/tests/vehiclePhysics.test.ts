@@ -524,6 +524,7 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     }
     const stoppedFwd = fwdEngine.getSnapshot().car;
     expect(stoppedFwd.speed).toBe(0);
+    expect(stoppedFwd.brakeLightsOn).toBe(false);
     expect(stoppedFwd.reverseLightsOn).toBe(false);
 
     // 2. Reverse speed <= -1.0 -> autopilot idle-stop must decelerate cleanly to 0 without runaway reverse
@@ -550,6 +551,60 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     }
     const stoppedRev = revEngine.getSnapshot().car;
     expect(stoppedRev.speed).toBe(0);
+    expect(stoppedRev.brakeLightsOn).toBe(false);
     expect(stoppedRev.reverseLightsOn).toBe(false);
+
+    // 3. Coarse dt = 0.25s idle-stop from low forward (0.08, 0.12) and low reverse (-0.20)
+    //    must extinguish BOTH brakeLightsOn and reverseLightsOn once stopped
+    const coarseCases = [
+      { label: 'fwd-0.08', targetSpeed: 0.08, reverse: false },
+      { label: 'fwd-0.12', targetSpeed: 0.12, reverse: false },
+      { label: 'rev-0.20', targetSpeed: -0.2, reverse: true },
+    ];
+
+    for (const tc of coarseCases) {
+      const eng = new GameEngine({
+        seed: `veh-idle-coarse-${tc.label}`,
+        enableRandomEvents: false,
+      });
+      expect(eng.enterCar()).toBe(true);
+      if (tc.reverse) {
+        eng.setVehicleControls({ throttle: 0, brake: 0.5, steer: 0, handbrake: false });
+        for (let i = 0; i < 600 && eng.getSnapshot().car.speed > tc.targetSpeed; i += 1) {
+          eng.step(0.005);
+        }
+        expect(eng.getSnapshot().car.speed).toBeLessThanOrEqual(tc.targetSpeed);
+      } else {
+        eng.setVehicleControls({ throttle: 0.5, brake: 0, steer: 0, handbrake: false });
+        for (let i = 0; i < 600 && eng.getSnapshot().car.speed < tc.targetSpeed; i += 1) {
+          eng.step(0.005);
+        }
+        expect(eng.getSnapshot().car.speed).toBeGreaterThanOrEqual(tc.targetSpeed);
+        expect(eng.getSnapshot().car.speed).toBeLessThan(0.15);
+      }
+
+      const snap0 = eng.getSnapshot().car;
+      expect(eng.setTargetTile(snap0.tileX, snap0.tileY)).toBe(false);
+      expect(eng.getSnapshot().car.controlMode).toBe('autopilot');
+
+      let prev = snap0.speed;
+      for (let i = 0; i < 20; i += 1) {
+        eng.step(0.25);
+        const cur = eng.getSnapshot().car.speed;
+        if (tc.reverse) {
+          expect(cur).toBeGreaterThanOrEqual(prev - 1e-6);
+          expect(cur).toBeLessThanOrEqual(0);
+        } else {
+          expect(cur).toBeGreaterThanOrEqual(0);
+          expect(cur).toBeLessThanOrEqual(prev + 1e-6);
+        }
+        prev = cur;
+      }
+
+      const stopped = eng.getSnapshot().car;
+      expect(stopped.speed).toBe(0);
+      expect(stopped.brakeLightsOn).toBe(false);
+      expect(stopped.reverseLightsOn).toBe(false);
+    }
   });
 });
