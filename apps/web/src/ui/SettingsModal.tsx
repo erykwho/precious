@@ -1,13 +1,20 @@
+import { DevNeedKey, Needs } from '@precious/core';
 import { APP_VERSION } from '../changelog/changelogData';
 
 interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
+  devMode: boolean;
+  needs: Needs | null;
+  isAlive: boolean;
   memorialCount: number;
   canInstallPwa: boolean;
   updatingApp: boolean;
   onToggleMinimap: () => void;
   onToggleLogs: () => void;
+  onToggleDevMode: () => void;
+  onDevAddMoney: (amount: number) => void;
+  onDevSetNeed: (need: DevNeedKey, value: number) => void;
   onOpenWorldMap: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
@@ -17,14 +24,34 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+const DEV_NEED_SPECS: ReadonlyArray<{ key: DevNeedKey; icon: string; label: string }> = [
+  { key: 'health', icon: '♥', label: 'Saúde' },
+  { key: 'energy', icon: '⚡', label: 'Energia' },
+  { key: 'hunger', icon: '🍽', label: 'Fome' },
+];
+
+const DEV_NEED_PRESETS: ReadonlyArray<number> = [0, 25, 50, 100];
+
+const DEV_MONEY_PACKS: ReadonlyArray<{ label: string; amount: number }> = [
+  { label: '+$10k', amount: 10_000 },
+  { label: '+$100k', amount: 100_000 },
+  { label: '+$1M', amount: 1_000_000 },
+];
+
 export function SettingsModal({
   minimapVisible,
   showLogs,
+  devMode,
+  needs,
+  isAlive,
   memorialCount,
   canInstallPwa,
   updatingApp,
   onToggleMinimap,
   onToggleLogs,
+  onToggleDevMode,
+  onDevAddMoney,
+  onDevSetNeed,
   onOpenWorldMap,
   onOpenMemorial,
   onOpenChangelog,
@@ -107,6 +134,98 @@ export function SettingsModal({
             <span>✦ Iniciar Nova Vida</span>
             <span className="settings-chevron">›</span>
           </button>
+        </div>
+
+        <div className="settings-section">
+          <div className="settings-section-title">Desenvolvedor</div>
+          <button type="button" className="settings-row" onClick={onToggleDevMode}>
+            <span>🛠 Modo Dev</span>
+            <span className={`settings-pill ${devMode ? 'on' : 'off'}`}>
+              {devMode ? 'Ativo' : 'Inativo'}
+            </span>
+          </button>
+
+          {devMode && needs && (
+            <div className="dev-panel">
+              <div className="dev-subsection">
+                <div className="dev-sub-header">
+                  <span>💵 Dinheiro</span>
+                  <strong className="dev-money-val">
+                    ${Math.round(needs.money).toLocaleString('pt-BR')}
+                  </strong>
+                </div>
+                <div className="dev-chip-row">
+                  {DEV_MONEY_PACKS.map((pack) => (
+                    <button
+                      key={pack.amount}
+                      type="button"
+                      className="dev-chip-btn dev-chip-money"
+                      disabled={!isAlive}
+                      onClick={() => onDevAddMoney(pack.amount)}
+                    >
+                      {pack.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="dev-subsection">
+                <div className="dev-sub-header">
+                  <span>🧪 Estados do Personagem</span>
+                  <button
+                    type="button"
+                    className="dev-restore-btn"
+                    disabled={!isAlive}
+                    onClick={() => {
+                      onDevSetNeed('health', 100);
+                      onDevSetNeed('energy', 100);
+                      onDevSetNeed('hunger', 100);
+                    }}
+                  >
+                    Restaurar 100%
+                  </button>
+                </div>
+
+                {DEV_NEED_SPECS.map((spec) => {
+                  const value = Math.round(needs[spec.key]);
+                  return (
+                    <div key={spec.key} className="dev-need-card">
+                      <div className="dev-need-top">
+                        <span>
+                          {spec.icon} {spec.label}
+                        </span>
+                        <span className="dev-need-pct">{value}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        className="dev-slider"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={value}
+                        disabled={!isAlive}
+                        aria-label={`Ajustar ${spec.label}`}
+                        onChange={(e) => onDevSetNeed(spec.key, Number(e.target.value))}
+                      />
+                      <div className="dev-chip-row">
+                        {DEV_NEED_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={`dev-chip-btn ${value === preset ? 'active' : ''}`}
+                            disabled={!isAlive}
+                            onClick={() => onDevSetNeed(spec.key, preset)}
+                          >
+                            {preset}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="settings-section">

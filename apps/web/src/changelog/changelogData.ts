@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.0.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.1',
+    date: '10/12/2026',
+    title: 'Modo Dev no Menu de Configurações',
+    highlights: [
+      'Adicionada seção 🛠 Modo Dev dentro de ⚙ Configurações (persistida localmente).',
+      'Permite adicionar grandes quantias de dinheiro (+$10k, +$100k, +$1M) e ajustar livremente os níveis de Saúde, Energia e Fome (sliders e atalhos de 0%, 25%, 50%, 100% ou Restaurar Tudo).',
+    ],
+  },
   {
     version: '2.0.0',
     date: '10/12/2026',

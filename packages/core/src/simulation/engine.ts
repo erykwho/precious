@@ -3755,9 +3755,45 @@ export class GameEngine {
   }
 
   /**
+   * Developer mode helper: adds a finite positive amount of money while alive (INV-BIZ-01, INV-BIZ-04).
+   */
+  public devAddMoney(amount: number): boolean {
+    if (this.status === 'dead' || !Number.isFinite(amount) || amount <= 0) {
+      return false;
+    }
+    const safeAmount = Math.min(amount, 1_000_000_000);
+    this.player.needs.money = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      Math.max(0, this.player.needs.money + safeAmount),
+    );
+    this.pushLog(`[DEV] +$${Math.round(safeAmount).toLocaleString('pt-BR')} adicionados.`);
+    return true;
+  }
+
+  /**
+   * Developer mode helper: sets health, energy, or hunger clamped to [0, 100] while alive (INV-BIZ-01, INV-BIZ-04).
+   */
+  public devSetNeed(need: DevNeedKey, value: number): boolean {
+    if (this.status === 'dead' || !Number.isFinite(value)) {
+      return false;
+    }
+    if (need !== 'health' && need !== 'energy' && need !== 'hunger') {
+      return false;
+    }
+    const clamped = clampNeed(value);
+    this.player.needs[need] = clamped;
+    if (need === 'health' && clamped <= 0) {
+      this.checkPermadeath();
+    }
+    return true;
+  }
+
+  /**
    * Testing helper to inspect or verify edge conditions without leaking mutable internals.
    */
   public getNeeds(): Readonly<Needs> {
     return { ...this.player.needs };
   }
 }
+
+export type DevNeedKey = 'health' | 'energy' | 'hunger';
