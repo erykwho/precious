@@ -53,9 +53,9 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-BIZ-03: Interação com Pontos de Interesse (POIs)
 - O mundo procedural gera blocos urbanos com ruas/calçadas caminháveis e POIs básicos:
-  - **Casa (`home`)**: permite descansar (recupera `energy` e, se bem alimentado, `health`, avançando o tempo).
-  - **Trabalho (`work`)**: permite trabalhar (consome `energy` e `hunger`, gera `money`, avançando o tempo).
-  - **Mercado (`market`)**: permite comprar comida (consome `money`, restaura `hunger`).
+  - **Casa (`home`)**: **única no mundo inteiro** por vida (no chunk inicial `(0, 0)`). Permite descansar (recupera `energy` e, se bem alimentado, `health`, avançando o tempo).
+  - **Trabalho (`work`)**: **único no mundo inteiro** por vida (no chunk inicial `(0, 0)`). Permite trabalhar (consome `energy` e `hunger`, gera `money`, avançando o tempo).
+  - **Mercado (`market`)**: pode aparecer no bairro inicial e ocasionalmente (no máximo 1 por chunk) em outros chunks do mundo aberto. Permite comprar comida (consome `money`, restaura `hunger`).
 - O jogador precisa estar adjacente ou sobre o tile do POI para executar sua ação (ao tocar em um POI distante, o personagem caminha até lá automaticamente e interage ao chegar).
 
 ### INV-BIZ-04: Permadeath (Roguelike de Vida Real)
@@ -69,7 +69,9 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 ### INV-BIZ-05: Eventos Aleatórios Determinísticos
 - Eventos aleatórios são sorteados periodicamente durante `step(dt)` quando `status === 'alive'` e `speed > 0`, usando exclusivamente o PRNG determinístico (`seed` + contador persistido `eventRollCounter`), respeitando `INV-ARCH-02`.
 - Enquanto um evento aleatório estiver ativo (`activeEvent !== null`), o relógio, movimento, ações de POI e decaimento de necessidades permanecem congelados até o jogador escolher uma opção via `resolveEventChoice(choiceId)`.
-- Primeiro evento implementado: **`hostile_stranger`** (Encontro Perigoso) — um NPC hostil surge adjacente ao jogador e apresenta escolhas (`flee`, `bribe`, `fight`) que podem resultar em morte imediata (`causeOfDeath: 'npc_attack'`). Probabilidade inicial propositalmente alta (`45%` a cada 20 minutos de jogo, cooldown de 90 minutos) para validação rápida do conceito.
+- Primeiro evento implementado: **`hostile_stranger`** (Encontro Perigoso) — um NPC hostil surge adjacente ao jogador com probabilidade quase nula (`0.2%` por hora de jogo, cooldown de 12 horas) e apresenta escolhas:
+  - `bribe` (Entregar dinheiro): **100% de sobrevivência garantida** (entrega até `$15`, ou todo o saldo se menor).
+  - `flee` (Fugir) e `fight` (Enfrentar): podem resultar em morte imediata (`causeOfDeath: 'npc_attack'`).
 
 ---
 
@@ -83,3 +85,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-09 | PR 4 | HUD mobile-first, autosave via `LocalStorageAdapter`, memorial de vidas encerradas e modal de permadeath (MVP 0.1 jogável). |
 | 2026-12-09 | PR 6 | Transformação de `apps/web` em PWA instalável offline (`vite-plugin-pwa`, ícones, service worker, botão Instalar no HUD) e correção do output directory no `vercel.json`. |
 | 2026-12-09 | PR 7 | Sistema de eventos aleatórios determinísticos (`INV-BIZ-05`) e primeiro evento letal `hostile_stranger` com NPC visível no mapa e `DeathCause: 'npc_attack'`. |
+| 2026-12-10 | PR 8 | Garantia de apenas 1 Casa e 1 Trabalho em todo o mundo (`INV-BIZ-03`), redução da probabilidade do evento perigoso para `0.2%/hora` e `100%` de sobrevivência ao entregar dinheiro (`INV-BIZ-05`). |

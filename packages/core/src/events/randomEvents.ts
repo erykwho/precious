@@ -3,14 +3,14 @@ import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { TileCoord } from '../world/types.js';
 import { ActiveRandomEvent } from './types.js';
 
-/** Game minutes between random event rolls (high frequency for concept testing). */
-export const EVENT_CHECK_INTERVAL_MINUTES = 20;
+/** Game minutes between random event rolls (1 check per in-game hour). */
+export const EVENT_CHECK_INTERVAL_MINUTES = 60;
 
-/** Minimum game minutes after an event resolves before another can trigger. */
-export const EVENT_COOLDOWN_MINUTES = 90;
+/** Minimum game minutes after an event resolves before another can trigger (12 in-game hours). */
+export const EVENT_COOLDOWN_MINUTES = 720;
 
-/** High probability (45% per check) for testing the hostile NPC encounter. */
-export const HOSTILE_STRANGER_CHANCE = 0.45;
+/** Near-zero probability (0.2% per game hour) for the dangerous NPC encounter. */
+export const HOSTILE_STRANGER_CHANCE = 0.002;
 
 export const HOSTILE_BRIBE_AMOUNT = 15;
 export const HOSTILE_FIGHT_REWARD = 20;
@@ -60,8 +60,8 @@ export function createHostileStrangerEvent(
 ): ActiveRandomEvent {
   const canAffordBribe = needs.money >= HOSTILE_BRIBE_AMOUNT;
   const bribeDesc = canAffordBribe
-    ? `Entregar $${HOSTILE_BRIBE_AMOUNT} (85% de sobreviver)`
-    : `Entregar tudo que tem ($${Math.round(needs.money)}) — arriscado (40% de sobreviver)`;
+    ? `Entregar $${HOSTILE_BRIBE_AMOUNT} (100% de sobrevivência)`
+    : `Entregar tudo que tem ($${Math.round(needs.money)}) — 100% de sobrevivência`;
 
   return {
     id: 'hostile_stranger',
@@ -124,28 +124,17 @@ export function resolveHostileStrangerChoice(
   if (choiceId === 'bribe') {
     const canAfford = needs.money >= HOSTILE_BRIBE_AMOUNT;
     const paid = canAfford ? HOSTILE_BRIBE_AMOUNT : Math.max(0, Math.round(needs.money));
-    const surviveChance = canAfford ? 0.85 : 0.4;
 
-    if (roll < surviveChance) {
-      return {
-        message:
-          paid > 0
-            ? `Você entregou $${paid} e o desconhecido foi embora.`
-            : 'O desconhecido viu seus bolsos vazios e decidiu ir embora.',
-        healthDelta: 0,
-        energyDelta: 0,
-        moneyDelta: -paid,
-        killed: false,
-        deathCause: null,
-      };
-    }
     return {
-      message: 'Mesmo após a tentativa de acordo, o desconhecido atacou e te matou.',
-      healthDelta: -100,
+      message:
+        paid > 0
+          ? `Você entregou $${paid} e o desconhecido foi embora sem te ferir.`
+          : 'O desconhecido viu seus bolsos vazios e foi embora sem te ferir.',
+      healthDelta: 0,
       energyDelta: 0,
       moneyDelta: -paid,
-      killed: true,
-      deathCause: 'npc_attack',
+      killed: false,
+      deathCause: null,
     };
   }
 

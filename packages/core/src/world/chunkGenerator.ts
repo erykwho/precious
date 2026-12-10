@@ -89,32 +89,34 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
   };
 
   if (cx === 0 && cy === 0) {
-    // Starter neighborhood guaranteed near spawn (1, 1)
+    // Player has strictly ONE home and ONE workplace in the entire world (INV-BIZ-03)
     placePoi(3, 3, 'home', 'Sua Casa');
     placePoi(5, 3, 'market', 'Mercado da Esquina');
-    placePoi(3, 11, 'work', 'Trabalho Local');
+    placePoi(3, 11, 'work', 'Seu Trabalho');
     // Extra decorative buildings inside starter blocks
     tiles[5 * CHUNK_SIZE + 5] = 'building';
     tiles[11 * CHUNK_SIZE + 11] = 'building';
   } else {
-    // 4 blocks per 16x16 chunk (each block is 8x8)
+    // Outer chunks never spawn home or work POIs; only decorative buildings and occasional markets
     const blockOffsets: Array<[number, number]> = [
       [3, 3],
       [11, 3],
       [3, 11],
       [11, 11],
     ];
-    const kinds: PoiKind[] = ['home', 'work', 'market'];
+    let marketPlacedInChunk = false;
 
     for (const [bx, by] of blockOffsets) {
       const roll = rng();
-      if (roll < 0.72) {
-        const kind = kinds[Math.floor(rng() * kinds.length)] ?? 'home';
-        const offsetX = Math.floor(rng() * 3); // 0..2 -> lx in [3..5] or [11..13]
+      if (!marketPlacedInChunk && roll < 0.25) {
+        const offsetX = Math.floor(rng() * 3);
         const offsetY = Math.floor(rng() * 3);
-        placePoi(bx + offsetX, by + offsetY, kind);
-      } else if (roll < 0.9) {
-        tiles[by * CHUNK_SIZE + bx] = 'building';
+        placePoi(bx + offsetX, by + offsetY, 'market');
+        marketPlacedInChunk = true;
+      } else if (roll < 0.85) {
+        const offsetX = Math.floor(rng() * 3);
+        const offsetY = Math.floor(rng() * 3);
+        tiles[(by + offsetY) * CHUNK_SIZE + (bx + offsetX)] = 'building';
       }
     }
   }

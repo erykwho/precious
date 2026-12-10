@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { GameEngine, resolveHostileStrangerChoice } from '../src/index.js';
+import {
+  GameEngine,
+  HOSTILE_STRANGER_CHANCE,
+  resolveHostileStrangerChoice,
+} from '../src/index.js';
 
-function stepUntilEvent(engine: GameEngine, maxSteps = 200): boolean {
+function stepUntilEvent(engine: GameEngine, maxSteps = 400): boolean {
   for (let i = 0; i < maxSteps; i += 1) {
     engine.step(0.2);
     if (engine.getSnapshot().activeEvent !== null) {
@@ -12,8 +16,13 @@ function stepUntilEvent(engine: GameEngine, maxSteps = 200): boolean {
 }
 
 describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
-  it('triggers the hostile_stranger NPC event with high probability and spawns an adjacent NPC', () => {
-    const engine = new GameEngine({ seed: 'event-trigger-1' });
+  it('uses a near-zero default probability for the dangerous NPC encounter', () => {
+    expect(HOSTILE_STRANGER_CHANCE).toBeGreaterThan(0);
+    expect(HOSTILE_STRANGER_CHANCE).toBeLessThanOrEqual(0.01);
+  });
+
+  it('triggers the hostile_stranger NPC event and spawns an adjacent NPC', () => {
+    const engine = new GameEngine({ seed: 'event-trigger-1', randomEventChance: 0.5 });
     const triggered = stepUntilEvent(engine);
     expect(triggered).toBe(true);
 
@@ -24,8 +33,31 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
     expect(snap.activeEvent?.choices.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('guarantees 100% survival when choosing bribe regardless of roll or balance', () => {
+    const rolls = [0, 0.25, 0.5, 0.9, 0.9999];
+    for (const roll of rolls) {
+      const rich = resolveHostileStrangerChoice(
+        'bribe',
+        { health: 100, energy: 90, hunger: 85, money: 40 },
+        roll,
+      );
+      expect(rich?.killed).toBe(false);
+      expect(rich?.deathCause).toBeNull();
+      expect(rich?.moneyDelta).toBe(-15);
+
+      const broke = resolveHostileStrangerChoice(
+        'bribe',
+        { health: 100, energy: 90, hunger: 85, money: 0 },
+        roll,
+      );
+      expect(broke?.killed).toBe(false);
+      expect(broke?.deathCause).toBeNull();
+      expect(broke?.moneyDelta).toBe(-0);
+    }
+  });
+
   it('freezes clock, needs, and movement while an event is awaiting player resolution', () => {
-    const engine = new GameEngine({ seed: 'event-freeze-test' });
+    const engine = new GameEngine({ seed: 'event-freeze-test', randomEventChance: 0.5 });
     expect(stepUntilEvent(engine)).toBe(true);
 
     const before = engine.getSnapshot();
@@ -41,8 +73,8 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
   });
 
   it('resolves deterministically for the same seed and choice', () => {
-    const e1 = new GameEngine({ seed: 'deterministic-event' });
-    const e2 = new GameEngine({ seed: 'deterministic-event' });
+    const e1 = new GameEngine({ seed: 'deterministic-event', randomEventChance: 0.5 });
+    const e2 = new GameEngine({ seed: 'deterministic-event', randomEventChance: 0.5 });
 
     expect(stepUntilEvent(e1)).toBe(true);
     expect(stepUntilEvent(e2)).toBe(true);
@@ -56,7 +88,6 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
   });
 
   it('kills the player with cause npc_attack when a hostile encounter turns lethal', () => {
-    // Verify outcome table produces lethal npc_attack on high roll
     const lethal = resolveHostileStrangerChoice(
       'fight',
       { health: 100, energy: 90, hunger: 85, money: 40 },
@@ -65,10 +96,9 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
     expect(lethal?.killed).toBe(true);
     expect(lethal?.deathCause).toBe('npc_attack');
 
-    // Find a seed where fighting results in death inside GameEngine
     let killedInEngine = false;
     for (let i = 0; i < 30; i += 1) {
-      const engine = new GameEngine({ seed: `lethal-seed-${i}` });
+      const engine = new GameEngine({ seed: `lethal-seed-${i}`, randomEventChance: 0.5 });
       if (stepUntilEvent(engine)) {
         engine.resolveEventChoice('fight');
         const snap = engine.getSnapshot();
@@ -84,7 +114,7 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
   });
 
   it('never triggers events while paused (speed === 0)', () => {
-    const engine = new GameEngine({ seed: 'paused-no-event' });
+    const engine = new GameEngine({ seed: 'paused-no-event', randomEventChance: 1.0 });
     engine.setSpeed(0);
     for (let i = 0; i < 100; i += 1) {
       engine.step(0.2);
