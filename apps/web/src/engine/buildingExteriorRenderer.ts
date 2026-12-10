@@ -8,8 +8,59 @@ import {
   isResidentialBuildingKind,
   tileKey,
 } from '@precious/core';
+import type { FlatRoofVariant, WallMaterialKind } from '../assets/proceduralMaterials';
 import { tileToWorld } from './isoMath';
 import { drawIsoPrism, isoLocal, shadeHex } from './streetscapeRenderer';
+
+export function resolveBuildingWallMaterial(
+  building: BuildingFootprint | null,
+  cityId: CityId,
+  isExterior: boolean,
+): WallMaterialKind {
+  if (!building || !isExterior) {
+    return 'stucco';
+  }
+  switch (building.kind) {
+    case 'civic_hall':
+    case 'clinic':
+    case 'office_plaza':
+    case 'work_building':
+    case 'gas_station':
+      return 'stone';
+    case 'market_building':
+    case 'bookstore':
+      return 'brick';
+    case 'bakery':
+    case 'cafe':
+    case 'player_home':
+      return 'stucco';
+    case 'neighbor_house': {
+      if (building.palette === 'brick') {
+        return 'brick';
+      }
+      const h = Math.abs(building.minTx * 19 + building.minTy * 37) % 4;
+      if (cityId === 'serra_verde') {
+        return h === 0 ? 'stone' : 'clapboard';
+      }
+      if (cityId === 'porto_sol') {
+        return h < 2 ? 'stone' : 'clapboard';
+      }
+      return h < 2 ? 'stucco' : h === 2 ? 'clapboard' : 'brick';
+    }
+  }
+}
+
+export function resolveFlatRoofVariant(kind: BuildingKind): FlatRoofVariant {
+  if (
+    kind === 'work_building' ||
+    kind === 'office_plaza' ||
+    kind === 'civic_hall' ||
+    kind === 'gas_station'
+  ) {
+    return 'tar_dark';
+  }
+  return 'tar_warm';
+}
 
 export interface BuildingArchetypeTheme {
   badgeText: string;
@@ -589,46 +640,617 @@ export function bakeBuildingShadows(
   return g;
 }
 
-function drawAcUnit(g: Graphics, cx: number, cy: number): void {
-  drawIsoPrism(g, cx, cy, -0.24, -0.24, 0.24, 0.24, 44, 52, 0xcbd5e1, 0x94a3b8, 0x64748b);
-  const topCenter = isoLocal(cx, cy, 0, 0, 52.3);
-  g.ellipse(topCenter[0], topCenter[1], 6, 3).fill(0x334155);
-  g.ellipse(topCenter[0], topCenter[1], 4.2, 2.1).stroke({ color: 0x94a3b8, width: 0.8 });
+export interface PitchedRoofHandle {
+  getRoofZAt(tx: number, ty: number): number;
 }
 
-function drawSkylight(g: Graphics, cx: number, cy: number): void {
-  drawIsoPrism(g, cx, cy, -0.3, -0.24, 0.3, 0.24, 44, 47.5, 0x7dd3fc, 0xe2e8f0, 0x94a3b8);
-  const p0 = isoLocal(cx, cy, 0, -0.24, 47.7);
-  const p1 = isoLocal(cx, cy, 0, 0.24, 47.7);
-  g.moveTo(p0[0], p0[1]).lineTo(p1[0], p1[1]).stroke({ color: 0xf8fafc, width: 1 });
-}
+const DEFAULT_ROOF_COLORS: Record<BuildingFootprint['palette'], number> = {
+  terracotta: 0xa64b35,
+  slate: 0x475569,
+  brick: 0x8b3a2b,
+};
 
-function drawChimney(g: Graphics, cx: number, cy: number): void {
-  drawIsoPrism(g, cx, cy, -0.18, -0.18, 0.18, 0.18, 44, 59, 0x78716c, 0x9a3412, 0x7c2d12);
-  const flue0 = isoLocal(cx, cy, -0.1, -0.1, 59.2);
-  const flue1 = isoLocal(cx, cy, 0.1, -0.1, 59.2);
-  const flue2 = isoLocal(cx, cy, 0.1, 0.1, 59.2);
-  const flue3 = isoLocal(cx, cy, -0.1, 0.1, 59.2);
-  g.poly([...flue0, ...flue1, ...flue2, ...flue3]).fill(0x1c1917);
-}
+const SUN_DIR_X = -0.55;
+const SUN_DIR_Y = -0.35;
+const SUN_DIR_Z = 0.76;
 
-function drawRoofVent(g: Graphics, cx: number, cy: number): void {
-  const base = isoLocal(cx, cy, 0.18, -0.12, 44);
-  g.rect(base[0] - 2.2, base[1] - 7, 4.4, 7).fill(0x64748b);
-  g.ellipse(base[0], base[1] - 7, 3.6, 1.8).fill(0x94a3b8);
-}
-
-function drawSolarPanel(g: Graphics, cx: number, cy: number): void {
-  drawIsoPrism(g, cx, cy, -0.34, -0.24, 0.34, 0.24, 44, 46.5, 0x1d4ed8, 0x1e3a8a, 0x0f172a);
-  for (const u of [-0.12, 0.12]) {
-    const a = isoLocal(cx, cy, u, -0.24, 46.8);
-    const b = isoLocal(cx, cy, u, 0.24, 46.8);
-    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x93c5fd, width: 0.7, alpha: 0.7 });
+function computeTriShade(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): number {
+  const ux = bx - ax;
+  const uy = by - ay;
+  const uz = (bz - az) / 28;
+  const vx = cx - ax;
+  const vy = cy - ay;
+  const vz = (cz - az) / 28;
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  if (nz < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
   }
+  const len = Math.hypot(nx, ny, nz) || 1;
+  const ndotl = Math.max(-1, Math.min(1, (nx * SUN_DIR_X + ny * SUN_DIR_Y + nz * SUN_DIR_Z) / len));
+  return 0.72 + 0.42 * (ndotl * 0.5 + 0.5);
 }
 
 /**
- * Adds awnings, framed fascia signboards, rooftop AC/vents/skylights/chimneys/cupola,
+ * Builds 3D pitched residential roofs (true Gable on ~50% of pure-rectangular homes,
+ * universal distance-field 3D Hipped roofs on L/U/T/courtyard layouts and remaining homes)
+ * directly inside `roofContainer` so cutaway alpha-fading stays 100% seamless.
+ */
+export function buildPitchedResidentialRoof(
+  roofContainer: Container,
+  building: BuildingFootprint,
+  cityId: CityId,
+  chunkRooms: Record<string, RoomKind>,
+): PitchedRoofHandle {
+  const W = building.maxTx - building.minTx + 1;
+  const H = building.maxTy - building.minTy + 1;
+  const baseZ = 44;
+  const roofColor = building.style?.roofColor ?? DEFAULT_ROOF_COLORS[building.palette];
+  const facadeColor = building.style?.facadeColor ?? 0xe7d8c5;
+
+  let hasInteriorRooms = false;
+  for (let ty = building.minTy; ty <= building.maxTy && !hasInteriorRooms; ty += 1) {
+    for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
+      if (chunkRooms[tileKey(tx, ty)] !== undefined) {
+        hasInteriorRooms = true;
+        break;
+      }
+    }
+  }
+
+  const isOcc = (rx: number, ry: number): boolean =>
+    rx >= 0 &&
+    rx < W &&
+    ry >= 0 &&
+    ry < H &&
+    (!hasInteriorRooms || chunkRooms[tileKey(building.minTx + rx, building.minTy + ry)] !== undefined);
+
+  let occupiedCount = 0;
+  for (let ry = 0; ry < H; ry += 1) {
+    for (let rx = 0; rx < W; rx += 1) {
+      if (isOcc(rx, ry)) occupiedCount += 1;
+    }
+  }
+
+  const isPureRect = occupiedCount === W * H;
+  const useGable =
+    isPureRect &&
+    W >= 3 &&
+    H >= 3 &&
+    (building.kind === 'player_home' ||
+      cityId === 'serra_verde' ||
+      (building.minTx + building.minTy) % 2 === 1);
+
+  const g = new Graphics();
+  const originPos = tileToWorld(building.minTx, building.minTy);
+  const proj = (u: number, v: number, z: number): [number, number] =>
+    isoLocal(originPos.x, originPos.y, u - 0.5, v - 0.5, z);
+
+  if (useGable) {
+    const ridgeAxis: 'x' | 'y' = W >= H ? 'x' : 'y';
+    const span = ridgeAxis === 'x' ? H : W;
+    const peakRise = Math.min(24, Math.max(14, span * 5.2));
+    const over = 0.16;
+    const eaveZ = baseZ - 1.8;
+
+    const getGableZ = (u: number, v: number): number => {
+      const distRatio =
+        ridgeAxis === 'x'
+          ? Math.abs(v - H / 2) / (H / 2)
+          : Math.abs(u - W / 2) / (W / 2);
+      return Math.max(eaveZ, baseZ + peakRise * (1 - distRatio));
+    };
+
+    if (ridgeAxis === 'x') {
+      // Ridge runs along u (West -> East) at v = H/2
+      const halfV = H / 2;
+      const rW = proj(-over, halfV, baseZ + peakRise);
+      const rE = proj(W + over, halfV, baseZ + peakRise);
+      const nw = proj(-over, -over, eaveZ);
+      const ne = proj(W + over, -over, eaveZ);
+      const sw = proj(-over, H + over, eaveZ);
+      const se = proj(W + over, H + over, eaveZ);
+
+      // 1. Back (North) slope
+      const backShade = computeTriShade(0, 0, baseZ, W, 0, baseZ, W, halfV, baseZ + peakRise);
+      const backCol = shadeHex(roofColor, backShade);
+      g.poly([...nw, ...ne, ...rE, ...rW])
+        .fill(backCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.9 });
+
+      // Shingle courses on back slope
+      for (let s = 1; s < 6; s += 1) {
+        const f = s / 6;
+        const v = -over + (halfV + over) * f;
+        const z = eaveZ + (baseZ + peakRise - eaveZ) * f;
+        const a = proj(-over, v, z);
+        const b = proj(W + over, v, z);
+        g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: shadeHex(backCol, 0.78), width: 0.75, alpha: 0.55 });
+      }
+
+      // 2. Front (South) slope
+      const frontShade = computeTriShade(0, H, baseZ, W, halfV, baseZ + peakRise, W, H, baseZ);
+      const frontCol = shadeHex(roofColor, frontShade);
+      g.poly([...rW, ...rE, ...se, ...sw])
+        .fill(frontCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.9 });
+
+      // Shingle courses + vertical joint ticks on front slope
+      const courses = Math.max(5, Math.round(halfV * 3.4));
+      for (let s = 1; s < courses; s += 1) {
+        const f = s / courses;
+        const v = halfV + (H + over - halfV) * f;
+        const z = baseZ + peakRise - (baseZ + peakRise - eaveZ) * f;
+        const a = proj(-over, v, z);
+        const b = proj(W + over, v, z);
+        g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: shadeHex(frontCol, 0.74), width: 0.85, alpha: 0.62 });
+      }
+
+      // 3. Camera-facing East Gable End Triangle (u = W)
+      const gTop = proj(W, halfV, baseZ + peakRise - 0.6);
+      const gN = proj(W, 0, baseZ);
+      const gS = proj(W, H, baseZ);
+      g.poly([...gN, ...gTop, ...gS])
+        .fill(shadeHex(facadeColor, 0.86))
+        .stroke({ color: shadeHex(facadeColor, 0.55), width: 0.9 });
+
+      // Attic louver vent in gable end
+      const vent = proj(W + 0.02, halfV, baseZ + peakRise * 0.48);
+      g.ellipse(vent[0], vent[1], 3.4, 4.2).fill(0x334155).stroke({ color: 0xe2e8f0, width: 0.8 });
+
+      // Dark rake bargeboards along east gable edges
+      g.moveTo(ne[0], ne[1])
+        .lineTo(rE[0], rE[1])
+        .lineTo(se[0], se[1])
+        .stroke({ color: shadeHex(roofColor, 0.52), width: 2.2 });
+
+      // 4. Raised ridge cap beam
+      g.moveTo(rW[0], rW[1] + 1)
+        .lineTo(rE[0], rE[1] + 1)
+        .stroke({ color: shadeHex(roofColor, 0.52), width: 3.4 });
+      g.moveTo(rW[0], rW[1] - 0.6)
+        .lineTo(rE[0], rE[1] - 0.6)
+        .stroke({ color: shadeHex(roofColor, 1.18), width: 2.0 });
+
+      // 5. South eave fascia + metallic gutter channel
+      const swLow = proj(-over, H + over, eaveZ - 2.2);
+      const seLow = proj(W + over, H + over, eaveZ - 2.2);
+      g.poly([...sw, ...se, ...seLow, ...swLow]).fill(0x475569);
+      g.moveTo(sw[0], sw[1])
+        .lineTo(se[0], se[1])
+        .stroke({ color: 0x94a3b8, width: 1.2, alpha: 0.85 });
+    } else {
+      // Ridge runs along v (North -> South) at u = W/2
+      const halfU = W / 2;
+      const rN = proj(halfU, -over, baseZ + peakRise);
+      const rS = proj(halfU, H + over, baseZ + peakRise);
+      const nw = proj(-over, -over, eaveZ);
+      const ne = proj(W + over, -over, eaveZ);
+      const sw = proj(-over, H + over, eaveZ);
+      const se = proj(W + over, H + over, eaveZ);
+
+      // 1. Back (West) slope
+      const westShade = computeTriShade(0, 0, baseZ, halfU, 0, baseZ + peakRise, 0, H, baseZ);
+      const westCol = shadeHex(roofColor, westShade);
+      g.poly([...nw, ...rN, ...rS, ...sw])
+        .fill(westCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.9 });
+
+      // 2. Front (East) slope
+      const eastShade = computeTriShade(halfU, 0, baseZ + peakRise, W, 0, baseZ, W, H, baseZ);
+      const eastCol = shadeHex(roofColor, eastShade);
+      g.poly([...rN, ...ne, ...se, ...rS])
+        .fill(eastCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.9 });
+
+      const courses = Math.max(5, Math.round(halfU * 3.4));
+      for (let s = 1; s < courses; s += 1) {
+        const f = s / courses;
+        const uE = halfU + (W + over - halfU) * f;
+        const z = baseZ + peakRise - (baseZ + peakRise - eaveZ) * f;
+        const a = proj(uE, -over, z);
+        const b = proj(uE, H + over, z);
+        g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: shadeHex(eastCol, 0.75), width: 0.85, alpha: 0.62 });
+      }
+
+      // 3. Camera-facing South Gable End Triangle (v = H)
+      const gTop = proj(halfU, H, baseZ + peakRise - 0.6);
+      const gW = proj(0, H, baseZ);
+      const gE = proj(W, H, baseZ);
+      g.poly([...gW, ...gTop, ...gE])
+        .fill(shadeHex(facadeColor, 0.78))
+        .stroke({ color: shadeHex(facadeColor, 0.52), width: 0.9 });
+
+      const vent = proj(halfU, H + 0.02, baseZ + peakRise * 0.48);
+      g.ellipse(vent[0], vent[1], 3.4, 4.2).fill(0x334155).stroke({ color: 0xe2e8f0, width: 0.8 });
+
+      g.moveTo(sw[0], sw[1])
+        .lineTo(rS[0], rS[1])
+        .lineTo(se[0], se[1])
+        .stroke({ color: shadeHex(roofColor, 0.52), width: 2.2 });
+
+      // 4. Raised ridge cap beam
+      g.moveTo(rN[0], rN[1] + 1)
+        .lineTo(rS[0], rS[1] + 1)
+        .stroke({ color: shadeHex(roofColor, 0.52), width: 3.4 });
+      g.moveTo(rN[0], rN[1] - 0.6)
+        .lineTo(rS[0], rS[1] - 0.6)
+        .stroke({ color: shadeHex(roofColor, 1.18), width: 2.0 });
+
+      // 5. East eave fascia + gutter
+      const neLow = proj(W + over, -over, eaveZ - 2.2);
+      const seLow = proj(W + over, H + over, eaveZ - 2.2);
+      g.poly([...ne, ...se, ...seLow, ...neLow]).fill(0x475569);
+      g.moveTo(ne[0], ne[1])
+        .lineTo(se[0], se[1])
+        .stroke({ color: 0x94a3b8, width: 1.2, alpha: 0.85 });
+    }
+
+    roofContainer.addChild(g);
+    return {
+      getRoofZAt(tx: number, ty: number): number {
+        return getGableZ(tx - building.minTx + 0.5, ty - building.minTy + 0.5);
+      },
+    };
+  }
+
+  // Universal Distance-Field 3D Hipped Roof (handles all L/U/T/stepped/courtyard layouts + remaining rects)
+  const vW = W + 1;
+  const vH = H + 1;
+  const dist: number[][] = Array.from({ length: vW }, () => Array(vH).fill(99));
+  const queue: Array<[number, number]> = [];
+
+  for (let vx = 0; vx < vW; vx += 1) {
+    for (let vy = 0; vy < vH; vy += 1) {
+      const allOcc =
+        isOcc(vx - 1, vy - 1) && isOcc(vx, vy - 1) && isOcc(vx - 1, vy) && isOcc(vx, vy);
+      if (!allOcc) {
+        dist[vx]![vy] = 0;
+        queue.push([vx, vy]);
+      }
+    }
+  }
+
+  let head = 0;
+  const dirs: ReadonlyArray<[number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (head < queue.length) {
+    const [cx, cy] = queue[head++]!;
+    const nextD = dist[cx]![cy]! + 1;
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx >= 0 && nx < vW && ny >= 0 && ny < vH && dist[nx]![ny]! > nextD) {
+        dist[nx]![ny] = nextD;
+        queue.push([nx, ny]);
+      }
+    }
+  }
+
+  const zVert = (vx: number, vy: number): number =>
+    baseZ + Math.min(24, (dist[vx]?.[vy] ?? 0) * 12.5);
+
+  const cellCenterZ = new Map<string, number>();
+
+  // Draw occupied cells in back-to-front painter's order (rx + ry ascending)
+  const cells: Array<[number, number]> = [];
+  for (let ry = 0; ry < H; ry += 1) {
+    for (let rx = 0; rx < W; rx += 1) {
+      if (isOcc(rx, ry)) {
+        cells.push([rx, ry]);
+      }
+    }
+  }
+  cells.sort((a, b) => a[0] + a[1] - (b[0] + b[1]));
+
+  const eaveOver = 0.14;
+  const eaveDropZ = baseZ - 1.8;
+
+  for (const [rx, ry] of cells) {
+    const dNW = dist[rx]![ry]!;
+    const dNE = dist[rx + 1]![ry]!;
+    const dSE = dist[rx + 1]![ry + 1]!;
+    const dSW = dist[rx]![ry + 1]!;
+    const zNW = zVert(rx, ry);
+    const zNE = zVert(rx + 1, ry);
+    const zSE = zVert(rx + 1, ry + 1);
+    const zSW = zVert(rx, ry + 1);
+    const minD = Math.min(dNW, dNE, dSE, dSW);
+    const maxD = Math.max(dNW, dNE, dSE, dSW);
+    const zC = (zNW + zNE + zSE + zSW) / 4 + (minD === maxD && maxD > 0 ? 3.5 : 1.8);
+    cellCenterZ.set(`${rx},${ry}`, zC);
+
+    const pNW = proj(rx, ry, zNW);
+    const pNE = proj(rx + 1, ry, zNE);
+    const pSE = proj(rx + 1, ry + 1, zSE);
+    const pSW = proj(rx, ry + 1, zSW);
+    const pC = proj(rx + 0.5, ry + 0.5, zC);
+
+    // 4 pitched triangles (N, W, E, S)
+    const tris: ReadonlyArray<{
+      pts: [[number, number], [number, number], [number, number]];
+      coords: [number, number, number, number, number, number, number, number, number];
+    }> = [
+      {
+        pts: [pNW, pNE, pC],
+        coords: [rx, ry, zNW, rx + 1, ry, zNE, rx + 0.5, ry + 0.5, zC],
+      },
+      {
+        pts: [pNW, pC, pSW],
+        coords: [rx, ry, zNW, rx + 0.5, ry + 0.5, zC, rx, ry + 1, zSW],
+      },
+      {
+        pts: [pNE, pSE, pC],
+        coords: [rx + 1, ry, zNE, rx + 1, ry + 1, zSE, rx + 0.5, ry + 0.5, zC],
+      },
+      {
+        pts: [pSW, pC, pSE],
+        coords: [rx, ry + 1, zSW, rx + 0.5, ry + 0.5, zC, rx + 1, ry + 1, zSE],
+      },
+    ];
+
+    for (const tri of tris) {
+      const shade = computeTriShade(...tri.coords);
+      const col = shadeHex(roofColor, shade);
+      g.poly([...tri.pts[0], ...tri.pts[1], ...tri.pts[2]])
+        .fill(col)
+        .stroke({ color: col, width: 0.65 });
+
+      // Subtle shingle course line halfway up the triangle
+      const m0x = (tri.pts[0][0] + tri.pts[2][0]) * 0.5;
+      const m0y = (tri.pts[0][1] + tri.pts[2][1]) * 0.5;
+      const m1x = (tri.pts[1][0] + tri.pts[2][0]) * 0.5;
+      const m1y = (tri.pts[1][1] + tri.pts[2][1]) * 0.5;
+      g.moveTo(m0x, m0y)
+        .lineTo(m1x, m1y)
+        .stroke({ color: shadeHex(col, 0.78), width: 0.7, alpha: 0.45 });
+    }
+
+    // Overhanging eaves & metallic gutters on open South / East boundaries
+    if (!isOcc(rx, ry + 1)) {
+      const eSW = proj(rx, ry + 1 + eaveOver, eaveDropZ);
+      const eSE = proj(rx + 1, ry + 1 + eaveOver, eaveDropZ);
+      const fSW = proj(rx, ry + 1 + eaveOver, eaveDropZ - 2.1);
+      const fSE = proj(rx + 1, ry + 1 + eaveOver, eaveDropZ - 2.1);
+      g.poly([...pSW, ...pSE, ...eSE, ...eSW]).fill(shadeHex(roofColor, 0.78));
+      g.poly([...eSW, ...eSE, ...fSE, ...fSW]).fill(0x475569);
+      g.moveTo(eSW[0], eSW[1]).lineTo(eSE[0], eSE[1]).stroke({ color: 0x94a3b8, width: 1.1, alpha: 0.8 });
+    }
+    if (!isOcc(rx + 1, ry)) {
+      const eNE = proj(rx + 1 + eaveOver, ry, eaveDropZ);
+      const eSE = proj(rx + 1 + eaveOver, ry + 1, eaveDropZ);
+      const fNE = proj(rx + 1 + eaveOver, ry, eaveDropZ - 2.1);
+      const fSE = proj(rx + 1 + eaveOver, ry + 1, eaveDropZ - 2.1);
+      g.poly([...pNE, ...eNE, ...eSE, ...pSE]).fill(shadeHex(roofColor, 0.70));
+      g.poly([...eNE, ...eSE, ...fSE, ...fNE]).fill(0x334155);
+      g.moveTo(eNE[0], eNE[1]).lineTo(eSE[0], eSE[1]).stroke({ color: 0x94a3b8, width: 1.1, alpha: 0.8 });
+    }
+
+    // Ridge & hip cap lines where elevation peaks
+    const edgePairs: ReadonlyArray<[[number, number], number, [number, number], number]> = [
+      [pNW, zNW, pNE, zNE],
+      [pNE, zNE, pSE, zSE],
+      [pSE, zSE, pSW, zSW],
+      [pSW, zSW, pNW, zNW],
+    ];
+    for (const [pa, za, pb, zb] of edgePairs) {
+      if (za > baseZ && zb > baseZ) {
+        g.moveTo(pa[0], pa[1] + 0.8)
+          .lineTo(pb[0], pb[1] + 0.8)
+          .stroke({ color: shadeHex(roofColor, 0.55), width: 2.2 });
+        g.moveTo(pa[0], pa[1])
+          .lineTo(pb[0], pb[1])
+          .stroke({ color: shadeHex(roofColor, 1.16), width: 1.4 });
+      }
+    }
+  }
+
+  roofContainer.addChild(g);
+  return {
+    getRoofZAt(tx: number, ty: number): number {
+      const rx = tx - building.minTx;
+      const ry = ty - building.minTy;
+      return cellCenterZ.get(`${rx},${ry}`) ?? baseZ + 8;
+    },
+  };
+}
+
+function drawAcUnit(g: Graphics, cx: number, cy: number): void {
+  // Cast roof shadow
+  const s0 = isoLocal(cx, cy, -0.22, -0.22, 44.1);
+  const s1 = isoLocal(cx, cy, 0.34, -0.22, 44.1);
+  const s2 = isoLocal(cx, cy, 0.34, 0.32, 44.1);
+  const s3 = isoLocal(cx, cy, -0.22, 0.32, 44.1);
+  g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.24 });
+
+  drawIsoPrism(g, cx, cy, -0.24, -0.24, 0.24, 0.24, 44, 52.5, 0xdbe4ee, 0x94a3b8, 0x64748b);
+  // Louvered intake slats on front-left face
+  for (let i = 0; i < 3; i += 1) {
+    const z = 45.8 + i * 2.1;
+    const a = isoLocal(cx, cy, -0.18, 0.245, z);
+    const b = isoLocal(cx, cy, 0.18, 0.245, z);
+    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x334155, width: 0.9 });
+  }
+  // Circular fan shroud with visible blades
+  const topCenter = isoLocal(cx, cy, 0, 0, 52.8);
+  g.ellipse(topCenter[0], topCenter[1], 6.4, 3.2).fill(0x1e293b);
+  g.moveTo(topCenter[0] - 4.5, topCenter[1])
+    .lineTo(topCenter[0] + 4.5, topCenter[1])
+    .moveTo(topCenter[0], topCenter[1] - 2.2)
+    .lineTo(topCenter[0], topCenter[1] + 2.2)
+    .stroke({ color: 0x64748b, width: 1.1 });
+  g.ellipse(topCenter[0], topCenter[1], 5.6, 2.8).stroke({ color: 0x94a3b8, width: 0.8 });
+}
+
+function drawSkylight(g: Graphics, cx: number, cy: number): void {
+  // Base flashing shadow
+  const f0 = isoLocal(cx, cy, -0.32, -0.26, 44.1);
+  const f1 = isoLocal(cx, cy, 0.36, -0.26, 44.1);
+  const f2 = isoLocal(cx, cy, 0.36, 0.30, 44.1);
+  const f3 = isoLocal(cx, cy, -0.32, 0.30, 44.1);
+  g.poly([...f0, ...f1, ...f2, ...f3]).fill({ color: 0x020617, alpha: 0.20 });
+
+  drawIsoPrism(g, cx, cy, -0.3, -0.24, 0.3, 0.24, 44, 47.8, 0x7dd3fc, 0xe2e8f0, 0x94a3b8);
+  // Diagonal sky reflection sheen
+  const r0 = isoLocal(cx, cy, -0.22, -0.18, 48);
+  const r1 = isoLocal(cx, cy, -0.02, -0.18, 48);
+  const r2 = isoLocal(cx, cy, -0.18, 0.18, 48);
+  const r3 = isoLocal(cx, cy, -0.26, 0.18, 48);
+  g.poly([...r0, ...r1, ...r2, ...r3]).fill({ color: 0xe0f2fe, alpha: 0.5 });
+
+  // Aluminum mullion grid
+  const m0 = isoLocal(cx, cy, 0, -0.24, 48);
+  const m1 = isoLocal(cx, cy, 0, 0.24, 48);
+  const m2 = isoLocal(cx, cy, -0.3, 0, 48);
+  const m3 = isoLocal(cx, cy, 0.3, 0, 48);
+  g.moveTo(m0[0], m0[1])
+    .lineTo(m1[0], m1[1])
+    .moveTo(m2[0], m2[1])
+    .lineTo(m3[0], m3[1])
+    .stroke({ color: 0xf8fafc, width: 1.1 });
+}
+
+function drawChimney(g: Graphics, cx: number, cy: number, baseZ = 44): void {
+  const topZ = baseZ + 14;
+  // Cast roof shadow
+  const s0 = isoLocal(cx, cy, -0.16, -0.16, baseZ + 0.1);
+  const s1 = isoLocal(cx, cy, 0.28, -0.16, baseZ + 0.1);
+  const s2 = isoLocal(cx, cy, 0.28, 0.26, baseZ + 0.1);
+  const s3 = isoLocal(cx, cy, -0.16, 0.26, baseZ + 0.1);
+  g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.22 });
+
+  drawIsoPrism(g, cx, cy, -0.17, -0.17, 0.17, 0.17, baseZ, topZ, 0x78716c, 0x9a3412, 0x7c2d12);
+  // Subtle brick course lines on SE/SW faces
+  for (let z = baseZ + 3; z < topZ; z += 3.2) {
+    const a = isoLocal(cx, cy, -0.17, 0.175, z);
+    const b = isoLocal(cx, cy, 0.17, 0.175, z);
+    const c = isoLocal(cx, cy, 0.175, -0.17, z);
+    g.moveTo(a[0], a[1])
+      .lineTo(b[0], b[1])
+      .lineTo(c[0], c[1])
+      .stroke({ color: 0x451a03, width: 0.65, alpha: 0.45 });
+  }
+  // Stepped concrete cap crown
+  drawIsoPrism(g, cx, cy, -0.2, -0.2, 0.2, 0.2, topZ, topZ + 1.8, 0xd6d3d1, 0xa8a29e, 0x78716c);
+  const flue0 = isoLocal(cx, cy, -0.1, -0.1, topZ + 2);
+  const flue1 = isoLocal(cx, cy, 0.1, -0.1, topZ + 2);
+  const flue2 = isoLocal(cx, cy, 0.1, 0.1, topZ + 2);
+  const flue3 = isoLocal(cx, cy, -0.1, 0.1, topZ + 2);
+  g.poly([...flue0, ...flue1, ...flue2, ...flue3]).fill(0x1c1917);
+}
+
+function drawRoofVent(g: Graphics, cx: number, cy: number, baseZ = 44): void {
+  const base = isoLocal(cx, cy, 0.16, -0.1, baseZ);
+  g.ellipse(base[0] + 1, base[1] + 0.5, 4.4, 2.2).fill({ color: 0x020617, alpha: 0.22 });
+  g.ellipse(base[0], base[1], 3.8, 1.9).fill(0x475569);
+  g.rect(base[0] - 2.2, base[1] - 7.5, 4.4, 7.5).fill(0x64748b);
+  g.rect(base[0] - 2.2, base[1] - 7.5, 1.5, 7.5).fill(0x94a3b8);
+  g.ellipse(base[0], base[1] - 7.5, 4.2, 2.1).fill(0xcbd5e1).stroke({ color: 0x475569, width: 0.8 });
+}
+
+function drawSolarPanel(g: Graphics, cx: number, cy: number): void {
+  // Cast shadow
+  const s0 = isoLocal(cx, cy, -0.32, -0.22, 44.1);
+  const s1 = isoLocal(cx, cy, 0.38, -0.22, 44.1);
+  const s2 = isoLocal(cx, cy, 0.38, 0.30, 44.1);
+  const s3 = isoLocal(cx, cy, -0.32, 0.30, 44.1);
+  g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.22 });
+
+  // Aluminum mounting struts
+  for (const u of [-0.24, 0.24]) {
+    const a = isoLocal(cx, cy, u, -0.2, 44);
+    const b = isoLocal(cx, cy, u, -0.2, 46.5);
+    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x94a3b8, width: 1.5 });
+  }
+  drawIsoPrism(g, cx, cy, -0.34, -0.24, 0.34, 0.24, 45.2, 47.4, 0x1d4ed8, 0x1e3a8a, 0x0f172a);
+  for (const u of [-0.16, 0, 0.16]) {
+    const a = isoLocal(cx, cy, u, -0.24, 47.6);
+    const b = isoLocal(cx, cy, u, 0.24, 47.6);
+    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x93c5fd, width: 0.7, alpha: 0.72 });
+  }
+  // Specular streak
+  const gl0 = isoLocal(cx, cy, -0.28, -0.18, 47.7);
+  const gl1 = isoLocal(cx, cy, 0.24, 0.16, 47.7);
+  g.moveTo(gl0[0], gl0[1]).lineTo(gl1[0], gl1[1]).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.32 });
+}
+
+function drawCommercialParapet(g: Graphics, building: BuildingFootprint): void {
+  const facadeColor = building.style?.facadeColor ?? 0xd6d3d1;
+  const minPos = tileToWorld(building.minTx, building.minTy);
+  const W = building.maxTx - building.minTx + 1;
+  const H = building.maxTy - building.minTy + 1;
+  const p = (u: number, v: number, z: number): [number, number] =>
+    isoLocal(minPos.x, minPos.y, u - 0.5, v - 0.5, z);
+
+  const zBase = 44;
+  const zTop = 49.2;
+  const thick = 0.13;
+
+  // Soft inner parapet drop-shadow strips along North & West roof interiors
+  const ns0 = p(thick, thick, zBase + 0.1);
+  const ns1 = p(W - thick, thick, zBase + 0.1);
+  const ns2 = p(W - thick, thick + 0.22, zBase + 0.1);
+  const ns3 = p(thick, thick + 0.22, zBase + 0.1);
+  g.poly([...ns0, ...ns1, ...ns2, ...ns3]).fill({ color: 0x020617, alpha: 0.24 });
+
+  const ws0 = p(thick, thick, zBase + 0.1);
+  const ws1 = p(thick + 0.22, thick, zBase + 0.1);
+  const ws2 = p(thick + 0.22, H - thick, zBase + 0.1);
+  const ws3 = p(thick, H - thick, zBase + 0.1);
+  g.poly([...ws0, ...ws1, ...ws2, ...ws3]).fill({ color: 0x020617, alpha: 0.22 });
+
+  // Back North & West parapet coping tops
+  g.poly([...p(0, 0, zTop), ...p(W, 0, zTop), ...p(W, thick, zTop), ...p(0, thick, zTop)]).fill(0xcbd5e1);
+  g.poly([...p(0, 0, zTop), ...p(thick, 0, zTop), ...p(thick, H, zTop), ...p(0, H, zTop)]).fill(0xe2e8f0);
+
+  // Inner visible faces of North & West parapets
+  g.poly([...p(thick, thick, zTop), ...p(W - thick, thick, zTop), ...p(W - thick, thick, zBase), ...p(thick, thick, zBase)]).fill(0x64748b);
+  g.poly([...p(thick, thick, zTop), ...p(thick, H - thick, zTop), ...p(thick, H - thick, zBase), ...p(thick, thick, zBase)]).fill(0x94a3b8);
+
+  // Front South & East parapet coping tops
+  g.poly([...p(0, H - thick, zTop), ...p(W, H - thick, zTop), ...p(W, H, zTop), ...p(0, H, zTop)]).fill(0xe2e8f0);
+  g.poly([...p(W - thick, 0, zTop), ...p(W, 0, zTop), ...p(W, H, zTop), ...p(W - thick, H, zTop)]).fill(0xcbd5e1);
+
+  // Shaded South & East outer parapet fascia
+  g.poly([...p(0, H, zTop), ...p(W, H, zTop), ...p(W, H, zBase), ...p(0, H, zBase)]).fill(shadeHex(facadeColor, 0.84));
+  g.poly([...p(W, 0, zTop), ...p(W, H, zTop), ...p(W, H, zBase), ...p(W, 0, zBase)]).fill(shadeHex(facadeColor, 0.72));
+
+  // Coping stone joint ticks along South & East rims + dark metal drip-edge
+  for (let u = 0.5; u < W; u += 0.5) {
+    const a = p(u, H - thick, zTop);
+    const b = p(u, H, zTop);
+    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x64748b, width: 0.7, alpha: 0.5 });
+  }
+  for (let v = 0.5; v < H; v += 0.5) {
+    const a = p(W - thick, v, zTop);
+    const b = p(W, v, zTop);
+    g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x64748b, width: 0.7, alpha: 0.5 });
+  }
+  const sw = p(0, H, zTop);
+  const se = p(W, H, zTop);
+  const ne = p(W, 0, zTop);
+  g.moveTo(sw[0], sw[1]).lineTo(se[0], se[1]).lineTo(ne[0], ne[1]).stroke({ color: 0x334155, width: 1.1, alpha: 0.65 });
+}
+
+/**
+ * Adds awnings, framed fascia signboards, 3D parapets, rooftop AC/vents/skylights/chimneys/cupola,
  * and gas station forecourt canopies directly into `roofContainer` (auto-fades on cutaway).
  */
 export function decorateBuildingRoof(
@@ -636,6 +1258,7 @@ export function decorateBuildingRoof(
   building: BuildingFootprint,
   cityId: CityId,
   chunkRooms: Record<string, RoomKind>,
+  pitchedHandle?: PitchedRoofHandle,
 ): void {
   const theme = BUILDING_ARCHETYPE_THEME[building.kind];
   const g = new Graphics();
@@ -675,14 +1298,7 @@ export function decorateBuildingRoof(
 
   // 2. Rooftop architectural details
   if (theme.roofType === 'flat_commercial') {
-    // Subtle parapet trim along south & east eaves
-    const sw = isoLocal(tileToWorld(building.minTx, building.maxTy).x, tileToWorld(building.minTx, building.maxTy).y, -0.48, 0.48, 46);
-    const se = isoLocal(tileToWorld(building.maxTx, building.maxTy).x, tileToWorld(building.maxTx, building.maxTy).y, 0.48, 0.48, 46);
-    const ne = isoLocal(tileToWorld(building.maxTx, building.minTy).x, tileToWorld(building.maxTx, building.minTy).y, 0.48, -0.48, 46);
-    g.moveTo(sw[0], sw[1])
-      .lineTo(se[0], se[1])
-      .lineTo(ne[0], ne[1])
-      .stroke({ color: 0xe2e8f0, width: 2.2, alpha: 0.7 });
+    drawCommercialParapet(g, building);
 
     const backLeft = tileToWorld(building.minTx + 1, building.minTy + 1);
     const backRight = tileToWorld(Math.max(building.minTx + 1, building.maxTx - 1), building.minTy + 1);
@@ -704,13 +1320,13 @@ export function decorateBuildingRoof(
       drawSolarPanel(g, centerTile.x, centerTile.y);
     }
     if (features.includes('chimney')) {
-      drawChimney(g, backLeft.x, backLeft.y);
+      drawChimney(g, backLeft.x, backLeft.y, 44);
     }
     if (features.includes('vent')) {
-      drawRoofVent(g, backRight.x, backRight.y);
+      drawRoofVent(g, backRight.x, backRight.y, 44);
     }
   } else if (theme.roofType === 'pitched_residential') {
-    // Find an actual interior roof tile for chimney/vent
+    // Find an actual interior roof tile for chimney/vent emerging cleanly from the pitched slope
     let anchorTx = building.minTx;
     let anchorTy = building.minTy;
     let found = false;
@@ -725,42 +1341,61 @@ export function decorateBuildingRoof(
     }
     if (found) {
       const anchorPos = tileToWorld(anchorTx, anchorTy);
+      const slopeZ = pitchedHandle ? pitchedHandle.getRoofZAt(anchorTx, anchorTy) : 44;
       const hasChimney =
         features.includes('chimney') ||
         cityId === 'serra_verde' ||
         (building.minTx * 7 + building.minTy * 13) % 2 === 0;
       if (hasChimney) {
-        drawChimney(g, anchorPos.x, anchorPos.y);
+        drawChimney(g, anchorPos.x, anchorPos.y, slopeZ - 2);
       } else {
-        drawRoofVent(g, anchorPos.x, anchorPos.y);
+        drawRoofVent(g, anchorPos.x, anchorPos.y, slopeZ);
       }
     }
   } else if (theme.roofType === 'civic_dome') {
+    drawCommercialParapet(g, building);
     const midTx = (building.minTx + building.maxTx) / 2;
     const midTy = (building.minTy + building.maxTy) / 2;
     const center = tileToWorld(midTx, midTy);
-    // Decorative raised cupola / clock pediment
-    drawIsoPrism(g, center.x, center.y, -0.55, -0.45, 0.55, 0.45, 44, 54, 0xf1f5f9, 0xcbd5e1, 0x94a3b8);
-    drawIsoPrism(g, center.x, center.y, -0.35, -0.3, 0.35, 0.3, 54, 62, 0x1e3a8a, 0x1e40af, 0x172554);
-    const finial = isoLocal(center.x, center.y, 0, 0, 62);
+    // Decorative raised cupola / clock pediment with cornice & arched louver recesses
+    drawIsoPrism(g, center.x, center.y, -0.58, -0.48, 0.58, 0.48, 44, 54, 0xf1f5f9, 0xcbd5e1, 0x94a3b8);
+    // Arched clock / louver recesses on front faces
+    const clSW = isoLocal(center.x, center.y, 0, 0.49, 49.5);
+    const clSE = isoLocal(center.x, center.y, 0.59, 0, 49.5);
+    g.circle(clSW[0], clSW[1], 3.2).fill(0x1e3a8a).stroke({ color: 0xfacc15, width: 0.9 });
+    g.circle(clSE[0], clSE[1], 3.0).fill(0x172554).stroke({ color: 0xfacc15, width: 0.9 });
+
+    // Cornice collar + multi-tier lantern cap
+    drawIsoPrism(g, center.x, center.y, -0.62, -0.52, 0.62, 0.52, 54, 55.6, 0xe2e8f0, 0x94a3b8, 0x64748b);
+    drawIsoPrism(g, center.x, center.y, -0.38, -0.32, 0.38, 0.32, 55.6, 63.5, 0x2563eb, 0x1e40af, 0x172554);
+    const finial = isoLocal(center.x, center.y, 0, 0, 63.5);
     g.moveTo(finial[0], finial[1])
       .lineTo(finial[0], finial[1] - 11)
       .stroke({ color: 0xe2e8f0, width: 1.6 });
-    g.circle(finial[0], finial[1] - 12, 2.2).fill(0xfacc15);
+    g.circle(finial[0], finial[1] - 12, 2.3).fill(0xfacc15);
     g.poly([finial[0] + 1, finial[1] - 11, finial[0] + 10, finial[1] - 8.5, finial[0] + 1, finial[1] - 6]).fill(0x2563eb);
   } else if (theme.roofType === 'gas_canopy' || building.exterior?.hasCanopy) {
+    drawCommercialParapet(g, building);
     // Cantilevered forecourt canopy extending 1.5 tiles south over the pumps
     const basePos = tileToWorld(0, building.maxTy + 1);
     const leftX = building.minTx - 0.55;
     const rightX = building.maxTx + 0.55;
 
-    // 2 steel support columns extending down to ground
+    // Ground underside shadow under canopy
+    const sh0 = isoLocal(basePos.x, basePos.y, leftX, -0.2, 0);
+    const sh1 = isoLocal(basePos.x, basePos.y, rightX, -0.2, 0);
+    const sh2 = isoLocal(basePos.x, basePos.y, rightX, 1.45, 0);
+    const sh3 = isoLocal(basePos.x, basePos.y, leftX, 1.45, 0);
+    g.poly([...sh0, ...sh1, ...sh2, ...sh3]).fill({ color: 0x020617, alpha: 0.16 });
+
+    // 2 steel support columns with yellow safety base bumpers
     for (const colX of [building.minTx + 0.2, building.maxTx - 0.2]) {
       const cBot = isoLocal(basePos.x, basePos.y, colX, 0.85, 0);
       const cTop = isoLocal(basePos.x, basePos.y, colX, 0.85, 38);
       g.moveTo(cBot[0], cBot[1])
         .lineTo(cTop[0], cTop[1])
-        .stroke({ color: 0x475569, width: 4.2 });
+        .stroke({ color: 0x475569, width: 4.4 });
+      g.ellipse(cBot[0], cBot[1], 4.2, 2.1).fill(0xfacc15).stroke({ color: 0x1e293b, width: 0.8 });
     }
 
     // Bright canopy top slab
@@ -768,7 +1403,7 @@ export function decorateBuildingRoof(
     const t1 = isoLocal(basePos.x, basePos.y, rightX, -0.4, 44);
     const t2 = isoLocal(basePos.x, basePos.y, rightX, 1.35, 44);
     const t3 = isoLocal(basePos.x, basePos.y, leftX, 1.35, 44);
-    g.poly([...t0, ...t1, ...t2, ...t3]).fill(0xf8fafc);
+    g.poly([...t0, ...t1, ...t2, ...t3]).fill(0xf8fafc).stroke({ color: 0xcbd5e1, width: 1 });
 
     // Front dual-stripe fascia (red + yellow)
     const f0 = t3;

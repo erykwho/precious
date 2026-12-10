@@ -17,6 +17,7 @@ import {
   Poi,
   PoiKind,
   RoomKind,
+  TileKind,
   WeatherKind,
   chunkKey,
   edgeKey,
@@ -25,23 +26,36 @@ import {
   roomKey,
   tileKey,
 } from '@precious/core';
+import {
+  drawGroundEdgeTransitions,
+  hash2d,
+  type WallEdgeMode,
+  type WallMaterialKind,
+} from '../assets/proceduralMaterials';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
 import {
   BUILDING_ARCHETYPE_THEME,
   bakeBuildingShadows,
+  buildPitchedResidentialRoof,
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
   drawEdgeStateOverlay,
   getWindowLightWorldPos,
+  resolveBuildingWallMaterial,
+  resolveFlatRoofVariant,
 } from './buildingExteriorRenderer';
 import { FurnitureVisual, createFurnitureVisual } from './furnitureRenderer';
 import {
+  AnimatedWaterProp,
   bakeChunkDecals,
+  computeWaterPalette,
   createParkedVehicleVisual,
   createStreetPropVisual,
+  drawAnimatedPuddleOverlay,
   isoLocal,
+  renderAnimatedWaterPropOverlay,
   shadeHex,
 } from './streetscapeRenderer';
 
@@ -229,6 +243,20 @@ function drawIsoBox(
   ]).fill(rightColor);
 }
 
+interface WorldBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+interface PuddleAnchor {
+  x: number;
+  y: number;
+  phase: number;
+  variant: number;
+}
+
 interface DynamicEdgeRef {
   tx: number;
   ty: number;
@@ -237,6 +265,8 @@ interface DynamicEdgeRef {
   overlay: Graphics | null;
   stateOverlay: Graphics | null;
   lastStateKey: string;
+  lastTexKey: string;
+  material: WallMaterialKind;
   buildingId: string | null;
   facadeTint: number;
   isExteriorFront: boolean;
@@ -291,18 +321,23 @@ interface RainDropSeed {
 
 interface BuiltChunk {
   chunk: Chunk;
-  groundContainer: Container;
+  worldBounds: WorldBounds;
+  outdoorGroundContainer: Container;
+  interiorGroundContainer: Container;
   decalGraphics: Graphics;
   rugItems: Array<Container | Sprite | Graphics>;
   depthItems: Array<Container | Sprite | Graphics | Text>;
   roofs: BuildingRoofRef[];
+  roofByBuildingId: Map<string, BuildingRoofRef>;
   interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null; roomKind: RoomKind }>;
   edges: DynamicEdgeRef[];
   furniture: FurnitureVisual[];
-  streetPropVisuals: Map<string, { root: Container | Graphics; interactive: boolean }>;
+  streetPropVisuals: Map<string, { root: Container | Sprite | Graphics; interactive: boolean }>;
   streetLights: StreetLightAnchor[];
   windowLights: WindowLightAnchor[];
   signLights: SignLightAnchor[];
+  waterProps: AnimatedWaterProp[];
+  puddles: PuddleAnchor[];
 }
 
 function findBuildingForTile(
@@ -392,6 +427,7 @@ export class IsometricRenderer {
   private readonly worldContainer = new Container();
   private readonly groundLayer = new Container();
   private readonly decalLayer = new Container();
+  private readonly waterDecalLayer = new Graphics();
   private readonly rugLayer = new Container();
   private readonly pathLayer = new Graphics();
   private readonly highlightLayer = new Graphics();
@@ -402,6 +438,20 @@ export class IsometricRenderer {
   private readonly weatherLayer = new Graphics();
   private readonly rainDrops: RainDropSeed[] = [];
   private weatherTime = 0;
+  private waterTime = 0;
+
+  // Pre-allocated reusable Sets (zero per-frame Set allocations)
+  private readonly activeChunkKeysSet = new Set<string>();
+  private readonly visibleTilesSet = new Set<string>();
+  private readonly exploredTilesSet = new Set<string>();
+  private readonly litRoomsSet = new Set<string>();
+  private readonly lockedDoorsSet = new Set<string>();
+  private readonly openWindowsSet = new Set<string>();
+  private readonly closedCurtainsSet = new Set<string>();
+  private readonly searchedContainersSet = new Set<string>();
+  private readonly drawnHighlightSet = new Set<string>();
+  private readonly activeNpcIdsSet = new Set<string>();
+  private readonly visibleChunkMap = new Map<string, Chunk>();
 
   private readonly playerContainer = new Container();
   private readonly playerSprite = new Sprite();
@@ -493,6 +543,7 @@ export class IsometricRenderer {
 
     this.depthLayer.sortableChildren = true;
     this.rugLayer.sortableChildren = true;
+    this.roofLayer.sortableChildren = true;
 
     this.playerSprite.texture = this.atlas.get('player_ne');
     this.playerSprite.anchor.set(0.5, 56 / 64);
@@ -516,6 +567,7 @@ export class IsometricRenderer {
 
     this.worldContainer.addChild(this.groundLayer);
     this.worldContainer.addChild(this.decalLayer);
+    this.worldContainer.addChild(this.waterDecalLayer);
     this.worldContainer.addChild(this.rugLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.highlightLayer);
@@ -536,6 +588,7 @@ export class IsometricRenderer {
   public destroy(): void {
     this.destroyed = true;
     if (this.initialized) {
+      this.clearAllChunks();
       this.unbindInputEvents(this.app.canvas);
       this.app.destroy(true, { children: true });
       this.initialized = false;
@@ -581,15 +634,41 @@ export class IsometricRenderer {
     }
 
     this.syncChunks(visibleChunks);
+    this.updateCamera(snapshot, dtSeconds);
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
+    this.renderAnimatedWater(snapshot, dtSeconds);
     this.renderPath(snapshot);
     this.renderProximityHighlight(snapshot);
     this.renderActors(snapshot);
-    this.updateCamera(snapshot);
     this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(snapshot);
     this.renderWorldLighting(snapshot);
     this.renderWeather(snapshot, dtSeconds);
+  }
+
+  private static refillSet(target: Set<string>, source?: ReadonlyArray<string>): void {
+    target.clear();
+    if (!source) {
+      return;
+    }
+    for (let i = 0; i < source.length; i += 1) {
+      target.add(source[i]!);
+    }
+  }
+
+  private getViewBounds(pad = 220): WorldBounds {
+    const halfW = this.app.screen.width / (2 * this.zoom);
+    const halfH = this.app.screen.height / (2 * this.zoom);
+    return {
+      minX: this.camX - halfW - pad,
+      maxX: this.camX + halfW + pad,
+      minY: this.camY - halfH - pad,
+      maxY: this.camY + halfH + pad,
+    };
+  }
+
+  private static intersectsView(b: WorldBounds, v: WorldBounds): boolean {
+    return b.maxX >= v.minX && b.minX <= v.maxX && b.maxY >= v.minY && b.minY <= v.maxY;
   }
 
   private clearAllChunks(): void {
@@ -600,8 +679,16 @@ export class IsometricRenderer {
   }
 
   private destroyBuiltChunk(built: BuiltChunk): void {
-    this.groundLayer.removeChild(built.groundContainer);
-    built.groundContainer.destroy({ children: true });
+    // CRITICAL: release cached GPU RenderTexture back to TexturePool before destroying children
+    // Never pass texture: true because child floor Sprites share textures from SpriteAtlas.
+    if (built.outdoorGroundContainer.isCachedAsTexture) {
+      built.outdoorGroundContainer.cacheAsTexture(false);
+    }
+    this.groundLayer.removeChild(built.outdoorGroundContainer);
+    built.outdoorGroundContainer.destroy({ children: true });
+    this.groundLayer.removeChild(built.interiorGroundContainer);
+    built.interiorGroundContainer.destroy({ children: true });
+
     this.decalLayer.removeChild(built.decalGraphics);
     built.decalGraphics.destroy();
     for (const rug of built.rugItems) {
@@ -619,13 +706,23 @@ export class IsometricRenderer {
   }
 
   private syncChunks(visibleChunks: Chunk[]): void {
-    const activeKeys = new Set<string>();
+    const activeKeys = this.activeChunkKeysSet;
+    activeKeys.clear();
 
-    for (const chunk of visibleChunks) {
+    const chunkMap = this.visibleChunkMap;
+    chunkMap.clear();
+    for (let i = 0; i < visibleChunks.length; i += 1) {
+      const chunk = visibleChunks[i]!;
       const key = chunkKey(chunk.cx, chunk.cy);
       activeKeys.add(key);
+      chunkMap.set(key, chunk);
+    }
+
+    for (let i = 0; i < visibleChunks.length; i += 1) {
+      const chunk = visibleChunks[i]!;
+      const key = chunkKey(chunk.cx, chunk.cy);
       if (!this.builtChunks.has(key)) {
-        const built = this.buildChunk(chunk);
+        const built = this.buildChunk(chunk, chunkMap);
         this.builtChunks.set(key, built);
       }
     }
@@ -638,9 +735,10 @@ export class IsometricRenderer {
     }
   }
 
-  private buildChunk(chunk: Chunk): BuiltChunk {
+  private buildChunk(chunk: Chunk, visibleChunkMap: Map<string, Chunk>): BuiltChunk {
     const atlas = this.atlas!;
-    const groundContainer = new Container();
+    const outdoorGroundContainer = new Container();
+    const interiorGroundContainer = new Container();
     const depthItems: Array<Container | Sprite | Graphics | Text> = [];
     const interiorFloors = new Map<
       string,
@@ -650,6 +748,7 @@ export class IsometricRenderer {
     const rugItems: Array<Container | Sprite | Graphics> = [];
     const furniture: FurnitureVisual[] = [];
     const roofs: BuildingRoofRef[] = [];
+    const roofByBuildingId = new Map<string, BuildingRoofRef>();
 
     const poiMap = new Map<string, Poi>();
     for (const poi of chunk.pois) {
@@ -659,7 +758,19 @@ export class IsometricRenderer {
     const originTx = chunk.cx * CHUNK_SIZE;
     const originTy = chunk.cy * CHUNK_SIZE;
 
-    // 1. Floor sprites
+    // Precompute world-space bounding box of this 24x24 isometric chunk for O(1) frustum culling
+    const cNW = tileToWorld(originTx, originTy);
+    const cNE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy);
+    const cSE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy + CHUNK_SIZE - 1);
+    const cSW = tileToWorld(originTx, originTy + CHUNK_SIZE - 1);
+    const worldBounds: WorldBounds = {
+      minX: Math.min(cNW.x, cNE.x, cSE.x, cSW.x) - 64,
+      maxX: Math.max(cNW.x, cNE.x, cSE.x, cSW.x) + 64,
+      minY: Math.min(cNW.y, cNE.y, cSE.y, cSW.y) - 96,
+      maxY: Math.max(cNW.y, cNE.y, cSE.y, cSW.y) + 64,
+    };
+
+    // 1. Floor sprites split into baked outdoorGroundContainer + dynamic FoW interiorGroundContainer
     for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
       for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
         const tx = originTx + lx;
@@ -668,21 +779,23 @@ export class IsometricRenderer {
         const pos = tileToWorld(tx, ty);
         const tKey = tileKey(tx, ty);
 
-        const floorSprite = new Sprite(atlas.getFloor(kind));
+        const floorSprite = new Sprite(atlas.getFloor(kind, tx, ty));
         floorSprite.anchor.set(0.5, 0.5);
         floorSprite.width = 64;
         floorSprite.height = 32;
         floorSprite.position.set(pos.x, pos.y);
-        groundContainer.addChild(floorSprite);
 
         const roomKind = chunk.rooms[tKey];
         if (roomKind !== undefined) {
+          interiorGroundContainer.addChild(floorSprite);
           const ownerBuilding = findBuildingForTile(chunk.buildings, tx, ty);
           interiorFloors.set(tKey, {
             sprite: floorSprite,
             buildingId: ownerBuilding?.id ?? null,
             roomKind,
           });
+        } else {
+          outdoorGroundContainer.addChild(floorSprite);
         }
 
         // Legacy 1-tile buildings (only when not part of a multi-tile BuildingFootprint)
@@ -708,21 +821,67 @@ export class IsometricRenderer {
       }
     }
 
+    // Soft grass/park-to-sidewalk/road edge transition blending baked into outdoor ground
+    const getNeighborTile = (ntx: number, nty: number): TileKind | null => {
+      const ncx = Math.floor(ntx / CHUNK_SIZE);
+      const ncy = Math.floor(nty / CHUNK_SIZE);
+      const targetChunk =
+        ncx === chunk.cx && ncy === chunk.cy
+          ? chunk
+          : (visibleChunkMap.get(chunkKey(ncx, ncy)) ??
+            this.builtChunks.get(chunkKey(ncx, ncy))?.chunk);
+      if (!targetChunk) {
+        return null;
+      }
+      const nlx = ntx - ncx * CHUNK_SIZE;
+      const nly = nty - ncy * CHUNK_SIZE;
+      if (nlx < 0 || nlx >= CHUNK_SIZE || nly < 0 || nly >= CHUNK_SIZE) {
+        return null;
+      }
+      return targetChunk.tiles[nly * CHUNK_SIZE + nlx] ?? null;
+    };
+
+    const edgeBlendGraphics = new Graphics();
+    drawGroundEdgeTransitions(edgeBlendGraphics, chunk, getNeighborTile);
+    outdoorGroundContainer.addChild(edgeBlendGraphics);
+
     const buildingShadows = bakeBuildingShadows(chunk.buildings, chunk.rooms);
-    groundContainer.addChild(buildingShadows);
+    outdoorGroundContainer.addChild(buildingShadows);
 
-    this.groundLayer.addChild(groundContainer);
+    this.groundLayer.addChild(outdoorGroundContainer);
+    if (outdoorGroundContainer.children.length > 0) {
+      outdoorGroundContainer.cacheAsTexture({
+        resolution: 1,
+        antialias: false,
+        scaleMode: 'linear',
+      });
+    }
+    this.groundLayer.addChild(interiorGroundContainer);
 
-    // 1b. Static ground decals (road markings, crosswalks, curbs, parking, micro-details)
-    // Baked into a single Graphics per chunk for zero per-frame allocations.
-    const decalGraphics = bakeChunkDecals(chunk.decals ?? []);
+    // 1b. Static ground decals + collect puddle anchors for animated water shimmer
+    const decals = chunk.decals ?? [];
+    const decalGraphics = bakeChunkDecals(decals);
     this.decalLayer.addChild(decalGraphics);
+
+    const puddles: PuddleAnchor[] = [];
+    for (const d of decals) {
+      if (d.kind === 'puddle') {
+        const pPos = tileToWorld(d.tx, d.ty);
+        puddles.push({
+          x: pPos.x,
+          y: pPos.y,
+          phase: (hash2d(d.tx, d.ty, 919) % 628) / 100,
+          variant: d.variant ?? 0,
+        });
+      }
+    }
 
     const windowLights: WindowLightAnchor[] = [];
     const signLights: SignLightAnchor[] = [];
     const streetLights: StreetLightAnchor[] = [];
+    const waterProps: AnimatedWaterProp[] = [];
 
-    // 2. Edge walls, doors, and windows (multi-building aware)
+    // 2. Edge walls, doors, and windows (multi-building aware + architectural material textures)
     for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
       const [sx, sy] = tKey.split(',');
       const tx = Number(sx);
@@ -738,8 +897,11 @@ export class IsometricRenderer {
         const facadeTint = match.building
           ? (match.building.style?.facadeColor ?? FACADE_TINT[match.building.palette])
           : TINT_VISIBLE;
+        const cityId = match.building?.cityId ?? getCityAtTile(tx, ty).id;
+        const isExterior = match.isExteriorFront || match.isExteriorBack;
+        const material = resolveBuildingWallMaterial(match.building, cityId, isExterior);
 
-        const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
+        const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false, material));
         sprite.anchor.set(0.5, 80 / 96);
         sprite.width = 64;
         sprite.height = 96;
@@ -797,6 +959,8 @@ export class IsometricRenderer {
           overlay,
           stateOverlay,
           lastStateKey: '',
+          lastTexKey: `${edgeKind}:0`,
+          material,
           buildingId: match.building?.id ?? null,
           facadeTint,
           isExteriorFront: match.isExteriorFront,
@@ -822,37 +986,43 @@ export class IsometricRenderer {
       furniture.push(visual);
     }
 
-    // 4. Independent roof containers + garden decorations per building
+    // 4. Independent 3D roof containers + garden decorations per building
     for (const b of chunk.buildings) {
       const roofContainer = new Container();
-      const roofTexture = atlas.getRoof(b.palette);
-      let hasInteriorRooms = false;
-      for (let ty = b.minTy; ty <= b.maxTy && !hasInteriorRooms; ty += 1) {
-        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-          if (chunk.rooms[tileKey(tx, ty)] !== undefined) {
-            hasInteriorRooms = true;
-            break;
-          }
-        }
-      }
+      roofContainer.zIndex = (b.maxTx + b.maxTy) * 10;
+      const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
+      const theme = BUILDING_ARCHETYPE_THEME[b.kind];
 
-      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
-        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-          // For any building with interior rooms (residential L/U/T or commercial), only roof actual room cells
-          if (hasInteriorRooms && chunk.rooms[tileKey(tx, ty)] === undefined) {
-            continue;
+      if (theme.roofType === 'pitched_residential') {
+        const pitchedHandle = buildPitchedResidentialRoof(roofContainer, b, cityId, chunk.rooms);
+        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, pitchedHandle);
+      } else {
+        // Commercial / civic weathered tar & gravel flat roof + 3D parapet & props
+        const flatRoofTex = atlas.getFlatRoof(resolveFlatRoofVariant(b.kind));
+        let hasInteriorRooms = false;
+        for (let ty = b.minTy; ty <= b.maxTy && !hasInteriorRooms; ty += 1) {
+          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+            if (chunk.rooms[tileKey(tx, ty)] !== undefined) {
+              hasInteriorRooms = true;
+              break;
+            }
           }
-          const pos = tileToWorld(tx, ty);
-          const roofTile = new Sprite(roofTexture);
-          roofTile.anchor.set(0.5, 32 / 48);
-          roofTile.width = 64;
-          roofTile.height = 48;
-          if (b.style?.roofColor) {
-            roofTile.tint = b.style.roofColor;
-          }
-          roofTile.position.set(pos.x, pos.y - 44);
-          roofContainer.addChild(roofTile);
         }
+        for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+            if (hasInteriorRooms && chunk.rooms[tileKey(tx, ty)] === undefined) {
+              continue;
+            }
+            const pos = tileToWorld(tx, ty);
+            const roofTile = new Sprite(flatRoofTex);
+            roofTile.anchor.set(0.5, 0.5);
+            roofTile.width = 64;
+            roofTile.height = 32;
+            roofTile.position.set(pos.x, pos.y - 44);
+            roofContainer.addChild(roofTile);
+          }
+        }
+        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms);
       }
 
       // Render garden variety (flowerbeds, hedges, stone path, ornamental trees) in front yard
@@ -892,9 +1062,6 @@ export class IsometricRenderer {
         depthItems.push(gardenG);
       }
 
-      const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
-      decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms);
-
       const groundDetails = createBuildingGroundDetails(b);
       this.depthLayer.addChild(groundDetails);
       depthItems.push(groundDetails);
@@ -904,7 +1071,6 @@ export class IsometricRenderer {
           (b.minTx + b.maxTx) / 2,
           b.kind === 'gas_station' ? b.maxTy + 1.55 : b.maxTy + 0.45,
         );
-        const theme = BUILDING_ARCHETYPE_THEME[b.kind];
         signLights.push({
           x: frontCenter.x,
           y: frontCenter.y - 46,
@@ -916,13 +1082,18 @@ export class IsometricRenderer {
       }
 
       this.roofLayer.addChild(roofContainer);
-      roofs.push({ buildingId: b.id, container: roofContainer, alpha: 1 });
+      const roofRef: BuildingRoofRef = { buildingId: b.id, container: roofContainer, alpha: 1 };
+      roofs.push(roofRef);
+      roofByBuildingId.set(b.id, roofRef);
     }
 
     // 5. Street props, perimeter fences/hedges, and park landmarks (Y-sorted in depthLayer)
-    const streetPropVisuals = new Map<string, { root: Container | Graphics; interactive: boolean }>();
+    const streetPropVisuals = new Map<
+      string,
+      { root: Container | Sprite | Graphics; interactive: boolean }
+    >();
     for (const prop of chunk.streetProps ?? []) {
-      const item = createStreetPropVisual(prop);
+      const item = createStreetPropVisual(prop, atlas.materials.props, waterProps);
       this.depthLayer.addChild(item);
       depthItems.push(item);
       if (prop.interactive) {
@@ -959,11 +1130,14 @@ export class IsometricRenderer {
 
     return {
       chunk,
-      groundContainer,
+      worldBounds,
+      outdoorGroundContainer,
+      interiorGroundContainer,
       decalGraphics,
       rugItems,
       depthItems,
       roofs,
+      roofByBuildingId,
       interiorFloors,
       edges,
       furniture,
@@ -971,75 +1145,127 @@ export class IsometricRenderer {
       streetLights,
       windowLights,
       signLights,
+      waterProps,
+      puddles,
     };
   }
 
-  private getEdgeTexture(kind: EdgeKind, side: 'north' | 'west', cutaway: boolean) {
+  private getEdgeTexture(
+    kind: EdgeKind,
+    side: 'north' | 'west',
+    cutaway: boolean,
+    material: WallMaterialKind,
+  ) {
     const atlas = this.atlas!;
     const s = side === 'north' ? 'n' : 'w';
+    let mode: WallEdgeMode = 'wall';
     if (cutaway && (kind === 'wall' || kind === 'window')) {
-      return atlas.get(`wall_cut_${s}`);
+      mode = 'wall_cut';
+    } else if (kind === 'door_open') {
+      mode = 'door_open';
+    } else if (kind === 'door_closed' || kind === 'door_locked') {
+      mode = 'door_closed';
+    } else if (kind === 'window') {
+      mode = 'window';
     }
-    if (kind === 'door_open') {
-      return atlas.get(`door_open_${s}`);
-    }
-    if (kind === 'door_closed' || kind === 'door_locked') {
-      return atlas.get(`door_closed_${s}`);
-    }
-    if (kind === 'window') {
-      return atlas.get(`window_${s}`);
-    }
-    return atlas.get(`wall_${s}`);
+    return atlas.getWall(material, mode, s);
   }
 
   private updateHouseVisibilityAndCutaway(snapshot: GameSnapshot, dtSeconds: number): void {
     const activeBuildingId = snapshot.visibility.currentBuildingId;
     const lerpRate = Math.min(1, dtSeconds * 8);
 
-    const visibleSet = new Set(snapshot.visibility.visibleTiles);
-    const exploredSet = new Set(snapshot.visibility.exploredTiles);
-    const litRoomsSet = new Set(snapshot.litRooms ?? []);
-    const lockedDoorsSet = new Set(snapshot.lockedDoors ?? []);
-    const openWindowsSet = new Set(snapshot.openWindows ?? []);
-    const closedCurtainsSet = new Set(snapshot.closedCurtains ?? []);
-    const searchedSet = new Set(snapshot.searchedContainers ?? []);
+    IsometricRenderer.refillSet(this.visibleTilesSet, snapshot.visibility.visibleTiles);
+    IsometricRenderer.refillSet(this.exploredTilesSet, snapshot.visibility.exploredTiles);
+    IsometricRenderer.refillSet(this.litRoomsSet, snapshot.litRooms);
+    IsometricRenderer.refillSet(this.lockedDoorsSet, snapshot.lockedDoors);
+    IsometricRenderer.refillSet(this.openWindowsSet, snapshot.openWindows);
+    IsometricRenderer.refillSet(this.closedCurtainsSet, snapshot.closedCurtains);
+    IsometricRenderer.refillSet(this.searchedContainersSet, snapshot.searchedContainers);
+
+    const visibleSet = this.visibleTilesSet;
+    const exploredSet = this.exploredTilesSet;
+    const litRoomsSet = this.litRoomsSet;
+    const lockedDoorsSet = this.lockedDoorsSet;
+    const openWindowsSet = this.openWindowsSet;
+    const closedCurtainsSet = this.closedCurtainsSet;
+    const searchedSet = this.searchedContainersSet;
+
     const playerDepth = snapshot.player.x + snapshot.player.y;
     const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
     const lighting = computeTimeOfDayLighting(hour, snapshot.weather?.kind ?? 'clear');
     const dimTint = lighting.nightFactor > 0.25 ? TINT_VISIBLE_DIM_NIGHT : TINT_VISIBLE_DIM;
+    const viewBounds = this.getViewBounds(220);
 
     for (const built of this.builtChunks.values()) {
+      const inView = IsometricRenderer.intersectsView(built.worldBounds, viewBounds);
+      const chunkHasActiveBuilding =
+        activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId);
+
+      built.outdoorGroundContainer.visible = inView;
+      built.decalGraphics.visible = inView;
+      built.interiorGroundContainer.visible = inView || chunkHasActiveBuilding;
+
       // 1. Per-building roof fade
       for (const roof of built.roofs) {
         const targetAlpha = activeBuildingId === roof.buildingId ? 0 : 1;
         roof.alpha += (targetAlpha - roof.alpha) * lerpRate;
         roof.container.alpha = roof.alpha;
-        roof.container.visible = roof.alpha > 0.02;
+        roof.container.visible = (inView || chunkHasActiveBuilding) && roof.alpha > 0.02;
       }
 
-      // 2. Interior floors: 3-state PZ Fog-of-War + litRooms warm glow vs dim unlit tint
+      if (!inView && !chunkHasActiveBuilding) {
+        continue;
+      }
+
+      // 2. Interior floors: 3-state PZ Fog-of-War + hidden under closed roofs for GPU perf
       for (const [tKey, entry] of built.interiorFloors.entries()) {
         const insideThisBuilding =
           activeBuildingId !== null && entry.buildingId === activeBuildingId;
         if (!insideThisBuilding) {
-          entry.sprite.tint = TINT_UNSEEN;
-        } else if (visibleSet.has(tKey)) {
-          const rKey = entry.buildingId ? roomKey(entry.buildingId, entry.roomKind) : '';
-          entry.sprite.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : dimTint;
-        } else if (exploredSet.has(tKey)) {
-          entry.sprite.tint = TINT_EXPLORED;
+          const roofRef = entry.buildingId
+            ? built.roofByBuildingId.get(entry.buildingId)
+            : undefined;
+          if (roofRef && roofRef.alpha >= 0.99) {
+            entry.sprite.visible = false;
+          } else {
+            entry.sprite.visible = true;
+            entry.sprite.tint = TINT_UNSEEN;
+          }
         } else {
-          entry.sprite.tint = TINT_UNSEEN;
+          entry.sprite.visible = true;
+          if (visibleSet.has(tKey)) {
+            const rKey = entry.buildingId ? roomKey(entry.buildingId, entry.roomKind) : '';
+            entry.sprite.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : dimTint;
+          } else if (exploredSet.has(tKey)) {
+            entry.sprite.tint = TINT_EXPLORED;
+          } else {
+            entry.sprite.tint = TINT_UNSEEN;
+          }
         }
       }
 
-      // 3. Edges: live door/lock/window/curtain state, per-building cutaway, and facade palette tint
+      // 3. Edges: live door/lock/window/curtain state, per-building cutaway, frustum culling, and material tint
       for (const ref of built.edges) {
+        const insideThisBuilding =
+          activeBuildingId !== null && ref.buildingId === activeBuildingId;
+
+        if (
+          !insideThisBuilding &&
+          (ref.sprite.x < viewBounds.minX ||
+            ref.sprite.x > viewBounds.maxX ||
+            ref.sprite.y < viewBounds.minY ||
+            ref.sprite.y > viewBounds.maxY)
+        ) {
+          ref.sprite.visible = false;
+          if (ref.overlay) ref.overlay.visible = false;
+          if (ref.stateOverlay) ref.stateOverlay.visible = false;
+          continue;
+        }
+
         const currentEdge =
           built.chunk.edges[tileKey(ref.tx, ref.ty)]?.[ref.side] ?? 'none';
         const eKey = edgeKey(ref.tx, ref.ty, ref.side);
-        const insideThisBuilding =
-          activeBuildingId !== null && ref.buildingId === activeBuildingId;
         const edgeDepth = ref.tx + ref.ty;
 
         const isInteriorFrontWall =
@@ -1051,9 +1277,13 @@ export class IsometricRenderer {
           Math.abs(ref.ty - snapshot.player.tileY) <= 2;
 
         const shouldCutaway = (insideThisBuilding && ref.isExteriorFront) || isInteriorFrontWall;
-        ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway);
-        ref.sprite.width = 64;
-        ref.sprite.height = 96;
+        const texKey = `${currentEdge}:${shouldCutaway ? 1 : 0}`;
+        if (texKey !== ref.lastTexKey) {
+          ref.lastTexKey = texKey;
+          ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway, ref.material);
+          ref.sprite.width = 64;
+          ref.sprite.height = 96;
+        }
 
         const isLocked = currentEdge === 'door_locked' || lockedDoorsSet.has(eKey);
         const isHomeLock = lockedDoorsSet.has(eKey);
@@ -1150,13 +1380,74 @@ export class IsometricRenderer {
     }
   }
 
+  private renderAnimatedWater(snapshot: GameSnapshot, dtSeconds: number): void {
+    // INV-SIM-01: water animation advances strictly when simulation is running & player is alive
+    if (snapshot.speed > 0 && snapshot.status === 'alive') {
+      this.waterTime += dtSeconds * Math.min(snapshot.speed, 2);
+    }
+
+    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const lighting = computeTimeOfDayLighting(hour, weatherKind);
+    const palette = computeWaterPalette(
+      lighting.nightFactor,
+      lighting.goldenFactor,
+      lighting.goldenColor,
+      weatherKind,
+    );
+
+    const viewBounds = this.getViewBounds(96);
+    this.waterDecalLayer.clear();
+
+    for (const built of this.builtChunks.values()) {
+      if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+        continue;
+      }
+
+      for (let i = 0; i < built.puddles.length; i += 1) {
+        const p = built.puddles[i]!;
+        if (
+          p.x < viewBounds.minX ||
+          p.x > viewBounds.maxX ||
+          p.y < viewBounds.minY ||
+          p.y > viewBounds.maxY
+        ) {
+          continue;
+        }
+        drawAnimatedPuddleOverlay(
+          this.waterDecalLayer,
+          p.x,
+          p.y,
+          p.phase,
+          p.variant,
+          this.waterTime,
+          palette,
+          weatherKind,
+        );
+      }
+
+      for (let i = 0; i < built.waterProps.length; i += 1) {
+        const wp = built.waterProps[i]!;
+        if (
+          wp.x < viewBounds.minX ||
+          wp.x > viewBounds.maxX ||
+          wp.y < viewBounds.minY ||
+          wp.y > viewBounds.maxY
+        ) {
+          continue;
+        }
+        renderAnimatedWaterPropOverlay(wp, this.waterTime, palette, weatherKind);
+      }
+    }
+  }
+
   private renderProximityHighlight(snapshot: GameSnapshot): void {
     this.highlightLayer.clear();
 
-    // Subtle warm radial glow around visible lamps in lit rooms
+    // Subtle warm radial glow around visible lamps in lit rooms (reuses pre-allocated Sets)
     if (snapshot.visibility.currentBuildingId && snapshot.litRooms && snapshot.litRooms.length > 0) {
-      const litSet = new Set(snapshot.litRooms);
-      const visSet = new Set(snapshot.visibility.visibleTiles);
+      const litSet = this.litRoomsSet;
+      const visSet = this.visibleTilesSet;
       for (const built of this.builtChunks.values()) {
         for (const item of built.furniture) {
           if (
@@ -1202,7 +1493,9 @@ export class IsometricRenderer {
       .stroke({ color: 0x7dd3fc, width: 2, alpha: 0.88 });
 
     // Subtle secondary rings on up to 2 additional distinct nearby targets
-    const drawn = new Set<string>([`${primary.targetTx},${primary.targetTy}:${primary.edgeSide ?? ''}`]);
+    const drawn = this.drawnHighlightSet;
+    drawn.clear();
+    drawn.add(`${primary.targetTx},${primary.targetTy}:${primary.edgeSide ?? ''}`);
     let secondaryCount = 0;
     for (let i = 1; i < snapshot.nearbyInteractions.length && secondaryCount < 2; i += 1) {
       const opt = snapshot.nearbyInteractions[i]!;
@@ -1322,7 +1615,8 @@ export class IsometricRenderer {
 
   private renderResidentNpcs(snapshot: GameSnapshot): void {
     this.lastNpcs = snapshot.npcs;
-    const activeIds = new Set<string>();
+    const activeIds = this.activeNpcIdsSet;
+    activeIds.clear();
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
 
     for (const npc of snapshot.npcs) {
@@ -1489,14 +1783,15 @@ export class IsometricRenderer {
     }
   }
 
-  private updateCamera(snapshot: GameSnapshot): void {
+  private updateCamera(snapshot: GameSnapshot, dtSeconds: number): void {
     const viewW = this.app.screen.width;
     const viewH = this.app.screen.height;
 
     if (this.followPlayer) {
       const target = tileToWorld(snapshot.player.x, snapshot.player.y);
-      this.camX += (target.x - this.camX) * 0.14;
-      this.camY += (target.y - this.camY) * 0.14;
+      const camAlpha = 1 - Math.exp(-8 * Math.max(0, Math.min(dtSeconds, 0.25)));
+      this.camX += (target.x - this.camX) * camAlpha;
+      this.camY += (target.y - this.camY) * camAlpha;
     }
 
     const camOffX = Math.round(viewW / 2 - this.camX * this.zoom);
@@ -1554,17 +1849,27 @@ export class IsometricRenderer {
       return;
     }
 
-    const closedCurtainsSet = new Set(snapshot.closedCurtains ?? []);
-    const litRoomsSet = new Set(snapshot.litRooms ?? []);
+    const closedCurtainsSet = this.closedCurtainsSet;
+    const litRoomsSet = this.litRoomsSet;
     const visibleSet =
-      activeBuildingId !== null && hasLitRooms
-        ? new Set(snapshot.visibility.visibleTiles)
-        : null;
+      activeBuildingId !== null && hasLitRooms ? this.visibleTilesSet : null;
+    const viewBounds = this.getViewBounds(240);
 
-    // 1. Streetlamps & lantern_posts
+    // 1. Streetlamps & lantern_posts (frustum culled)
     if (e > 0.02) {
       for (const built of this.builtChunks.values()) {
+        if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+          continue;
+        }
         for (const sl of built.streetLights) {
+          if (
+            sl.x < viewBounds.minX ||
+            sl.x > viewBounds.maxX ||
+            sl.y < viewBounds.minY ||
+            sl.y > viewBounds.maxY
+          ) {
+            continue;
+          }
           if (sl.kind === 'streetlamp') {
             g.ellipse(sl.x, sl.y, 58, 29).fill({ color: 0xf59e0b, alpha: 0.1 * e });
             g.ellipse(sl.x, sl.y, 30, 15).fill({ color: 0xfde68a, alpha: 0.16 * e });
@@ -1578,11 +1883,22 @@ export class IsometricRenderer {
         }
       }
 
-      // 2. Exterior lit building windows
+      // 2. Exterior lit building windows (frustum culled)
       const isLateNight = hour >= 23 || hour < 5;
       for (const built of this.builtChunks.values()) {
+        if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+          continue;
+        }
         for (const wl of built.windowLights) {
           if (activeBuildingId !== null && wl.buildingId === activeBuildingId) {
+            continue;
+          }
+          if (
+            wl.spillX < viewBounds.minX ||
+            wl.spillX > viewBounds.maxX ||
+            wl.spillY < viewBounds.minY ||
+            wl.spillY > viewBounds.maxY
+          ) {
             continue;
           }
           let isLit = false;
@@ -1605,11 +1921,22 @@ export class IsometricRenderer {
         }
       }
 
-      // 3. Commercial fascia sign subtle night glow
+      // 3. Commercial fascia sign subtle night glow (frustum culled)
       if (e > 0.05) {
         for (const built of this.builtChunks.values()) {
+          if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+            continue;
+          }
           for (const sg of built.signLights) {
             if (activeBuildingId === sg.buildingId) {
+              continue;
+            }
+            if (
+              sg.x < viewBounds.minX ||
+              sg.x > viewBounds.maxX ||
+              sg.y < viewBounds.minY ||
+              sg.y > viewBounds.maxY
+            ) {
               continue;
             }
             g.ellipse(sg.x, sg.y, sg.rx, sg.ry).fill({ color: sg.color, alpha: 0.14 * e });
