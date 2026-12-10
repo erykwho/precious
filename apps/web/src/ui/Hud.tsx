@@ -3,6 +3,7 @@ import {
   CityId,
   CityRegion,
   FIXED_CITIES,
+  GAME_SPEEDS,
   GameSnapshot,
   GameSpeed,
   WeatherKind,
@@ -167,8 +168,12 @@ export function Hud({
         </div>
 
         <div className="hud-top-actions">
-          <div className="speed-pill" role="group" aria-label="Velocidade do tempo">
-            {([0, 1, 2] as GameSpeed[]).map((spd) => (
+          <div
+            className="speed-pill speed-pill-desktop"
+            role="group"
+            aria-label="Velocidade do tempo"
+          >
+            {GAME_SPEEDS.map((spd) => (
               <button
                 key={spd}
                 type="button"
@@ -179,6 +184,46 @@ export function Hud({
                 {spd === 0 ? '⏸' : `${spd}x`}
               </button>
             ))}
+          </div>
+
+          <div
+            className="speed-pill speed-pill-mobile"
+            role="group"
+            aria-label="Velocidade do tempo"
+          >
+            <button
+              type="button"
+              className={`speed-seg ${speed === 0 ? 'active' : ''}`}
+              onClick={() => onSetSpeed(0)}
+              aria-label="Pausar"
+            >
+              ⏸
+            </button>
+            <button
+              type="button"
+              className={`speed-seg ${speed === 1 ? 'active' : ''}`}
+              onClick={() => onSetSpeed(1)}
+              aria-label="Velocidade 1x"
+            >
+              1x
+            </button>
+            <button
+              type="button"
+              className={`speed-seg ${speed > 1 ? 'active' : ''}`}
+              onClick={() => {
+                const nextFast: GameSpeed =
+                  speed === 2 ? 5 : speed === 5 ? 20 : 2;
+                onSetSpeed(nextFast);
+              }}
+              aria-label={
+                speed > 1
+                  ? `Velocidade ${speed}x (toque para acelerar)`
+                  : 'Acelerar tempo (2x, 5x, 20x)'
+              }
+              title="Alternar velocidade rápida (2x → 5x → 20x)"
+            >
+              {speed > 1 ? `${speed}x` : '2x'}
+            </button>
           </div>
 
           <button

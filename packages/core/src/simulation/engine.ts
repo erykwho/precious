@@ -6,6 +6,7 @@ import {
   advanceClock,
   createClock,
   formatClockTime,
+  isValidGameSpeed,
 } from '../clock/clock.js';
 import {
   ActionKind,
@@ -331,7 +332,7 @@ export class GameEngine {
       randomEventChance: options?.randomEventChance,
     });
     engine.status = saved.status === 'dead' ? 'dead' : 'alive';
-    engine.speed = saved.speed === 0 || saved.speed === 1 || saved.speed === 2 ? saved.speed : 1;
+    engine.speed = isValidGameSpeed(saved.speed) ? saved.speed : 1;
     engine.clock = createClock(saved.elapsedMinutes);
     engine.weather = sanitizeWeatherState(saved.weather, saved.seed, engine.clock.elapsedMinutes);
 
@@ -704,7 +705,7 @@ export class GameEngine {
   }
 
   public setSpeed(speed: GameSpeed): void {
-    if (speed === 0 || speed === 1 || speed === 2) {
+    if (isValidGameSpeed(speed)) {
       this.speed = speed;
     }
   }

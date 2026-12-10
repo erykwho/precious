@@ -81,6 +81,29 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
     );
   });
 
+  it('supports faster 5x and 20x speeds proportionally and persists them in saves', () => {
+    const e1 = new GameEngine({ seed: 'fast-speed-test', enableRandomEvents: false });
+    const e5 = new GameEngine({ seed: 'fast-speed-test', enableRandomEvents: false });
+    const e20 = new GameEngine({ seed: 'fast-speed-test', enableRandomEvents: false });
+
+    e1.setSpeed(1);
+    e5.setSpeed(5);
+    e20.setSpeed(20);
+
+    e1.step(0.2);
+    e5.step(0.2);
+    e20.step(0.2);
+
+    const m1 = e1.getSnapshot().clock.elapsedMinutes;
+    expect(e5.getSnapshot().clock.elapsedMinutes).toBeCloseTo(m1 * 5, 5);
+    expect(e20.getSnapshot().clock.elapsedMinutes).toBeCloseTo(m1 * 20, 5);
+
+    const restored5 = GameEngine.deserialize(e5.serialize(), { enableRandomEvents: false });
+    const restored20 = GameEngine.deserialize(e20.serialize(), { enableRandomEvents: false });
+    expect(restored5.getSnapshot().speed).toBe(5);
+    expect(restored20.getSnapshot().speed).toBe(20);
+  });
+
   it('passes exactly 1 in-game day (1440 min) in 1 real hour (3600s) at 1x speed', () => {
     const engine = new GameEngine({ seed: 'one-hour-day', enableRandomEvents: false });
     engine.setSpeed(1);

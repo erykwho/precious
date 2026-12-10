@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.0.1';
+export const APP_VERSION = '2.0.2';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.2',
+    date: '10/12/2026',
+    title: 'Novas Velocidades de Tempo (5x e 20x)',
+    highlights: [
+      'Adicionadas opções de velocidade 5x e 20x diretamente no controle de tempo do HUD (⏸, 1x, 2x, 5x, 20x).',
+      'Totalmente persistidas no save e adaptadas para telas mobile sem sobreposição.',
+    ],
+  },
   {
     version: '2.0.1',
     date: '10/12/2026',

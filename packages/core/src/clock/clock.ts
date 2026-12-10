@@ -1,4 +1,9 @@
-export type GameSpeed = 0 | 1 | 2;
+export const GAME_SPEEDS = [0, 1, 2, 5, 20] as const;
+export type GameSpeed = (typeof GAME_SPEEDS)[number];
+
+export function isValidGameSpeed(value: unknown): value is GameSpeed {
+  return value === 0 || value === 1 || value === 2 || value === 5 || value === 20;
+}
 
 export const STARTING_AGE_YEARS = 18;
 export const MAX_AGE_YEARS = 80;
