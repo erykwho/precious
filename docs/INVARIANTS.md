@@ -137,3 +137,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 28 | Renderização rica das 30 casas (cores de fachada/telhado, silhuetas L/U/T e 5 estilos de jardim), Mapa Completo das 3 Cidades (`WorldMapModal`) e Changelog `v1.0.0`. |
 | 2026-12-10 | PR 29 | Aceleração automática de `20x` no tempo durante o trabalho (`INV-SIM-02`), retornando a `1x` quando qualquer necessidade entra em estado crítico (`<= 25%`). |
 | 2026-12-10 | PR 30 | Navegação livre contínua sub-tile em 360° (`hasClearWalkableLine` + `smoothPath` no core, `worldToTileFloat` no renderer) e sinais visuais de navegação sutis (`INV-ARCH-04`). |
+| 2026-12-10 | PR 31 | Reformulação do HUD para visual discreto e minimalista com menu `⚙ Configurações`, dock inferior direito enxuto e Mini Mapa compacto no canto inferior esquerdo com opção de esconder/mostrar. |

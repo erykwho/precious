@@ -1,22 +1,22 @@
 import { GameSnapshot, GameSpeed, formatClockTime } from '@precious/core';
-import { APP_VERSION } from '../changelog/changelogData';
 import { MiniMap } from './MiniMap';
 
 interface HudProps {
   snapshot: GameSnapshot;
-  memorialCount: number;
-  canInstallPwa: boolean;
-  updatingApp: boolean;
-  onInstallPwa: () => void;
+  minimapVisible: boolean;
+  showLogs: boolean;
+  mapNavMode: boolean;
+  onToggleMinimap: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
   onToggleCar: () => void;
+  onToggleMapNavMode: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onRecenter: () => void;
   onOpenWorldMap: () => void;
   onOpenInventory: () => void;
-  onOpenMemorial: () => void;
-  onOpenChangelog: () => void;
-  onRequestNewLife: () => void;
-  onForceUpdate: () => void;
+  onOpenSettings: () => void;
 }
 
 const ATTENTION_THRESHOLD = 50;
@@ -34,7 +34,7 @@ function CircularMoodle({ label, icon, value }: StatusMoodleSpec) {
   const isCritical = rounded <= CRITICAL_THRESHOLD;
   const severity = isCritical ? 'critical' : 'warning';
 
-  const radius = 21;
+  const radius = 18;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - rounded / 100);
 
@@ -45,12 +45,12 @@ function CircularMoodle({ label, icon, value }: StatusMoodleSpec) {
       aria-label={`${label}: ${rounded}% (${isCritical ? 'crítico' : 'atenção'})`}
       title={`${label}: ${rounded}%`}
     >
-      <svg className="moodle-ring" viewBox="0 0 52 52" aria-hidden="true">
-        <circle className="moodle-track" cx="26" cy="26" r={radius} />
+      <svg className="moodle-ring" viewBox="0 0 44 44" aria-hidden="true">
+        <circle className="moodle-track" cx="22" cy="22" r={radius} />
         <circle
           className="moodle-progress"
-          cx="26"
-          cy="26"
+          cx="22"
+          cy="22"
           r={radius}
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
@@ -66,22 +66,23 @@ function CircularMoodle({ label, icon, value }: StatusMoodleSpec) {
 
 export function Hud({
   snapshot,
-  memorialCount,
-  canInstallPwa,
-  updatingApp,
-  onInstallPwa,
+  minimapVisible,
+  showLogs,
+  mapNavMode,
+  onToggleMinimap,
   onSetSpeed,
   onCancelAction,
   onToggleCar,
+  onToggleMapNavMode,
+  onZoomIn,
+  onZoomOut,
+  onRecenter,
   onOpenWorldMap,
   onOpenInventory,
-  onOpenMemorial,
-  onOpenChangelog,
-  onRequestNewLife,
-  onForceUpdate,
+  onOpenSettings,
 }: HudProps) {
   const { clock, player, car, speed, logs } = snapshot;
-  const recentLogs = logs.slice(-2);
+  const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
 
   const allStatuses: StatusMoodleSpec[] = [
     { id: 'health', label: 'Saúde', icon: '♥', value: player.needs.health },
@@ -95,95 +96,40 @@ export function Hud({
   return (
     <>
       <header className="hud-top">
-        <div className="hud-top-row">
-          <div className="clock-pill">
-            <span className="clock-day">Dia {clock.day}</span>
-            <span className="clock-time">{formatClockTime(clock)}</span>
-            <span className="clock-age">{clock.ageYears}a</span>
-            <span className="money-badge">${Math.round(player.needs.money)}</span>
-          </div>
+        <div className="clock-pill" aria-label="Status de tempo e dinheiro">
+          <span className="clock-time">{formatClockTime(clock)}</span>
+          <span className="clock-sep">·</span>
+          <span className="clock-day">D{clock.day}</span>
+          <span className="clock-age">{clock.ageYears}a</span>
+          <span className="clock-sep">·</span>
+          <span className="money-badge">${Math.round(player.needs.money)}</span>
+        </div>
 
-          <div className="speed-controls" role="group" aria-label="Velocidade do tempo">
+        <div className="hud-top-actions">
+          <div className="speed-pill" role="group" aria-label="Velocidade do tempo">
             {([0, 1, 2] as GameSpeed[]).map((spd) => (
               <button
                 key={spd}
                 type="button"
-                className={`speed-btn ${speed === spd ? 'active' : ''}`}
+                className={`speed-seg ${speed === spd ? 'active' : ''}`}
                 onClick={() => onSetSpeed(spd)}
                 aria-label={spd === 0 ? 'Pausar' : `Velocidade ${spd}x`}
               >
                 {spd === 0 ? '⏸' : `${spd}x`}
               </button>
             ))}
-            <button
-              type="button"
-              className="speed-btn"
-              onClick={onOpenMemorial}
-              aria-label="Abrir memorial de vidas"
-              title="Memorial de vidas passadas"
-            >
-              🪦{memorialCount > 0 ? ` ${memorialCount}` : ''}
-            </button>
-            {canInstallPwa && (
-              <button
-                type="button"
-                className="speed-btn active"
-                onClick={onInstallPwa}
-                aria-label="Instalar aplicativo"
-                title="Instalar Precious como app"
-              >
-                Instalar
-              </button>
-            )}
           </div>
-        </div>
 
-        <div className="hud-utility-row">
           <button
             type="button"
-            className={`utility-btn ${car.inCar ? 'utility-btn-active' : ''}`}
-            onClick={onToggleCar}
-            aria-label={car.inCar ? 'Sair do carro' : 'Entrar no carro'}
+            className="hud-ghost-btn"
+            onClick={onOpenSettings}
+            aria-label="Abrir configurações"
+            title="Configurações"
           >
-            {car.inCar ? '🚗 Sair do Carro' : '🚗 Carro'}
-          </button>
-          <button
-            type="button"
-            className="utility-btn"
-            onClick={onOpenInventory}
-            aria-label="Abrir inventário"
-          >
-            🎒 Inventário ({snapshot.inventory.totalItems})
-          </button>
-          <button
-            type="button"
-            className="utility-btn"
-            onClick={onRequestNewLife}
-            aria-label="Iniciar nova vida"
-          >
-            ✦ Nova Vida
-          </button>
-          <button
-            type="button"
-            className="utility-btn"
-            onClick={onForceUpdate}
-            disabled={updatingApp}
-            aria-label="Forçar atualização do jogo"
-          >
-            {updatingApp ? '↻ Atualizando...' : '↻ Atualizar'}
-          </button>
-          <button
-            type="button"
-            className="utility-btn"
-            onClick={onOpenChangelog}
-            aria-label="Abrir histórico de mudanças e versão"
-            title="Ver versão e histórico de mudanças"
-          >
-            📜 v{APP_VERSION}
+            ⚙
           </button>
         </div>
-
-        <MiniMap minimap={snapshot.minimap} onOpenWorldMap={onOpenWorldMap} />
       </header>
 
       {activeMoodles.length > 0 && (
@@ -194,16 +140,23 @@ export function Hud({
         </aside>
       )}
 
-      <div className="hud-bottom-left">
+      <MiniMap
+        minimap={snapshot.minimap}
+        visible={minimapVisible}
+        onToggleVisible={onToggleMinimap}
+        onOpenWorldMap={onOpenWorldMap}
+      />
+
+      <div className="hud-bottom-center">
         {player.activeAction && (
           <div className="action-banner">
             <span>
               {(player.activeAction.kind === 'home' || player.activeAction.kind === 'bed') &&
-                'Descansando em '}
+                'Descansando · '}
               {player.activeAction.kind === 'work' &&
-                (snapshot.workTimeAccelerated ? '⏩ 20x · Trabalhando em ' : 'Trabalhando em ')}
-              {player.activeAction.kind === 'market' && 'Comendo em '}
-              {player.activeAction.kind === 'fridge' && 'Lanchando em '}
+                (snapshot.workTimeAccelerated ? '⏩ 20x · Trabalhando · ' : 'Trabalhando · ')}
+              {player.activeAction.kind === 'market' && 'Comendo · '}
+              {player.activeAction.kind === 'fridge' && 'Lanchando · '}
               <strong>{player.activeAction.poiName}</strong>
             </span>
             <button type="button" className="cancel-action-btn" onClick={onCancelAction}>
@@ -212,16 +165,91 @@ export function Hud({
           </div>
         )}
 
-        <div className="log-box" aria-live="polite">
-          {recentLogs.map((entry) => (
-            <div key={entry.id} className="log-line">
-              <span className="log-time">
-                D{entry.day} {entry.time}
-              </span>{' '}
-              {entry.message}
-            </div>
-          ))}
-        </div>
+        {mapNavMode && (
+          <button
+            type="button"
+            className="map-mode-pill"
+            onClick={onRecenter}
+            aria-label="Sair do modo de navegação pelo mapa e voltar ao personagem"
+          >
+            🗺 Modo Mapa · Voltar
+          </button>
+        )}
+
+        {showLogs && latestLog && !mapNavMode && (
+          <div className="log-whisper" aria-live="polite">
+            {latestLog.message}
+          </div>
+        )}
+      </div>
+
+      <div className="hud-action-dock" role="group" aria-label="Ações rápidas">
+        {mapNavMode && (
+          <>
+            <button
+              type="button"
+              className="dock-btn"
+              aria-label="Aumentar zoom"
+              title="Aumentar zoom"
+              onClick={onZoomIn}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="dock-btn"
+              aria-label="Diminuir zoom"
+              title="Diminuir zoom"
+              onClick={onZoomOut}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="dock-btn"
+              aria-label="Centralizar no personagem"
+              title="Centralizar no personagem"
+              onClick={onRecenter}
+            >
+              ◎
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className={`dock-btn ${car.inCar ? 'active' : ''}`}
+          onClick={onToggleCar}
+          aria-label={car.inCar ? 'Sair do carro' : 'Entrar no carro'}
+          title={car.inCar ? 'Sair do carro' : 'Carro'}
+        >
+          🚗
+        </button>
+        <button
+          type="button"
+          className="dock-btn"
+          onClick={onOpenInventory}
+          aria-label="Abrir inventário"
+          title="Inventário"
+        >
+          🎒
+          {snapshot.inventory.totalItems > 0 && (
+            <span className="dock-badge">{snapshot.inventory.totalItems}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          className={`dock-btn ${mapNavMode ? 'active' : ''}`}
+          aria-label={
+            mapNavMode
+              ? 'Desativar modo de navegação pelo mapa'
+              : 'Ativar modo de navegação pelo mapa'
+          }
+          aria-pressed={mapNavMode}
+          title={mapNavMode ? 'Voltar a mover o personagem' : 'Navegar pelo mapa'}
+          onClick={onToggleMapNavMode}
+        >
+          🗺
+        </button>
       </div>
     </>
   );
