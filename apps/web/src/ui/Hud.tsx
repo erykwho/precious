@@ -10,25 +10,46 @@ interface HudProps {
   onOpenMemorial: () => void;
 }
 
-function NeedBar({
-  label,
-  value,
-  colorClass,
-}: {
+const ATTENTION_THRESHOLD = 50;
+const CRITICAL_THRESHOLD = 25;
+
+interface StatusMoodleSpec {
+  id: 'health' | 'energy' | 'hunger';
   label: string;
+  icon: string;
   value: number;
-  colorClass: string;
-}) {
-  const rounded = Math.round(value);
-  const low = rounded <= 25;
+}
+
+function CircularMoodle({ label, icon, value }: StatusMoodleSpec) {
+  const rounded = Math.max(0, Math.min(100, Math.round(value)));
+  const isCritical = rounded <= CRITICAL_THRESHOLD;
+  const severity = isCritical ? 'critical' : 'warning';
+
+  const radius = 21;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - rounded / 100);
+
   return (
-    <div className={`need-item ${low ? 'need-low' : ''}`}>
-      <div className="need-header">
-        <span>{label}</span>
-        <span>{rounded}%</span>
-      </div>
-      <div className="need-track">
-        <div className={`need-fill ${colorClass}`} style={{ width: `${rounded}%` }} />
+    <div
+      className={`moodle-circle moodle-${severity}`}
+      role="status"
+      aria-label={`${label}: ${rounded}% (${isCritical ? 'crítico' : 'atenção'})`}
+      title={`${label}: ${rounded}%`}
+    >
+      <svg className="moodle-ring" viewBox="0 0 52 52" aria-hidden="true">
+        <circle className="moodle-track" cx="26" cy="26" r={radius} />
+        <circle
+          className="moodle-progress"
+          cx="26"
+          cy="26"
+          r={radius}
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      <div className="moodle-content">
+        <span className="moodle-icon">{icon}</span>
+        <span className="moodle-pct">{rounded}%</span>
       </div>
     </div>
   );
@@ -45,6 +66,15 @@ export function Hud({
 }: HudProps) {
   const { clock, player, speed, logs } = snapshot;
   const recentLogs = logs.slice(-2);
+
+  const allStatuses: StatusMoodleSpec[] = [
+    { id: 'health', label: 'Saúde', icon: '♥', value: player.needs.health },
+    { id: 'energy', label: 'Energia', icon: '⚡', value: player.needs.energy },
+    { id: 'hunger', label: 'Fome', icon: '🍽', value: player.needs.hunger },
+  ];
+
+  // Show only statuses in attention (<= 50%) or critical (<= 25%) state
+  const activeMoodles = allStatuses.filter((s) => Math.round(s.value) <= ATTENTION_THRESHOLD);
 
   return (
     <>
@@ -91,13 +121,15 @@ export function Hud({
             )}
           </div>
         </div>
-
-        <div className="needs-grid">
-          <NeedBar label="Saúde" value={player.needs.health} colorClass="fill-health" />
-          <NeedBar label="Energia" value={player.needs.energy} colorClass="fill-energy" />
-          <NeedBar label="Fome" value={player.needs.hunger} colorClass="fill-hunger" />
-        </div>
       </header>
+
+      {activeMoodles.length > 0 && (
+        <aside className="status-rail" aria-label="Estados do personagem">
+          {activeMoodles.map((status) => (
+            <CircularMoodle key={status.id} {...status} />
+          ))}
+        </aside>
+      )}
 
       <div className="hud-bottom-left">
         {player.activeAction && (

@@ -5,9 +5,9 @@ import {
   resolveHostileStrangerChoice,
 } from '../src/index.js';
 
-function stepUntilEvent(engine: GameEngine, maxSteps = 400): boolean {
+function stepUntilEvent(engine: GameEngine, maxSteps = 12000): boolean {
   for (let i = 0; i < maxSteps; i += 1) {
-    engine.step(0.2);
+    engine.step(0.25);
     if (engine.getSnapshot().activeEvent !== null) {
       return true;
     }

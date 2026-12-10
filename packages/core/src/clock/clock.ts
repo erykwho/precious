@@ -5,7 +5,7 @@ export const MAX_AGE_YEARS = 80;
 export const DAYS_PER_YEAR = 12;
 export const MINUTES_PER_DAY = 24 * 60;
 export const STARTING_MINUTE_OF_DAY = 8 * 60; // 08:00
-export const GAME_MINUTES_PER_REAL_SECOND = 15; // 1 in-game day = 96 real seconds at 1x
+export const GAME_MINUTES_PER_REAL_SECOND = 1440 / 3600; // 0.4 game min/s -> 1 in-game day = 1 real hour at 1x
 
 export interface GameClock {
   /** Elapsed game minutes since start of life (day 1, 08:00 = 0). */

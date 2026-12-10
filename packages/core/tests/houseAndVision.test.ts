@@ -89,8 +89,8 @@ describe('INV-BIZ-06: Real-sized multi-room house & Project Zomboid visibility',
     const moneyBefore = hungry.getNeeds().money;
     expect(hungry.setTargetTile(6, 2)).toBe(true);
 
-    for (let i = 0; i < 40; i += 1) {
-      hungry.step(0.2);
+    for (let i = 0; i < 250; i += 1) {
+      hungry.step(0.25);
     }
 
     expect(hungry.getNeeds().hunger).toBeGreaterThan(60);

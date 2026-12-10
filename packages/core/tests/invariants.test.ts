@@ -82,6 +82,18 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
     );
   });
 
+  it('passes exactly 1 in-game day (1440 min) in 1 real hour (3600s) at 1x speed', () => {
+    const engine = new GameEngine({ seed: 'one-hour-day', enableRandomEvents: false });
+    engine.setSpeed(1);
+    // Step 3600 real seconds in 0.25s increments (14400 steps)
+    for (let i = 0; i < 14400; i += 1) {
+      engine.step(0.25);
+    }
+    const snap = engine.getSnapshot();
+    expect(snap.clock.elapsedMinutes).toBeCloseTo(1440, 2);
+    expect(snap.clock.day).toBe(2);
+  });
+
   it('starts at age 18 and ages as days pass', () => {
     const engine = new GameEngine({ seed: 'aging-test' });
     expect(engine.getSnapshot().clock.ageYears).toBe(STARTING_AGE_YEARS);
@@ -103,9 +115,9 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     const accepted = engine.setTargetTile(3, 11);
     expect(accepted).toBe(true);
 
-    // Step enough time to walk and complete 4h work shift
-    for (let i = 0; i < 300; i += 1) {
-      engine.step(0.2);
+    // At 0.4 game min/s (1x), a 240-min shift takes 600 real seconds = 2400 steps of 0.25s
+    for (let i = 0; i < 2600; i += 1) {
+      engine.step(0.25);
     }
 
     const snap = engine.getSnapshot();
@@ -137,8 +149,8 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     const rested = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
     rested.setTargetTile(2, 2);
-    for (let i = 0; i < 150; i += 1) {
-      rested.step(0.2);
+    for (let i = 0; i < 1900; i += 1) {
+      rested.step(0.25);
     }
 
     const needs = rested.getNeeds();
@@ -159,8 +171,8 @@ describe('INV-BIZ-04: Permadeath and irreversible dead state', () => {
     saved.needs.health = 2;
     const dying = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    for (let i = 0; i < 50; i += 1) {
-      dying.step(0.2);
+    for (let i = 0; i < 600; i += 1) {
+      dying.step(0.25);
     }
 
     const snap = dying.getSnapshot();
