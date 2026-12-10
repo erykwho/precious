@@ -252,18 +252,24 @@ def make_walls_and_roof():
         draw_wall_segment(side, 48, "door_closed", f"door_closed_{side}.png")
         draw_wall_segment(side, 48, "door_open", f"door_open_{side}.png")
 
-    # Roof tile (64x48, center at (32, 32))
-    c = Canvas(64, 48)
-    c.poly(iso_diamond(32, 24, 33, 17), (154, 68, 52, 255))
-    for y in range(48):
-        for x in range(64):
-            if in_diamond(x + 0.5, y + 0.5, 32, 24, 32, 16):
-                row = int((y + (x - 32) * 0.5) // 4)
-                if row % 2 == 0:
-                    c.px(x, y, (176, 82, 62, 255))
-                if (x + y) % 11 == 0:
-                    c.px(x, y, (132, 56, 42, 255))
-    c.save("roof_terracotta.png")
+    # Roof tiles (64x48, center at (32, 32))
+    roof_variants = [
+        ("roof_terracotta.png", (154, 68, 52, 255), (176, 82, 62, 255), (132, 56, 42, 255)),
+        ("roof_slate.png", (71, 85, 105, 255), (90, 108, 132, 255), (54, 66, 84, 255)),
+        ("roof_brick.png", (112, 66, 52, 255), (132, 80, 64, 255), (92, 52, 40, 255)),
+    ]
+    for filename, base_r, hi_r, lo_r in roof_variants:
+        c = Canvas(64, 48)
+        c.poly(iso_diamond(32, 24, 33, 17), base_r)
+        for y in range(48):
+            for x in range(64):
+                if in_diamond(x + 0.5, y + 0.5, 32, 24, 32, 16):
+                    row = int((y + (x - 32) * 0.5) // 4)
+                    if row % 2 == 0:
+                        c.px(x, y, hi_r)
+                    if (x + y) % 11 == 0:
+                        c.px(x, y, lo_r)
+        c.save(filename)
 
 
 def draw_iso_box(c: Canvas, cx, cy, hw, hh, h, top_col, left_col, right_col):

@@ -1,5 +1,5 @@
 import { Assets, Texture } from 'pixi.js';
-import type { FacingDirection, FurnitureKind, TileKind } from '@precious/core';
+import type { BuildingPalette, FacingDirection, FurnitureKind, TileKind } from '@precious/core';
 
 export type SpriteId =
   | 'floor_grass'
@@ -19,6 +19,8 @@ export type SpriteId =
   | 'door_open_n'
   | 'door_open_w'
   | 'roof_terracotta'
+  | 'roof_slate'
+  | 'roof_brick'
   | 'prop_bed'
   | 'prop_fridge'
   | 'prop_sofa'
@@ -48,6 +50,8 @@ const SPRITE_FILES: Record<SpriteId, string> = {
   door_open_n: '/assets/sprites/door_open_n.png',
   door_open_w: '/assets/sprites/door_open_w.png',
   roof_terracotta: '/assets/sprites/roof_terracotta.png',
+  roof_slate: '/assets/sprites/roof_slate.png',
+  roof_brick: '/assets/sprites/roof_brick.png',
   prop_bed: '/assets/sprites/prop_bed.png',
   prop_fridge: '/assets/sprites/prop_fridge.png',
   prop_sofa: '/assets/sprites/prop_sofa.png',
@@ -63,6 +67,7 @@ const SPRITE_FILES: Record<SpriteId, string> = {
 export interface SpriteAtlas {
   get(id: SpriteId): Texture;
   getFloor(kind: TileKind): Texture;
+  getRoof(palette: BuildingPalette): Texture;
   getFurniture(kind: FurnitureKind): Texture;
   getPlayer(dir: FacingDirection): Texture;
 }
@@ -75,6 +80,12 @@ const FLOOR_MAP: Record<TileKind, SpriteId> = {
   building: 'floor_sidewalk',
   floor_wood: 'floor_wood',
   floor_tile: 'floor_tile',
+};
+
+const ROOF_MAP: Record<BuildingPalette, SpriteId> = {
+  terracotta: 'roof_terracotta',
+  slate: 'roof_slate',
+  brick: 'roof_brick',
 };
 
 const FURNITURE_MAP: Record<FurnitureKind, SpriteId> = {
@@ -119,6 +130,9 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
     },
     getFloor(kind: TileKind): Texture {
       return textures.get(FLOOR_MAP[kind]) ?? Texture.WHITE;
+    },
+    getRoof(palette: BuildingPalette): Texture {
+      return textures.get(ROOF_MAP[palette]) ?? Texture.WHITE;
     },
     getFurniture(kind: FurnitureKind): Texture {
       return textures.get(FURNITURE_MAP[kind]) ?? Texture.WHITE;

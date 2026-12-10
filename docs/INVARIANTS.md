@@ -100,3 +100,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 10 | Pipeline de sprites pixel art isométrico (`spriteRegistry.ts`, 27 PNGs modulares, `docs/SPRITES.md`) com filtro `nearest-neighbor`. |
 | 2026-12-10 | PR 11 | Renderização com sprites pixel art, Y-sort real, fade de telhado, cutaway de paredes frontais e fog-of-war em 3 estados dentro da casa. |
 | 2026-12-10 | PR 12 | Catálogo de 3 plantas de casas vizinhas (`compact_4x4`, `rect_5x4`, `standard_5x5`), 3 paletas e portas externas trancadas (`door_locked`) no `@precious/core`. |
+| 2026-12-10 | PR 13 | Renderização multi-edificação com telhados/fachadas variados (`roof_slate`, `roof_brick`), fade independente por prédio e ocultação mobile de interiores fechados. |
