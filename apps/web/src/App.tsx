@@ -12,6 +12,7 @@ import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
 import { InventoryModal } from './ui/InventoryModal';
 import { MemorialModal } from './ui/MemorialModal';
+import { WorldMapModal } from './ui/WorldMapModal';
 
 const storage = new LocalStorageAdapter();
 
@@ -30,6 +31,7 @@ export function App() {
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [mapNavMode, setMapNavMode] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -359,6 +361,7 @@ export function App() {
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
           onToggleCar={handleToggleCar}
+          onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onOpenChangelog={() => setChangelogOpen(true)}
@@ -462,6 +465,10 @@ export function App() {
       )}
 
       {changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
+
+      {worldMapOpen && snapshot && (
+        <WorldMapModal snapshot={snapshot} onClose={() => setWorldMapOpen(false)} />
+      )}
 
       {confirmNewLifeOpen && (
         <div

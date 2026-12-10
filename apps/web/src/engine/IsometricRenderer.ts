@@ -508,7 +508,9 @@ export class IsometricRenderer {
           continue;
         }
         const match = findBuildingForEdge(chunk.buildings, tx, ty, side);
-        const facadeTint = match.building ? FACADE_TINT[match.building.palette] : TINT_VISIBLE;
+        const facadeTint = match.building
+          ? (match.building.style?.facadeColor ?? FACADE_TINT[match.building.palette])
+          : TINT_VISIBLE;
 
         const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
         sprite.anchor.set(0.5, 80 / 96);
@@ -557,21 +559,66 @@ export class IsometricRenderer {
       furniture.push({ prop, sprite, label });
     }
 
-    // 4. Independent roof containers per building (supports per-building fade & palettes)
+    // 4. Independent roof containers + garden decorations per building
     for (const b of chunk.buildings) {
       const roofContainer = new Container();
       const roofTexture = atlas.getRoof(b.palette);
+      const isResidential = b.kind === 'neighbor_house' || b.kind === 'player_home';
 
       for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
         for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          // For shaped residential layouts (L, U, T, porches), only roof actual interior cells
+          if (isResidential && chunk.rooms[tileKey(tx, ty)] === undefined) {
+            continue;
+          }
           const pos = tileToWorld(tx, ty);
           const roofTile = new Sprite(roofTexture);
           roofTile.anchor.set(0.5, 32 / 48);
           roofTile.width = 64;
           roofTile.height = 48;
+          if (b.style?.roofColor) {
+            roofTile.tint = b.style.roofColor;
+          }
           roofTile.position.set(pos.x, pos.y - 44);
           roofContainer.addChild(roofTile);
         }
+      }
+
+      // Render garden variety (flowerbeds, hedges, stone path, ornamental trees) in front yard
+      if (b.style && b.style.gardenStyle !== 'lawn') {
+        const gardenG = new Graphics();
+        const doorPos = tileToWorld(b.doorTile.tx, b.doorTile.ty);
+        const leftYard = tileToWorld(b.minTx, b.maxTy + 1);
+        const rightYard = tileToWorld(b.maxTx, b.maxTy + 1);
+
+        if (b.style.gardenStyle === 'flowerbed') {
+          for (const [fx, fy, c] of [
+            [leftYard.x - 6, leftYard.y - 2, 0xf43f5e],
+            [leftYard.x + 2, leftYard.y + 2, 0xfbbf24],
+            [rightYard.x - 4, rightYard.y - 1, 0xa855f7],
+            [rightYard.x + 5, rightYard.y + 3, 0xfb7185],
+          ] as const) {
+            gardenG.circle(fx, fy, 4).fill(0x166534);
+            gardenG.circle(fx, fy - 1, 2.2).fill(c);
+          }
+        } else if (b.style.gardenStyle === 'hedges') {
+          gardenG.ellipse(leftYard.x, leftYard.y, 12, 5.5).fill(0x15803d);
+          gardenG.ellipse(leftYard.x, leftYard.y - 3, 10, 4.5).fill(0x22c55e);
+          gardenG.ellipse(rightYard.x, rightYard.y, 12, 5.5).fill(0x15803d);
+          gardenG.ellipse(rightYard.x, rightYard.y - 3, 10, 4.5).fill(0x22c55e);
+        } else if (b.style.gardenStyle === 'stone_path') {
+          gardenG.ellipse(doorPos.x, doorPos.y, 9, 4.5).fill({ color: 0xcbd5e1, alpha: 0.78 });
+          gardenG.ellipse(doorPos.x - 10, doorPos.y + 5, 6, 3).fill({ color: 0x94a3b8, alpha: 0.7 });
+        } else if (b.style.gardenStyle === 'trees') {
+          gardenG.ellipse(leftYard.x, leftYard.y + 1, 9, 4).fill({ color: 0x020617, alpha: 0.25 });
+          gardenG.rect(leftYard.x - 2, leftYard.y - 12, 4, 12).fill(0x78350f);
+          gardenG.circle(leftYard.x, leftYard.y - 17, 10).fill(0x166534);
+          gardenG.circle(leftYard.x - 3, leftYard.y - 20, 7).fill(0x22c55e);
+        }
+
+        gardenG.zIndex = (b.minTx + b.maxTy + 1) * 10 + 1;
+        this.depthLayer.addChild(gardenG);
+        depthItems.push(gardenG);
       }
 
       // Show roof badge for player's home and commercial buildings (Work, Market)

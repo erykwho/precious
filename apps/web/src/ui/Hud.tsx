@@ -11,6 +11,7 @@ interface HudProps {
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
   onToggleCar: () => void;
+  onOpenWorldMap: () => void;
   onOpenInventory: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
@@ -72,6 +73,7 @@ export function Hud({
   onSetSpeed,
   onCancelAction,
   onToggleCar,
+  onOpenWorldMap,
   onOpenInventory,
   onOpenMemorial,
   onOpenChangelog,
@@ -181,7 +183,7 @@ export function Hud({
           </button>
         </div>
 
-        <MiniMap minimap={snapshot.minimap} />
+        <MiniMap minimap={snapshot.minimap} onOpenWorldMap={onOpenWorldMap} />
       </header>
 
       {activeMoodles.length > 0 && (

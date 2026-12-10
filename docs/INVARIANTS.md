@@ -133,3 +133,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 24 | Renderização de NPCs residentes com visuais diversos e animação de caminhada no `IsometricRenderer`, toque para conversar e modal interativo `DialogueModal` no `apps/web`. |
 | 2026-12-10 | PR 26 | Mapa fixo de `96×96` com 3 cidades (Vila Aurora, Porto Sol, Serra Verde), ruas sinuosas de 4 tiles de largura, quarteirões irregulares e 30 layouts distintos de casas (`INV-BIZ-09`). |
 | 2026-12-10 | PR 27 | Carro do personagem (`car` em `GameSnapshot`), direção rápida (`9.5` tiles/s), pathfinding de estrada com evasão de colisão (`findCarPath`), renderização isométrica e botão 🚗 no HUD. |
+| 2026-12-10 | PR 28 | Renderização rica das 30 casas (cores de fachada/telhado, silhuetas L/U/T e 5 estilos de jardim), Mapa Completo das 3 Cidades (`WorldMapModal`) e Changelog `v1.0.0`. |
