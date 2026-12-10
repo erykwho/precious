@@ -83,6 +83,12 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - Tiles internos possuem 3 estados de visibilidade: `visible` (visível agora), `explored` (memória escurecida persistida no save) e `unseen` (oculto).
 - Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de sua casa (`currentBuildingId !== null`).
 
+### INV-BIZ-07: Inventário Portátil e Alimentação
+- O personagem carrega um **inventário portátil** com **dinheiro** e **alimentos realistas** (`banana`, `apple`, `cereal_bar`, `chips`, `sandwich`), limitado a `INVENTORY_MAX_ITEMS = 12` itens.
+- Alimentos podem ser adquiridos no **Mercado** (comprados com `money`, bloqueando compra se saldo insuficiente ou inventário cheio) ou na **Geladeira de casa** (retirados gratuitamente do estoque doméstico persistido `fridgeStock`).
+- O jogador pode consumir qualquer alimento do inventário a qualquer momento (exceto morto ou durante evento aleatório ativo), restaurando `hunger` (e `energy` quando aplicável), sempre clamped em `[0, 100]`.
+- Tanto `inventoryItems` quanto `fridgeStock` são persistidos em `SavedLifeState`.
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -103,3 +109,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 13 | Renderização multi-edificação com telhados/fachadas variados (`roof_slate`, `roof_brick`), fade independente por prédio e ocultação mobile de interiores fechados. |
 | 2026-12-10 | PR 14 | Upgrade visual para sprites 2× HiDPI semi-realistas (`linear`, texturas procedurais de reboco/madeira/telhas/asfalto, sombras suaves e figura humana completa em 4 direções). |
 | 2026-12-10 | PR 16 | Redução da velocidade do tempo para `1 dia = 1 hora real` (`0.4 min/s`, `INV-SIM-02`) e HUD com indicadores circulares laterais exibidos apenas em atenção (`<=50%`) ou crítico (`<=25%`). |
+| 2026-12-10 | PR 19 | Inventário portátil (`INV-BIZ-07`) com dinheiro e alimentos realistas (banana, maçã, barra de cereal, salgadinho, sanduíche) adquiríveis no Mercado e na Geladeira. |

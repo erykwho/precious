@@ -10,6 +10,7 @@ import {
 import {
   ActionKind,
   ActiveAction,
+  ActiveFoodMenu,
   DeathCause,
   GameSnapshot,
   LifeStatus,
@@ -28,6 +29,14 @@ import {
   resolveHostileStrangerChoice,
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
+import {
+  FOOD_CATALOG,
+  FoodItemId,
+  INVENTORY_MAX_ITEMS,
+  InventorySlot,
+  countInventoryItems,
+  createStarterFridgeStock,
+} from '../inventory/items.js';
 import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import {
@@ -91,6 +100,9 @@ export class GameEngine {
   private visibleTiles: Set<string>;
   private exploredTiles: Set<string>;
   private openDoors: Set<string>;
+  private inventoryItems: InventorySlot[];
+  private fridgeStock: InventorySlot[];
+  private activeMenu: ActiveFoodMenu | null;
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -130,6 +142,9 @@ export class GameEngine {
     this.visibleTiles = new Set<string>();
     this.exploredTiles = new Set<string>();
     this.openDoors = new Set<string>();
+    this.inventoryItems = [{ itemId: 'cereal_bar', quantity: 1 }];
+    this.fridgeStock = createStarterFridgeStock();
+    this.activeMenu = null;
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -164,6 +179,17 @@ export class GameEngine {
     }
 
     engine.exploredTiles = new Set(saved.exploredTiles ?? []);
+    engine.inventoryItems = saved.inventoryItems
+      ? saved.inventoryItems
+          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
+          .map((s) => ({ ...s }))
+      : [{ itemId: 'cereal_bar', quantity: 1 }];
+    engine.fridgeStock = saved.fridgeStock
+      ? saved.fridgeStock
+          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
+          .map((s) => ({ ...s }))
+      : createStarterFridgeStock();
+    engine.activeMenu = null;
 
     const building = engine.world.getBuildingAt(saved.tileX, saved.tileY);
 
@@ -218,6 +244,8 @@ export class GameEngine {
       nextEventCheckMinute: this.nextEventCheckMinute,
       exploredTiles: Array.from(this.exploredTiles),
       openDoors: Array.from(this.openDoors),
+      inventoryItems: this.inventoryItems.map((s) => ({ ...s })),
+      fridgeStock: this.fridgeStock.map((s) => ({ ...s })),
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -235,6 +263,14 @@ export class GameEngine {
         activeAction: this.player.activeAction ? { ...this.player.activeAction } : null,
         needs: { ...this.player.needs },
       },
+      inventory: {
+        money: Math.round(this.player.needs.money),
+        items: this.inventoryItems.map((s) => ({ ...s })),
+        totalItems: countInventoryItems(this.inventoryItems),
+        maxItems: INVENTORY_MAX_ITEMS,
+      },
+      fridgeStock: this.fridgeStock.map((s) => ({ ...s })),
+      activeMenu: this.activeMenu ? { ...this.activeMenu } : null,
       visibility: {
         visibleTiles: Array.from(this.visibleTiles),
         exploredTiles: Array.from(this.exploredTiles),
@@ -275,6 +311,8 @@ export class GameEngine {
     if (this.status === 'dead' || this.activeEvent !== null) {
       return false;
     }
+
+    this.activeMenu = null;
 
     // Turn toward tapped tile even if stationary
     if (tx !== this.player.tileX || ty !== this.player.tileY) {
@@ -552,14 +590,105 @@ export class GameEngine {
     }
   }
 
+  public closeFoodMenu(): void {
+    this.activeMenu = null;
+  }
+
+  public buyFoodItem(itemId: FoodItemId): boolean {
+    if (this.status === 'dead' || this.activeMenu?.kind !== 'market') {
+      return false;
+    }
+    const item = FOOD_CATALOG[itemId];
+    if (!item) {
+      return false;
+    }
+    if (this.player.needs.money < item.price) {
+      this.pushLog(`Sem dinheiro suficiente ($${item.price}) para comprar ${item.name}.`);
+      return false;
+    }
+    if (countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
+      this.pushLog(`Inventário cheio (${INVENTORY_MAX_ITEMS} itens).`);
+      return false;
+    }
+
+    this.player.needs.money = Math.max(0, this.player.needs.money - item.price);
+    this.addItemToSlots(this.inventoryItems, itemId, 1);
+    this.pushLog(`Comprou ${item.icon} ${item.name} (-$${item.price}).`);
+    return true;
+  }
+
+  public takeFromFridge(itemId: FoodItemId): boolean {
+    if (this.status === 'dead' || this.activeMenu?.kind !== 'fridge') {
+      return false;
+    }
+    const item = FOOD_CATALOG[itemId];
+    if (!item) {
+      return false;
+    }
+    const stockSlot = this.fridgeStock.find((s) => s.itemId === itemId);
+    if (!stockSlot || stockSlot.quantity <= 0) {
+      this.pushLog(`${item.name} acabou na geladeira.`);
+      return false;
+    }
+    if (countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
+      this.pushLog(`Inventário cheio (${INVENTORY_MAX_ITEMS} itens).`);
+      return false;
+    }
+
+    this.removeItemFromSlots(this.fridgeStock, itemId, 1);
+    this.addItemToSlots(this.inventoryItems, itemId, 1);
+    this.pushLog(`Pegou ${item.icon} ${item.name} da geladeira.`);
+    return true;
+  }
+
+  public consumeInventoryItem(itemId: FoodItemId): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null) {
+      return false;
+    }
+    const item = FOOD_CATALOG[itemId];
+    if (!item) {
+      return false;
+    }
+    const slot = this.inventoryItems.find((s) => s.itemId === itemId);
+    if (!slot || slot.quantity <= 0) {
+      return false;
+    }
+
+    this.removeItemFromSlots(this.inventoryItems, itemId, 1);
+    this.player.needs.hunger = clampNeed(this.player.needs.hunger + item.hungerRestore);
+    if (item.energyRestore > 0) {
+      this.player.needs.energy = clampNeed(this.player.needs.energy + item.energyRestore);
+    }
+    this.pushLog(`Comeu ${item.icon} ${item.name} (+${item.hungerRestore} fome).`);
+    return true;
+  }
+
+  private addItemToSlots(slots: InventorySlot[], itemId: FoodItemId, qty: number): void {
+    const existing = slots.find((s) => s.itemId === itemId);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      slots.push({ itemId, quantity: qty });
+    }
+  }
+
+  private removeItemFromSlots(slots: InventorySlot[], itemId: FoodItemId, qty: number): void {
+    const idx = slots.findIndex((s) => s.itemId === itemId);
+    if (idx === -1) {
+      return;
+    }
+    const slot = slots[idx]!;
+    slot.quantity -= qty;
+    if (slot.quantity <= 0) {
+      slots.splice(idx, 1);
+    }
+  }
+
   private startPoiAction(poi: Poi): boolean {
     if (poi.kind === 'market') {
-      if (this.player.needs.money < MARKET_MEAL_COST) {
-        this.pushLog(`Sem dinheiro suficiente ($${MARKET_MEAL_COST}) para comer em ${poi.name}.`);
-        return false;
-      }
-      this.player.needs.money = Math.max(0, this.player.needs.money - MARKET_MEAL_COST);
-      this.pushLog(`Comprou refeição em ${poi.name} (-$${MARKET_MEAL_COST}).`);
+      this.activeMenu = { kind: 'market', title: poi.name };
+      this.pushLog(`Entrou em ${poi.name}. Escolha o que comprar.`);
+      return true;
     } else if (poi.kind === 'home') {
       this.pushLog(`Descansando em ${poi.name}...`);
     } else if (poi.kind === 'work') {
@@ -579,15 +708,16 @@ export class GameEngine {
   }
 
   private startFurnitureAction(furniture: FurnitureProp): boolean {
-    if (furniture.kind !== 'bed' && furniture.kind !== 'fridge') {
+    if (furniture.kind === 'fridge') {
+      this.activeMenu = { kind: 'fridge', title: furniture.name };
+      this.pushLog('Abriu a geladeira de casa.');
+      return true;
+    }
+    if (furniture.kind !== 'bed') {
       return false;
     }
 
-    if (furniture.kind === 'bed') {
-      this.pushLog('Deitou na cama para descansar...');
-    } else if (furniture.kind === 'fridge') {
-      this.pushLog('Preparando um lanche na geladeira...');
-    }
+    this.pushLog('Deitou na cama para descansar...');
 
     const duration = ACTION_DURATION_MINUTES[furniture.kind];
     this.player.activeAction = {

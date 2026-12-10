@@ -1,5 +1,6 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
+import { InventorySlot } from '../inventory/items.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { PoiKind, TileCoord } from '../world/types.js';
 
@@ -35,6 +36,18 @@ export interface ActiveAction {
   poiName: string;
   remainingMinutes: number;
   totalMinutes: number;
+}
+
+export interface ActiveFoodMenu {
+  kind: 'market' | 'fridge';
+  title: string;
+}
+
+export interface InventorySnapshot {
+  money: number;
+  items: InventorySlot[];
+  totalItems: number;
+  maxItems: number;
 }
 
 export interface PlayerState {
@@ -80,6 +93,9 @@ export interface GameSnapshot {
   speed: GameSpeed;
   clock: GameClock;
   player: PlayerState;
+  inventory: InventorySnapshot;
+  fridgeStock: InventorySlot[];
+  activeMenu: ActiveFoodMenu | null;
   visibility: VisibilitySnapshot;
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;

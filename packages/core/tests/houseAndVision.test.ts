@@ -78,7 +78,7 @@ describe('INV-BIZ-06: Real-sized multi-room house & Project Zomboid visibility',
     expect(westSnap.visibility.visibleTiles).not.toContain('6,5'); // Now behind
   });
 
-  it('allows interacting with the fridge inside the kitchen to restore hunger for free', () => {
+  it('allows taking food from the kitchen fridge for free and eating it from inventory', () => {
     const engine = new GameEngine({ seed: 'fridge-test', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.hunger = 40;
@@ -88,12 +88,11 @@ describe('INV-BIZ-06: Real-sized multi-room house & Project Zomboid visibility',
 
     const moneyBefore = hungry.getNeeds().money;
     expect(hungry.setTargetTile(6, 2)).toBe(true);
+    expect(hungry.getSnapshot().activeMenu?.kind).toBe('fridge');
+    expect(hungry.takeFromFridge('sandwich')).toBe(true);
+    expect(hungry.consumeInventoryItem('sandwich')).toBe(true);
 
-    for (let i = 0; i < 250; i += 1) {
-      hungry.step(0.25);
-    }
-
-    expect(hungry.getNeeds().hunger).toBeGreaterThan(60);
+    expect(hungry.getNeeds().hunger).toBeGreaterThan(75);
     expect(hungry.getNeeds().money).toBe(moneyBefore);
   });
 });

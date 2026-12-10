@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_YEAR,
   GameEngine,
-  MARKET_MEAL_COST,
   MAX_AGE_YEARS,
   STARTING_AGE_YEARS,
   WORK_SHIFT_PAY,
@@ -125,17 +124,19 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     expect(snap.player.stepsTaken).toBeGreaterThan(0);
   });
 
-  it('prevents market purchase when money is below meal cost', () => {
+  it('prevents market purchase when money is below item price', () => {
     const engine = new GameEngine({ seed: 'broke-market', enableRandomEvents: false });
     const saved = engine.serialize();
-    saved.needs.money = MARKET_MEAL_COST - 1;
+    saved.needs.money = 2; // Less than cheapest food ($3 banana)
     saved.tileX = 11;
     saved.tileY = 2; // adjacent to starter market (11, 3)
     const broke = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    const started = broke.setTargetTile(11, 3);
-    expect(started).toBe(false);
-    expect(broke.getNeeds().money).toBe(MARKET_MEAL_COST - 1);
+    expect(broke.setTargetTile(11, 3)).toBe(true);
+    expect(broke.getSnapshot().activeMenu?.kind).toBe('market');
+    expect(broke.buyFoodItem('banana')).toBe(false);
+    expect(broke.buyFoodItem('sandwich')).toBe(false);
+    expect(broke.getNeeds().money).toBe(2);
   });
 
   it('keeps health, energy, and hunger clamped in [0, 100]', () => {
