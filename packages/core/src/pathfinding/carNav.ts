@@ -83,7 +83,7 @@ export function findCarPath(
   const resolvedStart =
     getTile(start.tx, start.ty) === 'road'
       ? start
-      : findNearestRoadTile(getTile, blockedTiles, start.tx, start.ty, 6);
+      : findNearestRoadTile(getTile, blockedTiles, start.tx, start.ty, 32);
   if (!resolvedStart) {
     return [];
   }

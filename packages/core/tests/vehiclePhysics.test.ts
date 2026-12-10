@@ -4,6 +4,7 @@ import {
   WeatherState,
   WorldMap,
   createDefaultCarState,
+  findCarPath,
   getVehicleTraction,
   isVehicleBlockedTile,
   sanitizeVehicleInput,
@@ -249,5 +250,154 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     const restoredCar = restored.getSnapshot().car;
     expect(restoredCar.heading).toBeCloseTo(beforePause.heading, 4);
     expect(restoredCar.speed).toBe(0);
+  });
+
+  it('reverses cleanly on grass x storm and park x storm for both manual (brake=1.0) and autopilot (brake=0.7) while preserving faster off-road coasting drag', () => {
+    const world = new WorldMap('veh-offroad-reverse');
+
+    // 1. Grass x storm: drive into East world edge at (92, 10) then reverse away
+    for (const brakeLevel of [1.0, 0.7]) {
+      const car = createDefaultCarState(92, 10, 0, true, 'grass');
+      car.controlMode = 'manual';
+      for (let i = 0; i < 180; i += 1) {
+        stepVehiclePhysics(car, 1 / 60, {
+          world,
+          weather: STORM_WEATHER,
+          hasFuel: true,
+          input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+        });
+      }
+      expect(car.surface).toBe('grass');
+      const stuckX = car.x;
+      const stuckY = car.y;
+
+      for (let i = 0; i < 120; i += 1) {
+        stepVehiclePhysics(car, 1 / 60, {
+          world,
+          weather: STORM_WEATHER,
+          hasFuel: true,
+          input: { throttle: 0, brake: brakeLevel, steer: 0.5, handbrake: false },
+        });
+      }
+      const disp = Math.hypot(car.x - stuckX, car.y - stuckY);
+      expect(car.speed).toBeLessThan(-0.5);
+      expect(disp).toBeGreaterThan(0.5);
+    }
+
+    // 2. Park x storm: find an open park tile with clearance behind it (west) and reverse
+    let parkSpot: { tx: number; ty: number } | null = null;
+    outer: for (let y = 2; y < 94; y += 1) {
+      for (let x = 3; x < 94; x += 1) {
+        if (
+          world.getTile(x, y) === 'park' &&
+          !isVehicleBlockedTile(world, x, y) &&
+          !isVehicleBlockedTile(world, x - 1, y) &&
+          !isVehicleBlockedTile(world, x - 2, y)
+        ) {
+          parkSpot = { tx: x, ty: y };
+          break outer;
+        }
+      }
+    }
+    expect(parkSpot).not.toBeNull();
+
+    for (const brakeLevel of [1.0, 0.7]) {
+      const car = createDefaultCarState(parkSpot!.tx, parkSpot!.ty, 0, true, 'park');
+      car.controlMode = 'manual';
+      const startX = car.x;
+      const startY = car.y;
+
+      for (let i = 0; i < 120; i += 1) {
+        stepVehiclePhysics(car, 1 / 60, {
+          world,
+          weather: STORM_WEATHER,
+          hasFuel: true,
+          input: { throttle: 0, brake: brakeLevel, steer: 0, handbrake: false },
+        });
+      }
+      const disp = Math.hypot(car.x - startX, car.y - startY);
+      expect(car.speed).toBeLessThan(-0.5);
+      expect(disp).toBeGreaterThan(0.5);
+    }
+
+    // 3. Coasting off-road (grass) still decelerates faster than coasting on road
+    const roadCar = createDefaultCarState(14, 12, 0, true, 'road');
+    roadCar.speed = 4.0;
+    const grassCar = createDefaultCarState(90, 10, 0, true, 'grass');
+    grassCar.speed = 4.0;
+    for (let i = 0; i < 20; i += 1) {
+      stepVehiclePhysics(roadCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+      });
+      stepVehiclePhysics(grassCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+      });
+    }
+    expect(grassCar.speed).toBeLessThan(roadCar.speed);
+  });
+
+  it('recovers smoothly via autopilot from off-road grass facing player_home without freezing', () => {
+    const engine = new GameEngine({ seed: 'probe-offroad-recovery', enableRandomEvents: false });
+    expect(engine.enterCar()).toBe(true);
+
+    // Drive manually onto grass near (8, 9) facing player_home
+    engine.setVehicleControls({ throttle: 0.8, brake: 0, steer: -0.9, handbrake: false });
+    for (let i = 0; i < 45; i += 1) {
+      engine.step(1 / 30);
+    }
+
+    const beforeGoal = engine.getSnapshot().car;
+    expect(beforeGoal.surface).toBe('grass');
+    const startDistToGoal = Math.hypot(40 - beforeGoal.x, 18 - beforeGoal.y);
+    expect(engine.setTargetTile(40, 18)).toBe(true);
+
+    for (let i = 0; i < 600; i += 1) {
+      engine.step(1 / 30);
+    }
+
+    const afterGoal = engine.getSnapshot().car;
+    const endDistToGoal = Math.hypot(40 - afterGoal.x, 18 - afterGoal.y);
+    expect(endDistToGoal).toBeLessThan(startDistToGoal - 5);
+  });
+
+  it('finds a valid road path from deep off-road tiles > 6 tiles away from any road (e.g. (2, 2))', () => {
+    const world = new WorldMap('veh-deep-offroad');
+    expect(world.getTile(2, 2)).not.toBe('road');
+
+    const path = findCarPath(
+      (tx, ty) => world.getTile(tx, ty),
+      new Set<string>(),
+      { tx: 2, ty: 2 },
+      { tx: 40, ty: 18 },
+    );
+    expect(path.length).toBeGreaterThan(10);
+    for (const step of path) {
+      expect(world.getTile(step.tx, step.ty)).toBe('road');
+    }
+  });
+
+  it('ignores NaN and Infinity dtSeconds in GameEngine.step without poisoning clock or needs', () => {
+    const engine = new GameEngine({ seed: 'veh-nan-step', enableRandomEvents: false });
+    const before = engine.getSnapshot();
+
+    engine.step(Number.NaN);
+    engine.step(Infinity);
+    engine.step(-Infinity);
+    engine.step(-5);
+    engine.step(0);
+
+    const after = engine.getSnapshot();
+    expect(Number.isFinite(after.clock.elapsedMinutes)).toBe(true);
+    expect(after.clock.elapsedMinutes).toBe(before.clock.elapsedMinutes);
+    expect(Number.isFinite(after.player.needs.health)).toBe(true);
+    expect(Number.isFinite(after.player.needs.energy)).toBe(true);
+    expect(Number.isFinite(after.player.needs.hunger)).toBe(true);
+    expect(after.player.needs).toEqual(before.player.needs);
   });
 });

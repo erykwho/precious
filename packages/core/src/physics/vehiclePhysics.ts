@@ -22,10 +22,11 @@ export const VEHICLE_AUTOPILOT_CRUISE_SPEED = 11.2;
 export const VEHICLE_MAX_REVERSE_SPEED = -3.8;
 
 export const VEHICLE_ACCEL_RATE = 9.8;
-export const VEHICLE_REVERSE_ACCEL = 5.5;
+export const VEHICLE_REVERSE_ACCEL = 6.8;
 export const VEHICLE_BRAKE_DECEL = 15.0;
 export const VEHICLE_HANDBRAKE_DECEL = 11.5;
 export const VEHICLE_COAST_DRAG = 2.1;
+export const VEHICLE_ACTIVE_ROLLING_DRAG_FACTOR = 0.15;
 export const VEHICLE_AERO_DRAG = 0.035;
 export const VEHICLE_WHEEL_RADIUS = 0.18;
 
@@ -318,10 +319,12 @@ export function stepVehiclePhysics(
       car.brakeLightsOn = input.brake > 0.05 || input.handbrake;
     }
 
-    // Rolling + aerodynamic drag
+    // Rolling + aerodynamic drag (reduced rolling resistance under active reverse torque so off-road reverse never stalls)
     if (car.speed !== 0) {
+      const activelyReversing = wantsReverse && ctx.hasFuel && car.speed <= 0;
+      const rollingDragFactor = activelyReversing ? VEHICLE_ACTIVE_ROLLING_DRAG_FACTOR : 1.0;
       const dragDecel =
-        (VEHICLE_COAST_DRAG * traction.rollingDragMult +
+        (VEHICLE_COAST_DRAG * traction.rollingDragMult * rollingDragFactor +
           VEHICLE_AERO_DRAG * car.speed * car.speed) *
         h;
       if (Math.abs(car.speed) <= dragDecel) {
@@ -489,10 +492,19 @@ export function computeAutopilotInput(
   // Sharp U-turn assist when facing away from route start
   if (Math.abs(alpha) > Math.PI * 0.72) {
     const turnSign = alpha >= 0 ? 1 : -1;
-    // Check if tile directly ahead is blocked; if so, reverse-turn briefly
-    const aheadTx = Math.round(car.x + Math.cos(car.heading) * 1.1);
-    const aheadTy = Math.round(car.y + Math.sin(car.heading) * 1.1);
-    if (isVehicleBlockedTile(world, aheadTx, aheadTy)) {
+    // Check if tiles directly ahead or along the forward turning arc are blocked; if so, reverse-turn out
+    const ahead1Tx = Math.round(car.x + Math.cos(car.heading) * 1.1);
+    const ahead1Ty = Math.round(car.y + Math.sin(car.heading) * 1.1);
+    const ahead2Tx = Math.round(car.x + Math.cos(car.heading) * 1.6);
+    const ahead2Ty = Math.round(car.y + Math.sin(car.heading) * 1.6);
+    const sideAngle = car.heading + turnSign * 0.7;
+    const sideTx = Math.round(car.x + Math.cos(sideAngle) * 1.0);
+    const sideTy = Math.round(car.y + Math.sin(sideAngle) * 1.0);
+    if (
+      isVehicleBlockedTile(world, ahead1Tx, ahead1Ty) ||
+      isVehicleBlockedTile(world, ahead2Tx, ahead2Ty) ||
+      isVehicleBlockedTile(world, sideTx, sideTy)
+    ) {
       return {
         input: { throttle: 0, brake: 0.7, steer: -turnSign, handbrake: false },
         arrived: false,

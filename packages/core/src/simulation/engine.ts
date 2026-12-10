@@ -1495,6 +1495,7 @@ export class GameEngine {
       this.speed === 0 ||
       this.activeEvent !== null ||
       this.activeDialogue !== null ||
+      !Number.isFinite(dtSeconds) ||
       dtSeconds <= 0
     ) {
       return;
