@@ -361,7 +361,9 @@ function getStreetPropZIndex(prop: StreetProp): number {
     prop.kind === 'welcome_sign' ||
     prop.kind === 'street_sign' ||
     prop.kind === 'notice_board' ||
-    prop.kind === 'fuel_pump'
+    prop.kind === 'fuel_pump' ||
+    prop.kind === 'vending_machine' ||
+    prop.kind === 'atm'
   ) {
     return base + 5.2;
   }
@@ -839,6 +841,76 @@ export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
       g.moveTo(hTop[0], hTop[1])
         .quadraticCurveTo(hCtrl[0], hCtrl[1], hBot[0], hBot[1])
         .stroke({ color: 0x1e293b, width: 1.8 });
+      return g;
+    }
+
+    case 'vending_machine': {
+      // Crimson vending machine cabinet
+      drawIsoPrism(g, 0, 0, -0.22, -0.18, 0.22, 0.18, 0, 27, 0xef4444, 0xdc2626, 0x991b1b);
+      // Illuminated glass snack window on south face
+      const v0 = isoLocal(0, 0, -0.16, 0.185, 10);
+      const v1 = isoLocal(0, 0, 0.09, 0.185, 10);
+      const v2 = isoLocal(0, 0, 0.09, 0.185, 24);
+      const v3 = isoLocal(0, 0, -0.16, 0.185, 24);
+      g.poly([...v0, ...v1, ...v2, ...v3]).fill({ color: 0xbae6fd, alpha: 0.88 });
+      // 3 rows of colorful snack/drink items
+      const rowColors = [0xf59e0b, 0x22c55e, 0x38bdf8];
+      for (let r = 0; r < 3; r += 1) {
+        const rz = 21 - r * 4;
+        for (let c = 0; c < 3; c += 1) {
+          const rx = -0.11 + c * 0.075;
+          const pt = isoLocal(0, 0, rx, 0.19, rz);
+          g.circle(pt[0], pt[1], 1.5).fill(rowColors[(r + c) % rowColors.length]!);
+        }
+      }
+      // Dark dispense tray at bottom
+      const d0 = isoLocal(0, 0, -0.15, 0.185, 3);
+      const d1 = isoLocal(0, 0, 0.12, 0.185, 3);
+      const d2 = isoLocal(0, 0, 0.12, 0.185, 7.5);
+      const d3 = isoLocal(0, 0, -0.15, 0.185, 7.5);
+      g.poly([...d0, ...d1, ...d2, ...d3]).fill(0x0f172a);
+      // Coin/keypad strip
+      const k0 = isoLocal(0, 0, 0.12, 0.188, 12);
+      const k1 = isoLocal(0, 0, 0.18, 0.188, 12);
+      const k2 = isoLocal(0, 0, 0.18, 0.188, 22);
+      const k3 = isoLocal(0, 0, 0.12, 0.188, 22);
+      g.poly([...k0, ...k1, ...k2, ...k3]).fill(0x1e293b);
+      return g;
+    }
+
+    case 'atm': {
+      // Navy & slate bank ATM kiosk
+      drawIsoPrism(g, 0, 0, -0.2, -0.18, 0.2, 0.18, 0, 25, 0x2563eb, 0x1e3a8a, 0x0f172a);
+      // Glowing cyan screen
+      const sc0 = isoLocal(0, 0, -0.14, 0.185, 14);
+      const sc1 = isoLocal(0, 0, 0.14, 0.185, 14);
+      const sc2 = isoLocal(0, 0, 0.14, 0.185, 21.5);
+      const sc3 = isoLocal(0, 0, -0.14, 0.185, 21.5);
+      g.poly([...sc0, ...sc1, ...sc2, ...sc3]).fill(0x38bdf8);
+      // Silver keypad
+      const kp0 = isoLocal(0, 0, -0.12, 0.188, 9);
+      const kp1 = isoLocal(0, 0, 0.06, 0.188, 9);
+      const kp2 = isoLocal(0, 0, 0.06, 0.188, 12.5);
+      const kp3 = isoLocal(0, 0, -0.12, 0.188, 12.5);
+      g.poly([...kp0, ...kp1, ...kp2, ...kp3]).fill(0xcbd5e1);
+      // Green card slot indicator
+      const cs0 = isoLocal(0, 0, 0.1, 0.19, 10.5);
+      const cs1 = isoLocal(0, 0, 0.15, 0.19, 10.5);
+      g.moveTo(cs0[0], cs0[1]).lineTo(cs1[0], cs1[1]).stroke({ color: 0x22c55e, width: 1.8 });
+      return g;
+    }
+
+    case 'water_fountain': {
+      // Stone/steel drinking fountain pedestal
+      drawIsoPrism(g, 0, 0, -0.16, -0.16, 0.16, 0.16, 0, 14, 0xcbd5e1, 0x94a3b8, 0x64748b);
+      // Recessed chrome basin on top
+      const top = isoLocal(0, 0, 0, 0, 14.5);
+      g.ellipse(top[0], top[1], 7, 3.6).fill(0xe2e8f0).stroke({ color: 0x475569, width: 1 });
+      // Tiny arched spout & cyan water drop
+      g.moveTo(top[0] - 4, top[1] - 1)
+        .quadraticCurveTo(top[0] - 1, top[1] - 6, top[0] + 2, top[1] - 1)
+        .stroke({ color: 0x38bdf8, width: 1.4 });
+      g.circle(top[0] + 2, top[1], 1.4).fill(0x0ea5e9);
       return g;
     }
   }

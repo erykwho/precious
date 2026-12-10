@@ -24,20 +24,34 @@ export interface VisibilityQuery {
   nearRadius?: number;
   halfAngleRad?: number;
   getEdgeBetween: (fromTx: number, fromTy: number, toTx: number, toTy: number) => EdgeKind;
+  /** Optional curtain check: closed curtains on a 'window' edge dynamically block line-of-sight */
+  isCurtainClosed?: (fromTx: number, fromTy: number, toTx: number, toTy: number) => boolean;
 }
 
 /**
  * Checks line-of-sight from origin to target tile using DDA grid-edge traversal.
- * Walls and closed doors block vision; windows allow vision when reasonably close.
+ * Walls, closed doors, and curtained windows block vision; open windows allow vision when reasonably close.
  */
 function hasLineOfSight(
   origin: TileCoord,
   target: TileCoord,
   getEdgeBetween: (fromTx: number, fromTy: number, toTx: number, toTy: number) => EdgeKind,
+  isCurtainClosed?: (fromTx: number, fromTy: number, toTx: number, toTy: number) => boolean,
 ): boolean {
   if (origin.tx === target.tx && origin.ty === target.ty) {
     return true;
   }
+
+  const blocksSegment = (fx: number, fy: number, tx: number, ty: number): boolean => {
+    const edge = getEdgeBetween(fx, fy, tx, ty);
+    if (isEdgeBlockingVision(edge)) {
+      return true;
+    }
+    if (edge === 'window' && isCurtainClosed?.(fx, fy, tx, ty)) {
+      return true;
+    }
+    return false;
+  };
 
   const dx = target.tx - origin.tx;
   const dy = target.ty - origin.ty;
@@ -60,21 +74,20 @@ function hasLineOfSight(
 
     // Handle diagonal corner step by checking both orthogonal paths
     if (nextTx !== curTx && nextTy !== curTy) {
-      const e1a = getEdgeBetween(curTx, curTy, nextTx, curTy);
-      const e1b = getEdgeBetween(nextTx, curTy, nextTx, nextTy);
-      const e2a = getEdgeBetween(curTx, curTy, curTx, nextTy);
-      const e2b = getEdgeBetween(curTx, nextTy, nextTx, nextTy);
-
-      const path1Blocked = isEdgeBlockingVision(e1a) || isEdgeBlockingVision(e1b);
-      const path2Blocked = isEdgeBlockingVision(e2a) || isEdgeBlockingVision(e2b);
+      const path1Blocked =
+        blocksSegment(curTx, curTy, nextTx, curTy) ||
+        blocksSegment(nextTx, curTy, nextTx, nextTy);
+      const path2Blocked =
+        blocksSegment(curTx, curTy, curTx, nextTy) ||
+        blocksSegment(curTx, nextTy, nextTx, nextTy);
       if (path1Blocked && path2Blocked) {
         return false;
       }
     } else {
-      const edge = getEdgeBetween(curTx, curTy, nextTx, nextTy);
-      if (isEdgeBlockingVision(edge)) {
+      if (blocksSegment(curTx, curTy, nextTx, nextTy)) {
         return false;
       }
+      const edge = getEdgeBetween(curTx, curTy, nextTx, nextTy);
       if (edge === 'window') {
         const distFromOrigin = Math.hypot(curTx - origin.tx, curTy - origin.ty);
         if (distFromOrigin > 3.5) {
@@ -98,7 +111,7 @@ function hasLineOfSight(
  * Computes Project Zomboid-style visible tiles:
  * - 360-degree near perception radius (awareness right next to the player)
  * - Directional vision cone along (facingX, facingY)
- * - Blocked by walls and closed doors via edge-aware raycasting
+ * - Blocked by walls, closed doors, and closed curtains via edge-aware raycasting
  */
 export function computeVisibleTiles(query: VisibilityQuery): Set<string> {
   const {
@@ -109,6 +122,7 @@ export function computeVisibleTiles(query: VisibilityQuery): Set<string> {
     nearRadius = VISION_NEAR_RADIUS,
     halfAngleRad = VISION_CONE_HALF_ANGLE_RAD,
     getEdgeBetween,
+    isCurtainClosed,
   } = query;
 
   const visible = new Set<string>();
@@ -143,7 +157,7 @@ export function computeVisibleTiles(query: VisibilityQuery): Set<string> {
 
       const tx = origin.tx + dx;
       const ty = origin.ty + dy;
-      if (hasLineOfSight(origin, { tx, ty }, getEdgeBetween)) {
+      if (hasLineOfSight(origin, { tx, ty }, getEdgeBetween, isCurtainClosed)) {
         visible.add(tileKey(tx, ty));
       }
     }

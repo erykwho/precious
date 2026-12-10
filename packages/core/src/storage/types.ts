@@ -20,6 +20,13 @@ export interface SavedLifeState {
   nextEventCheckMinute?: number;
   exploredTiles?: string[];
   openDoors?: string[];
+  lockedDoors?: string[];
+  openWindows?: string[];
+  closedCurtains?: string[];
+  litRooms?: string[];
+  carFuel?: number;
+  searchedContainers?: string[];
+  carTrunkStock?: InventorySlot[];
   inventoryItems?: InventorySlot[];
   fridgeStock?: InventorySlot[];
   carTileX?: number;

@@ -11,6 +11,7 @@ import {
   ActionKind,
   ActiveAction,
   ActiveFoodMenu,
+  ActiveNotice,
   CarState,
   DeathCause,
   GameSnapshot,
@@ -20,6 +21,7 @@ import {
   MinimapMarker,
   Needs,
   PlayerState,
+  WorldInteractionOption,
 } from '../entities/types.js';
 import {
   EVENT_CHECK_INTERVAL_MINUTES,
@@ -32,11 +34,15 @@ import {
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
 import {
+  CAR_TRUNK_MAX_ITEMS,
   FOOD_CATALOG,
   FoodItemId,
   INVENTORY_MAX_ITEMS,
   InventorySlot,
+  SHOP_CATALOGS,
+  ShopKind,
   countInventoryItems,
+  createStarterCarTrunkStock,
   createStarterFridgeStock,
 } from '../inventory/items.js';
 import {
@@ -53,7 +59,7 @@ import {
   smoothPath,
 } from '../pathfinding/astar.js';
 import { CAR_DRIVE_TILES_PER_REAL_SECOND, findCarPath } from '../pathfinding/carNav.js';
-import { hashSeed } from '../rng/prng.js';
+import { hashCoords, hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import {
   VISION_RADIUS_INDOOR,
@@ -62,13 +68,39 @@ import {
   vectorToFacingDirection,
 } from '../vision/visibility.js';
 import { WorldMap } from '../world/chunkGenerator.js';
+import { FIXED_CITIES, getCityAtTile } from '../world/fixedWorld.js';
+import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
 import {
   Chunk,
+  CityId,
   FurnitureProp,
   Poi,
+  getEdgeKeyBetween,
   isEdgeBlockingMovement,
+  parseEdgeKey,
+  roomKey,
   tileKey,
 } from '../world/types.js';
+import {
+  ATM_DAILY_BONUS,
+  BUS_FARE,
+  CAR_FUEL_PER_TILE,
+  CITY_DISPLAY_NAMES,
+  CLINIC_CARE_COST,
+  EMERGENCY_FUEL_AMOUNT,
+  EMERGENCY_FUEL_COST,
+  KNOCK_RESPONSES_DAY,
+  KNOCK_RESPONSES_NIGHT,
+  MAX_CAR_FUEL,
+  RADIO_BROADCASTS,
+  ROOM_DISPLAY_NAMES,
+  SearchableContainerKind,
+  TV_BROADCASTS,
+  VENDING_PRICE,
+  getShopKindForBuilding,
+  pickContainerLoot,
+  pickVendingItem,
+} from './worldInteractions.js';
 
 export const MAX_STEP_DT_SECONDS = 0.25;
 export const WALK_TILES_PER_REAL_SECOND = 4.2;
@@ -122,9 +154,20 @@ export class GameEngine {
   private visibleTiles: Set<string>;
   private exploredTiles: Set<string>;
   private openDoors: Set<string>;
+  private lockedDoors: Set<string>;
+  private openWindows: Set<string>;
+  private closedCurtains: Set<string>;
+  private litRooms: Set<string>;
+  private carFuel: number;
+  private searchedContainers: Set<string>;
+  private carTrunkStock: InventorySlot[];
   private inventoryItems: InventorySlot[];
   private fridgeStock: InventorySlot[];
   private activeMenu: ActiveFoodMenu | null;
+  private activeShopKind: ShopKind | null;
+  private activeNotice: ActiveNotice | null;
+  private interactionCounter: number;
+  private lastAtmBonusDay: number;
   private activeDialogue: ActiveDialogue | null;
   private dialogueUsedTopics: Set<DialogueTopic>;
   private dialogueCounter: number;
@@ -187,9 +230,20 @@ export class GameEngine {
     this.visibleTiles = new Set<string>();
     this.exploredTiles = new Set<string>();
     this.openDoors = new Set<string>();
+    this.lockedDoors = new Set<string>();
+    this.openWindows = new Set<string>();
+    this.closedCurtains = new Set<string>();
+    this.litRooms = new Set<string>();
+    this.carFuel = MAX_CAR_FUEL;
+    this.searchedContainers = new Set<string>();
+    this.carTrunkStock = createStarterCarTrunkStock();
     this.inventoryItems = [{ itemId: 'cereal_bar', quantity: 1 }];
     this.fridgeStock = createStarterFridgeStock();
     this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
+    this.interactionCounter = 0;
+    this.lastAtmBonusDay = 0;
     this.activeDialogue = null;
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
@@ -232,6 +286,29 @@ export class GameEngine {
       engine.world.applyOpenDoors(saved.openDoors);
     }
 
+    if (saved.lockedDoors && saved.lockedDoors.length > 0) {
+      const validLocked = saved.lockedDoors.filter((k) => engine.isPlayerHomeEdge(k));
+      engine.lockedDoors = new Set(validLocked);
+      for (const k of validLocked) {
+        engine.openDoors.delete(k);
+      }
+      engine.world.applyLockedDoors(validLocked);
+    }
+
+    engine.openWindows = new Set(saved.openWindows ?? []);
+    engine.closedCurtains = new Set(saved.closedCurtains ?? []);
+    engine.litRooms = new Set(saved.litRooms ?? []);
+    engine.searchedContainers = new Set(saved.searchedContainers ?? []);
+    engine.carFuel =
+      typeof saved.carFuel === 'number' && Number.isFinite(saved.carFuel)
+        ? Math.max(0, Math.min(MAX_CAR_FUEL, saved.carFuel))
+        : MAX_CAR_FUEL;
+    engine.carTrunkStock = saved.carTrunkStock
+      ? saved.carTrunkStock
+          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
+          .map((s) => ({ ...s }))
+      : createStarterCarTrunkStock();
+
     engine.exploredTiles = new Set(saved.exploredTiles ?? []);
     engine.inventoryItems = saved.inventoryItems
       ? saved.inventoryItems
@@ -244,6 +321,8 @@ export class GameEngine {
           .map((s) => ({ ...s }))
       : createStarterFridgeStock();
     engine.activeMenu = null;
+    engine.activeShopKind = null;
+    engine.activeNotice = null;
 
     const rawCarTx = saved.carTileX ?? 6;
     const rawCarTy = saved.carTileY ?? 12;
@@ -269,7 +348,7 @@ export class GameEngine {
       if (!playerSyncedToValidCar) {
         rescuedPosition = true;
       }
-    } else if (!engine.world.isTileEscapable(saved.tileX, saved.tileY)) {
+    } else if (!engine.world.isTileEscapable(saved.tileX, saved.tileY, engine.lockedDoors)) {
       const rescued = engine.world.findNearestSafeOutdoorTile(saved.tileX, saved.tileY);
       playerTx = rescued.tx;
       playerTy = rescued.ty;
@@ -350,6 +429,13 @@ export class GameEngine {
       nextEventCheckMinute: this.nextEventCheckMinute,
       exploredTiles: Array.from(this.exploredTiles),
       openDoors: Array.from(this.openDoors),
+      lockedDoors: Array.from(this.lockedDoors),
+      openWindows: Array.from(this.openWindows),
+      closedCurtains: Array.from(this.closedCurtains),
+      litRooms: Array.from(this.litRooms),
+      carFuel: this.carFuel,
+      searchedContainers: Array.from(this.searchedContainers),
+      carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
       inventoryItems: this.inventoryItems.map((s) => ({ ...s })),
       fridgeStock: this.fridgeStock.map((s) => ({ ...s })),
       carTileX: this.car.tileX,
@@ -437,6 +523,20 @@ export class GameEngine {
         : null,
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
+      openDoors: Array.from(this.openDoors),
+      lockedDoors: Array.from(this.lockedDoors),
+      openWindows: Array.from(this.openWindows),
+      closedCurtains: Array.from(this.closedCurtains),
+      litRooms: Array.from(this.litRooms),
+      carFuel: Math.round(this.carFuel),
+      searchedContainers: Array.from(this.searchedContainers),
+      carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
+      currentCityId: getCityAtTile(this.player.tileX, this.player.tileY).id,
+      nearbyInteractions: this.computeNearbyInteractions(),
+      activeShopKind: this.activeShopKind,
+      activeNotice: this.activeNotice
+        ? { title: this.activeNotice.title, lines: [...this.activeNotice.lines] }
+        : null,
     };
   }
 
@@ -587,7 +687,7 @@ export class GameEngine {
       return false;
     }
 
-    if (!this.world.isTileEscapable(this.player.tileX, this.player.tileY)) {
+    if (!this.world.isTileEscapable(this.player.tileX, this.player.tileY, this.lockedDoors)) {
       const rescued = this.world.findNearestSafeOutdoorTile(this.player.tileX, this.player.tileY);
       this.player.x = rescued.tx;
       this.player.y = rescued.ty;
@@ -614,11 +714,17 @@ export class GameEngine {
     const tileY = Math.round(ty);
 
     this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
     this.player.pendingNpcId = null;
     this.player.pendingBoardCar = false;
 
     // When driving, use collision-avoiding road navigation (stays on wide roads & avoids NPCs)
     if (this.car.inCar) {
+      if (this.carFuel <= 0) {
+        this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
+        return false;
+      }
       const carPath = findCarPath(
         (x, y) => this.world.getTile(x, y),
         this.getBlockedRoadTileKeys(),
@@ -757,9 +863,15 @@ export class GameEngine {
     const tileY = Math.round(ty);
 
     this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
     this.player.pendingBoardCar = false;
 
     if (this.car.inCar) {
+      if (this.carFuel <= 0) {
+        this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
+        return false;
+      }
       const carPath = findCarPath(
         (x, y) => this.world.getTile(x, y),
         this.getBlockedRoadTileKeys(),
@@ -1181,6 +1293,10 @@ export class GameEngine {
       facingY: this.player.facingY,
       radius,
       getEdgeBetween: (fx, fy, tx, ty) => this.world.getEdgeBetween(fx, fy, tx, ty),
+      isCurtainClosed: (fx, fy, tx, ty) => {
+        const eKey = getEdgeKeyBetween(fx, fy, tx, ty);
+        return eKey !== null && this.closedCurtains.has(eKey);
+      },
     });
 
     for (const key of this.visibleTiles) {
@@ -1228,10 +1344,45 @@ export class GameEngine {
       this.player.insidePoiId = null;
     }
     this.activeMenu = null;
+    this.activeShopKind = null;
+  }
+
+  public closeNotice(): void {
+    this.activeNotice = null;
   }
 
   public buyFoodItem(itemId: FoodItemId): boolean {
-    if (this.status === 'dead' || this.activeMenu?.kind !== 'market') {
+    const shopKind: ShopKind | null =
+      this.activeMenu?.shopKind ?? (this.activeMenu?.kind === 'market' ? 'market' : null);
+    if (this.status === 'dead' || !shopKind) {
+      return false;
+    }
+    return this.executeShopPurchase(shopKind, itemId);
+  }
+
+  public buyShopItem(shopKind: ShopKind, itemId: FoodItemId): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    if (this.activeShopKind !== shopKind) {
+      const building = this.world.getBuildingAt(this.player.tileX, this.player.tileY);
+      const insideMatching = building !== null && getShopKindForBuilding(building.kind) === shopKind;
+      if (!insideMatching) {
+        return false;
+      }
+      this.activeMenu = {
+        kind: shopKind,
+        title: building.name,
+        shopKind,
+      };
+      this.activeShopKind = shopKind;
+    }
+    return this.executeShopPurchase(shopKind, itemId);
+  }
+
+  private executeShopPurchase(shopKind: ShopKind, itemId: FoodItemId): boolean {
+    const catalog = SHOP_CATALOGS[shopKind];
+    if (!catalog || !catalog.items.includes(itemId)) {
       return false;
     }
     const item = FOOD_CATALOG[itemId];
@@ -1277,6 +1428,53 @@ export class GameEngine {
     return true;
   }
 
+  public storeInCarTrunk(itemId: FoodItemId): boolean {
+    if (this.status === 'dead' || this.activeMenu?.kind !== 'car_trunk') {
+      return false;
+    }
+    const item = FOOD_CATALOG[itemId];
+    if (!item) {
+      return false;
+    }
+    const invSlot = this.inventoryItems.find((s) => s.itemId === itemId);
+    if (!invSlot || invSlot.quantity <= 0) {
+      return false;
+    }
+    if (countInventoryItems(this.carTrunkStock) >= CAR_TRUNK_MAX_ITEMS) {
+      this.pushLog(`Porta-malas cheio (${CAR_TRUNK_MAX_ITEMS} itens).`);
+      return false;
+    }
+
+    this.removeItemFromSlots(this.inventoryItems, itemId, 1);
+    this.addItemToSlots(this.carTrunkStock, itemId, 1);
+    this.pushLog(`Guardou ${item.icon} ${item.name} no porta-malas.`);
+    return true;
+  }
+
+  public takeFromCarTrunk(itemId: FoodItemId): boolean {
+    if (this.status === 'dead' || this.activeMenu?.kind !== 'car_trunk') {
+      return false;
+    }
+    const item = FOOD_CATALOG[itemId];
+    if (!item) {
+      return false;
+    }
+    const trunkSlot = this.carTrunkStock.find((s) => s.itemId === itemId);
+    if (!trunkSlot || trunkSlot.quantity <= 0) {
+      this.pushLog(`${item.name} não está no porta-malas.`);
+      return false;
+    }
+    if (countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
+      this.pushLog(`Inventário cheio (${INVENTORY_MAX_ITEMS} itens).`);
+      return false;
+    }
+
+    this.removeItemFromSlots(this.carTrunkStock, itemId, 1);
+    this.addItemToSlots(this.inventoryItems, itemId, 1);
+    this.pushLog(`Retirou ${item.icon} ${item.name} do porta-malas.`);
+    return true;
+  }
+
   public consumeInventoryItem(itemId: FoodItemId): boolean {
     if (this.status === 'dead' || this.activeEvent !== null) {
       return false;
@@ -1291,11 +1489,29 @@ export class GameEngine {
     }
 
     this.removeItemFromSlots(this.inventoryItems, itemId, 1);
-    this.player.needs.hunger = clampNeed(this.player.needs.hunger + item.hungerRestore);
+    if (item.hungerRestore > 0) {
+      this.player.needs.hunger = clampNeed(this.player.needs.hunger + item.hungerRestore);
+    }
     if (item.energyRestore > 0) {
       this.player.needs.energy = clampNeed(this.player.needs.energy + item.energyRestore);
     }
-    this.pushLog(`Comeu ${item.icon} ${item.name} (+${item.hungerRestore} fome).`);
+    if (item.healthRestore > 0) {
+      this.player.needs.health = clampNeed(this.player.needs.health + item.healthRestore);
+    }
+    const verb =
+      item.category === 'drink'
+        ? 'Tomou'
+        : item.category === 'medical'
+          ? 'Usou'
+          : item.category === 'book'
+            ? 'Leu'
+            : 'Comeu';
+    const parts: string[] = [];
+    if (item.hungerRestore > 0) parts.push(`+${item.hungerRestore} fome`);
+    if (item.energyRestore > 0) parts.push(`+${item.energyRestore} energia`);
+    if (item.healthRestore > 0) parts.push(`+${item.healthRestore} saúde`);
+    const suffix = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    this.pushLog(`${verb} ${item.icon} ${item.name}${suffix}.`);
     return true;
   }
 
@@ -1323,7 +1539,8 @@ export class GameEngine {
   private startPoiAction(poi: Poi): boolean {
     if (poi.kind === 'market') {
       this.player.insidePoiId = poi.id;
-      this.activeMenu = { kind: 'market', title: poi.name };
+      this.activeMenu = { kind: 'market', title: poi.name, shopKind: 'market' };
+      this.activeShopKind = 'market';
       this.pushLog(`Entrou em ${poi.name}. Escolha o que comprar.`);
       return true;
     } else if (poi.kind === 'home') {
@@ -1348,6 +1565,7 @@ export class GameEngine {
   private startFurnitureAction(furniture: FurnitureProp): boolean {
     if (furniture.kind === 'fridge') {
       this.activeMenu = { kind: 'fridge', title: furniture.name };
+      this.activeShopKind = null;
       this.pushLog('Abriu a geladeira de casa.');
       return true;
     }
@@ -1357,6 +1575,15 @@ export class GameEngine {
         const poi = this.world.getPoiById(building.poiId);
         if (poi) {
           return this.startPoiAction(poi);
+        }
+      }
+      if (furniture.kind === 'cash_register' && building) {
+        const shopKind = getShopKindForBuilding(building.kind);
+        if (shopKind) {
+          this.activeMenu = { kind: shopKind, title: building.name, shopKind };
+          this.activeShopKind = shopKind;
+          this.pushLog(`Abriu o balcão de ${building.name}.`);
+          return true;
         }
       }
       return false;
@@ -1497,6 +1724,21 @@ export class GameEngine {
         this.player.tileY = nextDiscreteY;
         this.player.stepsTaken += 1;
         tileChanged = true;
+
+        if (this.car.inCar) {
+          this.carFuel = Math.max(0, Math.round((this.carFuel - CAR_FUEL_PER_TILE) * 100) / 100);
+          if (this.carFuel <= 0) {
+            this.car.x = this.player.x;
+            this.car.y = this.player.y;
+            this.car.tileX = this.player.tileX;
+            this.car.tileY = this.player.tileY;
+            this.player.path = [];
+            this.pushLog(
+              'O combustível acabou! Abasteça no Posto Sol ou use o galão de emergência.',
+            );
+            break;
+          }
+        }
       }
 
       if (this.car.inCar) {
@@ -1629,6 +1871,1033 @@ export class GameEngine {
     this.nextLogId += 1;
     if (this.logs.length > MAX_LOG_ENTRIES) {
       this.logs.shift();
+    }
+  }
+
+  private isPlayerHomeEdge(eKey: string): boolean {
+    const parsed = parseEdgeKey(eKey);
+    if (!parsed) {
+      return false;
+    }
+    const { tx, ty, side } = parsed;
+    const ox = side === 'west' ? tx - 1 : tx;
+    const oy = side === 'north' ? ty - 1 : ty;
+    return (
+      this.world.getBuildingAt(tx, ty)?.id === PLAYER_HOME_ID ||
+      this.world.getBuildingAt(ox, oy)?.id === PLAYER_HOME_ID
+    );
+  }
+
+  private computeNearbyInteractions(): WorldInteractionOption[] {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      return [];
+    }
+
+    const options: WorldInteractionOption[] = [];
+    const px = this.player.tileX;
+    const py = this.player.tileY;
+
+    if (this.car.inCar) {
+      // Scan for fuel_pump within Manhattan distance <= 3
+      let foundPump = false;
+      for (let dy = -3; dy <= 3 && !foundPump; dy += 1) {
+        for (let dx = -3; dx <= 3 && !foundPump; dx += 1) {
+          if (Math.abs(dx) + Math.abs(dy) > 3) {
+            continue;
+          }
+          const prop = this.world.getStreetPropAt(px + dx, py + dy);
+          if (prop && prop.kind === 'fuel_pump') {
+            const needed = Math.max(0, MAX_CAR_FUEL - Math.round(this.carFuel));
+            const cost = needed > 0 ? Math.max(2, Math.ceil(needed * 0.25)) : 0;
+            options.push({
+              id: `car:refuel:${prop.id}`,
+              kind: 'car_refuel',
+              label: needed > 0 ? `Abastecer ($${cost})` : 'Tanque Cheio',
+              icon: '⛽',
+              targetTx: prop.tx,
+              targetTy: prop.ty,
+              priority: 95,
+              disabled: needed <= 0 || this.player.needs.money < cost,
+              detail: needed > 0 ? `Encher tanque (${Math.round(this.carFuel)}% → 100%)` : 'Tanque já está cheio',
+            });
+            foundPump = true;
+          }
+        }
+      }
+
+      if (this.carFuel <= 10) {
+        const fee = this.player.needs.money >= EMERGENCY_FUEL_COST ? EMERGENCY_FUEL_COST : 0;
+        options.push({
+          id: 'car:emergency_fuel',
+          kind: 'car_emergency_fuel',
+          label: fee > 0 ? `Galão Emergência ($${fee})` : 'Galão Emergência (Grátis)',
+          icon: '🛢️',
+          targetTx: this.car.tileX,
+          targetTy: this.car.tileY,
+          priority: 96,
+          detail: `Reabastece até ${EMERGENCY_FUEL_AMOUNT}% para chegar ao Posto Sol`,
+        });
+      }
+
+      return options.sort((a, b) => b.priority - a.priority);
+    }
+
+    // 1. Scan 4 adjacent edges (doors, home locks, neighbor knocks, windows, curtains)
+    const cardinals: ReadonlyArray<readonly [number, number]> = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+    for (const [dx, dy] of cardinals) {
+      const nx = px + dx;
+      const ny = py + dy;
+      const eKey = getEdgeKeyBetween(px, py, nx, ny);
+      if (!eKey) {
+        continue;
+      }
+      const parsed = parseEdgeKey(eKey);
+      if (!parsed) {
+        continue;
+      }
+      const edge = this.world.getEdgeBetween(px, py, nx, ny);
+
+      if (edge === 'door_open' || edge === 'door_closed') {
+        options.push({
+          id: `door:toggle:${eKey}`,
+          kind: 'door_toggle',
+          label: edge === 'door_open' ? 'Fechar Porta' : 'Abrir Porta',
+          icon: '🚪',
+          targetTx: parsed.tx,
+          targetTy: parsed.ty,
+          edgeSide: parsed.side,
+          priority: 82,
+        });
+        if (this.isPlayerHomeEdge(eKey)) {
+          options.push({
+            id: `door:lock:${eKey}`,
+            kind: 'door_lock',
+            label: 'Trancar Porta',
+            icon: '🔒',
+            targetTx: parsed.tx,
+            targetTy: parsed.ty,
+            edgeSide: parsed.side,
+            priority: 76,
+          });
+        }
+      } else if (edge === 'door_locked') {
+        if (this.isPlayerHomeEdge(eKey)) {
+          options.push({
+            id: `door:lock:${eKey}`,
+            kind: 'door_lock',
+            label: 'Destrancar Porta',
+            icon: '🔓',
+            targetTx: parsed.tx,
+            targetTy: parsed.ty,
+            edgeSide: parsed.side,
+            priority: 86,
+          });
+        } else {
+          options.push({
+            id: `door:knock:${eKey}`,
+            kind: 'door_knock',
+            label: 'Bater na Porta',
+            icon: '✊',
+            targetTx: parsed.tx,
+            targetTy: parsed.ty,
+            edgeSide: parsed.side,
+            priority: 80,
+          });
+        }
+      } else if (edge === 'window') {
+        const isOpen = this.openWindows.has(eKey);
+        const isCurtainClosed = this.closedCurtains.has(eKey);
+        options.push({
+          id: `curtain:toggle:${eKey}`,
+          kind: 'curtain_toggle',
+          label: isCurtainClosed ? 'Abrir Cortina' : 'Fechar Cortina',
+          icon: '🪟',
+          targetTx: parsed.tx,
+          targetTy: parsed.ty,
+          edgeSide: parsed.side,
+          priority: 74,
+        });
+        options.push({
+          id: `window:toggle:${eKey}`,
+          kind: 'window_toggle',
+          label: isOpen ? 'Fechar Janela' : 'Abrir Janela',
+          icon: '🌬️',
+          targetTx: parsed.tx,
+          targetTy: parsed.ty,
+          edgeSide: parsed.side,
+          priority: 72,
+        });
+      }
+    }
+
+    // 2. Current room light switch
+    if (this.player.currentBuildingId !== null) {
+      const currentRoom = this.world.getRoomAt(px, py);
+      if (currentRoom) {
+        const rKey = roomKey(this.player.currentBuildingId, currentRoom);
+        const isLit = this.litRooms.has(rKey);
+        const roomLabel = ROOM_DISPLAY_NAMES[currentRoom] ?? 'Cômodo';
+        options.push({
+          id: `light:toggle:${rKey}`,
+          kind: 'light_toggle',
+          label: isLit ? `Apagar Luz (${roomLabel})` : `Acender Luz (${roomLabel})`,
+          icon: '💡',
+          targetTx: px,
+          targetTy: py,
+          priority: 64,
+        });
+      }
+    }
+
+    // 3. Adjacent interior furniture & appliances
+    for (const [dx, dy] of cardinals) {
+      const fx = px + dx;
+      const fy = py + dy;
+      if (isEdgeBlockingMovement(this.world.getEdgeBetween(px, py, fx, fy))) {
+        continue;
+      }
+      const furniture = this.world.getFurnitureAt(fx, fy);
+      if (!furniture) {
+        continue;
+      }
+      const building = this.world.getBuildingAt(fx, fy);
+      const shopKind = building ? getShopKindForBuilding(building.kind) : null;
+
+      switch (furniture.kind) {
+        case 'bed':
+          options.push({
+            id: `bed:rest:${furniture.id}`,
+            kind: 'bed_rest',
+            label: 'Dormir na Cama',
+            icon: '🛏️',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 90,
+          });
+          break;
+        case 'fridge':
+          if (building?.id === PLAYER_HOME_ID) {
+            options.push({
+              id: `fridge:open:${furniture.id}`,
+              kind: 'fridge_open',
+              label: 'Abrir Geladeira',
+              icon: '🧊',
+              targetTx: fx,
+              targetTy: fy,
+              priority: 90,
+            });
+          } else {
+            const searched = this.searchedContainers.has(furniture.id);
+            options.push({
+              id: `container:search:fridge:${furniture.id}`,
+              kind: 'container_search',
+              label: searched ? 'Geladeira Vasculhada' : 'Vasculhar Geladeira',
+              icon: '🧊',
+              targetTx: fx,
+              targetTy: fy,
+              priority: 78,
+              disabled: searched,
+            });
+          }
+          break;
+        case 'cash_register':
+          if (shopKind) {
+            const shopDef = SHOP_CATALOGS[shopKind];
+            options.push({
+              id: `shop:open:${shopKind}:${furniture.id}`,
+              kind: 'shop_open',
+              label: `Abrir ${shopDef.title}`,
+              icon: shopDef.icon,
+              targetTx: fx,
+              targetTy: fy,
+              priority: 92,
+              shopKind,
+            });
+          }
+          break;
+        case 'pastry_case':
+          if (shopKind) {
+            const shopDef = SHOP_CATALOGS[shopKind];
+            options.push({
+              id: `shop:open:${shopKind}:${furniture.id}`,
+              kind: 'shop_open',
+              label: `Ver ${shopDef.title}`,
+              icon: shopDef.icon,
+              targetTx: fx,
+              targetTy: fy,
+              priority: 88,
+              shopKind,
+            });
+          }
+          break;
+        case 'desk':
+          if (building?.poiId) {
+            const poi = this.world.getPoiById(building.poiId);
+            if (poi && poi.kind === 'work') {
+              options.push({
+                id: `work:shift:${poi.id}`,
+                kind: 'work_shift',
+                label: 'Trabalhar (4h)',
+                icon: '💼',
+                targetTx: fx,
+                targetTy: fy,
+                priority: 92,
+              });
+            }
+          }
+          break;
+        case 'stove':
+          options.push({
+            id: `appliance:stove:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Cozinhar Refeição',
+            icon: '🍳',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 84,
+          });
+          break;
+        case 'sink':
+          options.push({
+            id: `appliance:sink:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Lavar o Rosto',
+            icon: '🚰',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 78,
+          });
+          break;
+        case 'shower':
+          options.push({
+            id: `appliance:shower:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Tomar Banho',
+            icon: '🚿',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 80,
+          });
+          break;
+        case 'toilet':
+          options.push({
+            id: `appliance:toilet:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Usar Banheiro',
+            icon: '🚽',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 76,
+          });
+          break;
+        case 'tv':
+          options.push({
+            id: `appliance:tv:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Assistir TV',
+            icon: '📺',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 78,
+          });
+          break;
+        case 'radio':
+          options.push({
+            id: `appliance:radio:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Ouvir Rádio',
+            icon: '📻',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 76,
+          });
+          break;
+        case 'sofa':
+          options.push({
+            id: `appliance:sofa:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Descansar no Sofá',
+            icon: '🛋️',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 80,
+          });
+          break;
+        case 'chair':
+          options.push({
+            id: `appliance:chair:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Sentar na Cadeira',
+            icon: '🪑',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 70,
+          });
+          break;
+        case 'medical_bed':
+          options.push({
+            id: `appliance:medical_bed:${furniture.id}`,
+            kind: 'appliance_use',
+            label: `Atendimento ($${CLINIC_CARE_COST})`,
+            icon: '🩺',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 88,
+            disabled: this.player.needs.money < CLINIC_CARE_COST,
+          });
+          break;
+        case 'coffee_machine':
+          options.push({
+            id: `appliance:coffee_machine:${furniture.id}`,
+            kind: 'appliance_use',
+            label: 'Preparar Café',
+            icon: '☕',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 84,
+          });
+          break;
+        case 'cabinet': {
+          const searched = this.searchedContainers.has(furniture.id);
+          options.push({
+            id: `container:search:cabinet:${furniture.id}`,
+            kind: 'container_search',
+            label: searched ? 'Armário Vasculhado' : 'Vasculhar Armário',
+            icon: '🗄️',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 76,
+            disabled: searched,
+          });
+          break;
+        }
+        case 'bookshelf': {
+          const searched = this.searchedContainers.has(furniture.id);
+          options.push({
+            id: `container:search:bookshelf:${furniture.id}`,
+            kind: 'container_search',
+            label: searched ? 'Estante Vasculhada' : 'Vasculhar Estante',
+            icon: '📚',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 76,
+            disabled: searched,
+          });
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    // 4. Nearby street props within Manhattan distance <= 1 (including current tile for non-blocking props)
+    const propOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+    for (const [dx, dy] of propOffsets) {
+      const sx = px + dx;
+      const sy = py + dy;
+      if ((dx !== 0 || dy !== 0) && isEdgeBlockingMovement(this.world.getEdgeBetween(px, py, sx, sy))) {
+        continue;
+      }
+      const prop = this.world.getStreetPropAt(sx, sy);
+      if (!prop || !prop.interactive) {
+        continue;
+      }
+
+      switch (prop.kind) {
+        case 'bench':
+          options.push({
+            id: `bench:rest:${prop.id}`,
+            kind: 'bench_rest',
+            label: 'Descansar no Banco',
+            icon: '🪑',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 82,
+          });
+          break;
+        case 'water_fountain':
+        case 'fountain':
+          options.push({
+            id: `water:drink:${prop.id}`,
+            kind: 'water_drink',
+            label: 'Beber Água',
+            icon: '💧',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 82,
+          });
+          break;
+        case 'notice_board': {
+          const title =
+            typeof prop.metadata?.title === 'string' ? prop.metadata.title : prop.label;
+          const lines: string[] = [];
+          if (typeof prop.metadata?.notice1 === 'string') lines.push(prop.metadata.notice1);
+          if (typeof prop.metadata?.notice2 === 'string') lines.push(prop.metadata.notice2);
+          lines.push(`Cidade: ${CITY_DISPLAY_NAMES[prop.cityId]} — Linhas de ônibus disponíveis por $${BUS_FARE}.`);
+          options.push({
+            id: `notice:read:${prop.id}`,
+            kind: 'notice_read',
+            label: 'Ler Mural',
+            icon: '📌',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 86,
+            noticeTitle: title,
+            noticeLines: lines,
+          });
+          break;
+        }
+        case 'vending_machine':
+          options.push({
+            id: `vending:buy:${prop.id}`,
+            kind: 'vending_buy',
+            label: `Máquina ($${VENDING_PRICE})`,
+            icon: '🥤',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 84,
+            disabled:
+              this.player.needs.money < VENDING_PRICE ||
+              countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS,
+          });
+          break;
+        case 'atm':
+          options.push({
+            id: `atm:use:${prop.id}`,
+            kind: 'atm_use',
+            label: 'Caixa Eletrônico',
+            icon: '🏧',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 84,
+          });
+          break;
+        case 'fuel_pump': {
+          const needed = Math.max(0, MAX_CAR_FUEL - Math.round(this.carFuel));
+          const cost = needed > 0 ? Math.max(2, Math.ceil(needed * 0.25)) : 0;
+          options.push({
+            id: `car:refuel:${prop.id}`,
+            kind: 'car_refuel',
+            label: needed > 0 ? `Abastecer ($${cost})` : 'Tanque Cheio',
+            icon: '⛽',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 88,
+            disabled: needed <= 0 || this.player.needs.money < cost,
+          });
+          break;
+        }
+        case 'bus_stop': {
+          const currentCity = prop.cityId;
+          for (const city of FIXED_CITIES) {
+            if (city.id === currentCity) {
+              continue;
+            }
+            options.push({
+              id: `bus:travel:${city.id}`,
+              kind: 'bus_travel',
+              label: `Ônibus → ${city.name} ($${BUS_FARE})`,
+              icon: '🚌',
+              targetTx: prop.tx,
+              targetTy: prop.ty,
+              priority: 85,
+              disabled: this.player.needs.money < BUS_FARE,
+            });
+          }
+          break;
+        }
+        case 'mailbox': {
+          const searched = this.searchedContainers.has(prop.id);
+          options.push({
+            id: `container:search:mailbox:${prop.id}`,
+            kind: 'container_search',
+            label: searched ? 'Correio Checado' : 'Checar Correio',
+            icon: '📬',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 78,
+            disabled: searched,
+          });
+          break;
+        }
+        case 'trash_bin': {
+          const searched = this.searchedContainers.has(prop.id);
+          options.push({
+            id: `container:search:trash_bin:${prop.id}`,
+            kind: 'container_search',
+            label: searched ? 'Lixeira Vasculhada' : 'Vasculhar Lixeira',
+            icon: '🗑️',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 72,
+            disabled: searched,
+          });
+          break;
+        }
+        case 'dumpster': {
+          const searched = this.searchedContainers.has(prop.id);
+          options.push({
+            id: `container:search:dumpster:${prop.id}`,
+            kind: 'container_search',
+            label: searched ? 'Caçamba Vasculhada' : 'Vasculhar Caçamba',
+            icon: '♻️',
+            targetTx: prop.tx,
+            targetTy: prop.ty,
+            priority: 72,
+            disabled: searched,
+          });
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
+    // 5. Player's parked car within Manhattan distance <= 2
+    const carDist = Math.abs(px - this.car.tileX) + Math.abs(py - this.car.tileY);
+    if (carDist <= 2) {
+      options.push({
+        id: 'car:trunk',
+        kind: 'car_trunk',
+        label: 'Porta-Malas',
+        icon: '🧳',
+        targetTx: this.car.tileX,
+        targetTy: this.car.tileY,
+        priority: 80,
+      });
+      if (this.carFuel <= 10) {
+        const fee = this.player.needs.money >= EMERGENCY_FUEL_COST ? EMERGENCY_FUEL_COST : 0;
+        options.push({
+          id: 'car:emergency_fuel',
+          kind: 'car_emergency_fuel',
+          label: fee > 0 ? `Galão Emergência ($${fee})` : 'Galão Emergência (Grátis)',
+          icon: '🛢️',
+          targetTx: this.car.tileX,
+          targetTy: this.car.tileY,
+          priority: 94,
+        });
+      }
+    }
+
+    // Deduplicate by id, sort by priority desc, cap at 8
+    const seen = new Set<string>();
+    const deduped: WorldInteractionOption[] = [];
+    for (const opt of options.sort((a, b) => b.priority - a.priority)) {
+      if (seen.has(opt.id)) {
+        continue;
+      }
+      seen.add(opt.id);
+      deduped.push(opt);
+      if (deduped.length >= 8) {
+        break;
+      }
+    }
+    return deduped;
+  }
+
+  public executeWorldInteraction(interactionId: string): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      return false;
+    }
+
+    const option = this.computeNearbyInteractions().find((o) => o.id === interactionId);
+    if (!option || option.disabled) {
+      return false;
+    }
+
+    this.interactionCounter += 1;
+
+    switch (option.kind) {
+      case 'door_toggle': {
+        const eKey = option.id.slice('door:toggle:'.length);
+        const current = this.world.getEdgeByKey(eKey);
+        if (current === 'door_open') {
+          this.world.setEdgeByKey(eKey, 'door_closed');
+          this.openDoors.delete(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você fechou a porta.');
+          return true;
+        }
+        if (current === 'door_closed') {
+          this.world.setEdgeByKey(eKey, 'door_open');
+          this.openDoors.add(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você abriu a porta.');
+          return true;
+        }
+        return false;
+      }
+
+      case 'door_lock': {
+        const eKey = option.id.slice('door:lock:'.length);
+        if (!this.isPlayerHomeEdge(eKey)) {
+          return false;
+        }
+        const current = this.world.getEdgeByKey(eKey);
+        if (current === 'door_locked') {
+          this.world.setEdgeByKey(eKey, 'door_closed');
+          this.lockedDoors.delete(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você destrancou a porta de casa.');
+          return true;
+        }
+        if (current === 'door_closed' || current === 'door_open') {
+          this.world.setEdgeByKey(eKey, 'door_locked');
+          this.openDoors.delete(eKey);
+          this.lockedDoors.add(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você trancou a porta de casa.');
+          return true;
+        }
+        return false;
+      }
+
+      case 'door_knock': {
+        const isNight = this.clock.hour >= 22 || this.clock.hour < 6;
+        const pool = isNight ? KNOCK_RESPONSES_NIGHT : KNOCK_RESPONSES_DAY;
+        const h = hashCoords(
+          this.seedHash ^ (this.interactionCounter * 2654435761),
+          option.targetTx,
+          option.targetTy,
+        );
+        this.pushLog(pool[h % pool.length]!);
+        return true;
+      }
+
+      case 'window_toggle': {
+        const eKey = option.id.slice('window:toggle:'.length);
+        if (this.openWindows.has(eKey)) {
+          this.openWindows.delete(eKey);
+          this.pushLog('Você fechou a janela.');
+        } else {
+          this.openWindows.add(eKey);
+          this.pushLog('Você abriu a janela — uma brisa fresca entrou no cômodo.');
+        }
+        return true;
+      }
+
+      case 'curtain_toggle': {
+        const eKey = option.id.slice('curtain:toggle:'.length);
+        if (this.closedCurtains.has(eKey)) {
+          this.closedCurtains.delete(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você abriu a cortina da janela.');
+        } else {
+          this.closedCurtains.add(eKey);
+          this.recomputeVisibility();
+          this.pushLog('Você fechou a cortina — visão bloqueada pela janela.');
+        }
+        return true;
+      }
+
+      case 'light_toggle': {
+        const rKey = option.id.slice('light:toggle:'.length);
+        if (this.litRooms.has(rKey)) {
+          this.litRooms.delete(rKey);
+          this.pushLog('Você apagou a luz do cômodo.');
+        } else {
+          this.litRooms.add(rKey);
+          this.pushLog('Você acendeu a luz do cômodo.');
+        }
+        return true;
+      }
+
+      case 'appliance_use': {
+        const parts = option.id.split(':');
+        const applianceKind = parts[1];
+        const h = hashCoords(
+          this.seedHash ^ (this.interactionCounter * 2246822519),
+          option.targetTx,
+          option.targetTy,
+        );
+        switch (applianceKind) {
+          case 'stove':
+            this.player.needs.hunger = clampNeed(this.player.needs.hunger + 22);
+            this.player.needs.energy = clampNeed(this.player.needs.energy - 3);
+            this.pushLog('Você preparou uma refeição quente no fogão (+22 fome).');
+            return true;
+          case 'sink':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 6);
+            this.player.needs.health = clampNeed(this.player.needs.health + 2);
+            this.pushLog('Você lavou o rosto na pia e se sentiu revigorado (+6 energia, +2 saúde).');
+            return true;
+          case 'shower':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 14);
+            this.player.needs.health = clampNeed(this.player.needs.health + 4);
+            this.pushLog('Você tomou um banho relaxante (+14 energia, +4 saúde).');
+            return true;
+          case 'toilet':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 5);
+            this.pushLog('Você usou o banheiro e se sentiu mais confortável (+5 energia).');
+            return true;
+          case 'tv':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 5);
+            this.pushLog(TV_BROADCASTS[h % TV_BROADCASTS.length]!);
+            return true;
+          case 'radio':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 4);
+            this.pushLog(RADIO_BROADCASTS[h % RADIO_BROADCASTS.length]!);
+            return true;
+          case 'sofa':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 12);
+            if (this.player.needs.hunger > 40) {
+              this.player.needs.health = clampNeed(this.player.needs.health + 2);
+            }
+            this.pushLog('Você descansou no sofá por alguns minutos (+12 energia).');
+            return true;
+          case 'chair':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 7);
+            this.pushLog('Você sentou na cadeira para recuperar o fôlego (+7 energia).');
+            return true;
+          case 'medical_bed':
+            if (this.player.needs.money < CLINIC_CARE_COST) {
+              this.pushLog(`Sem dinheiro suficiente ($${CLINIC_CARE_COST}) para atendimento.`);
+              return false;
+            }
+            this.player.needs.money = Math.max(0, this.player.needs.money - CLINIC_CARE_COST);
+            this.player.needs.health = clampNeed(this.player.needs.health + 45);
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 15);
+            this.pushLog(
+              `Atendimento médico realizado (-$${CLINIC_CARE_COST}, +45 saúde, +15 energia).`,
+            );
+            return true;
+          case 'coffee_machine':
+            this.player.needs.energy = clampNeed(this.player.needs.energy + 16);
+            this.pushLog('Você preparou um café fresco na máquina (+16 energia).');
+            return true;
+          default:
+            return false;
+        }
+      }
+
+      case 'container_search': {
+        // id format: container:search:<kind>:<entityId>
+        const prefix = 'container:search:';
+        const rest = option.id.slice(prefix.length);
+        const colonIdx = rest.indexOf(':');
+        if (colonIdx === -1) {
+          return false;
+        }
+        const containerKind = rest.slice(0, colonIdx) as SearchableContainerKind;
+        const containerId = rest.slice(colonIdx + 1);
+        if (this.searchedContainers.has(containerId)) {
+          return false;
+        }
+
+        const loot = pickContainerLoot(
+          containerKind,
+          this.seedHash,
+          option.targetTx,
+          option.targetTy,
+        );
+        if (loot.itemId && countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
+          this.pushLog(`Inventário cheio (${INVENTORY_MAX_ITEMS} itens). Libere espaço antes de vasculhar.`);
+          return false;
+        }
+
+        this.searchedContainers.add(containerId);
+        if (loot.itemId) {
+          const item = FOOD_CATALOG[loot.itemId];
+          this.addItemToSlots(this.inventoryItems, loot.itemId, 1);
+          this.pushLog(`${loot.message} (+1 ${item.icon} ${item.name})`);
+        } else if (loot.money && loot.money > 0) {
+          this.player.needs.money += loot.money;
+          this.pushLog(loot.message);
+        } else {
+          this.pushLog(loot.message);
+        }
+        return true;
+      }
+
+      case 'shop_open': {
+        const shopKind = option.shopKind;
+        if (!shopKind) {
+          return false;
+        }
+        const building = this.world.getBuildingAt(option.targetTx, option.targetTy);
+        const title = building?.name ?? SHOP_CATALOGS[shopKind].title;
+        this.activeMenu = { kind: shopKind, title, shopKind };
+        this.activeShopKind = shopKind;
+        this.pushLog(`Abriu o balcão de ${title}.`);
+        return true;
+      }
+
+      case 'fridge_open': {
+        this.activeMenu = { kind: 'fridge', title: 'Geladeira' };
+        this.activeShopKind = null;
+        this.pushLog('Abriu a geladeira de casa.');
+        return true;
+      }
+
+      case 'car_trunk': {
+        this.activeMenu = { kind: 'car_trunk', title: 'Porta-Malas do Carro' };
+        this.activeShopKind = null;
+        this.pushLog('Abriu o porta-malas do carro.');
+        return true;
+      }
+
+      case 'car_refuel': {
+        const needed = Math.max(0, MAX_CAR_FUEL - Math.round(this.carFuel));
+        if (needed <= 0) {
+          this.pushLog('O tanque do carro já está cheio.');
+          return false;
+        }
+        const cost = Math.max(2, Math.ceil(needed * 0.25));
+        if (this.player.needs.money < cost) {
+          this.pushLog(`Sem dinheiro suficiente ($${cost}) para abastecer.`);
+          return false;
+        }
+        this.player.needs.money = Math.max(0, this.player.needs.money - cost);
+        this.carFuel = MAX_CAR_FUEL;
+        this.pushLog(`Tanque abastecido até 100% no Posto Sol (-$${cost}).`);
+        return true;
+      }
+
+      case 'car_emergency_fuel': {
+        const fee = this.player.needs.money >= EMERGENCY_FUEL_COST ? EMERGENCY_FUEL_COST : 0;
+        if (fee > 0) {
+          this.player.needs.money = Math.max(0, this.player.needs.money - fee);
+        }
+        this.carFuel = Math.max(this.carFuel, EMERGENCY_FUEL_AMOUNT);
+        this.pushLog(
+          fee > 0
+            ? `Galão de emergência usado (-$${fee}). Combustível em ${Math.round(this.carFuel)}%.`
+            : `Ajuda rodoviária gratuita! Combustível em ${Math.round(this.carFuel)}%.`,
+        );
+        return true;
+      }
+
+      case 'bench_rest': {
+        this.player.needs.energy = clampNeed(this.player.needs.energy + 10);
+        if (this.player.needs.hunger > 40) {
+          this.player.needs.health = clampNeed(this.player.needs.health + 2);
+        }
+        this.pushLog('Você descansou no banco da praça observando a cidade (+10 energia).');
+        return true;
+      }
+
+      case 'water_drink': {
+        this.player.needs.hunger = clampNeed(this.player.needs.hunger + 6);
+        this.player.needs.energy = clampNeed(this.player.needs.energy + 8);
+        this.player.needs.health = clampNeed(this.player.needs.health + 2);
+        this.pushLog('Você bebeu água fresca (+6 fome, +8 energia, +2 saúde).');
+        return true;
+      }
+
+      case 'notice_read': {
+        const title = option.noticeTitle ?? 'Mural Comunitário';
+        const lines = option.noticeLines ?? ['Nenhum aviso no momento.'];
+        this.activeNotice = { title, lines: [...lines] };
+        this.pushLog(`Lendo ${title}.`);
+        return true;
+      }
+
+      case 'vending_buy': {
+        if (this.player.needs.money < VENDING_PRICE) {
+          this.pushLog(`Sem dinheiro suficiente ($${VENDING_PRICE}) para a máquina de vendas.`);
+          return false;
+        }
+        if (countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
+          this.pushLog(`Inventário cheio (${INVENTORY_MAX_ITEMS} itens).`);
+          return false;
+        }
+        const itemId = pickVendingItem(
+          this.seedHash,
+          option.targetTx,
+          option.targetTy,
+          this.interactionCounter,
+        );
+        const item = FOOD_CATALOG[itemId];
+        this.player.needs.money = Math.max(0, this.player.needs.money - VENDING_PRICE);
+        this.addItemToSlots(this.inventoryItems, itemId, 1);
+        this.pushLog(`Comprou ${item.icon} ${item.name} na máquina de vendas (-$${VENDING_PRICE}).`);
+        return true;
+      }
+
+      case 'atm_use': {
+        const lines: string[] = [
+          `Saldo disponível: $${Math.round(this.player.needs.money)}`,
+          `Dia ${this.clock.day} · ${formatClockTime(this.clock)}`,
+        ];
+        if (this.lastAtmBonusDay !== this.clock.day) {
+          this.lastAtmBonusDay = this.clock.day;
+          this.player.needs.money += ATM_DAILY_BONUS;
+          lines[0] = `Saldo disponível: $${Math.round(this.player.needs.money)}`;
+          lines.push(`Rendimento diário creditado: +$${ATM_DAILY_BONUS}!`);
+          this.pushLog(`Caixa Eletrônico: rendimento diário de +$${ATM_DAILY_BONUS} creditado.`);
+        } else {
+          lines.push('Rendimento diário já retirado hoje. Volte amanhã!');
+          this.pushLog(`Caixa Eletrônico: saldo atual $${Math.round(this.player.needs.money)}.`);
+        }
+        this.activeNotice = { title: 'Caixa Eletrônico', lines };
+        return true;
+      }
+
+      case 'bus_travel': {
+        const targetCityId = option.id.slice('bus:travel:'.length) as CityId;
+        if (this.player.needs.money < BUS_FARE) {
+          this.pushLog(`Sem dinheiro suficiente ($${BUS_FARE}) para a passagem de ônibus.`);
+          return false;
+        }
+        const fixed = this.world.getFixedWorldData();
+        const destStop = fixed.streetProps.find(
+          (p) => p.kind === 'bus_stop' && p.cityId === targetCityId,
+        );
+        const targetCity = FIXED_CITIES.find((c) => c.id === targetCityId);
+        if (!destStop || !targetCity) {
+          return false;
+        }
+        const safeTile = this.world.findNearestSafeOutdoorTile(destStop.tx, destStop.ty);
+        this.player.needs.money = Math.max(0, this.player.needs.money - BUS_FARE);
+        this.player.x = safeTile.tx;
+        this.player.y = safeTile.ty;
+        this.player.tileX = safeTile.tx;
+        this.player.tileY = safeTile.ty;
+        this.player.path = [];
+        this.player.activeAction = null;
+        this.player.pendingPoiId = null;
+        this.player.pendingFurnitureId = null;
+        this.player.pendingNpcId = null;
+        this.player.insidePoiId = null;
+        this.activeMenu = null;
+        this.activeShopKind = null;
+        this.activeNotice = null;
+        this.recomputeVisibility();
+        this.npcManager.syncNearbyResidents(
+          this.world,
+          this.player.tileX,
+          this.player.tileY,
+          this.clock.hour + this.clock.minute / 60,
+        );
+        this.pushLog(`Você pegou o ônibus para ${targetCity.name} (-$${BUS_FARE}).`);
+        return true;
+      }
+
+      case 'bed_rest': {
+        const furnitureId = option.id.slice('bed:rest:'.length);
+        const furniture = this.world.getFurnitureById(furnitureId);
+        return furniture ? this.startFurnitureAction(furniture) : false;
+      }
+
+      case 'work_shift': {
+        const poiId = option.id.slice('work:shift:'.length);
+        const poi = this.world.getPoiById(poiId);
+        return poi ? this.startPoiAction(poi) : false;
+      }
+
+      default:
+        return false;
     }
   }
 

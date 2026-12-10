@@ -1,10 +1,10 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
-import { InventorySlot } from '../inventory/items.js';
+import { InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
 import { FacingDirection } from '../vision/visibility.js';
-import { PoiKind, TileCoord } from '../world/types.js';
+import { CityId, EdgeSide, PoiKind, TileCoord } from '../world/types.js';
 
 export interface Needs {
   /** [0, 100] */
@@ -40,9 +40,56 @@ export interface ActiveAction {
   totalMinutes: number;
 }
 
+export type ActiveMenuKind = ShopKind | 'fridge' | 'car_trunk';
+
 export interface ActiveFoodMenu {
-  kind: 'market' | 'fridge';
+  kind: ActiveMenuKind;
   title: string;
+  shopKind?: ShopKind;
+}
+
+export interface ActiveNotice {
+  title: string;
+  lines: string[];
+}
+
+export type WorldInteractionKind =
+  | 'door_toggle'
+  | 'door_lock'
+  | 'door_knock'
+  | 'window_toggle'
+  | 'curtain_toggle'
+  | 'light_toggle'
+  | 'appliance_use'
+  | 'container_search'
+  | 'shop_open'
+  | 'car_trunk'
+  | 'car_refuel'
+  | 'car_emergency_fuel'
+  | 'bench_rest'
+  | 'water_drink'
+  | 'notice_read'
+  | 'vending_buy'
+  | 'atm_use'
+  | 'bus_travel'
+  | 'fridge_open'
+  | 'bed_rest'
+  | 'work_shift';
+
+export interface WorldInteractionOption {
+  id: string;
+  kind: WorldInteractionKind;
+  label: string;
+  icon: string;
+  targetTx: number;
+  targetTy: number;
+  edgeSide?: EdgeSide;
+  priority: number;
+  disabled?: boolean;
+  detail?: string;
+  shopKind?: ShopKind;
+  noticeTitle?: string;
+  noticeLines?: string[];
 }
 
 export interface InventorySnapshot {
@@ -135,4 +182,17 @@ export interface GameSnapshot {
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
   logs: ReadonlyArray<LogEntry>;
+  // M4 World State & Context Interactions
+  openDoors: string[];
+  lockedDoors: string[];
+  openWindows: string[];
+  closedCurtains: string[];
+  litRooms: string[];
+  carFuel: number;
+  searchedContainers: string[];
+  carTrunkStock: InventorySlot[];
+  currentCityId: CityId;
+  nearbyInteractions: WorldInteractionOption[];
+  activeShopKind: ShopKind | null;
+  activeNotice: ActiveNotice | null;
 }

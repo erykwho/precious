@@ -1,4 +1,12 @@
-import { GameSnapshot, GameSpeed, formatClockTime } from '@precious/core';
+import { useEffect, useRef, useState } from 'react';
+import {
+  CityId,
+  CityRegion,
+  FIXED_CITIES,
+  GameSnapshot,
+  GameSpeed,
+  formatClockTime,
+} from '@precious/core';
 import { MiniMap } from './MiniMap';
 
 interface HudProps {
@@ -21,6 +29,13 @@ interface HudProps {
 
 const ATTENTION_THRESHOLD = 50;
 const CRITICAL_THRESHOLD = 25;
+
+const ACTION_LABEL_MAP: Record<string, string> = {
+  home: 'Descansando · ',
+  bed: 'Descansando · ',
+  market: 'Comendo · ',
+  fridge: 'Lanchando · ',
+};
 
 interface StatusMoodleSpec {
   id: 'health' | 'energy' | 'hunger';
@@ -81,8 +96,28 @@ export function Hud({
   onOpenInventory,
   onOpenSettings,
 }: HudProps) {
-  const { clock, player, car, speed, logs } = snapshot;
+  const { clock, player, car, speed, logs, carFuel, currentCityId } = snapshot;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+
+  const prevCityIdRef = useRef<CityId | null>(null);
+  const [bannerCity, setBannerCity] = useState<CityRegion | null>(null);
+
+  useEffect(() => {
+    if (prevCityIdRef.current === null) {
+      prevCityIdRef.current = currentCityId;
+      return;
+    }
+    if (prevCityIdRef.current !== currentCityId) {
+      prevCityIdRef.current = currentCityId;
+      const found = FIXED_CITIES.find((c) => c.id === currentCityId) ?? null;
+      setBannerCity(found);
+      if (found) {
+        const timer = window.setTimeout(() => setBannerCity(null), 3200);
+        return () => window.clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [currentCityId]);
 
   const allStatuses: StatusMoodleSpec[] = [
     { id: 'health', label: 'Saúde', icon: '♥', value: player.needs.health },
@@ -92,6 +127,10 @@ export function Hud({
 
   // Show only statuses in attention (<= 50%) or critical (<= 25%) state
   const activeMoodles = allStatuses.filter((s) => Math.round(s.value) <= ATTENTION_THRESHOLD);
+
+  const nearCar = car.inCar || Math.hypot(player.x - car.x, player.y - car.y) <= 2.6;
+  const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
+  const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
 
   return (
     <>
@@ -132,6 +171,13 @@ export function Hud({
         </div>
       </header>
 
+      {bannerCity && (
+        <div className="city-entry-banner" role="status" aria-live="polite">
+          <span className="city-entry-title">{bannerCity.name}</span>
+          <span className="city-entry-sub">{bannerCity.description}</span>
+        </div>
+      )}
+
       {activeMoodles.length > 0 && (
         <aside className="status-rail" aria-label="Estados do personagem">
           {activeMoodles.map((status) => (
@@ -151,17 +197,22 @@ export function Hud({
         {player.activeAction && (
           <div className="action-banner">
             <span>
-              {(player.activeAction.kind === 'home' || player.activeAction.kind === 'bed') &&
-                'Descansando · '}
-              {player.activeAction.kind === 'work' &&
-                (snapshot.workTimeAccelerated ? '⏩ 20x · Trabalhando · ' : 'Trabalhando · ')}
-              {player.activeAction.kind === 'market' && 'Comendo · '}
-              {player.activeAction.kind === 'fridge' && 'Lanchando · '}
+              {player.activeAction.kind === 'work'
+                ? snapshot.workTimeAccelerated
+                  ? '⏩ 20x · Trabalhando · '
+                  : 'Trabalhando · '
+                : (ACTION_LABEL_MAP[player.activeAction.kind] ?? 'Em ação · ')}
               <strong>{player.activeAction.poiName}</strong>
             </span>
             <button type="button" className="cancel-action-btn" onClick={onCancelAction}>
               Parar
             </button>
+          </div>
+        )}
+
+        {nearCar && !mapNavMode && (
+          <div className={`fuel-pill ${fuelSeverity}`} aria-label={`Combustível do carro: ${fuelPct}%`}>
+            ⛽ Combustível: <strong>{fuelPct}%</strong>
           </div>
         )}
 
