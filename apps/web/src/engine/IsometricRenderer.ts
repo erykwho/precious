@@ -17,19 +17,24 @@ import {
   Poi,
   PoiKind,
   RoomKind,
+  WeatherKind,
   chunkKey,
   edgeKey,
   getCityAtTile,
+  isResidentialBuildingKind,
   roomKey,
   tileKey,
 } from '@precious/core';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
 import {
+  BUILDING_ARCHETYPE_THEME,
+  bakeBuildingShadows,
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
   drawEdgeStateOverlay,
+  getWindowLightWorldPos,
 } from './buildingExteriorRenderer';
 import { FurnitureVisual, createFurnitureVisual } from './furnitureRenderer';
 import {
@@ -47,9 +52,87 @@ const TAP_THRESHOLD_PX = 12;
 const TINT_VISIBLE = 0xffffff;
 const TINT_VISIBLE_LIT = 0xfff4d2;
 const TINT_VISIBLE_DIM = 0xb8c7dc;
+const TINT_VISIBLE_DIM_NIGHT = 0x6b7c93;
 const TINT_SEARCHED = 0xa8b8cc;
 const TINT_EXPLORED = 0x5c6d85;
 const TINT_UNSEEN = 0x0b1120;
+
+interface TimeOfDayLighting {
+  nightFactor: number;
+  goldenFactor: number;
+  goldenColor: number;
+  nightAlpha: number;
+  goldenAlpha: number;
+  emissiveStrength: number;
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * Math.max(0, Math.min(1, t));
+}
+
+function computeTimeOfDayLighting(hour: number, weather: WeatherKind): TimeOfDayLighting {
+  let nightFactor = 0;
+  let goldenFactor = 0;
+  let goldenColor = 0xf59e0b;
+
+  if (hour < 5.0 || hour >= 21.0) {
+    nightFactor = 1.0;
+    goldenFactor = 0.0;
+  } else if (hour < 5.5) {
+    const t = (hour - 5.0) / 0.5;
+    nightFactor = lerpNum(1.0, 0.65, t);
+    goldenFactor = lerpNum(0.0, 0.4, t);
+    goldenColor = 0xf59e0b;
+  } else if (hour < 6.5) {
+    const t = (hour - 5.5) / 1.0;
+    nightFactor = lerpNum(0.65, 0.12, t);
+    goldenFactor = lerpNum(0.4, 1.0, t);
+    goldenColor = 0xf59e0b;
+  } else if (hour < 7.5) {
+    const t = (hour - 6.5) / 1.0;
+    nightFactor = lerpNum(0.12, 0.0, t);
+    goldenFactor = lerpNum(1.0, 0.0, t);
+    goldenColor = 0xf59e0b;
+  } else if (hour < 17.5) {
+    nightFactor = 0.0;
+    goldenFactor = 0.0;
+  } else if (hour < 18.5) {
+    const t = (hour - 17.5) / 1.0;
+    nightFactor = lerpNum(0.0, 0.18, t);
+    goldenFactor = lerpNum(0.0, 1.0, t);
+    goldenColor = 0xea580c;
+  } else if (hour < 19.5) {
+    const t = (hour - 18.5) / 1.0;
+    nightFactor = lerpNum(0.18, 0.68, t);
+    goldenFactor = lerpNum(1.0, 0.35, t);
+    goldenColor = 0xea580c;
+  } else {
+    const t = (hour - 19.5) / 1.5;
+    nightFactor = lerpNum(0.68, 1.0, t);
+    goldenFactor = lerpNum(0.35, 0.0, t);
+    goldenColor = 0xea580c;
+  }
+
+  let timeEmissive = 0;
+  if (hour >= 19.75 || hour < 5.5) {
+    timeEmissive = 1.0;
+  } else if (hour >= 17.75 && hour < 19.75) {
+    timeEmissive = (hour - 17.75) / 2.0;
+  } else if (hour >= 5.5 && hour < 7.25) {
+    timeEmissive = 1.0 - (hour - 5.5) / 1.75;
+  }
+
+  const weatherEmissive = weather === 'storm' ? 0.45 : weather === 'rain' ? 0.22 : 0;
+
+  return {
+    nightFactor,
+    goldenFactor,
+    goldenColor,
+    nightAlpha: nightFactor * 0.38,
+    goldenAlpha: goldenFactor * (hour < 12 ? 0.14 : 0.16),
+    emissiveStrength: Math.max(timeEmissive, weatherEmissive),
+  };
+}
 
 const FACADE_TINT: Record<BuildingPalette, number> = {
   terracotta: 0xffffff,
@@ -166,6 +249,46 @@ interface BuildingRoofRef {
   alpha: number;
 }
 
+interface StreetLightAnchor {
+  x: number;
+  y: number;
+  headX: number;
+  headY: number;
+  kind: 'streetlamp' | 'lantern_post';
+}
+
+interface WindowLightAnchor {
+  tx: number;
+  ty: number;
+  side: 'north' | 'west';
+  eKey: string;
+  buildingId: string | null;
+  isPlayerHome: boolean;
+  isCommercial: boolean;
+  rKey: string | null;
+  panePoly: number[];
+  spillX: number;
+  spillY: number;
+  lateNightHash: number;
+}
+
+interface SignLightAnchor {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  color: number;
+  buildingId: string;
+}
+
+interface RainDropSeed {
+  u0: number;
+  v0: number;
+  speed: number;
+  len: number;
+  splashPhase: number;
+}
+
 interface BuiltChunk {
   chunk: Chunk;
   groundContainer: Container;
@@ -177,6 +300,9 @@ interface BuiltChunk {
   edges: DynamicEdgeRef[];
   furniture: FurnitureVisual[];
   streetPropVisuals: Map<string, { root: Container | Graphics; interactive: boolean }>;
+  streetLights: StreetLightAnchor[];
+  windowLights: WindowLightAnchor[];
+  signLights: SignLightAnchor[];
 }
 
 function findBuildingForTile(
@@ -272,6 +398,10 @@ export class IsometricRenderer {
   private readonly depthLayer = new Container();
   private readonly roofLayer = new Container();
   private readonly nightOverlay = new Graphics();
+  private readonly lightingLayer = new Graphics();
+  private readonly weatherLayer = new Graphics();
+  private readonly rainDrops: RainDropSeed[] = [];
+  private weatherTime = 0;
 
   private readonly playerContainer = new Container();
   private readonly playerSprite = new Sprite();
@@ -318,6 +448,20 @@ export class IsometricRenderer {
 
   constructor(callbacks: IsometricRendererCallbacks) {
     this.callbacks = callbacks;
+    let s = 0x5241494e; // 'RAIN' deterministic LCG seed
+    const nextRand = (): number => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < 180; i += 1) {
+      this.rainDrops.push({
+        u0: nextRand(),
+        v0: nextRand(),
+        speed: 0.72 + nextRand() * 0.56,
+        len: 0.7 + nextRand() * 0.6,
+        splashPhase: nextRand(),
+      });
+    }
   }
 
   public async mount(container: HTMLElement): Promise<void> {
@@ -378,8 +522,12 @@ export class IsometricRenderer {
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
 
+    this.lightingLayer.blendMode = 'add';
+
     this.app.stage.addChild(this.worldContainer);
     this.app.stage.addChild(this.nightOverlay);
+    this.app.stage.addChild(this.lightingLayer);
+    this.app.stage.addChild(this.weatherLayer);
 
     this.bindInputEvents(this.app.canvas);
     this.initialized = true;
@@ -440,6 +588,8 @@ export class IsometricRenderer {
     this.updateCamera(snapshot);
     this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(snapshot);
+    this.renderWorldLighting(snapshot);
+    this.renderWeather(snapshot, dtSeconds);
   }
 
   private clearAllChunks(): void {
@@ -558,12 +708,19 @@ export class IsometricRenderer {
       }
     }
 
+    const buildingShadows = bakeBuildingShadows(chunk.buildings, chunk.rooms);
+    groundContainer.addChild(buildingShadows);
+
     this.groundLayer.addChild(groundContainer);
 
     // 1b. Static ground decals (road markings, crosswalks, curbs, parking, micro-details)
     // Baked into a single Graphics per chunk for zero per-frame allocations.
     const decalGraphics = bakeChunkDecals(chunk.decals ?? []);
     this.decalLayer.addChild(decalGraphics);
+
+    const windowLights: WindowLightAnchor[] = [];
+    const signLights: SignLightAnchor[] = [];
+    const streetLights: StreetLightAnchor[] = [];
 
     // 2. Edge walls, doors, and windows (multi-building aware)
     for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
@@ -608,6 +765,28 @@ export class IsometricRenderer {
           stateOverlay.visible = false;
           this.depthLayer.addChild(stateOverlay);
           depthItems.push(stateOverlay);
+        }
+
+        if (edgeKind === 'window' && match.isExteriorFront && match.building) {
+          const intTx = side === 'west' ? tx - 1 : tx;
+          const intTy = side === 'north' ? ty - 1 : ty;
+          const intRoom = chunk.rooms[tileKey(intTx, intTy)];
+          const rKey = intRoom ? roomKey(match.building.id, intRoom) : null;
+          const { panePoly, spillX, spillY } = getWindowLightWorldPos(side, tx, ty);
+          windowLights.push({
+            tx,
+            ty,
+            side,
+            eKey: edgeKey(tx, ty, side),
+            buildingId: match.building.id,
+            isPlayerHome: match.building.kind === 'player_home',
+            isCommercial: !isResidentialBuildingKind(match.building.kind),
+            rKey,
+            panePoly,
+            spillX,
+            spillY,
+            lateNightHash: Math.abs((tx * 31 + ty * 17) % 100),
+          });
         }
 
         edges.push({
@@ -720,6 +899,22 @@ export class IsometricRenderer {
       this.depthLayer.addChild(groundDetails);
       depthItems.push(groundDetails);
 
+      if (!isResidentialBuildingKind(b.kind)) {
+        const frontCenter = tileToWorld(
+          (b.minTx + b.maxTx) / 2,
+          b.kind === 'gas_station' ? b.maxTy + 1.55 : b.maxTy + 0.45,
+        );
+        const theme = BUILDING_ARCHETYPE_THEME[b.kind];
+        signLights.push({
+          x: frontCenter.x,
+          y: frontCenter.y - 46,
+          rx: 32,
+          ry: 12,
+          color: theme.signBorder,
+          buildingId: b.id,
+        });
+      }
+
       this.roofLayer.addChild(roofContainer);
       roofs.push({ buildingId: b.id, container: roofContainer, alpha: 1 });
     }
@@ -732,6 +927,26 @@ export class IsometricRenderer {
       depthItems.push(item);
       if (prop.interactive) {
         streetPropVisuals.set(prop.id, { root: item, interactive: true });
+      }
+      if (prop.kind === 'streetlamp') {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
+        streetLights.push({
+          x: pos.x,
+          y: pos.y,
+          headX: pos.x + armDir * 9,
+          headY: pos.y - 45,
+          kind: 'streetlamp',
+        });
+      } else if (prop.kind === 'lantern_post') {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        streetLights.push({
+          x: pos.x,
+          y: pos.y,
+          headX: pos.x,
+          headY: pos.y - 34,
+          kind: 'lantern_post',
+        });
       }
     }
 
@@ -753,6 +968,9 @@ export class IsometricRenderer {
       edges,
       furniture,
       streetPropVisuals,
+      streetLights,
+      windowLights,
+      signLights,
     };
   }
 
@@ -786,6 +1004,9 @@ export class IsometricRenderer {
     const closedCurtainsSet = new Set(snapshot.closedCurtains ?? []);
     const searchedSet = new Set(snapshot.searchedContainers ?? []);
     const playerDepth = snapshot.player.x + snapshot.player.y;
+    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
+    const lighting = computeTimeOfDayLighting(hour, snapshot.weather?.kind ?? 'clear');
+    const dimTint = lighting.nightFactor > 0.25 ? TINT_VISIBLE_DIM_NIGHT : TINT_VISIBLE_DIM;
 
     for (const built of this.builtChunks.values()) {
       // 1. Per-building roof fade
@@ -804,7 +1025,7 @@ export class IsometricRenderer {
           entry.sprite.tint = TINT_UNSEEN;
         } else if (visibleSet.has(tKey)) {
           const rKey = entry.buildingId ? roomKey(entry.buildingId, entry.roomKind) : '';
-          entry.sprite.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : TINT_VISIBLE_DIM;
+          entry.sprite.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : dimTint;
         } else if (exploredSet.has(tKey)) {
           entry.sprite.tint = TINT_EXPLORED;
         } else {
@@ -1099,6 +1320,7 @@ export class IsometricRenderer {
   private renderResidentNpcs(snapshot: GameSnapshot, dtSeconds: number): void {
     this.lastNpcs = snapshot.npcs;
     const activeIds = new Set<string>();
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
 
     for (const npc of snapshot.npcs) {
       activeIds.add(npc.id);
@@ -1123,7 +1345,8 @@ export class IsometricRenderer {
         visual.walkPhase = 0;
       }
 
-      this.drawResidentNpcBody(visual.body, npc, visual.walkPhase);
+      visual.label.position.set(0, npc.activity === 'sitting' ? -39 : -45);
+      this.drawResidentNpcBody(visual.body, npc, visual.walkPhase, weatherKind);
 
       const pos = tileToWorld(npc.x, npc.y);
       visual.container.position.set(pos.x, pos.y);
@@ -1140,45 +1363,104 @@ export class IsometricRenderer {
     }
   }
 
-  private drawResidentNpcBody(g: Graphics, npc: NpcSnapshot, walkPhase: number): void {
+  private drawResidentNpcBody(
+    g: Graphics,
+    npc: NpcSnapshot,
+    walkPhase: number,
+    weatherKind: WeatherKind,
+  ): void {
     g.clear();
     const { skinHex, hairHex, shirtHex, pantsHex, accentHex } = npc.appearance;
     const stride = npc.isMoving ? Math.sin(walkPhase) : 0;
     const bob = npc.isMoving ? Math.abs(Math.sin(walkPhase)) * 1.4 : 0;
     const faceOffsetX = npc.facingDir === 'NE' || npc.facingDir === 'SE' ? 1.2 : -1.2;
+    const isSitting = npc.activity === 'sitting';
+    const seatDrop = isSitting ? 6 : 0;
 
-    // Ground shadow
-    g.ellipse(0, 1, 10, 4.5).fill({ color: 0x020617, alpha: 0.34 });
+    if (isSitting) {
+      // Ground shadow
+      g.ellipse(0, 2, 9, 4).fill({ color: 0x020617, alpha: 0.30 });
 
-    // Legs (articulated stride)
-    const leftLegY = -stride * 2.5;
-    const rightLegY = stride * 2.5;
-    g.roundRect(-4.5, -15 + leftLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
-    g.roundRect(0.9, -15 + rightLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
-    // Shoes
-    g.ellipse(-2.7, -1.5 + leftLegY - bob, 2.6, 1.4).fill(0x1e293b);
-    g.ellipse(2.7, -1.5 + rightLegY - bob, 2.6, 1.4).fill(0x1e293b);
+      // Seated bent legs (upper thighs + forward-tucked shins)
+      g.roundRect(-4.6, -11, 4.0, 5.5, 1.5).fill(pantsHex);
+      g.roundRect(0.6, -11, 4.0, 5.5, 1.5).fill(pantsHex);
+      const shinHex = shadeHex(pantsHex, 0.88);
+      g.roundRect(-4.8, -6.5, 3.6, 6.2, 1.4).fill(shinHex);
+      g.roundRect(1.2, -6.5, 3.6, 6.2, 1.4).fill(shinHex);
+      // Shoes
+      g.ellipse(-3.0, -0.5, 2.5, 1.3).fill(0x1e293b);
+      g.ellipse(3.0, -0.5, 2.5, 1.3).fill(0x1e293b);
 
-    // Back arm
-    const armSwing = -stride * 3.0;
-    g.roundRect(-7.8, -28 + armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
-    g.circle(-6.3, -16.5 + armSwing - bob, 1.6).fill(skinHex);
+      // Torso lowered by seatDrop
+      g.roundRect(-5.5, -24, 11, 15, 3).fill(shirtHex);
+      g.roundRect(-3.2, -24, 6.4, 3.2, 1.2).fill(accentHex);
 
-    // Torso / shirt + collar accent
-    g.roundRect(-5.5, -30 - bob, 11, 16, 3).fill(shirtHex);
-    g.roundRect(-3.2, -30 - bob, 6.4, 3.2, 1.2).fill(accentHex);
+      // Relaxed resting arms toward lap
+      g.roundRect(-7.6, -22, 3.0, 10, 1.4).fill(shirtHex);
+      g.circle(-6.1, -11.5, 1.5).fill(skinHex);
+      g.roundRect(4.6, -22, 3.0, 10, 1.4).fill(shirtHex);
+      g.circle(6.1, -11.5, 1.5).fill(skinHex);
 
-    // Front arm
-    g.roundRect(4.8, -28 - armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
-    g.circle(6.3, -16.5 - armSwing - bob, 1.6).fill(skinHex);
+      // Head & hair lowered by seatDrop
+      g.circle(0, -29.5, 5.2).fill(skinHex);
+      g.ellipse(faceOffsetX * -0.4, -32.5, 5.3, 3.2).fill(hairHex);
+      if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
+        g.circle(faceOffsetX - 1.4, -29.2, 0.8).fill(0x0f172a);
+        g.circle(faceOffsetX + 1.4, -29.2, 0.8).fill(0x0f172a);
+      }
+    } else {
+      // Ground shadow
+      g.ellipse(0, 1, 10, 4.5).fill({ color: 0x020617, alpha: 0.34 });
 
-    // Head & hair
-    g.circle(0, -35.5 - bob, 5.2).fill(skinHex);
-    g.ellipse(faceOffsetX * -0.4, -38.5 - bob, 5.3, 3.2).fill(hairHex);
-    // Eyes (only when facing south/front)
-    if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
-      g.circle(faceOffsetX - 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
-      g.circle(faceOffsetX + 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
+      // Legs (articulated stride)
+      const leftLegY = -stride * 2.5;
+      const rightLegY = stride * 2.5;
+      g.roundRect(-4.5, -15 + leftLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
+      g.roundRect(0.9, -15 + rightLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
+      // Shoes
+      g.ellipse(-2.7, -1.5 + leftLegY - bob, 2.6, 1.4).fill(0x1e293b);
+      g.ellipse(2.7, -1.5 + rightLegY - bob, 2.6, 1.4).fill(0x1e293b);
+
+      // Back arm
+      const armSwing = -stride * 3.0;
+      g.roundRect(-7.8, -28 + armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
+      g.circle(-6.3, -16.5 + armSwing - bob, 1.6).fill(skinHex);
+
+      // Torso / shirt + collar accent
+      g.roundRect(-5.5, -30 - bob, 11, 16, 3).fill(shirtHex);
+      g.roundRect(-3.2, -30 - bob, 6.4, 3.2, 1.2).fill(accentHex);
+
+      // Front arm
+      g.roundRect(4.8, -28 - armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
+      g.circle(6.3, -16.5 - armSwing - bob, 1.6).fill(skinHex);
+
+      // Head & hair
+      g.circle(0, -35.5 - bob, 5.2).fill(skinHex);
+      g.ellipse(faceOffsetX * -0.4, -38.5 - bob, 5.3, 3.2).fill(hairHex);
+      // Eyes (only when facing south/front)
+      if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
+        g.circle(faceOffsetX - 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
+        g.circle(faceOffsetX + 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
+      }
+
+      // Kraft shopping bag when visiting a shop
+      if (npc.activity === 'visiting_shop') {
+        g.roundRect(5.2, -16.5 - bob, 5.4, 6.5, 1)
+          .fill(0xd97706)
+          .stroke({ color: 0x78350f, width: 0.9 });
+        g.arc(7.9, -16.5 - bob, 1.8, Math.PI, 0).stroke({ color: 0x78350f, width: 1 });
+      }
+    }
+
+    // Rain / storm umbrella for outdoor NPCs
+    if ((weatherKind === 'rain' || weatherKind === 'storm') && npc.activity !== 'at_home') {
+      const yOffset = seatDrop - bob;
+      g.moveTo(6.2, -17 + yOffset)
+        .lineTo(2, -46 + yOffset)
+        .stroke({ color: 0x334155, width: 1.3 });
+      g.ellipse(1.5, -45.5 + yOffset, 11.5, 4.8)
+        .fill(accentHex)
+        .stroke({ color: shadeHex(accentHex, 0.7), width: 1 });
     }
 
     // Subtle talking speech indicator when conversing
@@ -1189,6 +1471,14 @@ export class IsometricRenderer {
       g.circle(-3, -53.5, 1.1).fill(0xffffff);
       g.circle(0, -53.5, 1.1).fill(0xffffff);
       g.circle(3, -53.5, 1.1).fill(0xffffff);
+    } else if (npc.activity === 'plaza_social') {
+      // Subtle warm social bubble distinct from player 'talking'
+      const floatY = Math.sin(this.animTime * 3.2 + (npc.tileX + npc.tileY)) * 1.2;
+      g.roundRect(-6, -54 + floatY, 12, 7.5, 3.5)
+        .fill({ color: 0xfef3c7, alpha: 0.88 })
+        .stroke({ color: 0x92400e, width: 1 });
+      g.circle(-2.2, -50.2 + floatY, 0.95).fill(0x92400e);
+      g.circle(2.2, -50.2 + floatY, 0.95).fill(0x92400e);
     }
   }
 
@@ -1202,29 +1492,261 @@ export class IsometricRenderer {
       this.camY += (target.y - this.camY) * 0.14;
     }
 
+    const camOffX = Math.round(viewW / 2 - this.camX * this.zoom);
+    const camOffY = Math.round(viewH / 2 - this.camY * this.zoom);
     this.worldContainer.scale.set(this.zoom);
-    this.worldContainer.position.set(
-      Math.round(viewW / 2 - this.camX * this.zoom),
-      Math.round(viewH / 2 - this.camY * this.zoom),
-    );
+    this.worldContainer.position.set(camOffX, camOffY);
+    this.lightingLayer.scale.set(this.zoom);
+    this.lightingLayer.position.set(camOffX, camOffY);
   }
 
   private renderDayNightOverlay(snapshot: GameSnapshot): void {
     const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
-    let alpha = 0;
-    if (hour < 6 || hour >= 21) {
-      alpha = 0.22;
-    } else if (hour >= 18 && hour < 21) {
-      alpha = ((hour - 18) / 3) * 0.22;
-    } else if (hour >= 6 && hour < 8) {
-      alpha = ((8 - hour) / 2) * 0.22;
-    }
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const lighting = computeTimeOfDayLighting(hour, weatherKind);
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
 
     this.nightOverlay.clear();
-    if (alpha > 0.005) {
+
+    // 1. Deep night navy veil
+    if (lighting.nightAlpha > 0.004) {
+      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x081026, alpha: lighting.nightAlpha });
+    }
+
+    // 2. Golden-hour dawn/dusk warm tint
+    if (lighting.goldenAlpha > 0.004) {
       this.nightOverlay
-        .rect(0, 0, this.app.screen.width, this.app.screen.height)
-        .fill({ color: 0x0b1120, alpha });
+        .rect(0, 0, w, h)
+        .fill({ color: lighting.goldenColor, alpha: lighting.goldenAlpha });
+    }
+
+    // 3. Weather atmospheric veil
+    if (weatherKind === 'overcast') {
+      const overcastAlpha = 0.11 * (1 - lighting.nightFactor * 0.45);
+      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x64748b, alpha: overcastAlpha });
+    } else if (weatherKind === 'rain') {
+      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x1e3a5f, alpha: 0.13 });
+    } else if (weatherKind === 'storm') {
+      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x0f172a, alpha: 0.2 });
+    }
+  }
+
+  private renderWorldLighting(snapshot: GameSnapshot): void {
+    const g = this.lightingLayer;
+    g.clear();
+
+    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const lighting = computeTimeOfDayLighting(hour, weatherKind);
+    const activeBuildingId = snapshot.visibility.currentBuildingId;
+    const hasLitRooms = (snapshot.litRooms?.length ?? 0) > 0;
+    const e = lighting.emissiveStrength;
+
+    if (e <= 0.02 && (!activeBuildingId || !hasLitRooms)) {
+      return;
+    }
+
+    const closedCurtainsSet = new Set(snapshot.closedCurtains ?? []);
+    const litRoomsSet = new Set(snapshot.litRooms ?? []);
+    const visibleSet =
+      activeBuildingId !== null && hasLitRooms
+        ? new Set(snapshot.visibility.visibleTiles)
+        : null;
+
+    // 1. Streetlamps & lantern_posts
+    if (e > 0.02) {
+      for (const built of this.builtChunks.values()) {
+        for (const sl of built.streetLights) {
+          if (sl.kind === 'streetlamp') {
+            g.ellipse(sl.x, sl.y, 58, 29).fill({ color: 0xf59e0b, alpha: 0.1 * e });
+            g.ellipse(sl.x, sl.y, 30, 15).fill({ color: 0xfde68a, alpha: 0.16 * e });
+            g.circle(sl.headX, sl.headY, 12).fill({ color: 0xfef08a, alpha: 0.34 * e });
+            g.circle(sl.headX, sl.headY, 4.5).fill({ color: 0xffffff, alpha: 0.55 * e });
+          } else {
+            g.ellipse(sl.x, sl.y, 44, 22).fill({ color: 0xfb923c, alpha: 0.11 * e });
+            g.ellipse(sl.x, sl.y, 22, 11).fill({ color: 0xfef3c7, alpha: 0.16 * e });
+            g.circle(sl.headX, sl.headY, 10).fill({ color: 0xfef3c7, alpha: 0.36 * e });
+          }
+        }
+      }
+
+      // 2. Exterior lit building windows
+      const isLateNight = hour >= 23 || hour < 5;
+      for (const built of this.builtChunks.values()) {
+        for (const wl of built.windowLights) {
+          if (activeBuildingId !== null && wl.buildingId === activeBuildingId) {
+            continue;
+          }
+          let isLit = false;
+          if (wl.isPlayerHome) {
+            isLit = wl.rKey !== null && litRoomsSet.has(wl.rKey);
+          } else if (wl.isCommercial) {
+            isLit = !isLateNight || wl.lateNightHash < 70;
+          } else {
+            isLit = isLateNight ? wl.lateNightHash < 38 : wl.lateNightHash < 82;
+          }
+          if (!isLit) {
+            continue;
+          }
+          if (closedCurtainsSet.has(wl.eKey)) {
+            g.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.1 * e });
+          } else {
+            g.poly(wl.panePoly).fill({ color: 0xfef08a, alpha: 0.42 * e });
+            g.ellipse(wl.spillX, wl.spillY, 22, 11).fill({ color: 0xf59e0b, alpha: 0.11 * e });
+          }
+        }
+      }
+
+      // 3. Commercial fascia sign subtle night glow
+      if (e > 0.05) {
+        for (const built of this.builtChunks.values()) {
+          for (const sg of built.signLights) {
+            if (activeBuildingId === sg.buildingId) {
+              continue;
+            }
+            g.ellipse(sg.x, sg.y, sg.rx, sg.ry).fill({ color: sg.color, alpha: 0.14 * e });
+          }
+        }
+      }
+    }
+
+    // 4. Switchable interior room lamps & ceiling glow when inside a building
+    if (activeBuildingId !== null && hasLitRooms && visibleSet) {
+      const indoorBoost = 0.65 + 0.55 * lighting.nightFactor;
+      for (const built of this.builtChunks.values()) {
+        for (const item of built.furniture) {
+          if (item.prop.kind !== 'lamp' || item.prop.buildingId !== activeBuildingId) {
+            continue;
+          }
+          const tKey = tileKey(item.prop.tx, item.prop.ty);
+          const rKind = built.chunk.rooms[tKey];
+          if (rKind && visibleSet.has(tKey) && litRoomsSet.has(roomKey(activeBuildingId, rKind))) {
+            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            g.ellipse(p.x, p.y - 6, 54, 27).fill({ color: 0xf59e0b, alpha: 0.13 * indoorBoost });
+            g.ellipse(p.x, p.y - 6, 26, 13).fill({ color: 0xfef08a, alpha: 0.2 * indoorBoost });
+          }
+        }
+        for (const [tKey, entry] of built.interiorFloors.entries()) {
+          if (entry.buildingId !== activeBuildingId || !visibleSet.has(tKey)) {
+            continue;
+          }
+          if (litRoomsSet.has(roomKey(activeBuildingId, entry.roomKind))) {
+            g.ellipse(entry.sprite.x, entry.sprite.y, 28, 14).fill({
+              color: 0xfde68a,
+              alpha: 0.09 * indoorBoost,
+            });
+          }
+        }
+      }
+    }
+
+    // 5. Car headlights & taillights
+    const car = snapshot.car;
+    if ((car.inCar || e > 0.15) && e > 0.05) {
+      const carPos = tileToWorld(car.x, car.y);
+      const dir = car.facingDir;
+      const alongX = dir === 'SE' ? 1 : dir === 'NW' ? -1 : dir === 'NE' ? 1 : -1;
+      const alongY = dir === 'SE' ? 0.5 : dir === 'NW' ? -0.5 : dir === 'NE' ? -0.5 : 0.5;
+      const perpX = -alongY * 1.1;
+      const perpY = alongX * 0.55;
+      const L = 20;
+      const W = 10;
+
+      const cPt = (l: number, wOff: number, z: number): [number, number] => [
+        carPos.x + l * alongX + wOff * perpX,
+        carPos.y + l * alongY + wOff * perpY - z,
+      ];
+
+      // Outer headlight cone
+      const o0 = cPt(L, W * 0.7, 5);
+      const o1 = cPt(L, -W * 0.7, 5);
+      const o2 = cPt(L + 64, -W * 2.4, 0);
+      const o3 = cPt(L + 64, W * 2.4, 0);
+      g.poly([...o0, ...o1, ...o2, ...o3]).fill({ color: 0xfef08a, alpha: 0.16 * e });
+
+      // Inner bright headlight cone
+      const i0 = cPt(L, W * 0.45, 5);
+      const i1 = cPt(L, -W * 0.45, 5);
+      const i2 = cPt(L + 42, -W * 1.4, 1);
+      const i3 = cPt(L + 42, W * 1.4, 1);
+      g.poly([...i0, ...i1, ...i2, ...i3]).fill({ color: 0xfef9c3, alpha: 0.22 * e });
+
+      // Twin bulb halos
+      const hl1 = cPt(L + 1, W * 0.55, 5.5);
+      const hl2 = cPt(L + 1, -W * 0.55, 5.5);
+      g.circle(hl1[0], hl1[1], 6).fill({ color: 0xfef9c3, alpha: 0.35 * e });
+      g.circle(hl2[0], hl2[1], 6).fill({ color: 0xfef9c3, alpha: 0.35 * e });
+
+      // Subtle red taillight glow
+      const tl1 = cPt(-L - 1, W * 0.55, 5.5);
+      const tl2 = cPt(-L - 1, -W * 0.55, 5.5);
+      g.circle(tl1[0], tl1[1], 5).fill({ color: 0xef4444, alpha: 0.18 * e });
+      g.circle(tl2[0], tl2[1], 5).fill({ color: 0xef4444, alpha: 0.18 * e });
+    }
+  }
+
+  private renderWeather(snapshot: GameSnapshot, dtSeconds: number): void {
+    const g = this.weatherLayer;
+    g.clear();
+
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    if (weatherKind !== 'rain' && weatherKind !== 'storm') {
+      return;
+    }
+
+    if (snapshot.speed > 0) {
+      this.weatherTime += dtSeconds * Math.min(snapshot.speed, 2);
+    }
+
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    const isStorm = weatherKind === 'storm';
+    const indoorDim = snapshot.visibility.currentBuildingId !== null ? 0.42 : 1.0;
+
+    // Pooled isometric rain streaks (1 batched stroke call)
+    const count = isStorm ? 180 : 105;
+    const fallRate = isStorm ? 1.45 : 0.95;
+    const windDx = isStorm ? -10.5 : -4.2;
+    const streakDy = isStorm ? 21 : 14;
+    const windDrift = isStorm ? 0.24 : 0.09;
+
+    for (let i = 0; i < count; i += 1) {
+      const d = this.rainDrops[i]!;
+      const phase = (d.v0 + this.weatherTime * d.speed * fallRate) % 1;
+      const u = (((d.u0 - phase * windDrift) % 1) + 1) % 1;
+      const x = u * (w + 40) - 20;
+      const y = phase * (h + 40) - 20;
+      g.moveTo(x, y).lineTo(x + windDx * d.len, y + streakDy * d.len);
+    }
+    g.stroke({
+      color: isStorm ? 0xcbd5e1 : 0xbae6fd,
+      width: isStorm ? 1.3 : 1.05,
+      alpha: (isStorm ? 0.42 : 0.32) * indoorDim,
+    });
+
+    // Subtle ground splash rings (24 pooled)
+    for (let i = 0; i < 24; i += 1) {
+      const d = this.rainDrops[i * 5]!;
+      const t = (d.splashPhase + this.weatherTime * (isStorm ? 2.4 : 1.7)) % 1;
+      const sx = d.u0 * w;
+      const sy = d.v0 * h;
+      const rx = 2.2 + t * 5.2;
+      const ry = rx * 0.48;
+      g.ellipse(sx, sy, rx, ry).stroke({
+        color: 0xe0f2fe,
+        width: 1,
+        alpha: (1 - t) * 0.28 * indoorDim,
+      });
+    }
+
+    // Subtle deterministic storm sheet-lightning flash
+    if (isStorm) {
+      const cycle = this.weatherTime % 21.5;
+      if (cycle < 0.18) {
+        const flashAlpha = Math.sin((cycle / 0.18) * Math.PI) * 0.13 * indoorDim;
+        g.rect(0, 0, w, h).fill({ color: 0xe0f2fe, alpha: flashAlpha });
+      }
     }
   }
 
@@ -1364,7 +1886,8 @@ export class IsometricRenderer {
       const pos = tileToWorld(npc.x, npc.y);
       const dx = Math.abs(wx - pos.x);
       if (dx <= 22 && wy >= pos.y - 54 && wy <= pos.y + 12) {
-        const d = Math.hypot(wx - pos.x, wy - (pos.y - 22));
+        const centerY = npc.activity === 'sitting' ? pos.y - 16 : pos.y - 22;
+        const d = Math.hypot(wx - pos.x, wy - centerY);
         if (d < bestDist) {
           bestDist = d;
           closest = npc;

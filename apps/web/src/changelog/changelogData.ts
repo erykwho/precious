@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.5.0',
+    date: '10/12/2026',
+    title: 'Iluminação Noturna Dinâmica, Clima Determinístico e Vida Urbana Viva',
+    highlights: [
+      'Ciclo atmosférico completo com amanhecer e entardecer dourado (golden hour) e noite mais profunda combinada a uma nova camada de iluminação em espaço de mundo.',
+      'Fontes emissivas reais à noite: postes de rua, lanternas de parque, janelas acesas (escurecidas quando as cortinas estão fechadas), luminárias internas controláveis por cômodo, letreiros comerciais e faróis de carro.',
+      'Sombras direcionais e de contato estáticas sob todas as edificações, assadas por chunk sem alocação por frame.',
+      'Sistema climático determinístico (ensolarado, nublado, chuva e tempestade) persistido no save com gotas de chuva isométricas, respingos, relâmpagos sutis e indicador compacto de clima no HUD.',
+      'Vida urbana viva: NPCs residentes visitam lojas com sacolas, socializam em praças, sentam em bancos de parque com postura dedicada e reagem à chuva com guarda-chuvas e busca de abrigo.',
+    ],
+  },
   {
     version: '1.4.0',
     date: '10/12/2026',

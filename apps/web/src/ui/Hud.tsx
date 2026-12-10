@@ -5,6 +5,7 @@ import {
   FIXED_CITIES,
   GameSnapshot,
   GameSpeed,
+  WeatherKind,
   formatClockTime,
 } from '@precious/core';
 import { MiniMap } from './MiniMap';
@@ -35,6 +36,13 @@ const ACTION_LABEL_MAP: Record<string, string> = {
   bed: 'Descansando · ',
   market: 'Comendo · ',
   fridge: 'Lanchando · ',
+};
+
+const WEATHER_BADGE_MAP: Record<WeatherKind, { icon: string; label: string }> = {
+  clear: { icon: '☀', label: 'Ensolarado' },
+  overcast: { icon: '☁', label: 'Nublado' },
+  rain: { icon: '🌧', label: 'Chuva' },
+  storm: { icon: '⛈', label: 'Tempestade' },
 };
 
 interface StatusMoodleSpec {
@@ -132,10 +140,24 @@ export function Hud({
   const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
   const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
 
+  const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+  const weatherInfo = WEATHER_BADGE_MAP[weatherKind];
+
   return (
     <>
       <header className="hud-top">
-        <div className="clock-pill" aria-label="Status de tempo e dinheiro">
+        <div
+          className="clock-pill"
+          aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
+        >
+          <span
+            className={`weather-badge weather-${weatherKind}`}
+            role="img"
+            aria-label={`Clima: ${weatherInfo.label}`}
+            title={`Clima: ${weatherInfo.label}`}
+          >
+            {weatherInfo.icon}
+          </span>
           <span className="clock-time">{formatClockTime(clock)}</span>
           <span className="clock-sep">·</span>
           <span className="clock-day">D{clock.day}</span>

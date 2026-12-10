@@ -19,6 +19,7 @@ export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
 export * from './pathfinding/carNav.js';
 export * from './clock/clock.js';
+export * from './weather/weatherSystem.js';
 export * from './entities/types.js';
 export * from './inventory/items.js';
 export * from './npcs/personas.js';
