@@ -2,33 +2,31 @@ import {
   Application,
   Container,
   Graphics,
+  Sprite,
   Text,
   TextStyle,
 } from 'pixi.js';
 import {
   CHUNK_SIZE,
   Chunk,
+  EdgeKind,
+  FurnitureProp,
   GameSnapshot,
   Poi,
   PoiKind,
-  TileKind,
   chunkKey,
+  tileKey,
 } from '@precious/core';
+import { SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTile } from './isoMath';
 
-const MIN_ZOOM = 0.55;
-const MAX_ZOOM = 2.0;
+const MIN_ZOOM = 0.6;
+const MAX_ZOOM = 2.4;
 const TAP_THRESHOLD_PX = 12;
 
-const TILE_COLORS: Record<TileKind, { fill: number; stroke: number }> = {
-  grass: { fill: 0x3b6e4c, stroke: 0x325e40 },
-  park: { fill: 0x2f7d57, stroke: 0x266948 },
-  sidewalk: { fill: 0x94a3b8, stroke: 0x7c8ca1 },
-  road: { fill: 0x334155, stroke: 0x273244 },
-  building: { fill: 0x475569, stroke: 0x334155 },
-  floor_wood: { fill: 0x9c6b43, stroke: 0x7c5332 },
-  floor_tile: { fill: 0xd8dee9, stroke: 0xbac4d4 },
-};
+const TINT_VISIBLE = 0xffffff;
+const TINT_EXPLORED = 0x5c6d85;
+const TINT_UNSEEN = 0x0b1120;
 
 const POI_STYLE: Record<
   PoiKind,
@@ -65,20 +63,13 @@ const LABEL_TEXT_STYLE = new TextStyle({
   stroke: { color: 0x0f172a, width: 3 },
 });
 
-function drawIsoDiamond(g: Graphics, cx: number, cy: number, fill: number, stroke: number): void {
-  g.poly([
-    cx,
-    cy - HALF_TILE_H,
-    cx + HALF_TILE_W,
-    cy,
-    cx,
-    cy + HALF_TILE_H,
-    cx - HALF_TILE_W,
-    cy,
-  ])
-    .fill(fill)
-    .stroke({ color: stroke, width: 1 });
-}
+const PROP_LABEL_STYLE = new TextStyle({
+  fontFamily: 'system-ui, -apple-system, sans-serif',
+  fontSize: 9,
+  fontWeight: '700',
+  fill: 0xe0f2fe,
+  stroke: { color: 0x0f172a, width: 3 },
+});
 
 function drawIsoBox(
   g: Graphics,
@@ -92,7 +83,6 @@ function drawIsoBox(
   const insetW = HALF_TILE_W * 0.84;
   const insetH = HALF_TILE_H * 0.84;
 
-  // Top face
   g.poly([
     cx,
     cy - insetH - height,
@@ -104,7 +94,6 @@ function drawIsoBox(
     cy - height,
   ]).fill(topColor);
 
-  // Left face
   g.poly([
     cx - insetW,
     cy - height,
@@ -116,7 +105,6 @@ function drawIsoBox(
     cy,
   ]).fill(leftColor);
 
-  // Right face
   g.poly([
     cx + insetW,
     cy - height,
@@ -129,6 +117,31 @@ function drawIsoBox(
   ]).fill(rightColor);
 }
 
+interface DynamicEdgeRef {
+  tx: number;
+  ty: number;
+  side: 'north' | 'west';
+  sprite: Sprite;
+  isExteriorFront: boolean;
+  isExteriorBack: boolean;
+}
+
+interface DynamicFurnitureRef {
+  prop: FurnitureProp;
+  sprite: Sprite;
+  label: Text | null;
+}
+
+interface BuiltChunk {
+  chunk: Chunk;
+  groundContainer: Container;
+  depthItems: Array<Container | Sprite | Graphics | Text>;
+  roofContainer: Container | null;
+  interiorFloors: Map<string, Sprite>;
+  edges: DynamicEdgeRef[];
+  furniture: DynamicFurnitureRef[];
+}
+
 export interface IsometricRendererCallbacks {
   onTileTap: (tx: number, ty: number) => void;
 }
@@ -136,25 +149,35 @@ export interface IsometricRendererCallbacks {
 export class IsometricRenderer {
   private readonly app = new Application();
   private readonly worldContainer = new Container();
-  private readonly chunkLayer = new Container();
+  private readonly groundLayer = new Container();
   private readonly pathLayer = new Graphics();
-  private readonly playerLayer = new Container();
-  private readonly playerGraphic = new Graphics();
+  private readonly depthLayer = new Container();
+  private readonly roofLayer = new Container();
   private readonly nightOverlay = new Graphics();
 
-  private readonly chunkContainers = new Map<string, Container>();
+  private readonly playerContainer = new Container();
+  private readonly playerSprite = new Sprite();
+  private readonly playerOverlay = new Graphics();
+
+  private readonly npcContainer = new Container();
+  private readonly npcSprite = new Sprite();
+  private readonly npcOverlay = new Graphics();
+
+  private readonly builtChunks = new Map<string, BuiltChunk>();
   private readonly callbacks: IsometricRendererCallbacks;
 
+  private atlas: SpriteAtlas | null = null;
   private containerEl: HTMLElement | null = null;
   private initialized = false;
   private destroyed = false;
 
   private camX = 0;
   private camY = 0;
-  private zoom = 1.0;
+  private zoom = 1.25;
   private followPlayer = true;
   private animTime = 0;
   private lastSeed = '';
+  private roofAlpha = 1;
 
   // Pointer & touch gesture tracking
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -172,11 +195,17 @@ export class IsometricRenderer {
     await this.app.init({
       resizeTo: container,
       backgroundColor: 0x0f172a,
-      antialias: true,
+      antialias: false,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
     });
 
+    if (this.destroyed) {
+      this.app.destroy(true);
+      return;
+    }
+
+    this.atlas = await loadSpriteAtlas();
     if (this.destroyed) {
       this.app.destroy(true);
       return;
@@ -188,11 +217,24 @@ export class IsometricRenderer {
     this.app.canvas.style.height = '100%';
     this.app.canvas.style.touchAction = 'none';
 
-    this.chunkLayer.sortableChildren = true;
-    this.worldContainer.addChild(this.chunkLayer);
+    this.depthLayer.sortableChildren = true;
+
+    this.playerSprite.anchor.set(0.5, 56 / 64);
+    this.playerContainer.addChild(this.playerSprite);
+    this.playerContainer.addChild(this.playerOverlay);
+    this.depthLayer.addChild(this.playerContainer);
+
+    this.npcSprite.texture = this.atlas.get('npc_hostile');
+    this.npcSprite.anchor.set(0.5, 56 / 64);
+    this.npcContainer.addChild(this.npcSprite);
+    this.npcContainer.addChild(this.npcOverlay);
+    this.npcContainer.visible = false;
+    this.depthLayer.addChild(this.npcContainer);
+
+    this.worldContainer.addChild(this.groundLayer);
     this.worldContainer.addChild(this.pathLayer);
-    this.playerLayer.addChild(this.playerGraphic);
-    this.worldContainer.addChild(this.playerLayer);
+    this.worldContainer.addChild(this.depthLayer);
+    this.worldContainer.addChild(this.roofLayer);
 
     this.app.stage.addChild(this.worldContainer);
     this.app.stage.addChild(this.nightOverlay);
@@ -208,7 +250,7 @@ export class IsometricRenderer {
       this.app.destroy(true, { children: true });
       this.initialized = false;
     }
-    this.chunkContainers.clear();
+    this.builtChunks.clear();
     this.containerEl = null;
   }
 
@@ -225,7 +267,7 @@ export class IsometricRenderer {
   }
 
   public render(snapshot: GameSnapshot, visibleChunks: Chunk[], dtSeconds: number): void {
-    if (!this.initialized || this.destroyed) {
+    if (!this.initialized || this.destroyed || !this.atlas) {
       return;
     }
 
@@ -238,18 +280,31 @@ export class IsometricRenderer {
     }
 
     this.syncChunks(visibleChunks);
+    this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
     this.renderPath(snapshot);
-    this.renderPlayer(snapshot);
+    this.renderActors(snapshot);
     this.updateCamera(snapshot);
     this.renderDayNightOverlay(snapshot);
   }
 
   private clearAllChunks(): void {
-    for (const c of this.chunkContainers.values()) {
-      c.destroy({ children: true });
+    for (const built of this.builtChunks.values()) {
+      this.destroyBuiltChunk(built);
     }
-    this.chunkContainers.clear();
-    this.chunkLayer.removeChildren();
+    this.builtChunks.clear();
+  }
+
+  private destroyBuiltChunk(built: BuiltChunk): void {
+    this.groundLayer.removeChild(built.groundContainer);
+    built.groundContainer.destroy({ children: true });
+    for (const item of built.depthItems) {
+      this.depthLayer.removeChild(item);
+      item.destroy({ children: true });
+    }
+    if (built.roofContainer) {
+      this.roofLayer.removeChild(built.roofContainer);
+      built.roofContainer.destroy({ children: true });
+    }
   }
 
   private syncChunks(visibleChunks: Chunk[]): void {
@@ -258,76 +313,276 @@ export class IsometricRenderer {
     for (const chunk of visibleChunks) {
       const key = chunkKey(chunk.cx, chunk.cy);
       activeKeys.add(key);
-      if (!this.chunkContainers.has(key)) {
-        const container = this.buildChunkContainer(chunk);
-        this.chunkContainers.set(key, container);
-        this.chunkLayer.addChild(container);
+      if (!this.builtChunks.has(key)) {
+        const built = this.buildChunk(chunk);
+        this.builtChunks.set(key, built);
       }
     }
 
-    for (const [key, container] of this.chunkContainers.entries()) {
+    for (const [key, built] of this.builtChunks.entries()) {
       if (!activeKeys.has(key)) {
-        this.chunkLayer.removeChild(container);
-        container.destroy({ children: true });
-        this.chunkContainers.delete(key);
+        this.destroyBuiltChunk(built);
+        this.builtChunks.delete(key);
       }
     }
   }
 
-  private buildChunkContainer(chunk: Chunk): Container {
-    const container = new Container();
-    container.zIndex = chunk.cx + chunk.cy;
+  private buildChunk(chunk: Chunk): BuiltChunk {
+    const atlas = this.atlas!;
+    const groundContainer = new Container();
+    const depthItems: Array<Container | Sprite | Graphics | Text> = [];
+    const interiorFloors = new Map<string, Sprite>();
+    const edges: DynamicEdgeRef[] = [];
+    const furniture: DynamicFurnitureRef[] = [];
 
-    const groundGraphics = new Graphics();
-    const structureGraphics = new Graphics();
     const poiMap = new Map<string, Poi>();
     for (const poi of chunk.pois) {
-      poiMap.set(`${poi.tx},${poi.ty}`, poi);
+      poiMap.set(tileKey(poi.tx, poi.ty), poi);
     }
 
     const originTx = chunk.cx * CHUNK_SIZE;
     const originTy = chunk.cy * CHUNK_SIZE;
 
+    // 1. Floor sprites
     for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
       for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
         const tx = originTx + lx;
         const ty = originTy + ly;
         const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
         const pos = tileToWorld(tx, ty);
-        const palette = TILE_COLORS[kind];
+        const tKey = tileKey(tx, ty);
 
-        drawIsoDiamond(groundGraphics, pos.x, pos.y, palette.fill, palette.stroke);
+        const floorSprite = new Sprite(atlas.getFloor(kind));
+        floorSprite.anchor.set(0.5, 0.5);
+        floorSprite.position.set(pos.x, pos.y);
+        groundContainer.addChild(floorSprite);
 
+        if (chunk.rooms[tKey] !== undefined) {
+          interiorFloors.set(tKey, floorSprite);
+        }
+
+        // External 1-tile buildings (Work, Market, decorative)
         if (kind === 'building') {
-          const poi = poiMap.get(`${tx},${ty}`);
+          const itemContainer = new Container();
+          itemContainer.zIndex = (tx + ty) * 10 + 5;
+          const g = new Graphics();
+          const poi = poiMap.get(tKey);
           if (poi) {
             const style = POI_STYLE[poi.kind];
-            drawIsoBox(
-              structureGraphics,
-              pos.x,
-              pos.y,
-              style.height,
-              style.top,
-              style.left,
-              style.right,
-            );
-            const label = new Text({
-              text: style.badge,
-              style: LABEL_TEXT_STYLE,
-            });
+            drawIsoBox(g, pos.x, pos.y, style.height, style.top, style.left, style.right);
+            const label = new Text({ text: style.badge, style: LABEL_TEXT_STYLE });
             label.anchor.set(0.5, 1);
             label.position.set(pos.x, pos.y - style.height - HALF_TILE_H - 2);
-            container.addChild(label);
+            itemContainer.addChild(g, label);
           } else {
-            drawIsoBox(structureGraphics, pos.x, pos.y, 20, 0x64748b, 0x475569, 0x334155);
+            drawIsoBox(g, pos.x, pos.y, 22, 0x64748b, 0x475569, 0x334155);
+            itemContainer.addChild(g);
           }
+          this.depthLayer.addChild(itemContainer);
+          depthItems.push(itemContainer);
         }
       }
     }
 
-    container.addChildAt(structureGraphics, 0);
-    container.addChildAt(groundGraphics, 0);
-    return container;
+    this.groundLayer.addChild(groundContainer);
+
+    // 2. Edge walls, doors, and windows
+    const homeBuilding = chunk.buildings[0] ?? null;
+    for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
+      const [sx, sy] = tKey.split(',');
+      const tx = Number(sx);
+      const ty = Number(sy);
+      const pos = tileToWorld(tx, ty);
+
+      for (const side of ['north', 'west'] as const) {
+        const edgeKind = tileEdges[side];
+        if (edgeKind === 'none') {
+          continue;
+        }
+        const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
+        sprite.anchor.set(0.5, 80 / 96);
+        sprite.position.set(pos.x, pos.y);
+        // Sits cleanly between (tx, ty) and its north/west neighbor
+        sprite.zIndex = (tx + ty) * 10 - 2;
+        this.depthLayer.addChild(sprite);
+        depthItems.push(sprite);
+
+        const isExteriorFront =
+          homeBuilding !== null &&
+          ((side === 'north' && ty === homeBuilding.maxTy + 1) ||
+            (side === 'west' && tx === homeBuilding.maxTx + 1));
+
+        const isExteriorBack =
+          homeBuilding !== null &&
+          ((side === 'north' && ty === homeBuilding.minTy) ||
+            (side === 'west' && tx === homeBuilding.minTx));
+
+        edges.push({ tx, ty, side, sprite, isExteriorFront, isExteriorBack });
+      }
+    }
+
+    // 3. Furniture props inside buildings
+    for (const prop of chunk.furniture) {
+      const pos = tileToWorld(prop.tx, prop.ty);
+      const sprite = new Sprite(atlas.getFurniture(prop.kind));
+      sprite.anchor.set(0.5, 48 / 64);
+      sprite.position.set(pos.x, pos.y);
+      sprite.zIndex = (prop.tx + prop.ty) * 10 + 4;
+      this.depthLayer.addChild(sprite);
+      depthItems.push(sprite);
+
+      let label: Text | null = null;
+      if (prop.interactive) {
+        label = new Text({ text: prop.name.toUpperCase(), style: PROP_LABEL_STYLE });
+        label.anchor.set(0.5, 1);
+        label.position.set(pos.x, pos.y - 26);
+        label.zIndex = (prop.tx + prop.ty) * 10 + 8;
+        this.depthLayer.addChild(label);
+        depthItems.push(label);
+      }
+
+      furniture.push({ prop, sprite, label });
+    }
+
+    // 4. Roof layer for multi-tile buildings
+    let roofContainer: Container | null = null;
+    if (chunk.buildings.length > 0) {
+      roofContainer = new Container();
+      for (const b of chunk.buildings) {
+        for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+            const pos = tileToWorld(tx, ty);
+            const roofTile = new Sprite(atlas.get('roof_terracotta'));
+            roofTile.anchor.set(0.5, 32 / 48);
+            roofTile.position.set(pos.x, pos.y - 44);
+            roofContainer.addChild(roofTile);
+          }
+        }
+        const centerPos = tileToWorld((b.minTx + b.maxTx) / 2, (b.minTy + b.maxTy) / 2);
+        const roofLabel = new Text({ text: b.name.toUpperCase(), style: LABEL_TEXT_STYLE });
+        roofLabel.anchor.set(0.5, 0.5);
+        roofLabel.position.set(centerPos.x, centerPos.y - 54);
+        roofContainer.addChild(roofLabel);
+      }
+      this.roofLayer.addChild(roofContainer);
+    }
+
+    return {
+      chunk,
+      groundContainer,
+      depthItems,
+      roofContainer,
+      interiorFloors,
+      edges,
+      furniture,
+    };
+  }
+
+  private getEdgeTexture(kind: EdgeKind, side: 'north' | 'west', cutaway: boolean) {
+    const atlas = this.atlas!;
+    const s = side === 'north' ? 'n' : 'w';
+    if (cutaway && (kind === 'wall' || kind === 'window')) {
+      return atlas.get(`wall_cut_${s}`);
+    }
+    if (kind === 'door_open') {
+      return atlas.get(`door_open_${s}`);
+    }
+    if (kind === 'door_closed') {
+      return atlas.get(`door_closed_${s}`);
+    }
+    if (kind === 'window') {
+      return atlas.get(`window_${s}`);
+    }
+    return atlas.get(`wall_${s}`);
+  }
+
+  private updateHouseVisibilityAndCutaway(snapshot: GameSnapshot, dtSeconds: number): void {
+    const isIndoors = snapshot.visibility.currentBuildingId !== null;
+    const targetRoofAlpha = isIndoors ? 0 : 1;
+    const lerpRate = Math.min(1, dtSeconds * 8);
+    this.roofAlpha += (targetRoofAlpha - this.roofAlpha) * lerpRate;
+    this.roofLayer.alpha = this.roofAlpha;
+    this.roofLayer.visible = this.roofAlpha > 0.02;
+
+    const visibleSet = new Set(snapshot.visibility.visibleTiles);
+    const exploredSet = new Set(snapshot.visibility.exploredTiles);
+    const playerDepth = snapshot.player.x + snapshot.player.y;
+
+    for (const built of this.builtChunks.values()) {
+      // 1. Update interior floors with 3-state PZ Fog-of-War
+      for (const [tKey, sprite] of built.interiorFloors.entries()) {
+        if (visibleSet.has(tKey)) {
+          sprite.tint = TINT_VISIBLE;
+        } else if (exploredSet.has(tKey)) {
+          sprite.tint = TINT_EXPLORED;
+        } else {
+          sprite.tint = TINT_UNSEEN;
+        }
+      }
+
+      // 2. Update edges (live door open/close state + cutaway + fog tint)
+      for (const ref of built.edges) {
+        const currentEdge =
+          built.chunk.edges[tileKey(ref.tx, ref.ty)]?.[ref.side] ?? 'none';
+        const edgeDepth = ref.tx + ref.ty;
+
+        // Cutaway front exterior walls when indoors, or interior walls right in front of the player
+        const isInteriorFrontWall =
+          isIndoors &&
+          !ref.isExteriorBack &&
+          !ref.isExteriorFront &&
+          edgeDepth > playerDepth &&
+          Math.abs(ref.tx - snapshot.player.tileX) <= 2 &&
+          Math.abs(ref.ty - snapshot.player.tileY) <= 2;
+
+        const shouldCutaway = (isIndoors && ref.isExteriorFront) || isInteriorFrontWall;
+        ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway);
+
+        if (!isIndoors) {
+          // Outdoors: exterior walls visible, interior walls hidden beneath roof
+          ref.sprite.visible = ref.isExteriorFront || ref.isExteriorBack;
+          ref.sprite.tint = TINT_VISIBLE;
+          ref.sprite.alpha = 1;
+        } else {
+          // Indoors: show walls bordering visible or explored tiles
+          const neighborKey =
+            ref.side === 'north'
+              ? tileKey(ref.tx, ref.ty - 1)
+              : tileKey(ref.tx - 1, ref.ty);
+          const ownKey = tileKey(ref.tx, ref.ty);
+
+          const isVis = visibleSet.has(ownKey) || visibleSet.has(neighborKey);
+          const isExp = exploredSet.has(ownKey) || exploredSet.has(neighborKey);
+
+          ref.sprite.visible = isVis || isExp || ref.isExteriorFront || ref.isExteriorBack;
+          ref.sprite.tint = isVis ? TINT_VISIBLE : isExp ? TINT_EXPLORED : TINT_UNSEEN;
+          ref.sprite.alpha = shouldCutaway ? 0.72 : 1;
+        }
+      }
+
+      // 3. Update furniture visibility (matches PZ fog-of-war)
+      for (const item of built.furniture) {
+        const tKey = tileKey(item.prop.tx, item.prop.ty);
+        const isVis = visibleSet.has(tKey);
+        const isExp = exploredSet.has(tKey);
+
+        if (!isIndoors && !isVis) {
+          item.sprite.visible = false;
+          if (item.label) item.label.visible = false;
+        } else if (isVis) {
+          item.sprite.visible = true;
+          item.sprite.tint = TINT_VISIBLE;
+          if (item.label) item.label.visible = true;
+        } else if (isExp) {
+          item.sprite.visible = true;
+          item.sprite.tint = TINT_EXPLORED;
+          if (item.label) item.label.visible = false;
+        } else {
+          item.sprite.visible = false;
+          if (item.label) item.label.visible = false;
+        }
+      }
+    }
   }
 
   private renderPath(snapshot: GameSnapshot): void {
@@ -360,75 +615,49 @@ export class IsometricRenderer {
     }
   }
 
-  private renderPlayer(snapshot: GameSnapshot): void {
+  private renderActors(snapshot: GameSnapshot): void {
+    const atlas = this.atlas!;
     const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
     const isMoving = snapshot.player.path.length > 0 && snapshot.speed > 0;
-    const bob = isMoving ? Math.abs(Math.sin(this.animTime * 11)) * 4 : 0;
+    const bob = isMoving ? Math.abs(Math.sin(this.animTime * 11)) * 3.5 : 0;
 
-    this.playerGraphic.clear();
+    this.playerSprite.texture = atlas.getPlayer(snapshot.player.facingDir);
+    this.playerSprite.tint = snapshot.status === 'dead' ? 0x64748b : 0xffffff;
+    this.playerContainer.position.set(pos.x, pos.y - bob);
+    this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
 
-    // Ground shadow
-    this.playerGraphic.ellipse(pos.x, pos.y + 2, 11, 5.5).fill({ color: 0x020617, alpha: 0.45 });
-
-    // Body
-    const bodyColor = snapshot.status === 'dead' ? 0x94a3b8 : 0xf43f5e;
-    this.playerGraphic
-      .roundRect(pos.x - 7, pos.y - 22 - bob, 14, 20, 6)
-      .fill(bodyColor)
-      .stroke({ color: 0xffffff, width: 1.5 });
-
-    // Head
-    this.playerGraphic
-      .circle(pos.x, pos.y - 28 - bob, 6.5)
-      .fill(0xfde68a)
-      .stroke({ color: 0x0f172a, width: 1.2 });
-
-    // Action progress ring above player
+    this.playerOverlay.clear();
     const action = snapshot.player.activeAction;
     if (action && action.totalMinutes > 0) {
       const progress = 1 - action.remainingMinutes / action.totalMinutes;
-      const barW = 32;
+      const barW = 34;
       const barH = 5;
-      const bx = pos.x - barW / 2;
-      const by = pos.y - 44;
-      this.playerGraphic.roundRect(bx, by, barW, barH, 2.5).fill({ color: 0x0f172a, alpha: 0.85 });
-      this.playerGraphic
+      const bx = -barW / 2;
+      const by = -56;
+      this.playerOverlay.roundRect(bx, by, barW, barH, 2.5).fill({ color: 0x0f172a, alpha: 0.85 });
+      this.playerOverlay
         .roundRect(bx + 1, by + 1, Math.max(2, (barW - 2) * progress), barH - 2, 2)
         .fill(0x38bdf8);
     }
 
-    // Active random event NPC (e.g., hostile stranger)
+    // Active random event NPC
     const eventNpc = snapshot.activeEvent?.npc;
     if (eventNpc) {
       const npcPos = tileToWorld(eventNpc.tx, eventNpc.ty);
       const pulse = Math.sin(this.animTime * 8) * 2.5;
+      this.npcContainer.visible = true;
+      this.npcContainer.position.set(npcPos.x, npcPos.y);
+      this.npcContainer.zIndex = (eventNpc.tx + eventNpc.ty) * 10 + 6;
 
-      this.playerGraphic
-        .ellipse(npcPos.x, npcPos.y + 2, 12, 6)
-        .fill({ color: 0x020617, alpha: 0.55 });
-
-      // Dark crimson hostile silhouette
-      this.playerGraphic
-        .roundRect(npcPos.x - 8, npcPos.y - 24, 16, 22, 6)
-        .fill(eventNpc.hostile ? 0x991b1b : 0x64748b)
-        .stroke({ color: 0xfef08a, width: 1.8 });
-
-      this.playerGraphic
-        .circle(npcPos.x, npcPos.y - 30, 6.5)
-        .fill(0x1e293b)
-        .stroke({ color: 0xef4444, width: 1.5 });
-
-      // Alert indicator badge above hostile NPC
-      this.playerGraphic
-        .circle(npcPos.x, npcPos.y - 46 + pulse, 8)
+      this.npcOverlay.clear();
+      this.npcOverlay
+        .circle(0, -56 + pulse, 8)
         .fill(0xef4444)
         .stroke({ color: 0xffffff, width: 1.5 });
-      this.playerGraphic
-        .rect(npcPos.x - 1.2, npcPos.y - 50 + pulse, 2.4, 5)
-        .fill(0xffffff);
-      this.playerGraphic
-        .circle(npcPos.x, npcPos.y - 42.5 + pulse, 1.3)
-        .fill(0xffffff);
+      this.npcOverlay.rect(-1.2, -60 + pulse, 2.4, 5).fill(0xffffff);
+      this.npcOverlay.circle(0, -52.5 + pulse, 1.3).fill(0xffffff);
+    } else {
+      this.npcContainer.visible = false;
     }
   }
 
@@ -444,8 +673,8 @@ export class IsometricRenderer {
 
     this.worldContainer.scale.set(this.zoom);
     this.worldContainer.position.set(
-      viewW / 2 - this.camX * this.zoom,
-      viewH / 2 - this.camY * this.zoom,
+      Math.round(viewW / 2 - this.camX * this.zoom),
+      Math.round(viewH / 2 - this.camY * this.zoom),
     );
   }
 
@@ -453,11 +682,11 @@ export class IsometricRenderer {
     const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
     let alpha = 0;
     if (hour < 6 || hour >= 21) {
-      alpha = 0.24;
+      alpha = 0.22;
     } else if (hour >= 18 && hour < 21) {
-      alpha = ((hour - 18) / 3) * 0.24;
+      alpha = ((hour - 18) / 3) * 0.22;
     } else if (hour >= 6 && hour < 8) {
-      alpha = ((8 - hour) / 2) * 0.24;
+      alpha = ((8 - hour) / 2) * 0.22;
     }
 
     this.nightOverlay.clear();
