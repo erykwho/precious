@@ -16,12 +16,29 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
     expect(a).toEqual(b);
   });
 
-  it('generates starter POIs in chunk (0, 0)', () => {
-    const starter = generateChunk('any-seed', 0, 0);
-    const kinds = new Set(starter.pois.map((p) => p.kind));
-    expect(kinds.has('home')).toBe(true);
-    expect(kinds.has('work')).toBe(true);
-    expect(kinds.has('market')).toBe(true);
+  it('generates starter POIs in chunk (0, 0) and never duplicates home or work in outer chunks', () => {
+    let homeCount = 0;
+    let workCount = 0;
+
+    for (let cy = -2; cy <= 2; cy += 1) {
+      for (let cx = -2; cx <= 2; cx += 1) {
+        const chunk = generateChunk('unique-home-work-seed', cx, cy);
+        for (const poi of chunk.pois) {
+          if (poi.kind === 'home') {
+            homeCount += 1;
+            expect(cx).toBe(0);
+            expect(cy).toBe(0);
+          } else if (poi.kind === 'work') {
+            workCount += 1;
+            expect(cx).toBe(0);
+            expect(cy).toBe(0);
+          }
+        }
+      }
+    }
+
+    expect(homeCount).toBe(1);
+    expect(workCount).toBe(1);
   });
 });
 

@@ -63,11 +63,13 @@ export function clampNeed(value: number): number {
 export interface CreateEngineOptions {
   seed: string;
   enableRandomEvents?: boolean;
+  randomEventChance?: number;
 }
 
 export class GameEngine {
   public readonly world: WorldMap;
   private readonly enableRandomEvents: boolean;
+  private readonly randomEventChance: number;
   private status: LifeStatus;
   private speed: GameSpeed;
   private clock: GameClock;
@@ -82,6 +84,7 @@ export class GameEngine {
   constructor(options: CreateEngineOptions) {
     this.world = new WorldMap(options.seed);
     this.enableRandomEvents = options.enableRandomEvents ?? true;
+    this.randomEventChance = options.randomEventChance ?? HOSTILE_STRANGER_CHANCE;
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
@@ -352,7 +355,7 @@ export class GameEngine {
     this.eventRollCounter += 1;
     this.nextEventCheckMinute = this.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
 
-    if (roll < HOSTILE_STRANGER_CHANCE) {
+    if (roll < this.randomEventChance) {
       const npcTile = findNpcSpawnTile(
         { tx: this.player.tileX, ty: this.player.tileY },
         (tx, ty) => this.world.isWalkable(tx, ty),
