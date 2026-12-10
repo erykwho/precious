@@ -486,14 +486,39 @@ def make_furniture():
 
 
 # ---------------------------------------------------------------------------
-# 4. FULL PROPORTIONAL HUMAN CHARACTERS (96 x 128, supersampled 192x256 -> 96x128)
+# 4. ARTICULATED HUMAN CHARACTERS & 8-FRAME WALK CYCLE SHEET
+#    Cell size: 96 x 128 (2x HiDPI, supersampled at 192 x 256 -> 96 x 128)
+#    Sheet: player_walk_sheet.png = 9 cols (0=idle, 1..8=walk) x 4 rows (NE, SE, SW, NW)
 # ---------------------------------------------------------------------------
-def draw_human(direction: str, hostile: bool, filename: str):
+def draw_capsule(d: ImageDraw.ImageDraw, p0, p1, radius: float, fill, highlight=None):
+    """Draws a smooth articulated limb segment with rounded joints."""
+    x0, y0 = p0
+    x1, y1 = p1
+    dx, dy = x1 - x0, y1 - y0
+    length = math.hypot(dx, dy) or 1.0
+    nx, ny = -dy / length * radius, dx / length * radius
+
+    d.polygon(
+        [(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)],
+        fill=fill,
+    )
+    d.ellipse([x0 - radius, y0 - radius, x0 + radius, y0 + radius], fill=fill)
+    d.ellipse([x1 - radius, y1 - radius, x1 + radius, y1 + radius], fill=fill)
+    if highlight is not None:
+        hx0, hy0 = x0 + nx * 0.35, y0 + ny * 0.35
+        hx1, hy1 = x1 + nx * 0.35, y1 + ny * 0.35
+        d.line([(hx0, hy0), (hx1, hy1)], fill=highlight, width=max(2, int(radius * 0.35)))
+
+
+def draw_human_frame(direction: str, hostile: bool, phase: float | None = None) -> Image.Image:
+    """
+    Renders a single 96x128 HiDPI character frame.
+    phase=None -> natural standing idle pose.
+    phase in [0, 2*pi) -> biomechanical 8-frame walk cycle with contra-lateral arm/leg swing.
+    """
     S = 2
-    W, H = 96 * S, 128 * S  # 192 x 256, feet center at (96, 224)
+    W, H = 96 * S, 128 * S  # 192 x 256, feet baseline at y=222
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    img = add_ground_shadow(img, 96, 224, 34, 16, 135)
-    d = ImageDraw.Draw(img, "RGBA")
 
     if hostile:
         jacket_main = (127, 29, 29, 255)
@@ -501,6 +526,7 @@ def draw_human(direction: str, hostile: bool, filename: str):
         jacket_hi = (165, 42, 42, 255)
         pants_main = (30, 41, 59, 255)
         pants_dark = (15, 23, 42, 255)
+        pants_hi = (51, 65, 85, 160)
         skin = (226, 186, 152, 255)
         skin_sh = (188, 146, 114, 255)
         hair = (24, 24, 30, 255)
@@ -510,6 +536,7 @@ def draw_human(direction: str, hostile: bool, filename: str):
         jacket_hi = (228, 92, 102, 255)
         pants_main = (46, 76, 124, 255)
         pants_dark = (30, 52, 88, 255)
+        pants_hi = (78, 114, 168, 150)
         skin = (242, 198, 160, 255)
         skin_sh = (206, 158, 122, 255)
         hair = (64, 42, 28, 255)
@@ -520,103 +547,169 @@ def draw_human(direction: str, hostile: bool, filename: str):
 
     facing_front = direction in ("se", "sw")
     facing_right = direction in ("se", "ne")
-    flip = 1 if facing_right else -1
+    flip = 1 if facing_right else -1  # +1 walks right on screen, -1 walks left
 
-    # --- LEGS & SHOES (proportional stride) ---
-    # Back leg
-    bx = 96 - 10 * flip
-    d.rounded_rectangle([bx - 9, 156, bx + 9, 214], radius=7, fill=pants_dark)
-    d.rounded_rectangle([bx - 11, 208, bx + 13, 222], radius=6, fill=shoe_col)
-    d.line([bx - 9, 220, bx + 11, 220], fill=shoe_sole, width=3)
+    # Biomechanical gait parameters
+    if phase is None:
+        l_swing = 0.0
+        r_swing = 0.0
+        l_knee_bend = 0.0
+        r_knee_bend = 0.0
+        bob = 0.0
+        stride_spread = 0.0
+    else:
+        # Left leg phase = phase, right leg phase = phase + pi
+        l_swing = math.sin(phase)
+        r_swing = -l_swing
+        # Knee bends smoothly during forward recovery swing (cos > 0)
+        l_knee_bend = max(0.0, math.cos(phase)) * 0.72
+        r_knee_bend = max(0.0, math.cos(phase + math.pi)) * 0.72
+        # Realistic double-frequency hip bob: lowest on contact, highest on passing
+        bob = -abs(math.sin(phase)) * 4.5
+        stride_spread = abs(l_swing)
+
+    # Dynamic ground shadow widens slightly at full stride
+    img = add_ground_shadow(img, 96, 224, 34 + stride_spread * 6, 15, 130)
+    d = ImageDraw.Draw(img, "RGBA")
+
+    hip_y = 152.0 + bob
+    sh_y = 102.0 + bob
+    thigh_len = 34.0
+    shin_len = 32.0
+    uarm_len = 26.0
+    farm_len = 24.0
+
+    def compute_leg(hip_x: float, swing: float, knee_bend: float):
+        # Forward stride angle along walk direction (flip)
+        hip_ang = swing * 0.48 * flip
+        knee_x = hip_x + math.sin(hip_ang) * thigh_len
+        knee_y = hip_y + math.cos(hip_ang) * thigh_len
+        # Shin bends backward relative to forward walk direction
+        shin_ang = hip_ang - knee_bend * 0.95 * flip
+        ankle_x = knee_x + math.sin(shin_ang) * shin_len
+        ankle_y = knee_y + math.cos(shin_ang) * shin_len
+        return (hip_x, hip_y), (knee_x, knee_y), (ankle_x, ankle_y)
+
+    def compute_arm(sh_x: float, swing: float):
+        # Contra-lateral arm swing with natural forward elbow bend
+        sh_ang = swing * 0.52 * flip
+        elbow_x = sh_x + math.sin(sh_ang) * uarm_len
+        elbow_y = sh_y + math.cos(sh_ang) * uarm_len
+        elbow_bend = (0.24 + max(0.0, swing) * 0.34) * flip
+        fore_ang = sh_ang + elbow_bend
+        wrist_x = elbow_x + math.sin(fore_ang) * farm_len
+        wrist_y = elbow_y + math.cos(fore_ang) * farm_len
+        return (sh_x, sh_y), (elbow_x, elbow_y), (wrist_x, wrist_y)
+
+    def draw_shoe(ankle, col):
+        ax, ay = ankle
+        d.rounded_rectangle([ax - 10, ay - 4, ax + 12 + 3 * flip, ay + 9], radius=5, fill=col)
+        d.line([ax - 8, ay + 7, ax + 10 + 3 * flip, ay + 7], fill=shoe_sole, width=3)
+
+    # Back-side limbs (drawn behind torso)
+    back_hip_x = 96.0 - 9.0 * flip
+    front_hip_x = 96.0 + 9.0 * flip
+    back_sh_x = 96.0 - 21.0 * flip
+    front_sh_x = 96.0 + 21.0 * flip
+
+    # Back leg (left leg when facing right, right leg when facing left)
+    b_hip, b_knee, b_ankle = compute_leg(back_hip_x, l_swing, l_knee_bend)
+    draw_capsule(d, b_hip, b_knee, 8.5, pants_dark)
+    draw_capsule(d, b_knee, b_ankle, 7.5, pants_dark)
+    draw_shoe(b_ankle, (28, 34, 44, 255))
+
+    # Back arm swings opposite to back leg -> r_swing
+    ba_sh, ba_el, ba_wr = compute_arm(back_sh_x, r_swing)
+    draw_capsule(d, ba_sh, ba_el, 7.5, jacket_dark)
+    draw_capsule(d, ba_el, ba_wr, 6.5, jacket_dark)
+    d.ellipse([ba_wr[0] - 6, ba_wr[1] - 6, ba_wr[0] + 6, ba_wr[1] + 6], fill=skin_sh)
 
     # Front leg
-    fx = 96 + 9 * flip
-    d.rounded_rectangle([fx - 9, 154, fx + 9, 218], radius=7, fill=pants_main)
-    d.line([fx + 2 * flip, 162, fx + 2 * flip, 212], fill=(78, 114, 168, 140), width=3)
-    d.rounded_rectangle([fx - 10, 212, fx + 15, 226], radius=6, fill=shoe_col)
-    d.line([fx - 8, 224, fx + 13, 224], fill=shoe_sole, width=3)
+    f_hip, f_knee, f_ankle = compute_leg(front_hip_x, r_swing, r_knee_bend)
+    draw_capsule(d, f_hip, f_knee, 9.0, pants_main, pants_hi)
+    draw_capsule(d, f_knee, f_ankle, 7.8, pants_main, pants_hi)
+    draw_shoe(f_ankle, shoe_col)
 
     # Belt
-    d.rounded_rectangle([74, 148, 118, 158], radius=4, fill=(48, 34, 24, 255))
-    d.rectangle([92, 149, 100, 157], fill=(218, 180, 68, 255))
+    d.rounded_rectangle([74, hip_y - 6, 118, hip_y + 4], radius=4, fill=(48, 34, 24, 255))
+    d.rectangle([92, hip_y - 5, 100, hip_y + 3], fill=(218, 180, 68, 255))
 
-    # --- BACK ARM ---
-    bax = 96 - 24 * flip
-    d.polygon([(bax - 6, 100), (bax + 10, 100), (bax + 6, 152), (bax - 8, 150)], fill=jacket_dark)
-    d.ellipse([bax - 7, 146, bax + 7, 160], fill=skin_sh)
-
-    # --- TORSO / JACKET (tapered anatomical shoulders & waist) ---
+    # --- TORSO / JACKET ---
+    torso_top = 96.0 + bob
+    torso_bot = hip_y - 2.0
     d.polygon(
-        [(68, 98), (124, 98), (118, 152), (74, 152)],
+        [(69, torso_top + 2), (123, torso_top + 2), (118, torso_bot), (74, torso_bot)],
         fill=jacket_main,
         outline=jacket_dark,
     )
-    # Shoulder highlight
-    d.polygon([(70, 96), (122, 96), (118, 108), (74, 108)], fill=jacket_hi)
+    d.polygon([(71, torso_top), (121, torso_top), (118, torso_top + 12), (74, torso_top + 12)], fill=jacket_hi)
     if facing_front:
-        # Inner shirt V-neck & jacket lapels
-        d.polygon([(88, 96), (104, 96), (98, 128), (94, 128)], fill=shirt_inner)
-        d.line([(96, 126), (96, 150)], fill=jacket_dark, width=3)
+        d.polygon([(88, torso_top), (104, torso_top), (98, torso_top + 32), (94, torso_top + 32)], fill=shirt_inner)
+        d.line([(96, torso_top + 30), (96, torso_bot - 2)], fill=jacket_dark, width=3)
     else:
-        # Back seam & shoulder yoke
-        d.line([(96, 102), (96, 150)], fill=jacket_dark, width=3)
+        d.line([(96, torso_top + 6), (96, torso_bot - 2)], fill=jacket_dark, width=3)
 
-    # --- FRONT ARM (rounded shoulder cap blending smoothly into torso) ---
-    fax = 96 + 22 * flip
-    d.ellipse([fax - 11, 96, fax + 11, 118], fill=jacket_main)
-    d.rounded_rectangle([fax - 9, 102, fax + 10, 155], radius=7, fill=jacket_main)
-    d.line([(fax + 3 * flip, 106), (fax + 4 * flip, 148)], fill=jacket_hi, width=3)
-    # Hand
-    d.ellipse([fax - 7, 149, fax + 9, 165], fill=skin, outline=skin_sh, width=2)
+    # Front arm swings opposite to front leg -> l_swing
+    fa_sh, fa_el, fa_wr = compute_arm(front_sh_x, l_swing)
+    draw_capsule(d, fa_sh, fa_el, 8.5, jacket_main, jacket_hi)
+    draw_capsule(d, fa_el, fa_wr, 7.2, jacket_main, jacket_hi)
+    d.ellipse([fa_wr[0] - 7, fa_wr[1] - 7, fa_wr[0] + 7, fa_wr[1] + 7], fill=skin, outline=skin_sh, width=2)
 
     # --- NECK & HEAD ---
-    d.rounded_rectangle([88, 82, 104, 100], radius=4, fill=skin_sh)
-    # Sculpted oval head
-    d.ellipse([72, 42, 120, 92], fill=skin, outline=skin_sh, width=2)
-    # Ear
+    head_y = bob
+    d.rounded_rectangle([88, 82 + head_y, 104, 100 + head_y], radius=4, fill=skin_sh)
+    d.ellipse([72, 42 + head_y, 120, 92 + head_y], fill=skin, outline=skin_sh, width=2)
     ex = 96 - 23 * flip
-    d.ellipse([ex - 5, 62, ex + 5, 76], fill=skin_sh)
+    d.ellipse([ex - 5, 62 + head_y, ex + 5, 76 + head_y], fill=skin_sh)
 
     if hostile:
-        # Dark hood draped over head
-        d.pieslice([66, 34, 126, 98], 165, 375, fill=jacket_dark, outline=(15, 23, 42, 255), width=2)
-        d.ellipse([76, 52, 116, 86], fill=(24, 24, 34, 220))
-        # Menacing eyes
+        d.pieslice([66, 34 + head_y, 126, 98 + head_y], 165, 375, fill=jacket_dark, outline=(15, 23, 42, 255), width=2)
+        d.ellipse([76, 52 + head_y, 116, 86 + head_y], fill=(24, 24, 34, 220))
         if facing_front:
             eye_off = 5 * flip
-            d.ellipse([86 + eye_off, 64, 92 + eye_off, 70], fill=(248, 113, 113, 255))
-            d.ellipse([102 + eye_off, 64, 108 + eye_off, 70], fill=(248, 113, 113, 255))
+            d.ellipse([86 + eye_off, 64 + head_y, 92 + eye_off, 70 + head_y], fill=(248, 113, 113, 255))
+            d.ellipse([102 + eye_off, 64 + head_y, 108 + eye_off, 70 + head_y], fill=(248, 113, 113, 255))
     else:
-        # Natural layered side-swept hair with highlight
         if facing_front:
-            d.pieslice([69, 35, 123, 86], 185, 355, fill=hair)
-            d.ellipse([72, 38, 118, 56], fill=hair)
-            # Side hair temple tuft on back side
+            d.pieslice([69, 35 + head_y, 123, 86 + head_y], 185, 355, fill=hair)
+            d.ellipse([72, 38 + head_y, 118, 56 + head_y], fill=hair)
             tx = 96 - 21 * flip
-            d.ellipse([tx - 6, 48, tx + 6, 66], fill=hair)
-            d.arc([78, 41, 114, 60], 200, 330, fill=(116, 82, 56, 220), width=4)
-            # Facial features (eyes, eyebrows, subtle nose/mouth)
+            d.ellipse([tx - 6, 48 + head_y, tx + 6, 66 + head_y], fill=hair)
+            d.arc([78, 41 + head_y, 114, 60 + head_y], 200, 330, fill=(116, 82, 56, 220), width=4)
             eo = 5 * flip
-            d.ellipse([83 + eo, 64, 89 + eo, 71], fill=(22, 28, 42, 255))
-            d.ellipse([100 + eo, 64, 106 + eo, 71], fill=(22, 28, 42, 255))
-            d.point((85 + eo, 66), fill=(255, 255, 255, 255))
-            d.point((102 + eo, 66), fill=(255, 255, 255, 255))
-            d.line([(81 + eo, 60), (90 + eo, 59)], fill=hair, width=2)
-            d.line([(99 + eo, 59), (108 + eo, 60)], fill=hair, width=2)
-            d.line([(93 + eo, 78), (99 + eo, 78)], fill=(176, 118, 96, 220), width=2)
+            d.ellipse([83 + eo, 64 + head_y, 89 + eo, 71 + head_y], fill=(22, 28, 42, 255))
+            d.ellipse([100 + eo, 64 + head_y, 106 + eo, 71 + head_y], fill=(22, 28, 42, 255))
+            d.point((85 + eo, 66 + head_y), fill=(255, 255, 255, 255))
+            d.point((102 + eo, 66 + head_y), fill=(255, 255, 255, 255))
+            d.line([(81 + eo, 60 + head_y), (90 + eo, 59 + head_y)], fill=hair, width=2)
+            d.line([(99 + eo, 59 + head_y), (108 + eo, 60 + head_y)], fill=hair, width=2)
+            d.line([(93 + eo, 78 + head_y), (99 + eo, 78 + head_y)], fill=(176, 118, 96, 220), width=2)
         else:
-            # Back of head hair coverage
-            d.ellipse([70, 38, 122, 86], fill=hair)
-            d.arc([78, 44, 114, 68], 200, 330, fill=(116, 82, 56, 200), width=4)
+            d.ellipse([70, 38 + head_y, 122, 86 + head_y], fill=hair)
+            d.arc([78, 44 + head_y, 114, 68 + head_y], 200, 330, fill=(116, 82, 56, 200), width=4)
 
-    out = img.resize((96, 128), Image.Resampling.LANCZOS)
-    save_img(out, filename)
+    return img.resize((96, 128), Image.Resampling.LANCZOS)
 
 
 def make_actors():
-    for direction in ("ne", "se", "sw", "nw"):
-        draw_human(direction, hostile=False, filename=f"player_{direction}.png")
-    draw_human("se", hostile=True, filename="npc_hostile.png")
+    directions = ("ne", "se", "sw", "nw")
+    walk_frames = 8
+    cell_w, cell_h = 96, 128
+    # Sprite sheet: 9 columns (col 0 = idle, cols 1..8 = walk cycle) x 4 rows (NE, SE, SW, NW)
+    sheet = Image.new("RGBA", (cell_w * (walk_frames + 1), cell_h * len(directions)), (0, 0, 0, 0))
+
+    for row_idx, direction in enumerate(directions):
+        idle_img = draw_human_frame(direction, hostile=False, phase=None)
+        save_img(idle_img, f"player_{direction}.png")
+        sheet.paste(idle_img, (0, row_idx * cell_h))
+
+        for f in range(walk_frames):
+            phase = (2.0 * math.pi * f) / walk_frames
+            frame_img = draw_human_frame(direction, hostile=False, phase=phase)
+            sheet.paste(frame_img, ((f + 1) * cell_w, row_idx * cell_h))
+
+    save_img(sheet, "player_walk_sheet.png")
+    save_img(draw_human_frame("se", hostile=True, phase=None), "npc_hostile.png")
 
 
 if __name__ == "__main__":
@@ -624,4 +717,4 @@ if __name__ == "__main__":
     make_walls_and_roofs()
     make_furniture()
     make_actors()
-    print(f"Generated HiDPI semi-realistic sprites in {OUT_DIR}")
+    print(f"Generated HiDPI semi-realistic sprites + walk sheet in {OUT_DIR}")

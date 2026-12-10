@@ -13,6 +13,7 @@ Para substituir qualquer sprite por arte final desenhada à mão (Photoshop, Kri
 | **Telhados** | `roof_terracotta`, `roof_slate`, `roof_brick` | `128 × 96` | `64 × 48` | `(0.5, 0.6667)` |
 | **Móveis** | `prop_bed`, `prop_fridge`, `prop_sofa`, `prop_table`, `prop_shower` | `128 × 128` | `64 × 64` | `(0.5, 0.75)` |
 | **Personagens** | `player_ne/se/sw/nw`, `npc_hostile` | `96 × 128` | `48 × 64` | `(0.5, 0.875)` |
+| **Animação de Caminhada** | `player_walk_sheet` (9 cols × 4 rows: `NE/SE/SW/NW`, col 0 = idle, 1..8 = passo) | `864 × 512` (`96×128`/célula) | `48 × 64` | `(0.5, 0.875)` |
 
 ## Regenerando o Kit HiDPI
 
