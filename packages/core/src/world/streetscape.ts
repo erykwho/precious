@@ -285,7 +285,12 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       return false;
     }
     const tile = getTile(tiles, tx, ty);
-    if (!isTileWalkableBase(tile) || tile === 'floor_wood' || tile === 'floor_tile') {
+    if (
+      !isTileWalkableBase(tile) ||
+      tile === 'road' ||
+      tile === 'floor_wood' ||
+      tile === 'floor_tile'
+    ) {
       return false;
     }
     const blocksMovement = SOLID_PROP_KINDS.has(kind);

@@ -785,7 +785,7 @@ export class IsometricRenderer {
           if (shouldCutaway) {
             ref.overlay.visible = false;
           } else if (!insideThisBuilding) {
-            ref.overlay.visible = ref.sprite.visible;
+            ref.overlay.visible = ref.sprite.visible && currentEdge !== 'door_open';
             ref.overlay.alpha = 1;
           } else {
             ref.overlay.visible = ref.sprite.visible && currentEdge !== 'door_open';

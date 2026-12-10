@@ -385,12 +385,84 @@ function drawFenceBounds(facing: CardinalFacing): { u0: number; v0: number; u1: 
  * Builds a Y-sorted isometric PixiJS visual for any StreetPropKind.
  */
 export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
-  const g = new Graphics();
   const pos = tileToWorld(prop.tx, prop.ty);
+  if (prop.kind === 'welcome_sign') {
+    const container = new Container();
+    container.position.set(pos.x, pos.y);
+    container.zIndex = getStreetPropZIndex(prop);
+
+    const sg = new Graphics();
+    const targetCity =
+      typeof prop.metadata?.cityId === 'string' ? prop.metadata.cityId : prop.cityId;
+    const headerColor =
+      targetCity === 'porto_sol'
+        ? 0x0284c7
+        : targetCity === 'serra_verde'
+          ? 0x92400e
+          : 0x15803d;
+    const borderColor =
+      targetCity === 'porto_sol'
+        ? 0x7dd3fc
+        : targetCity === 'serra_verde'
+          ? 0xfcd34d
+          : 0x86efac;
+
+    // Ground shadow & twin masonry/timber pillars
+    sg.ellipse(0, 2, 22, 7.5).fill({ color: 0x020617, alpha: 0.3 });
+    drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
+    drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
+    // Small flowerbed bases
+    sg.ellipse(-17, 1, 5.5, 2.5).fill(0x166534);
+    sg.circle(-18, -0.5, 1.5).fill(0xf43f5e);
+    sg.ellipse(17, 1, 5.5, 2.5).fill(0x166534);
+    sg.circle(18, -0.5, 1.5).fill(0xfbbf24);
+
+    // Horizontal monument signboard + decorative gable cap
+    sg.roundRect(-25, -36, 50, 19, 3)
+      .fill(headerColor)
+      .stroke({ color: borderColor, width: 1.5 });
+    sg.poly([0, -42, 27, -35, -27, -35]).fill(shadeHex(headerColor, 0.72));
+
+    const cityDisplay =
+      targetCity === 'porto_sol'
+        ? 'PORTO SOL'
+        : targetCity === 'serra_verde'
+          ? 'SERRA VERDE'
+          : 'VILA AURORA';
+
+    const subText = new Text({
+      text: 'BEM-VINDO A',
+      style: new TextStyle({
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: 5.5,
+        fontWeight: '700',
+        fill: '#fef3c7',
+      }),
+    });
+    subText.anchor.set(0.5, 0.5);
+    subText.position.set(0, -31);
+
+    const titleText = new Text({
+      text: cityDisplay,
+      style: new TextStyle({
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: 7.5,
+        fontWeight: '800',
+        fill: '#ffffff',
+      }),
+    });
+    titleText.anchor.set(0.5, 0.5);
+    titleText.position.set(0, -22.5);
+
+    container.addChild(sg, subText, titleText);
+    return container;
+  }
+
+  const g = new Graphics();
   g.position.set(pos.x, pos.y);
   g.zIndex = getStreetPropZIndex(prop);
 
-  const kind: StreetPropKind = prop.kind;
+  const kind: Exclude<StreetPropKind, 'welcome_sign'> = prop.kind;
   switch (kind) {
     case 'streetlamp': {
       g.ellipse(0, 1, 7, 3.2).fill({ color: 0x020617, alpha: 0.3 });
@@ -691,78 +763,6 @@ export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
         g.circle(bx, by, 2.3).fill(c);
       }
       return g;
-    }
-
-    case 'welcome_sign': {
-      const container = new Container();
-      container.position.set(pos.x, pos.y);
-      container.zIndex = getStreetPropZIndex(prop);
-
-      const sg = new Graphics();
-      const targetCity =
-        typeof prop.metadata?.cityId === 'string' ? prop.metadata.cityId : prop.cityId;
-      const headerColor =
-        targetCity === 'porto_sol'
-          ? 0x0284c7
-          : targetCity === 'serra_verde'
-            ? 0x92400e
-            : 0x15803d;
-      const borderColor =
-        targetCity === 'porto_sol'
-          ? 0x7dd3fc
-          : targetCity === 'serra_verde'
-            ? 0xfcd34d
-            : 0x86efac;
-
-      // Ground shadow & twin masonry/timber pillars
-      sg.ellipse(0, 2, 22, 7.5).fill({ color: 0x020617, alpha: 0.3 });
-      drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
-      drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
-      // Small flowerbed bases
-      sg.ellipse(-17, 1, 5.5, 2.5).fill(0x166534);
-      sg.circle(-18, -0.5, 1.5).fill(0xf43f5e);
-      sg.ellipse(17, 1, 5.5, 2.5).fill(0x166534);
-      sg.circle(18, -0.5, 1.5).fill(0xfbbf24);
-
-      // Horizontal monument signboard + decorative gable cap
-      sg.roundRect(-25, -36, 50, 19, 3)
-        .fill(headerColor)
-        .stroke({ color: borderColor, width: 1.5 });
-      sg.poly([0, -42, 27, -35, -27, -35]).fill(shadeHex(headerColor, 0.72));
-
-      const cityDisplay =
-        targetCity === 'porto_sol'
-          ? 'PORTO SOL'
-          : targetCity === 'serra_verde'
-            ? 'SERRA VERDE'
-            : 'VILA AURORA';
-
-      const subText = new Text({
-        text: 'BEM-VINDO A',
-        style: new TextStyle({
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: 5.5,
-          fontWeight: '700',
-          fill: '#fef3c7',
-        }),
-      });
-      subText.anchor.set(0.5, 0.5);
-      subText.position.set(0, -31);
-
-      const titleText = new Text({
-        text: cityDisplay,
-        style: new TextStyle({
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: 7.5,
-          fontWeight: '800',
-          fill: '#ffffff',
-        }),
-      });
-      titleText.anchor.set(0.5, 0.5);
-      titleText.position.set(0, -22.5);
-
-      container.addChild(sg, subText, titleText);
-      return container;
     }
 
     case 'street_sign': {

@@ -211,6 +211,20 @@ describe('M2: City Identity, 11 Building Archetypes, Rich Exteriors & Signage', 
     expect(map.isWalkable(44, 19)).toBe(true);
   });
 
+  it('never places any streetProp on drivable road tiles or building interior floors (BUG-M2-01)', () => {
+    const world = getFixedWorld();
+    const roadProps = world.streetProps.filter(
+      (p) => world.tiles[p.ty * WORLD_SIZE_TILES + p.tx] === 'road',
+    );
+    const interiorFloorProps = world.streetProps.filter((p) => {
+      const tile = world.tiles[p.ty * WORLD_SIZE_TILES + p.tx];
+      return tile === 'floor_wood' || tile === 'floor_tile';
+    });
+
+    expect(roadProps, `streetProps found on road tiles: ${roadProps.map((p) => `${p.id}@(${p.tx},${p.ty})`).join(', ')}`).toEqual([]);
+    expect(interiorFloorProps, `streetProps found on interior floors: ${interiorFloorProps.map((p) => `${p.id}@(${p.tx},${p.ty})`).join(', ')}`).toEqual([]);
+  });
+
   it('is 100% deterministic across repeated generateChunk calls (INV-ARCH-02)', () => {
     const chunkA = generateChunk('det-seed', 1, 0);
     const chunkB = generateChunk('det-seed', 1, 0);
