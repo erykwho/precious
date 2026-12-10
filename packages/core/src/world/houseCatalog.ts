@@ -1,7 +1,10 @@
 import {
+  BuildingExteriorMeta,
   BuildingFootprint,
   BuildingPalette,
   CHUNK_SIZE,
+  CityId,
+  CommercialBuildingKind,
   DoorStyle,
   EdgeKind,
   FurnitureProp,
@@ -57,6 +60,233 @@ export const GARDEN_STYLES: ReadonlyArray<GardenStyle> = [
   'stone_path',
   'trees',
 ];
+
+export interface CityArchitecturalPalette {
+  cityId: CityId;
+  palettes: ReadonlyArray<BuildingPalette>;
+  facadeColors: ReadonlyArray<number>;
+  roofColors: ReadonlyArray<number>;
+  windowStyles: ReadonlyArray<WindowStyle>;
+  doorStyles: ReadonlyArray<DoorStyle>;
+  gardenStyles: ReadonlyArray<GardenStyle>;
+}
+
+/**
+ * Distinct architectural identity per city:
+ * - Vila Aurora: warm suburban garden town (cream/sand/peach facades, terracotta roofs, shuttered/classic windows)
+ * - Porto Sol: coastal commercial downtown (cool mist-blue/urban-gray facades, slate/navy roofs, panoramic/glass fronts)
+ * - Serra Verde: mountain timber-chalet town (sage/stone/ochre/cedar facades, moss/cedar roofs, shuttered/arched windows, pines)
+ */
+export const CITY_ARCHITECTURAL_PALETTES: Record<CityId, CityArchitecturalPalette> = {
+  vila_aurora: {
+    cityId: 'vila_aurora',
+    palettes: ['terracotta', 'brick'],
+    facadeColors: [0xfdf8f0, 0xf5e6d3, 0xfae2d0, 0xf3e5dc],
+    roofColors: [0xc9623f, 0x9a3412, 0xb45309],
+    windowStyles: ['classic', 'shuttered'],
+    doorStyles: ['painted', 'wood'],
+    gardenStyles: ['flowerbed', 'hedges', 'lawn', 'stone_path'],
+  },
+  porto_sol: {
+    cityId: 'porto_sol',
+    palettes: ['slate'],
+    facadeColors: [0xe4ecf5, 0xe8eaed, 0xdbeafe, 0xf1ebe1],
+    roofColors: [0x475569, 0x1e3a5f, 0x64748b],
+    windowStyles: ['panoramic', 'classic'],
+    doorStyles: ['glass', 'double'],
+    gardenStyles: ['stone_path', 'lawn', 'hedges'],
+  },
+  serra_verde: {
+    cityId: 'serra_verde',
+    palettes: ['terracotta', 'slate'],
+    facadeColors: [0xe2eee5, 0xeadcd1, 0xf7edd4, 0xd6c3a5],
+    roofColors: [0x3f6212, 0x475569, 0x5c3a21],
+    windowStyles: ['shuttered', 'arched'],
+    doorStyles: ['wood', 'painted'],
+    gardenStyles: ['trees', 'stone_path', 'flowerbed', 'lawn'],
+  },
+};
+
+export interface CommercialBuildingSpec {
+  defaultWidth: number;
+  defaultHeight: number;
+  palette: BuildingPalette;
+  style: HouseVisualStyle;
+  exterior: BuildingExteriorMeta;
+}
+
+export const COMMERCIAL_BUILDING_SPECS: Record<CommercialBuildingKind, CommercialBuildingSpec> = {
+  work_building: {
+    defaultWidth: 5,
+    defaultHeight: 4,
+    palette: 'slate',
+    style: {
+      facadeColor: 0xdde3ea,
+      roofColor: 0x334155,
+      windowStyle: 'panoramic',
+      doorStyle: 'glass',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      signText: 'ESCRITÓRIO',
+      signColor: 0x1e3a5f,
+      rooftopFeatures: ['ac_unit', 'ac_unit', 'vent'],
+    },
+  },
+  market_building: {
+    defaultWidth: 4,
+    defaultHeight: 4,
+    palette: 'brick',
+    style: {
+      facadeColor: 0xf3e5dc,
+      roofColor: 0x9a3412,
+      windowStyle: 'panoramic',
+      doorStyle: 'double',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      awningColor: 0x16a34a,
+      awningStripeColor: 0xf8fafc,
+      signText: 'MERCADO',
+      signColor: 0x15803d,
+      rooftopFeatures: ['ac_unit', 'vent'],
+    },
+  },
+  bakery: {
+    defaultWidth: 4,
+    defaultHeight: 4,
+    palette: 'terracotta',
+    style: {
+      facadeColor: 0xfbf0de,
+      roofColor: 0xc9623f,
+      windowStyle: 'arched',
+      doorStyle: 'painted',
+      gardenStyle: 'flowerbed',
+    },
+    exterior: {
+      awningColor: 0xd97706,
+      awningStripeColor: 0xfffbeb,
+      signText: 'PADARIA',
+      signColor: 0x92400e,
+      rooftopFeatures: ['chimney', 'vent'],
+      hasPorch: true,
+    },
+  },
+  cafe: {
+    defaultWidth: 4,
+    defaultHeight: 4,
+    palette: 'terracotta',
+    style: {
+      facadeColor: 0xf5e6d3,
+      roofColor: 0x7c2d12,
+      windowStyle: 'panoramic',
+      doorStyle: 'glass',
+      gardenStyle: 'flowerbed',
+    },
+    exterior: {
+      awningColor: 0xb91c1c,
+      awningStripeColor: 0xfef3c7,
+      signText: 'CAFÉ',
+      signColor: 0x7f1d1d,
+      rooftopFeatures: ['vent'],
+      hasPorch: true,
+    },
+  },
+  civic_hall: {
+    defaultWidth: 6,
+    defaultHeight: 4,
+    palette: 'slate',
+    style: {
+      facadeColor: 0xf1f5f9,
+      roofColor: 0x334155,
+      windowStyle: 'arched',
+      doorStyle: 'double',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      signText: 'CENTRO CÍVICO',
+      signColor: 0x1e40af,
+      rooftopFeatures: ['skylight', 'vent'],
+      hasPorch: true,
+    },
+  },
+  clinic: {
+    defaultWidth: 5,
+    defaultHeight: 4,
+    palette: 'slate',
+    style: {
+      facadeColor: 0xf8fafc,
+      roofColor: 0x475569,
+      windowStyle: 'panoramic',
+      doorStyle: 'glass',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      awningColor: 0x0284c7,
+      awningStripeColor: 0xf8fafc,
+      signText: 'CLÍNICA +',
+      signColor: 0x0369a1,
+      rooftopFeatures: ['ac_unit', 'vent', 'skylight'],
+    },
+  },
+  office_plaza: {
+    defaultWidth: 6,
+    defaultHeight: 4,
+    palette: 'slate',
+    style: {
+      facadeColor: 0xdbeafe,
+      roofColor: 0x1e3a5f,
+      windowStyle: 'panoramic',
+      doorStyle: 'double',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      signText: 'PORTO PLAZA',
+      signColor: 0x0f172a,
+      rooftopFeatures: ['ac_unit', 'ac_unit', 'solar_panel'],
+    },
+  },
+  bookstore: {
+    defaultWidth: 4,
+    defaultHeight: 4,
+    palette: 'brick',
+    style: {
+      facadeColor: 0xeadcd1,
+      roofColor: 0x5c3a21,
+      windowStyle: 'shuttered',
+      doorStyle: 'wood',
+      gardenStyle: 'trees',
+    },
+    exterior: {
+      awningColor: 0x1e40af,
+      awningStripeColor: 0xf5f3ff,
+      signText: 'LIVRARIA',
+      signColor: 0x1e3a8a,
+      rooftopFeatures: ['chimney'],
+      hasPorch: true,
+    },
+  },
+  gas_station: {
+    defaultWidth: 5,
+    defaultHeight: 3,
+    palette: 'slate',
+    style: {
+      facadeColor: 0xf1f5f9,
+      roofColor: 0x1e293b,
+      windowStyle: 'panoramic',
+      doorStyle: 'glass',
+      gardenStyle: 'stone_path',
+    },
+    exterior: {
+      awningColor: 0xeab308,
+      awningStripeColor: 0xf8fafc,
+      signText: 'POSTO SOL',
+      signColor: 0xca8a04,
+      rooftopFeatures: ['canopy_sign', 'vent'],
+      hasCanopy: true,
+    },
+  },
+};
 
 export interface HouseLayoutSpec {
   id: string;
@@ -119,6 +349,24 @@ export function buildHouseVisualStyle(variantIndex: number): HouseVisualStyle {
   };
 }
 
+export function buildCityHouseVisualStyle(cityId: CityId, variantIndex: number): HouseVisualStyle {
+  const safe = Math.abs(variantIndex);
+  const spec = CITY_ARCHITECTURAL_PALETTES[cityId];
+  return {
+    facadeColor: spec.facadeColors[safe % spec.facadeColors.length]!,
+    roofColor: spec.roofColors[(safe * 2 + 1) % spec.roofColors.length]!,
+    windowStyle: spec.windowStyles[safe % spec.windowStyles.length]!,
+    doorStyle: spec.doorStyles[Math.floor(safe / 2) % spec.doorStyles.length]!,
+    gardenStyle: spec.gardenStyles[(safe + 1) % spec.gardenStyles.length]!,
+  };
+}
+
+export function pickCityBuildingPalette(cityId: CityId, variantIndex: number): BuildingPalette {
+  const safe = Math.abs(variantIndex);
+  const palettes = CITY_ARCHITECTURAL_PALETTES[cityId].palettes;
+  return palettes[safe % palettes.length]!;
+}
+
 function setEdge(
   edges: Record<string, TileEdges>,
   tx: number,
@@ -138,6 +386,8 @@ export interface StampHouseOnGridParams {
   layout: HouseLayoutSpec;
   palette: BuildingPalette;
   style: HouseVisualStyle;
+  cityId?: CityId;
+  exterior?: BuildingExteriorMeta;
   gridWidth: number;
   tiles: TileKind[];
   edges: Record<string, TileEdges>;
@@ -145,6 +395,8 @@ export interface StampHouseOnGridParams {
   buildings: BuildingFootprint[];
   rooms: Record<string, RoomKind>;
 }
+
+const PORCH_LAYOUT_IDS = new Set(['layout_10', 'layout_11', 'layout_25', 'layout_27']);
 
 /**
  * Stamps any of the 30 architectural house layouts onto a flat world grid of width `gridWidth`.
@@ -157,6 +409,8 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
     layout,
     palette,
     style,
+    cityId,
+    exterior,
     gridWidth,
     tiles,
     edges,
@@ -194,6 +448,15 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
   const doorTy = minTy + doorRelY + 1;
   const buildingId = `neighbor_house:${minTx},${minTy}`;
 
+  const defaultExterior: BuildingExteriorMeta | undefined =
+    exterior ??
+    (PORCH_LAYOUT_IDS.has(layout.id) || cityId === 'serra_verde'
+      ? {
+          hasPorch: PORCH_LAYOUT_IDS.has(layout.id) ? true : undefined,
+          rooftopFeatures: cityId === 'serra_verde' ? ['chimney'] : undefined,
+        }
+      : undefined);
+
   const footprint: BuildingFootprint = {
     id: buildingId,
     kind: 'neighbor_house',
@@ -206,6 +469,8 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
     doorTile: { tx: doorTx, ty: doorTy },
     layoutId: layout.id,
     style,
+    cityId,
+    exterior: defaultExterior,
   };
   buildings.push(footprint);
 
@@ -290,8 +555,13 @@ export interface StampCommercialBuildingParams {
   originTy: number;
   slotLocalX: number;
   slotLocalY: number;
-  kind: 'work_building' | 'market_building';
+  kind: CommercialBuildingKind;
   name: string;
+  width?: number;
+  height?: number;
+  cityId?: CityId;
+  style?: HouseVisualStyle;
+  exterior?: BuildingExteriorMeta;
   gridWidth?: number;
   tiles: TileKind[];
   edges: Record<string, TileEdges>;
@@ -300,8 +570,8 @@ export interface StampCommercialBuildingParams {
 }
 
 /**
- * Stamps a small multi-tile commercial building (Workplace or Market) with NO interior view.
- * Characters enter through the front door and remain inside while working or shopping.
+ * Stamps a multi-tile commercial or civic building with rich exterior metadata.
+ * Only `work_building` and `market_building` register `work`/`market` POIs.
  */
 export function stampCommercialBuilding(params: StampCommercialBuildingParams): BuildingFootprint {
   const {
@@ -311,6 +581,11 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
     slotLocalY,
     kind,
     name,
+    width: customWidth,
+    height: customHeight,
+    cityId,
+    style: customStyle,
+    exterior: customExterior,
     gridWidth = CHUNK_SIZE,
     tiles,
     edges,
@@ -318,9 +593,20 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
     pois,
   } = params;
 
-  const width = kind === 'work_building' ? 5 : 4;
-  const height = 4;
-  const palette: BuildingPalette = kind === 'work_building' ? 'slate' : 'brick';
+  const spec = COMMERCIAL_BUILDING_SPECS[kind];
+  const width = customWidth ?? spec.defaultWidth;
+  const height = customHeight ?? spec.defaultHeight;
+  const palette: BuildingPalette = spec.palette;
+  const style: HouseVisualStyle = customStyle ? { ...customStyle } : { ...spec.style };
+  const exterior: BuildingExteriorMeta = {
+    ...spec.exterior,
+    ...(customExterior ?? {}),
+    rooftopFeatures: customExterior?.rooftopFeatures
+      ? [...customExterior.rooftopFeatures]
+      : spec.exterior.rooftopFeatures
+        ? [...spec.exterior.rooftopFeatures]
+        : undefined,
+  };
 
   const minTx = originTx + slotLocalX;
   const minTy = originTy + slotLocalY;
@@ -332,8 +618,10 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
   const centerTx = Math.floor((minTx + maxTx) / 2);
   const centerTy = Math.floor((minTy + maxTy) / 2);
 
-  const poiKind: 'work' | 'market' = kind === 'work_building' ? 'work' : 'market';
-  const poiId = `${poiKind}:${centerTx},${centerTy}`;
+  const hasLegacyPoi = kind === 'work_building' || kind === 'market_building';
+  const poiKind: 'work' | 'market' | undefined =
+    kind === 'work_building' ? 'work' : kind === 'market_building' ? 'market' : undefined;
+  const poiId = poiKind ? `${poiKind}:${centerTx},${centerTy}` : undefined;
   const buildingId = `${kind}:${minTx},${minTy}`;
 
   const footprint: BuildingFootprint = {
@@ -347,18 +635,23 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
     maxTy,
     doorTile: { tx: doorTx, ty: doorTy },
     poiId,
+    cityId,
+    style,
+    exterior,
   };
   buildings.push(footprint);
 
-  pois.push({
-    id: poiId,
-    kind: poiKind,
-    name,
-    tx: centerTx,
-    ty: centerTy,
-  });
+  if (hasLegacyPoi && poiKind && poiId) {
+    pois.push({
+      id: poiId,
+      kind: poiKind,
+      name,
+      tx: centerTx,
+      ty: centerTy,
+    });
+  }
 
-  // Solid non-walkable building footprint (no interior view)
+  // Solid non-walkable building footprint (no interior view in M2)
   for (let ty = minTy; ty <= maxTy; ty += 1) {
     for (let tx = minTx; tx <= maxTx; tx += 1) {
       tiles[ty * gridWidth + tx] = 'building';

@@ -14,6 +14,7 @@ import {
   TileCoord,
   TileKind,
   WORLD_SIZE_TILES,
+  isResidentialBuildingKind,
   tileKey,
 } from './types.js';
 
@@ -119,6 +120,8 @@ const SOLID_PROP_KINDS = new Set<StreetPropKind>([
   'hedge',
   'planter',
   'bench',
+  'notice_board',
+  'fuel_pump',
 ]);
 
 const INTERACTIVE_PROP_KINDS = new Set<StreetPropKind>([
@@ -128,6 +131,8 @@ const INTERACTIVE_PROP_KINDS = new Set<StreetPropKind>([
   'trash_bin',
   'dumpster',
   'fountain',
+  'notice_board',
+  'fuel_pump',
 ]);
 
 const VEHICLE_COLORS: ReadonlyArray<number> = [
@@ -209,6 +214,10 @@ function buildProtectedTiles(
   for (let ty = 68; ty <= 69; ty += 1) {
     protectedTiles.add(tileKey(58, ty));
   }
+  // Posto Sol center drive-through lane
+  for (let ty = 17; ty <= 19; ty += 1) {
+    protectedTiles.add(tileKey(44, ty));
+  }
 
   // 4. Every building's doorTile and immediate front/side clearance
   for (const b of buildings) {
@@ -276,7 +285,12 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       return false;
     }
     const tile = getTile(tiles, tx, ty);
-    if (!isTileWalkableBase(tile) || tile === 'floor_wood' || tile === 'floor_tile') {
+    if (
+      !isTileWalkableBase(tile) ||
+      tile === 'road' ||
+      tile === 'floor_wood' ||
+      tile === 'floor_tile'
+    ) {
       return false;
     }
     const blocksMovement = SOLID_PROP_KINDS.has(kind);
@@ -644,6 +658,179 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   addParkProp('trash_bin', 35, 68, 'S', 'Lixeira da Serra');
 
   // =========================================================================
+  // PASS 2.5: Gas Station Forecourt, City Welcome Signs, Street Signs & Notice Boards
+  // =========================================================================
+
+  // 2.5a. Posto Sol forecourt paving & fuel pumps
+  for (let ty = 17; ty <= 19; ty += 1) {
+    for (let tx = 41; tx <= 47; tx += 1) {
+      const tk = tileKey(tx, ty);
+      if (!groundPavedTiles.has(tk)) {
+        decals.push({ kind: 'plaza_paving', tx, ty });
+        groundPavedTiles.add(tk);
+      }
+    }
+  }
+  tryAddProp('fuel_pump', 42, 18, 'S', 'Bomba de Combustível 1', {
+    metadata: { stationId: 'gas_station:42,14', pumpNumber: 1, fuelPrice: 2 },
+  });
+  tryAddProp('fuel_pump', 46, 18, 'S', 'Bomba de Combustível 2', {
+    metadata: { stationId: 'gas_station:42,14', pumpNumber: 2, fuelPrice: 2 },
+  });
+
+  // 2.5b. City border welcome signs (all 3 cities, non-blocking)
+  const welcomeSigns: ReadonlyArray<{
+    tx: number;
+    ty: number;
+    facing: CardinalFacing;
+    label: string;
+    cityId: CityId;
+    subtitle: string;
+  }> = [
+    {
+      tx: 43,
+      ty: 26,
+      facing: 'E',
+      label: 'Bem-vindo a Vila Aurora',
+      cityId: 'vila_aurora',
+      subtitle: 'Bairro Jardim',
+    },
+    {
+      tx: 21,
+      ty: 46,
+      facing: 'S',
+      label: 'Bem-vindo a Vila Aurora',
+      cityId: 'vila_aurora',
+      subtitle: 'Bairro Jardim',
+    },
+    {
+      tx: 50,
+      ty: 26,
+      facing: 'W',
+      label: 'Bem-vindo a Porto Sol',
+      cityId: 'porto_sol',
+      subtitle: 'Centro Comercial',
+    },
+    {
+      tx: 22,
+      ty: 49,
+      facing: 'N',
+      label: 'Bem-vindo a Serra Verde',
+      cityId: 'serra_verde',
+      subtitle: 'Cidade Serrana',
+    },
+    {
+      tx: 85,
+      ty: 49,
+      facing: 'N',
+      label: 'Bem-vindo a Serra Verde',
+      cityId: 'serra_verde',
+      subtitle: 'Cidade Serrana',
+    },
+  ];
+  for (const ws of welcomeSigns) {
+    tryAddProp('welcome_sign', ws.tx, ws.ty, ws.facing, ws.label, {
+      allowProtectedIfNonBlocking: true,
+      metadata: { cityId: ws.cityId, subtitle: ws.subtitle },
+    });
+  }
+
+  // 2.5c. Named intersection street signs across all 3 cities (non-blocking)
+  const streetSigns: ReadonlyArray<{
+    tx: number;
+    ty: number;
+    facing: CardinalFacing;
+    streetName: string;
+  }> = [
+    { tx: 11, ty: 11, facing: 'S', streetName: 'Av. Aurora' },
+    { tx: 16, ty: 30, facing: 'S', streetName: 'Rua das Flores' },
+    { tx: 37, ty: 29, facing: 'W', streetName: 'Alameda da Praça' },
+    { tx: 57, ty: 19, facing: 'S', streetName: 'Av. do Porto' },
+    { tx: 64, ty: 38, facing: 'S', streetName: 'Rua do Cais' },
+    { tx: 77, ty: 16, facing: 'S', streetName: 'Av. Comercial' },
+    { tx: 24, ty: 52, facing: 'S', streetName: 'Estrada da Serra' },
+    { tx: 45, ty: 57, facing: 'N', streetName: 'Rua dos Pinheiros' },
+    { tx: 54, ty: 75, facing: 'W', streetName: 'Av. do Mirante' },
+  ];
+  for (const ss of streetSigns) {
+    tryAddProp('street_sign', ss.tx, ss.ty, ss.facing, ss.streetName, {
+      allowProtectedIfNonBlocking: true,
+      metadata: { streetName: ss.streetName },
+    });
+  }
+
+  // 2.5d. Community notice boards (interactive, solid, city-specific lore & tips)
+  const noticeBoards: ReadonlyArray<{
+    tx: number;
+    ty: number;
+    facing: CardinalFacing;
+    label: string;
+    metadata: Record<string, string | number | boolean>;
+  }> = [
+    {
+      tx: 29,
+      ty: 29,
+      facing: 'S',
+      label: 'Mural Comunitário — Vila Aurora',
+      metadata: {
+        title: 'Avisos de Vila Aurora',
+        notice1: 'Feira de flores aos domingos na Praça Aurora.',
+        notice2: 'Pão fresco saindo cedo na Padaria Pão Quente.',
+        notice3: 'Posto Sol na saída leste aberto 24h.',
+      },
+    },
+    {
+      tx: 32,
+      ty: 11,
+      facing: 'S',
+      label: 'Quadro de Avisos — Centro Cívico',
+      metadata: {
+        title: 'Centro Cívico Aurora',
+        notice1: 'Reunião de bairro toda quarta-feira às 18h.',
+        notice2: 'Mantenha as calçadas limpas e bem iluminadas.',
+      },
+    },
+    {
+      tx: 70,
+      ty: 36,
+      facing: 'N',
+      label: 'Mural Comunitário — Porto Sol',
+      metadata: {
+        title: 'Avisos de Porto Sol',
+        notice1: 'Clínica Saúde Vital com atendimento ampliado na Av. Comercial.',
+        notice2: 'Café do Cais serve expresso artesanal em frente ao Mirante.',
+      },
+    },
+    {
+      tx: 38,
+      ty: 69,
+      facing: 'N',
+      label: 'Mural Comunitário — Serra Verde',
+      metadata: {
+        title: 'Avisos de Serra Verde',
+        notice1: 'Clube do livro na Livraria da Serra toda sexta.',
+        notice2: 'Trilha do Lago da Serra recém-sinalizada entre os pinheiros.',
+      },
+    },
+    {
+      tx: 64,
+      ty: 56,
+      facing: 'S',
+      label: 'Quadro de Avisos — Serra Verde',
+      metadata: {
+        title: 'Centro Comunitário da Serra',
+        notice1: 'Café da Serra e Empório abertos diariamente.',
+        notice2: 'Atenção nas curvas da Estrada da Serra.',
+      },
+    },
+  ];
+  for (const nb of noticeBoards) {
+    tryAddProp('notice_board', nb.tx, nb.ty, nb.facing, nb.label, {
+      metadata: nb.metadata,
+    });
+  }
+
+  // =========================================================================
   // PASS 3: Street Furniture & Civic Props
   // =========================================================================
 
@@ -802,7 +989,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
 
   // 3g. Commercial exterior props: dumpsters, trash bins, bike racks, planters, bollards
   for (const b of buildings) {
-    if (b.kind !== 'work_building' && b.kind !== 'market_building') {
+    if (isResidentialBuildingKind(b.kind) || b.kind === 'gas_station') {
       continue;
     }
     // Trash bin 2 tiles offset from door

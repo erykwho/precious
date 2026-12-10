@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.2.0',
+    date: '10/12/2026',
+    title: 'Identidade das 3 Cidades, Novos Prédios, Fachadas Ricas e Sinalização',
+    highlights: [
+      '7 novos arquétipos de prédios comerciais e cívicos nas 3 cidades: Café, Padaria, Clínica, Livraria, Centro Cívico, Posto de Combustível e Prédio Comercial (11 arquétipos no total).',
+      'Identidade arquitetônica distinta para Vila Aurora (jardim residencial), Porto Sol (centro comercial/costeiro) e Serra Verde (chalés serranos e pinheiros).',
+      'Fachadas e exteriores ricos: 4 estilos de janelas (clássica, arco, panorâmica, com venezianas), 4 estilos de portas (madeira, pintada, vidro, dupla), toldos listrados, letreiros de fachada, detalhes de telhado (ar-condicionado, claraboias, chaminés, painéis solares, cúpula e cobertura de posto), degraus de entrada e calhas.',
+      'Sinalização urbana e marcos: placas de boas-vindas nas entradas das 3 cidades, placas de rua nomeadas, murais comunitários e bombas de combustível no Posto Sol.',
+      'Mapa Completo das 3 Cidades e Mini Mapa atualizados com cores e legenda para todos os novos estabelecimentos.',
+    ],
+  },
   {
     version: '1.1.0',
     date: '10/12/2026',

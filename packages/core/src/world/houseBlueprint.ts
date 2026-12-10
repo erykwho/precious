@@ -21,6 +21,18 @@ export const PLAYER_HOME_FOOTPRINT: BuildingFootprint = {
   maxTx: 8,
   maxTy: 8,
   doorTile: { tx: 6, ty: 9 },
+  cityId: 'vila_aurora',
+  style: {
+    facadeColor: 0xfdf8f0,
+    roofColor: 0xc9623f,
+    windowStyle: 'shuttered',
+    doorStyle: 'wood',
+    gardenStyle: 'flowerbed',
+  },
+  exterior: {
+    hasPorch: true,
+    rooftopFeatures: ['chimney'],
+  },
 };
 
 function setEdge(
@@ -53,7 +65,19 @@ export function stampPlayerHome(
   rooms: Record<string, RoomKind>,
   gridWidth = CHUNK_SIZE,
 ): void {
-  buildings.push({ ...PLAYER_HOME_FOOTPRINT });
+  buildings.push({
+    ...PLAYER_HOME_FOOTPRINT,
+    doorTile: { ...PLAYER_HOME_FOOTPRINT.doorTile },
+    style: PLAYER_HOME_FOOTPRINT.style ? { ...PLAYER_HOME_FOOTPRINT.style } : undefined,
+    exterior: PLAYER_HOME_FOOTPRINT.exterior
+      ? {
+          ...PLAYER_HOME_FOOTPRINT.exterior,
+          rooftopFeatures: PLAYER_HOME_FOOTPRINT.exterior.rooftopFeatures
+            ? [...PLAYER_HOME_FOOTPRINT.exterior.rooftopFeatures]
+            : undefined,
+        }
+      : undefined,
+  });
 
   // 1. Interior floors & room assignment
   for (let ty = 4; ty <= 8; ty += 1) {
