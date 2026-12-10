@@ -75,8 +75,10 @@ import {
   CityId,
   FurnitureProp,
   Poi,
+  TileCoord,
   getEdgeKeyBetween,
   isEdgeBlockingMovement,
+  isInteriorFloorTile,
   parseEdgeKey,
   roomKey,
   tileKey,
@@ -243,7 +245,7 @@ export class GameEngine {
     this.activeShopKind = null;
     this.activeNotice = null;
     this.interactionCounter = 0;
-    this.lastAtmBonusDay = 0;
+    this.lastAtmBonusDay = -1;
     this.activeDialogue = null;
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
@@ -303,6 +305,10 @@ export class GameEngine {
       typeof saved.carFuel === 'number' && Number.isFinite(saved.carFuel)
         ? Math.max(0, Math.min(MAX_CAR_FUEL, saved.carFuel))
         : MAX_CAR_FUEL;
+    engine.lastAtmBonusDay =
+      typeof saved.lastAtmBonusDay === 'number' && Number.isFinite(saved.lastAtmBonusDay)
+        ? Math.trunc(saved.lastAtmBonusDay)
+        : -1;
     engine.carTrunkStock = saved.carTrunkStock
       ? saved.carTrunkStock
           .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
@@ -434,6 +440,7 @@ export class GameEngine {
       closedCurtains: Array.from(this.closedCurtains),
       litRooms: Array.from(this.litRooms),
       carFuel: this.carFuel,
+      lastAtmBonusDay: this.lastAtmBonusDay,
       searchedContainers: Array.from(this.searchedContainers),
       carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
       inventoryItems: this.inventoryItems.map((s) => ({ ...s })),
@@ -2109,7 +2116,7 @@ export class GameEngine {
           if (shopKind) {
             const shopDef = SHOP_CATALOGS[shopKind];
             options.push({
-              id: `shop:open:${shopKind}:${furniture.id}`,
+              id: `shop:open:${shopKind}:${building?.id ?? furniture.id}`,
               kind: 'shop_open',
               label: `Abrir ${shopDef.title}`,
               icon: shopDef.icon,
@@ -2124,13 +2131,28 @@ export class GameEngine {
           if (shopKind) {
             const shopDef = SHOP_CATALOGS[shopKind];
             options.push({
-              id: `shop:open:${shopKind}:${furniture.id}`,
+              id: `shop:open:${shopKind}:${building?.id ?? furniture.id}`,
               kind: 'shop_open',
               label: `Ver ${shopDef.title}`,
               icon: shopDef.icon,
               targetTx: fx,
               targetTy: fy,
               priority: 88,
+              shopKind,
+            });
+          }
+          break;
+        case 'counter':
+          if (shopKind) {
+            const shopDef = SHOP_CATALOGS[shopKind];
+            options.push({
+              id: `shop:open:${shopKind}:${building?.id ?? furniture.id}`,
+              kind: 'shop_open',
+              label: `Abrir ${shopDef.title}`,
+              icon: shopDef.icon,
+              targetTx: fx,
+              targetTy: fy,
+              priority: 86,
               shopKind,
             });
           }
@@ -2858,7 +2880,11 @@ export class GameEngine {
         if (!destStop || !targetCity) {
           return false;
         }
-        const safeTile = this.world.findNearestSafeOutdoorTile(destStop.tx, destStop.ty);
+        const safeTile = this.findNearestSafeOutdoorTileInCity(
+          destStop.tx,
+          destStop.ty,
+          targetCity.id,
+        );
         this.player.needs.money = Math.max(0, this.player.needs.money - BUS_FARE);
         this.player.x = safeTile.tx;
         this.player.y = safeTile.ty;
@@ -2899,6 +2925,50 @@ export class GameEngine {
       default:
         return false;
     }
+  }
+
+  private findNearestSafeOutdoorTileInCity(
+    tx: number,
+    ty: number,
+    targetCityId: CityId,
+  ): TileCoord {
+    const isSafeInCity = (x: number, y: number): boolean =>
+      this.world.isTileEscapable(x, y) &&
+      !this.world.isInteriorTile(x, y) &&
+      !isInteriorFloorTile(this.world.getTile(x, y)) &&
+      getCityAtTile(x, y).id === targetCityId;
+
+    if (isSafeInCity(tx, ty)) {
+      return { tx, ty };
+    }
+
+    const maxRadius = 24;
+    for (let r = 1; r <= maxRadius; r += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const nx = tx + dx;
+        const topY = ty - r;
+        if (isSafeInCity(nx, topY)) {
+          return { tx: nx, ty: topY };
+        }
+        const botY = ty + r;
+        if (isSafeInCity(nx, botY)) {
+          return { tx: nx, ty: botY };
+        }
+      }
+      for (let dy = -r + 1; dy <= r - 1; dy += 1) {
+        const ny = ty + dy;
+        const leftX = tx - r;
+        if (isSafeInCity(leftX, ny)) {
+          return { tx: leftX, ty: ny };
+        }
+        const rightX = tx + r;
+        if (isSafeInCity(rightX, ny)) {
+          return { tx: rightX, ty: ny };
+        }
+      }
+    }
+
+    return this.world.findNearestSafeOutdoorTile(tx, ty);
   }
 
   /**

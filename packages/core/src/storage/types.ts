@@ -25,6 +25,7 @@ export interface SavedLifeState {
   closedCurtains?: string[];
   litRooms?: string[];
   carFuel?: number;
+  lastAtmBonusDay?: number;
   searchedContainers?: string[];
   carTrunkStock?: InventorySlot[];
   inventoryItems?: InventorySlot[];

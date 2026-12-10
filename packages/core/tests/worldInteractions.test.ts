@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_ITEMS_LIST,
   BUS_FARE,
+  FIXED_CITIES,
   FOOD_CATALOG,
   GameEngine,
   INVENTORY_MAX_ITEMS,
@@ -10,6 +11,7 @@ import {
   SavedLifeState,
   ShopKind,
   getFixedWorld,
+  getShopKindForBuilding,
   roomKey,
   tileKey,
 } from '../src/index.js';
@@ -435,5 +437,154 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
     expect(snap.carTrunkStock.length).toBeGreaterThan(0);
     expect(snap.inventory.maxItems).toBe(INVENTORY_MAX_ITEMS);
     expect(snap.currentCityId).toBe('vila_aurora');
+  });
+
+  it('exposes a reachable, deduplicated shop_open interaction inside all 11 shop buildings including clinic:73,12', () => {
+    const fixed = getFixedWorld();
+    const shopBuildings = fixed.buildings.filter((b) => getShopKindForBuilding(b.kind) !== null);
+    expect(shopBuildings.length).toBe(11);
+    expect(shopBuildings.some((b) => b.id === 'clinic:73,12')).toBe(true);
+
+    const probe = new GameEngine({ seed: 'm4-shop-audit', enableRandomEvents: false });
+
+    for (const building of shopBuildings) {
+      const expectedShopKind = getShopKindForBuilding(building.kind)!;
+      let foundShopTile: { tx: number; ty: number; optionId: string } | null = null;
+
+      for (let ty = building.minTy; ty <= building.maxTy; ty += 1) {
+        for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
+          if (!probe.world.isTileEscapable(tx, ty)) {
+            continue;
+          }
+          const eng = createEngineAt(tx, ty);
+          const shopOpts = eng
+            .getSnapshot()
+            .nearbyInteractions.filter((o) => o.kind === 'shop_open');
+
+          // Never emit duplicate shop_open options for the same building on a single tile
+          expect(shopOpts.length).toBeLessThanOrEqual(1);
+
+          if (shopOpts.length === 1) {
+            expect(shopOpts[0]!.shopKind).toBe(expectedShopKind);
+            if (!foundShopTile) {
+              foundShopTile = { tx, ty, optionId: shopOpts[0]!.id };
+            }
+          }
+        }
+      }
+
+      expect(foundShopTile, `Building ${building.id} (${building.kind}) must expose shop_open`).not.toBeNull();
+
+      // Execute shop_open and verify the specialty shop opens cleanly
+      const shopEng = createEngineAt(foundShopTile!.tx, foundShopTile!.ty);
+      expect(shopEng.executeWorldInteraction(foundShopTile!.optionId)).toBe(true);
+      const afterSnap = shopEng.getSnapshot();
+      expect(afterSnap.activeShopKind).toBe(expectedShopKind);
+      expect(afterSnap.activeMenu?.shopKind).toBe(expectedShopKind);
+    }
+  });
+
+  it('lands bus fast-travel strictly inside the target city on an escapable outdoor tile for all 3 cities', () => {
+    const fixed = getFixedWorld();
+    const probe = new GameEngine({ seed: 'm4-bus-audit', enableRandomEvents: false });
+
+    const findAdjacentEscapable = (tx: number, ty: number): [number, number] => {
+      for (const [dx, dy] of [
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+      ] as const) {
+        if (probe.world.isTileEscapable(tx + dx, ty + dy)) {
+          return [tx + dx, ty + dy];
+        }
+      }
+      throw new Error(`No escapable neighbor for bus stop (${tx}, ${ty})`);
+    };
+
+    for (const originCity of FIXED_CITIES) {
+      const originStop = fixed.streetProps.find(
+        (p) => p.kind === 'bus_stop' && p.cityId === originCity.id,
+      );
+      expect(originStop).toBeDefined();
+      const [ox, oy] = findAdjacentEscapable(originStop!.tx, originStop!.ty);
+
+      for (const targetCity of FIXED_CITIES) {
+        if (targetCity.id === originCity.id) {
+          continue;
+        }
+        const eng = createEngineAt(ox, oy, {
+          needs: { health: 90, energy: 90, hunger: 90, money: 20 },
+        });
+        const busOpt = eng
+          .getSnapshot()
+          .nearbyInteractions.find((o) => o.id === `bus:travel:${targetCity.id}`);
+        expect(busOpt).toBeDefined();
+        expect(eng.executeWorldInteraction(busOpt!.id)).toBe(true);
+
+        const snap = eng.getSnapshot();
+        expect(snap.currentCityId).toBe(targetCity.id);
+        expect(snap.player.tileX).toBeGreaterThanOrEqual(targetCity.minTx);
+        expect(snap.player.tileX).toBeLessThanOrEqual(targetCity.maxTx);
+        expect(snap.player.tileY).toBeGreaterThanOrEqual(targetCity.minTy);
+        expect(snap.player.tileY).toBeLessThanOrEqual(targetCity.maxTy);
+        expect(eng.world.isTileEscapable(snap.player.tileX, snap.player.tileY)).toBe(true);
+        expect(eng.world.isInteriorTile(snap.player.tileX, snap.player.tileY)).toBe(false);
+        expect(snap.inventory.money).toBe(20 - BUS_FARE);
+      }
+    }
+  });
+
+  it('persists lastAtmBonusDay across serialize/deserialize to prevent same-day double-claim', () => {
+    const fixed = getFixedWorld();
+    const atm = fixed.streetProps.find((p) => p.kind === 'atm')!;
+    const probe = new GameEngine({ seed: 'm4-atm-persist', enableRandomEvents: false });
+    let ax = atm.tx;
+    let ay = atm.ty;
+    for (const [dx, dy] of [
+      [0, 1],
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+    ] as const) {
+      if (probe.world.isTileEscapable(atm.tx + dx, atm.ty + dy)) {
+        ax = atm.tx + dx;
+        ay = atm.ty + dy;
+        break;
+      }
+    }
+
+    const eng = createEngineAt(ax, ay, {
+      needs: { health: 90, energy: 90, hunger: 90, money: 40 },
+    });
+    const atmOpt = eng.getSnapshot().nearbyInteractions.find((o) => o.kind === 'atm_use');
+    expect(atmOpt).toBeDefined();
+    expect(eng.executeWorldInteraction(atmOpt!.id)).toBe(true);
+    expect(eng.getSnapshot().inventory.money).toBe(45);
+
+    const saved = eng.serialize();
+    expect(saved.lastAtmBonusDay).toBe(1);
+
+    // Reloading on the same day must NOT allow claiming the +$5 bonus again
+    const restored = GameEngine.deserialize(saved, { enableRandomEvents: false });
+    const restoredAtmOpt = restored
+      .getSnapshot()
+      .nearbyInteractions.find((o) => o.kind === 'atm_use');
+    expect(restoredAtmOpt).toBeDefined();
+    expect(restored.executeWorldInteraction(restoredAtmOpt!.id)).toBe(true);
+    expect(restored.getSnapshot().inventory.money).toBe(45);
+
+    // Legacy v1 save without lastAtmBonusDay defaults to -1 and allows claiming on Day 1
+    const legacyWithoutAtmDay: SavedLifeState = { ...saved };
+    delete legacyWithoutAtmDay.lastAtmBonusDay;
+    const legacyRestored = GameEngine.deserialize(legacyWithoutAtmDay, {
+      enableRandomEvents: false,
+    });
+    const legacyAtmOpt = legacyRestored
+      .getSnapshot()
+      .nearbyInteractions.find((o) => o.kind === 'atm_use');
+    expect(legacyAtmOpt).toBeDefined();
+    expect(legacyRestored.executeWorldInteraction(legacyAtmOpt!.id)).toBe(true);
+    expect(legacyRestored.getSnapshot().inventory.money).toBe(50);
   });
 });
