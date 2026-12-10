@@ -1,20 +1,20 @@
-# SPRITES.md — Guia de Sprites Pixel Art Isométrico
+# SPRITES.md — Guia de Sprites 2D Isométrico (2× HiDPI Semi-Realista)
 
-Todos os sprites do jogo ficam em `apps/web/public/assets/sprites/` e são carregados automaticamente por [`spriteRegistry.ts`](../apps/web/src/assets/spriteRegistry.ts) com filtro `nearest-neighbor` (`scaleMode: 'nearest'`).
+Todos os sprites do jogo ficam em `apps/web/public/assets/sprites/` e são carregados automaticamente por [`spriteRegistry.ts`](../apps/web/src/assets/spriteRegistry.ts) com filtro `linear` (`scaleMode: 'linear'`) em resolução **2× HiDPI** (renderizados a `scale = 0.5` sobre o grid lógico `64 × 32` para máxima nitidez em telas Retina mobile e desktop).
 
-Para substituir qualquer sprite por arte desenhada à mão (ex: no **Aseprite**), basta sobrescrever o PNG correspondente mantendo as mesmas dimensões e âncora abaixo — **nenhuma linha de código precisa ser alterada**.
+Para substituir qualquer sprite por arte final desenhada à mão (Photoshop, Krita, Procreate, Blender 2D render, etc.), basta sobrescrever o PNG correspondente mantendo as dimensões e âncoras abaixo — **nenhuma linha de código precisa ser alterada**.
 
-## Especificação de Dimensões e Âncoras (Projeção 2:1)
+## Especificação de Dimensões e Âncoras (2× HiDPI, Projeção 2:1)
 
-| Categoria | Arquivos | Dimensão (px) | Âncora `(x, y)` | Centro do Tile (px) |
+| Categoria | Arquivos | Dimensão PNG (2×) | Tamanho Lógico | Âncora `(x, y)` |
 | :--- | :--- | :---: | :---: | :---: |
-| **Pisos** | `floor_grass`, `floor_park`, `floor_sidewalk`, `floor_road`, `floor_wood`, `floor_tile` | `64 × 32` | `(0.5, 0.5)` | `(32, 16)` |
-| **Paredes / Portas / Janelas** | `wall_n/w`, `wall_cut_n/w`, `window_n/w`, `door_closed_n/w`, `door_open_n/w` | `64 × 96` | `(0.5, 0.8333)` | `(32, 80)` |
-| **Telhado** | `roof_terracotta`, `roof_slate`, `roof_brick` | `64 × 48` | `(0.5, 0.6667)` | `(32, 32)` |
-| **Móveis** | `prop_bed`, `prop_fridge`, `prop_sofa`, `prop_table`, `prop_shower` | `64 × 64` | `(0.5, 0.75)` | `(32, 48)` |
-| **Personagens** | `player_ne/se/sw/nw`, `npc_hostile` | `48 × 64` | `(0.5, 0.875)` | `(24, 56)` |
+| **Pisos** | `floor_grass`, `floor_park`, `floor_sidewalk`, `floor_road`, `floor_wood`, `floor_tile` | `128 × 64` | `64 × 32` | `(0.5, 0.5)` |
+| **Paredes / Portas / Janelas** | `wall_n/w`, `wall_cut_n/w`, `window_n/w`, `door_closed_n/w`, `door_open_n/w` | `128 × 192` | `64 × 96` | `(0.5, 0.8333)` |
+| **Telhados** | `roof_terracotta`, `roof_slate`, `roof_brick` | `128 × 96` | `64 × 48` | `(0.5, 0.6667)` |
+| **Móveis** | `prop_bed`, `prop_fridge`, `prop_sofa`, `prop_table`, `prop_shower` | `128 × 128` | `64 × 64` | `(0.5, 0.75)` |
+| **Personagens** | `player_ne/se/sw/nw`, `npc_hostile` | `96 × 128` | `48 × 64` | `(0.5, 0.875)` |
 
-## Regenerando o Kit Inicial
+## Regenerando o Kit HiDPI
 
 ```bash
 python3 apps/web/scripts/generate_sprites.py

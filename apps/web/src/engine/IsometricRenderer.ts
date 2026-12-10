@@ -253,7 +253,7 @@ export class IsometricRenderer {
     await this.app.init({
       resizeTo: container,
       backgroundColor: 0x0f172a,
-      antialias: false,
+      antialias: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
     });
@@ -278,12 +278,14 @@ export class IsometricRenderer {
     this.depthLayer.sortableChildren = true;
 
     this.playerSprite.anchor.set(0.5, 56 / 64);
+    this.playerSprite.scale.set(0.5);
     this.playerContainer.addChild(this.playerSprite);
     this.playerContainer.addChild(this.playerOverlay);
     this.depthLayer.addChild(this.playerContainer);
 
     this.npcSprite.texture = this.atlas.get('npc_hostile');
     this.npcSprite.anchor.set(0.5, 56 / 64);
+    this.npcSprite.scale.set(0.5);
     this.npcContainer.addChild(this.npcSprite);
     this.npcContainer.addChild(this.npcOverlay);
     this.npcContainer.visible = false;
@@ -413,6 +415,7 @@ export class IsometricRenderer {
 
         const floorSprite = new Sprite(atlas.getFloor(kind));
         floorSprite.anchor.set(0.5, 0.5);
+        floorSprite.scale.set(0.5);
         floorSprite.position.set(pos.x, pos.y);
         groundContainer.addChild(floorSprite);
 
@@ -466,6 +469,7 @@ export class IsometricRenderer {
 
         const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
         sprite.anchor.set(0.5, 80 / 96);
+        sprite.scale.set(0.5);
         sprite.position.set(pos.x, pos.y);
         sprite.zIndex = (tx + ty) * 10 - 2;
         this.depthLayer.addChild(sprite);
@@ -489,6 +493,7 @@ export class IsometricRenderer {
       const pos = tileToWorld(prop.tx, prop.ty);
       const sprite = new Sprite(atlas.getFurniture(prop.kind));
       sprite.anchor.set(0.5, 48 / 64);
+      sprite.scale.set(0.5);
       sprite.position.set(pos.x, pos.y);
       sprite.zIndex = (prop.tx + prop.ty) * 10 + 4;
       this.depthLayer.addChild(sprite);
@@ -517,6 +522,7 @@ export class IsometricRenderer {
           const pos = tileToWorld(tx, ty);
           const roofTile = new Sprite(roofTexture);
           roofTile.anchor.set(0.5, 32 / 48);
+          roofTile.scale.set(0.5);
           roofTile.position.set(pos.x, pos.y - 44);
           roofContainer.addChild(roofTile);
         }
