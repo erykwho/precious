@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.10.0';
+export const APP_VERSION = '2.0.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.0',
+    date: '10/12/2026',
+    title: 'Realismo Visual 2.0, Polimento Arquitetônico/Atmosférico e Blindagem de Simulação',
+    highlights: [
+      'Gramados e asfaltos contínuos sem marcas de grade isométrica (sobreposição suave de tiles externos e manchas orgânicas determinísticas de vegetação por chunk), telhados de 4 águas arquitetônicos com telhas contínuas e cumeeiras/calhas reais, e sombras de beiral + telhas escalonadas em telhados de duas águas.',
+      'Interiores mais legíveis e refinados: Fog-of-War em 3 estados com ardósia arquitetônica suave (sem paredes pretas no cutaway), corte transversal limpo nas paredes frontais e sombras de contato sob toda a mobília interna (incluindo cama, geladeira, sofá e mesa).',
+      'Atmosfera cinematográfica reforçada: Golden Hour dourado-âmbar com sombras longas e bruma quente, chuva em duas camadas de profundidade com brilho especular diurno no asfalto molhado, postes noturnos com poças de luz mais amplas, janelas em âmbar tungstênio e correção do traço de arco em cadeados de portas trancadas.',
+      'HUD mobile refinado (sem botões duplicados de faróis/buzina ao dirigir e maior folga lateral para evitar sobreposição em telas 390×844), veículos com sombra de contato dupla + reflexo metálico longitudinal e blindagem completa da simulação contra entradas não-finitas, saves corrompidos, eventos em movimento e liberação segura de pedais táteis.',
+    ],
+  },
   {
     version: '1.10.0',
     date: '10/12/2026',

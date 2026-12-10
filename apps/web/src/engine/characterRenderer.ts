@@ -405,8 +405,10 @@ function drawHead(
 function drawShoppingBag(g: Graphics, pose: CharacterPose): void {
   const bx = pose.bagAnchor.sx;
   const by = pose.bagAnchor.sy;
-  // Handle arc
-  g.arc(bx, by + 0.6, 1.9, Math.PI, 0).stroke({ color: 0x78350f, width: 1.0 });
+  // Handle arc (explicit moveTo prevents PixiJS v8 connecting from origin)
+  g.moveTo(bx - 1.9, by + 0.6)
+    .arc(bx, by + 0.6, 1.9, Math.PI, 0)
+    .stroke({ color: 0x78350f, width: 1.0 });
   // Kraft bag body + shaded side fold
   g.roundRect(bx - 2.7, by + 0.6, 5.4, 6.4, 1.0)
     .fill(0xd97706)

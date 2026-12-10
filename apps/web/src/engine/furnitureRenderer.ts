@@ -115,17 +115,17 @@ export function drawApplianceEffect(
       const spk = isoLocal(0, 0, -0.1, 0.05, 18);
       for (let i = 0; i < 3; i += 1) {
         const p = (((simTime * 0.9 + seedPhase + i * 0.33) % 1) + 1) % 1;
-        g.arc(
-          spk[0],
-          spk[1] - p * 14,
-          3 + p * 7,
-          -Math.PI * 0.85,
-          -Math.PI * 0.15,
-        ).stroke({
-          color: i % 2 === 0 ? 0x38bdf8 : 0xfde68a,
-          width: 1.2,
-          alpha: (1 - p) * 0.72,
-        });
+        const arcCx = spk[0];
+        const arcCy = spk[1] - p * 14;
+        const arcR = 3 + p * 7;
+        const startA = -Math.PI * 0.85;
+        g.moveTo(arcCx + Math.cos(startA) * arcR, arcCy + Math.sin(startA) * arcR)
+          .arc(arcCx, arcCy, arcR, startA, -Math.PI * 0.15)
+          .stroke({
+            color: i % 2 === 0 ? 0x38bdf8 : 0xfde68a,
+            width: 1.2,
+            alpha: (1 - p) * 0.72,
+          });
       }
       break;
     }
@@ -211,14 +211,14 @@ function drawContactShadow(
   v1: number,
 ): void {
   // Outer soft penumbra shifted slightly SE
-  drawQuad(g, cx, cy, u0 - 0.04, v0 - 0.04, u1 + 0.08, v1 + 0.08, 0).fill({
-    color: 0x020617,
-    alpha: 0.12,
+  drawQuad(g, cx, cy, u0 - 0.05, v0 - 0.05, u1 + 0.09, v1 + 0.09, 0).fill({
+    color: 0x0f172a,
+    alpha: 0.16,
   });
   // Tight contact AO directly beneath base
   drawQuad(g, cx, cy, u0, v0, u1, v1, 0).fill({
     color: 0x020617,
-    alpha: 0.25,
+    alpha: 0.32,
   });
 }
 
@@ -229,8 +229,8 @@ function drawRoundContactShadow(
   rx: number,
   ry: number,
 ): void {
-  g.ellipse(cx + 1.5, cy + 1, rx + 2.5, ry + 1.2).fill({ color: 0x020617, alpha: 0.12 });
-  g.ellipse(cx, cy + 0.5, rx, ry).fill({ color: 0x020617, alpha: 0.26 });
+  g.ellipse(cx + 1.5, cy + 1, rx + 2.8, ry + 1.4).fill({ color: 0x0f172a, alpha: 0.16 });
+  g.ellipse(cx, cy + 0.5, rx, ry).fill({ color: 0x020617, alpha: 0.32 });
 }
 
 function drawBox(
@@ -790,15 +790,24 @@ export function createFurnitureVisual(
   }
 
   if (legacyTex) {
+    const wrapper = new Container();
+    wrapper.position.set(pos.x, pos.y);
+    wrapper.zIndex = (prop.tx + prop.ty) * 10 + 4;
+
+    // Grounded floor contact AO beneath sprite furniture (bed, fridge, sofa, table, shower)
+    const ao = new Graphics();
+    drawContactShadow(ao, 0, 0, -0.34, -0.34, 0.34, 0.34);
+    wrapper.addChild(ao);
+
     const sprite = new Sprite(legacyTex);
     sprite.anchor.set(0.5, 48 / 64);
     sprite.width = 64;
     sprite.height = 64;
-    sprite.position.set(pos.x, pos.y);
-    sprite.zIndex = (prop.tx + prop.ty) * 10 + 4;
+    wrapper.addChild(sprite);
+
     return {
       prop,
-      root: sprite,
+      root: wrapper,
       tintTarget: sprite,
       label,
       effectOverlay,

@@ -330,13 +330,13 @@ export class GameEngine {
       enableRandomEvents: options?.enableRandomEvents ?? true,
       randomEventChance: options?.randomEventChance,
     });
-    engine.status = saved.status;
-    engine.speed = saved.speed;
+    engine.status = saved.status === 'dead' ? 'dead' : 'alive';
+    engine.speed = saved.speed === 0 || saved.speed === 1 || saved.speed === 2 ? saved.speed : 1;
     engine.clock = createClock(saved.elapsedMinutes);
     engine.weather = sanitizeWeatherState(saved.weather, saved.seed, engine.clock.elapsedMinutes);
 
-    const fx = saved.facingX ?? 0;
-    const fy = saved.facingY ?? -1;
+    const fx = typeof saved.facingX === 'number' && Number.isFinite(saved.facingX) ? saved.facingX : 0;
+    const fy = typeof saved.facingY === 'number' && Number.isFinite(saved.facingY) ? saved.facingY : -1;
     const fLen = Math.hypot(fx, fy) || 1;
 
     if (saved.openDoors && saved.openDoors.length > 0) {
@@ -482,12 +482,18 @@ export class GameEngine {
       pendingBoardCar: false,
       activeAction: null,
       needs: {
-        health: clampNeed(saved.needs.health),
-        energy: clampNeed(saved.needs.energy),
-        hunger: clampNeed(saved.needs.hunger),
-        money: Math.max(0, Math.round(saved.needs.money * 100) / 100),
+        health: clampNeed(saved.needs?.health ?? 100),
+        energy: clampNeed(saved.needs?.energy ?? 100),
+        hunger: clampNeed(saved.needs?.hunger ?? 100),
+        money:
+          typeof saved.needs?.money === 'number' && Number.isFinite(saved.needs.money)
+            ? Math.max(0, Math.round(saved.needs.money * 100) / 100)
+            : 0,
       },
-      stepsTaken: Math.max(0, saved.stepsTaken),
+      stepsTaken:
+        typeof saved.stepsTaken === 'number' && Number.isFinite(saved.stepsTaken)
+          ? Math.max(0, Math.trunc(saved.stepsTaken))
+          : 0,
     };
     engine.car = createDefaultCarState(
       carX,
@@ -523,13 +529,20 @@ export class GameEngine {
     engine.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     engine.lastVisibilityFacingAngle = engine.player.facingAngle;
     engine.activeEvent = null;
-    engine.eventRollCounter = saved.eventRollCounter ?? 0;
+    engine.eventRollCounter =
+      typeof saved.eventRollCounter === 'number' && Number.isFinite(saved.eventRollCounter)
+        ? Math.max(0, Math.trunc(saved.eventRollCounter))
+        : 0;
     engine.nextEventCheckMinute =
-      saved.nextEventCheckMinute ?? engine.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
+      typeof saved.nextEventCheckMinute === 'number' && Number.isFinite(saved.nextEventCheckMinute)
+        ? Math.max(0, saved.nextEventCheckMinute)
+        : engine.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
     engine.summary = saved.summary ? { ...saved.summary } : null;
-    engine.logs = saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }));
+    engine.logs = Array.isArray(saved.logs)
+      ? saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }))
+      : [];
     engine.nextLogId =
-      engine.logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+      engine.logs.reduce((max, item) => Math.max(max, Number.isFinite(item.id) ? item.id : 0), 0) + 1;
 
     if (rescuedPosition) {
       engine.pushLog('Posição ajustada para um ponto seguro.');
@@ -691,7 +704,9 @@ export class GameEngine {
   }
 
   public setSpeed(speed: GameSpeed): void {
-    this.speed = speed;
+    if (speed === 0 || speed === 1 || speed === 2) {
+      this.speed = speed;
+    }
   }
 
   public setFacing(dx: number, dy: number): void {
@@ -866,7 +881,12 @@ export class GameEngine {
   }
 
   public exitCar(): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null || !this.car.inCar) {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      !this.car.inCar
+    ) {
       return false;
     }
 
@@ -897,7 +917,7 @@ export class GameEngine {
     this.player.posture = 'standing';
     this.player.bodyLean = 0;
 
-    // Place player on nearest walkable sidewalk/road tile adjacent to the car
+    // Place player on nearest escapable outdoor sidewalk/road tile adjacent to the car
     const offsets: ReadonlyArray<[number, number]> = [
       [0, -1],
       [0, 1],
@@ -905,12 +925,17 @@ export class GameEngine {
       [1, 0],
       [-1, -1],
       [1, -1],
+      [-1, 1],
+      [1, 1],
     ];
     let placed = false;
     for (const [dx, dy] of offsets) {
       const tx = this.car.tileX + dx;
       const ty = this.car.tileY + dy;
-      if (this.world.isWalkable(tx, ty) && !this.world.isInteriorTile(tx, ty)) {
+      if (
+        this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+        !this.world.isInteriorTile(tx, ty)
+      ) {
         this.player.x = tx;
         this.player.y = ty;
         this.player.tileX = tx;
@@ -1071,6 +1096,9 @@ export class GameEngine {
   }
 
   public setTargetTile(tx: number, ty: number): boolean {
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return false;
+    }
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
@@ -1225,6 +1253,9 @@ export class GameEngine {
    * the pointer is currently over an unwalkable building or wall.
    */
   public steerTowardTile(tx: number, ty: number): boolean {
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
+      return false;
+    }
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
@@ -1282,7 +1313,7 @@ export class GameEngine {
     let destTileY = tileY;
 
     if (!isWalkable(destTileX, destTileY)) {
-      const steps = Math.max(4, Math.ceil(Math.hypot(tx - startX, ty - startY) * 2));
+      const steps = Math.min(256, Math.max(4, Math.ceil(Math.hypot(tx - startX, ty - startY) * 2)));
       let found = false;
       for (let i = steps - 1; i >= 1; i -= 1) {
         const t = i / steps;
@@ -1511,6 +1542,15 @@ export class GameEngine {
 
     const preTalkActivity = entry.npc.activity;
     const preTalkTarget = entry.npc.activityTarget;
+
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.player.angularVelocity = 0;
+    this.player.bodyLean = 0;
+    this.player.gait = 'idle';
+    this.player.path = [];
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
 
     this.npcManager.setTalking(npcId, true, {
       tx: this.player.tileX,
@@ -1767,6 +1807,16 @@ export class GameEngine {
       this.player.vx = 0;
       this.player.vy = 0;
       this.player.speed = 0;
+      this.player.angularVelocity = 0;
+      this.player.bodyLean = 0;
+      this.player.gait = this.car.inCar ? 'seated' : 'idle';
+      this.car.speed = 0;
+      this.car.vx = 0;
+      this.car.vy = 0;
+      this.car.lateralVelocity = 0;
+      this.car.angularVelocity = 0;
+      this.car.brakeLightsOn = false;
+      this.car.reverseLightsOn = false;
       this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
       this.vehicleInput = createNeutralVehicleInput();
       this.activeEvent = createHostileStrangerEvent(npcTile, this.player.needs);

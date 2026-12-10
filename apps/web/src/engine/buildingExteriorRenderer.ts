@@ -291,8 +291,10 @@ export function drawEdgeStateOverlay(
     const center = wallPoint(side, 0, 0.055, 17);
     g.circle(center[0], center[1], 5.5).fill({ color: 0x0f172a, alpha: 0.88 });
     const bodyColor = state.isHomeLock ? 0xf59e0b : 0xef4444;
-    // Shackle arc
-    g.arc(center[0], center[1] - 1.5, 2.2, Math.PI, 0).stroke({ color: 0xf8fafc, width: 1.3 });
+    // Shackle arc (explicit moveTo prevents PixiJS v8 diagonal line from origin)
+    g.moveTo(center[0] - 2.2, center[1] - 1.5)
+      .arc(center[0], center[1] - 1.5, 2.2, Math.PI, 0)
+      .stroke({ color: 0xf8fafc, width: 1.3 });
     // Lock body
     g.roundRect(center[0] - 2.8, center[1] - 1.2, 5.6, 4.4, 1).fill(bodyColor);
     g.circle(center[0], center[1] + 1, 0.9).fill(0x0f172a);
@@ -839,15 +841,32 @@ export function buildPitchedResidentialRoof(
         .fill(frontCol)
         .stroke({ color: shadeHex(roofColor, 0.58), width: 0.9 });
 
-      // Shingle courses + vertical joint ticks on front slope
-      const courses = Math.max(5, Math.round(halfV * 3.4));
+      // Shingle courses + staggered vertical tile ticks on front slope
+      const courses = Math.max(5, Math.round(halfV * 3.6));
       for (let s = 1; s < courses; s += 1) {
         const f = s / courses;
+        const fPrev = (s - 1) / courses;
         const v = halfV + (H + over - halfV) * f;
+        const vPrev = halfV + (H + over - halfV) * fPrev;
         const z = baseZ + peakRise - (baseZ + peakRise - eaveZ) * f;
+        const zPrev = baseZ + peakRise - (baseZ + peakRise - eaveZ) * fPrev;
         const a = proj(-over, v, z);
         const b = proj(W + over, v, z);
-        g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: shadeHex(frontCol, 0.74), width: 0.85, alpha: 0.62 });
+        g.moveTo(a[0], a[1])
+          .lineTo(b[0], b[1])
+          .stroke({ color: shadeHex(frontCol, 0.72), width: 0.85, alpha: 0.65 });
+
+        const tickCount = Math.max(4, Math.round(W * 2.5));
+        const stagger = (s % 2) * 0.5;
+        for (let t = 0; t < tickCount; t += 1) {
+          const uTick = -over + ((t + 0.35 + stagger) / tickCount) * (W + over * 2);
+          if (uTick <= -over + 0.05 || uTick >= W + over - 0.05) continue;
+          const p0 = proj(uTick, vPrev, zPrev);
+          const p1 = proj(uTick, v, z);
+          g.moveTo(p0[0], p0[1])
+            .lineTo(p1[0], p1[1])
+            .stroke({ color: shadeHex(frontCol, 0.68), width: 0.65, alpha: 0.38 });
+        }
       }
 
       // 3. Camera-facing East Gable End Triangle (u = W)
@@ -876,9 +895,14 @@ export function buildPitchedResidentialRoof(
         .lineTo(rE[0], rE[1] - 0.6)
         .stroke({ color: shadeHex(roofColor, 1.18), width: 2.0 });
 
-      // 5. South eave fascia + metallic gutter channel
+      // 5. South eave fascia + metallic gutter channel + wall overhang shadow
       const swLow = proj(-over, H + over, eaveZ - 2.2);
       const seLow = proj(W + over, H + over, eaveZ - 2.2);
+      const shW0 = proj(0, H, baseZ);
+      const shE0 = proj(W, H, baseZ);
+      const shE1 = proj(W, H, baseZ - 5.0);
+      const shW1 = proj(0, H, baseZ - 5.0);
+      g.poly([...shW0, ...shE0, ...shE1, ...shW1]).fill({ color: 0x0f172a, alpha: 0.24 });
       g.poly([...sw, ...se, ...seLow, ...swLow]).fill(0x475569);
       g.moveTo(sw[0], sw[1])
         .lineTo(se[0], se[1])
@@ -907,14 +931,31 @@ export function buildPitchedResidentialRoof(
         .fill(eastCol)
         .stroke({ color: shadeHex(roofColor, 0.55), width: 0.9 });
 
-      const courses = Math.max(5, Math.round(halfU * 3.4));
+      const courses = Math.max(5, Math.round(halfU * 3.6));
       for (let s = 1; s < courses; s += 1) {
         const f = s / courses;
+        const fPrev = (s - 1) / courses;
         const uE = halfU + (W + over - halfU) * f;
+        const uPrev = halfU + (W + over - halfU) * fPrev;
         const z = baseZ + peakRise - (baseZ + peakRise - eaveZ) * f;
+        const zPrev = baseZ + peakRise - (baseZ + peakRise - eaveZ) * fPrev;
         const a = proj(uE, -over, z);
         const b = proj(uE, H + over, z);
-        g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: shadeHex(eastCol, 0.75), width: 0.85, alpha: 0.62 });
+        g.moveTo(a[0], a[1])
+          .lineTo(b[0], b[1])
+          .stroke({ color: shadeHex(eastCol, 0.72), width: 0.85, alpha: 0.65 });
+
+        const tickCount = Math.max(4, Math.round(H * 2.5));
+        const stagger = (s % 2) * 0.5;
+        for (let t = 0; t < tickCount; t += 1) {
+          const vTick = -over + ((t + 0.35 + stagger) / tickCount) * (H + over * 2);
+          if (vTick <= -over + 0.05 || vTick >= H + over - 0.05) continue;
+          const p0 = proj(uPrev, vTick, zPrev);
+          const p1 = proj(uE, vTick, z);
+          g.moveTo(p0[0], p0[1])
+            .lineTo(p1[0], p1[1])
+            .stroke({ color: shadeHex(eastCol, 0.68), width: 0.65, alpha: 0.38 });
+        }
       }
 
       // 3. Camera-facing South Gable End Triangle (v = H)
@@ -941,9 +982,14 @@ export function buildPitchedResidentialRoof(
         .lineTo(rS[0], rS[1] - 0.6)
         .stroke({ color: shadeHex(roofColor, 1.18), width: 2.0 });
 
-      // 5. East eave fascia + gutter
+      // 5. East eave fascia + gutter + wall overhang shadow
       const neLow = proj(W + over, -over, eaveZ - 2.2);
       const seLow = proj(W + over, H + over, eaveZ - 2.2);
+      const shN0 = proj(W, 0, baseZ);
+      const shS0 = proj(W, H, baseZ);
+      const shS1 = proj(W, H, baseZ - 5.0);
+      const shN1 = proj(W, 0, baseZ - 5.0);
+      g.poly([...shN0, ...shS0, ...shS1, ...shN1]).fill({ color: 0x0f172a, alpha: 0.24 });
       g.poly([...ne, ...se, ...seLow, ...neLow]).fill(0x475569);
       g.moveTo(ne[0], ne[1])
         .lineTo(se[0], se[1])
@@ -958,7 +1004,199 @@ export function buildPitchedResidentialRoof(
     };
   }
 
-  // Universal Distance-Field 3D Hipped Roof (handles all L/U/T/stepped/courtyard layouts + remaining rects)
+  // True 4-Facet Architectural Hip Roof for rectangular footprints
+  if (isPureRect) {
+    const over = 0.16;
+    const eaveZ = baseZ - 1.8;
+    const halfSpan = Math.min(W, H) / 2;
+    const peakRise = Math.min(26, halfSpan * 11.5 + 4);
+    const peakZ = baseZ + peakRise;
+
+    const nw = proj(-over, -over, eaveZ);
+    const ne = proj(W + over, -over, eaveZ);
+    const se = proj(W + over, H + over, eaveZ);
+    const sw = proj(-over, H + over, eaveZ);
+
+    const ridgeAlongU = W >= H;
+    const r0u = ridgeAlongU ? halfSpan : W / 2;
+    const r0v = ridgeAlongU ? H / 2 : halfSpan;
+    const r1u = ridgeAlongU ? W - halfSpan : W / 2;
+    const r1v = ridgeAlongU ? H / 2 : H - halfSpan;
+    const r0 = proj(r0u, r0v, peakZ);
+    const r1 = proj(r1u, r1v, peakZ);
+
+    // Helper to draw parallel shingle courses + staggered ticks across a trapezoid/triangle face
+    const drawSlopeShingles = (
+      b0u: number,
+      b0v: number,
+      b1u: number,
+      b1v: number,
+      t0u: number,
+      t0v: number,
+      t1u: number,
+      t1v: number,
+      faceCol: number,
+      courseCount: number,
+      withTicks: boolean,
+    ): void => {
+      for (let s = 1; s < courseCount; s += 1) {
+        const f = s / courseCount;
+        const fPrev = (s - 1) / courseCount;
+        const uA = t0u + (b0u - t0u) * f;
+        const vA = t0v + (b0v - t0v) * f;
+        const uB = t1u + (b1u - t1u) * f;
+        const vB = t1v + (b1v - t1v) * f;
+        const z = peakZ - (peakZ - eaveZ) * f;
+        const pA = proj(uA, vA, z);
+        const pB = proj(uB, vB, z);
+        g.moveTo(pA[0], pA[1])
+          .lineTo(pB[0], pB[1])
+          .stroke({ color: shadeHex(faceCol, 0.74), width: 0.8, alpha: 0.56 });
+
+        if (withTicks) {
+          const spanLen = Math.hypot(uB - uA, vB - vA);
+          const ticks = Math.max(2, Math.round(spanLen * 2.2));
+          const stagger = (s % 2) * 0.5;
+          const uAPrev = t0u + (b0u - t0u) * fPrev;
+          const vAPrev = t0v + (b0v - t0v) * fPrev;
+          const uBPrev = t1u + (b1u - t1u) * fPrev;
+          const vBPrev = t1v + (b1v - t1v) * fPrev;
+          const zPrev = peakZ - (peakZ - eaveZ) * fPrev;
+          for (let ti = 0; ti < ticks; ti += 1) {
+            const frac = (ti + 0.35 + stagger) / ticks;
+            if (frac <= 0.05 || frac >= 0.95) continue;
+            const p0 = proj(
+              uAPrev + (uBPrev - uAPrev) * frac,
+              vAPrev + (vBPrev - vAPrev) * frac,
+              zPrev,
+            );
+            const p1 = proj(uA + (uB - uA) * frac, vA + (vB - vA) * frac, z);
+            g.moveTo(p0[0], p0[1])
+              .lineTo(p1[0], p1[1])
+              .stroke({ color: shadeHex(faceCol, 0.68), width: 0.6, alpha: 0.35 });
+          }
+        }
+      }
+    };
+
+    const courses = Math.max(4, Math.round(halfSpan * 3.2));
+
+    if (ridgeAlongU) {
+      // North (back) trapezoid
+      const nCol = shadeHex(roofColor, computeTriShade(0, 0, baseZ, W, 0, baseZ, r1u, r1v, peakZ));
+      g.poly([...nw, ...ne, ...r1, ...r0])
+        .fill(nCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.8 });
+      drawSlopeShingles(-over, -over, W + over, -over, r0u, r0v, r1u, r1v, nCol, courses, false);
+
+      // West (back-left) triangle
+      const wCol = shadeHex(roofColor, computeTriShade(0, 0, baseZ, r0u, r0v, peakZ, 0, H, baseZ));
+      g.poly([...nw, ...r0, ...sw])
+        .fill(wCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.8 });
+      drawSlopeShingles(-over, -over, -over, H + over, r0u, r0v, r0u, r0v, wCol, courses, false);
+
+      // East (front-right) triangle
+      const eCol = shadeHex(roofColor, computeTriShade(r1u, r1v, peakZ, W, 0, baseZ, W, H, baseZ));
+      g.poly([...ne, ...se, ...r1])
+        .fill(eCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.8 });
+      drawSlopeShingles(W + over, -over, W + over, H + over, r1u, r1v, r1u, r1v, eCol, courses, true);
+
+      // South (front-left) trapezoid
+      const sCol = shadeHex(roofColor, computeTriShade(0, H, baseZ, r0u, r0v, peakZ, W, H, baseZ));
+      g.poly([...r0, ...r1, ...se, ...sw])
+        .fill(sCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.8 });
+      drawSlopeShingles(-over, H + over, W + over, H + over, r0u, r0v, r1u, r1v, sCol, courses, true);
+
+      // 4 hip-ridge cap lines
+      const hipCap = shadeHex(roofColor, 0.62);
+      g.moveTo(nw[0], nw[1]).lineTo(r0[0], r0[1]).stroke({ color: hipCap, width: 1.5 });
+      g.moveTo(sw[0], sw[1]).lineTo(r0[0], r0[1]).stroke({ color: hipCap, width: 1.6 });
+      g.moveTo(ne[0], ne[1]).lineTo(r1[0], r1[1]).stroke({ color: hipCap, width: 1.5 });
+      g.moveTo(se[0], se[1]).lineTo(r1[0], r1[1]).stroke({ color: hipCap, width: 1.7 });
+    } else {
+      // North (back) triangle
+      const nCol = shadeHex(roofColor, computeTriShade(0, 0, baseZ, W, 0, baseZ, r0u, r0v, peakZ));
+      g.poly([...nw, ...ne, ...r0])
+        .fill(nCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.8 });
+      drawSlopeShingles(-over, -over, W + over, -over, r0u, r0v, r0u, r0v, nCol, courses, false);
+
+      // West (back-left) trapezoid
+      const wCol = shadeHex(roofColor, computeTriShade(0, 0, baseZ, r0u, r0v, peakZ, 0, H, baseZ));
+      g.poly([...nw, ...r0, ...r1, ...sw])
+        .fill(wCol)
+        .stroke({ color: shadeHex(roofColor, 0.58), width: 0.8 });
+      drawSlopeShingles(-over, -over, -over, H + over, r0u, r0v, r1u, r1v, wCol, courses, false);
+
+      // East (front-right) trapezoid
+      const eCol = shadeHex(roofColor, computeTriShade(r0u, r0v, peakZ, W, 0, baseZ, W, H, baseZ));
+      g.poly([...r0, ...ne, ...se, ...r1])
+        .fill(eCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.8 });
+      drawSlopeShingles(W + over, -over, W + over, H + over, r0u, r0v, r1u, r1v, eCol, courses, true);
+
+      // South (front-left) triangle
+      const sCol = shadeHex(roofColor, computeTriShade(0, H, baseZ, r1u, r1v, peakZ, W, H, baseZ));
+      g.poly([...sw, ...r1, ...se])
+        .fill(sCol)
+        .stroke({ color: shadeHex(roofColor, 0.55), width: 0.8 });
+      drawSlopeShingles(-over, H + over, W + over, H + over, r1u, r1v, r1u, r1v, sCol, courses, true);
+
+      const hipCap = shadeHex(roofColor, 0.62);
+      g.moveTo(nw[0], nw[1]).lineTo(r0[0], r0[1]).stroke({ color: hipCap, width: 1.5 });
+      g.moveTo(ne[0], ne[1]).lineTo(r0[0], r0[1]).stroke({ color: hipCap, width: 1.5 });
+      g.moveTo(sw[0], sw[1]).lineTo(r1[0], r1[1]).stroke({ color: hipCap, width: 1.6 });
+      g.moveTo(se[0], se[1]).lineTo(r1[0], r1[1]).stroke({ color: hipCap, width: 1.7 });
+    }
+
+    // Raised ridge cap beam (or pyramid finial cap if W === H)
+    if (Math.hypot(r1[0] - r0[0], r1[1] - r0[1]) > 1) {
+      g.moveTo(r0[0], r0[1] + 0.9)
+        .lineTo(r1[0], r1[1] + 0.9)
+        .stroke({ color: shadeHex(roofColor, 0.5), width: 3.2 });
+      g.moveTo(r0[0], r0[1] - 0.5)
+        .lineTo(r1[0], r1[1] - 0.5)
+        .stroke({ color: shadeHex(roofColor, 1.18), width: 1.9 });
+    } else {
+      g.circle(r0[0], r0[1], 2.2).fill(shadeHex(roofColor, 1.15));
+    }
+
+    // Eave wall overhang shadow + South & East fascia/gutters
+    const shSW0 = proj(0, H, baseZ);
+    const shSE0 = proj(W, H, baseZ);
+    const shNE0 = proj(W, 0, baseZ);
+    const shSW1 = proj(0, H, baseZ - 4.5);
+    const shSE1 = proj(W, H, baseZ - 4.5);
+    const shNE1 = proj(W, 0, baseZ - 4.5);
+    g.poly([...shSW0, ...shSE0, ...shSE1, ...shSW1]).fill({ color: 0x0f172a, alpha: 0.22 });
+    g.poly([...shSE0, ...shNE0, ...shNE1, ...shSE1]).fill({ color: 0x0f172a, alpha: 0.22 });
+
+    const swLow = proj(-over, H + over, eaveZ - 2.1);
+    const seLow = proj(W + over, H + over, eaveZ - 2.1);
+    const neLow = proj(W + over, -over, eaveZ - 2.1);
+    g.poly([...sw, ...se, ...seLow, ...swLow]).fill(0x475569);
+    g.poly([...se, ...ne, ...neLow, ...seLow]).fill(0x334155);
+    g.moveTo(sw[0], sw[1])
+      .lineTo(se[0], se[1])
+      .lineTo(ne[0], ne[1])
+      .stroke({ color: 0x94a3b8, width: 1.15, alpha: 0.82 });
+
+    roofContainer.addChild(g);
+    return {
+      getRoofZAt(tx: number, ty: number): number {
+        const u = Math.max(0, Math.min(W, tx - building.minTx + 0.5));
+        const v = Math.max(0, Math.min(H, ty - building.minTy + 0.5));
+        const d = Math.min(u, W - u, v, H - v);
+        const frac = halfSpan > 0 ? Math.min(1, d / halfSpan) : 0;
+        return baseZ + frac * peakRise;
+      },
+    };
+  }
+
+  // Universal Distance-Field 3D Hipped Roof (handles non-rectangular L/U/T/stepped/courtyard layouts)
   const vW = W + 1;
   const vH = H + 1;
   const dist: number[][] = Array.from({ length: vW }, () => Array(vH).fill(99));
@@ -1025,7 +1263,7 @@ export function buildPitchedResidentialRoof(
     const zSW = zVert(rx, ry + 1);
     const minD = Math.min(dNW, dNE, dSE, dSW);
     const maxD = Math.max(dNW, dNE, dSE, dSW);
-    const zC = (zNW + zNE + zSE + zSW) / 4 + (minD === maxD && maxD > 0 ? 3.5 : 1.8);
+    const zC = (zNW + zNE + zSE + zSW) / 4 + (minD === maxD && maxD > 0 ? 1.5 : 0);
     cellCenterZ.set(`${rx},${ry}`, zC);
 
     const pNW = proj(rx, ry, zNW);
@@ -1063,15 +1301,6 @@ export function buildPitchedResidentialRoof(
       g.poly([...tri.pts[0], ...tri.pts[1], ...tri.pts[2]])
         .fill(col)
         .stroke({ color: col, width: 0.65 });
-
-      // Subtle shingle course line halfway up the triangle
-      const m0x = (tri.pts[0][0] + tri.pts[2][0]) * 0.5;
-      const m0y = (tri.pts[0][1] + tri.pts[2][1]) * 0.5;
-      const m1x = (tri.pts[1][0] + tri.pts[2][0]) * 0.5;
-      const m1y = (tri.pts[1][1] + tri.pts[2][1]) * 0.5;
-      g.moveTo(m0x, m0y)
-        .lineTo(m1x, m1y)
-        .stroke({ color: shadeHex(col, 0.78), width: 0.7, alpha: 0.45 });
     }
 
     // Overhanging eaves & metallic gutters on open South / East boundaries

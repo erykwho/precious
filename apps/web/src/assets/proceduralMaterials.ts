@@ -183,7 +183,13 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
   const salt = 1009 + variant * 313;
 
   ctx.save();
-  drawIsoSubDiamond(ctx, 0, 0, 1, 1);
+  // Slight bleed on seamless outdoor surfaces prevents anti-aliased 50% alpha seams between isometric diamonds
+  const isSeamlessOutdoor = kind === 'grass' || kind === 'park' || kind === 'road';
+  if (isSeamlessOutdoor) {
+    drawIsoSubDiamond(ctx, -0.025, -0.025, 1.025, 1.025);
+  } else {
+    drawIsoSubDiamond(ctx, 0, 0, 1, 1);
+  }
   ctx.clip();
 
   if (kind === 'road') {
@@ -327,12 +333,15 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
     ctx.fillStyle = rgbStr(baseR, baseG, baseB);
     ctx.fillRect(0, 0, 128, 64);
 
-    // Layered multi-tone fBm turf patches
+    // Layered multi-tone fBm turf patches (attenuated near tile edges for seamless tiling)
     for (let py = 0; py < 64; py += 3) {
       for (let px = 0; px < 128; px += 3) {
+        const dx = Math.abs((px + 1.5) / 64 - 1);
+        const dy = Math.abs((py + 1.5) / 32 - 1);
+        const edgeFade = Math.max(0, Math.min(1, (1 - (dx + dy)) * 2.6));
         const n = fbm2d(px * 0.065 + variant * 3.1, py * 0.095 + variant * 1.7, salt + 31);
-        const d = (n - 0.5) * 28;
-        ctx.fillStyle = rgbStr(baseR + d * 0.85, baseG + d * 1.05, baseB + d * 0.65, 0.65);
+        const d = (n - 0.5) * 20 * (0.25 + 0.75 * edgeFade);
+        ctx.fillStyle = rgbStr(baseR + d * 0.85, baseG + d * 1.05, baseB + d * 0.65, 0.58);
         ctx.fillRect(px, py, 3, 3);
       }
     }
