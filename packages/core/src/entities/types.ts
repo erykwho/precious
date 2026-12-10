@@ -1,5 +1,6 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
+import { FacingDirection } from '../vision/visibility.js';
 import { PoiKind, TileCoord } from '../world/types.js';
 
 export interface Needs {
@@ -26,8 +27,10 @@ export interface LifeSummary {
   causeOfDeath: DeathCause;
 }
 
+export type ActionKind = PoiKind | 'bed' | 'fridge';
+
 export interface ActiveAction {
-  kind: PoiKind;
+  kind: ActionKind;
   poiId: string;
   poiName: string;
   remainingMinutes: number;
@@ -41,11 +44,27 @@ export interface PlayerState {
   /** Discrete current tile coordinates */
   tileX: number;
   tileY: number;
+  /** Normalized facing direction vector for Project Zomboid vision cone */
+  facingX: number;
+  facingY: number;
+  facingDir: FacingDirection;
+  /** Non-null when standing inside a multi-tile building */
+  currentBuildingId: string | null;
   path: TileCoord[];
   pendingPoiId: string | null;
+  pendingFurnitureId: string | null;
   activeAction: ActiveAction | null;
   needs: Needs;
   stepsTaken: number;
+}
+
+export interface VisibilitySnapshot {
+  /** Tile keys ("tx,ty") currently inside player's line-of-sight cone or near aura */
+  visibleTiles: string[];
+  /** Interior tile keys ("tx,ty") previously seen by the player (memory fog-of-war) */
+  exploredTiles: string[];
+  /** Building id the player is currently inside, or null when outdoors */
+  currentBuildingId: string | null;
 }
 
 export interface LogEntry {
@@ -61,6 +80,7 @@ export interface GameSnapshot {
   speed: GameSpeed;
   clock: GameClock;
   player: PlayerState;
+  visibility: VisibilitySnapshot;
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
   logs: ReadonlyArray<LogEntry>;

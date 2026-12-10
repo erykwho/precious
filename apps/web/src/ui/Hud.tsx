@@ -103,9 +103,11 @@ export function Hud({
         {player.activeAction && (
           <div className="action-banner">
             <span>
-              {player.activeAction.kind === 'home' && 'Descansando em '}
+              {(player.activeAction.kind === 'home' || player.activeAction.kind === 'bed') &&
+                'Descansando em '}
               {player.activeAction.kind === 'work' && 'Trabalhando em '}
               {player.activeAction.kind === 'market' && 'Comendo em '}
+              {player.activeAction.kind === 'fridge' && 'Lanchando em '}
               <strong>{player.activeAction.poiName}</strong>
             </span>
             <button type="button" className="cancel-action-btn" onClick={onCancelAction}>

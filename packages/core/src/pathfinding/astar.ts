@@ -7,6 +7,8 @@ const CARDINAL_DIRS: ReadonlyArray<TileCoord> = [
   { tx: 0, ty: -1 },
 ];
 
+export type CanStepFn = (fromTx: number, fromTy: number, toTx: number, toTy: number) => boolean;
+
 function coordKey(tx: number, ty: number): string {
   return `${tx},${ty}`;
 }
@@ -16,19 +18,16 @@ function manhattan(a: TileCoord, b: TileCoord): number {
 }
 
 /**
- * Bounded 4-directional A* pathfinder on the infinite tile grid.
+ * Bounded 4-directional edge-aware A* pathfinder on the infinite tile grid.
  * Returns a path of tiles EXCLUDING start and INCLUDING goal, or [] if unreachable.
  */
 export function findPath(
-  isWalkable: (tx: number, ty: number) => boolean,
+  canStep: CanStepFn,
   start: TileCoord,
   goal: TileCoord,
-  maxExpanded = 450,
+  maxExpanded = 500,
 ): TileCoord[] {
   if (start.tx === goal.tx && start.ty === goal.ty) {
-    return [];
-  }
-  if (!isWalkable(goal.tx, goal.ty)) {
     return [];
   }
 
@@ -74,7 +73,7 @@ export function findPath(
       const nx = current.coord.tx + dir.tx;
       const ny = current.coord.ty + dir.ty;
       const nKey = coordKey(nx, ny);
-      if (closed.has(nKey) || !isWalkable(nx, ny)) {
+      if (closed.has(nKey) || !canStep(current.coord.tx, current.coord.ty, nx, ny)) {
         continue;
       }
 
@@ -93,16 +92,21 @@ export function findPath(
 }
 
 /**
- * Finds the shortest path from start to any walkable tile cardinally adjacent to target.
- * If start is already adjacent to target, returns { alreadyAdjacent: true, path: [] }.
+ * Finds the shortest path from start to any walkable tile cardinally adjacent to target
+ * (and not separated from target by a blocking wall, when canInteractThrough is provided).
  */
 export function findPathToAdjacent(
+  canStep: CanStepFn,
   isWalkable: (tx: number, ty: number) => boolean,
   start: TileCoord,
   target: TileCoord,
-  maxExpanded = 450,
+  canReachTargetFrom?: (adjTx: number, adjTy: number) => boolean,
+  maxExpanded = 500,
 ): { alreadyAdjacent: boolean; path: TileCoord[] } {
-  if (manhattan(start, target) <= 1) {
+  const isValidAdjacency = (tx: number, ty: number) =>
+    manhattan({ tx, ty }, target) === 1 && (canReachTargetFrom ? canReachTargetFrom(tx, ty) : true);
+
+  if (isValidAdjacency(start.tx, start.ty)) {
     return { alreadyAdjacent: true, path: [] };
   }
 
@@ -110,7 +114,7 @@ export function findPathToAdjacent(
   for (const dir of CARDINAL_DIRS) {
     const nx = target.tx + dir.tx;
     const ny = target.ty + dir.ty;
-    if (isWalkable(nx, ny)) {
+    if (isWalkable(nx, ny) && (!canReachTargetFrom || canReachTargetFrom(nx, ny))) {
       candidates.push({ tx: nx, ty: ny });
     }
   }
@@ -119,7 +123,7 @@ export function findPathToAdjacent(
 
   let bestPath: TileCoord[] | null = null;
   for (const candidate of candidates) {
-    const path = findPath(isWalkable, start, candidate, maxExpanded);
+    const path = findPath(canStep, start, candidate, maxExpanded);
     if (path.length > 0 && (bestPath === null || path.length < bestPath.length)) {
       bestPath = path;
     }

@@ -1,4 +1,4 @@
-export const CORE_VERSION = '0.1.0';
+export const CORE_VERSION = '0.2.0';
 
 export function createBootstrapInfo(): { name: string; version: string } {
   return {
@@ -9,7 +9,9 @@ export function createBootstrapInfo(): { name: string; version: string } {
 
 export * from './rng/prng.js';
 export * from './world/types.js';
+export * from './world/houseBlueprint.js';
 export * from './world/chunkGenerator.js';
+export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
 export * from './clock/clock.js';
 export * from './entities/types.js';

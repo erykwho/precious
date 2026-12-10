@@ -1,12 +1,20 @@
 import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
+import { stampPlayerHome } from './houseBlueprint.js';
 import {
+  BuildingFootprint,
   CHUNK_SIZE,
   Chunk,
+  EdgeKind,
+  FurnitureProp,
   Poi,
   PoiKind,
+  RoomKind,
+  TileEdges,
   TileKind,
   chunkKey,
+  isEdgeBlockingMovement,
   isWalkableTileKind,
+  tileKey,
   tileToChunkCoord,
   tileToLocalCoord,
 } from './types.js';
@@ -33,7 +41,6 @@ function generateBaseTile(tx: number, ty: number, rng: () => number): TileKind {
   if (mx === 1 || my === 1 || mx === BLOCK_STRIDE - 1 || my === BLOCK_STRIDE - 1) {
     return 'sidewalk';
   }
-  // Interior of a city block: mostly grass/park with occasional decorative buildings
   const roll = rng();
   if (roll < 0.22) {
     return 'park';
@@ -69,6 +76,10 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
 
   const tiles: TileKind[] = new Array<TileKind>(CHUNK_SIZE * CHUNK_SIZE);
   const pois: Poi[] = [];
+  const edges: Record<string, TileEdges> = {};
+  const furniture: FurnitureProp[] = [];
+  const buildings: BuildingFootprint[] = [];
+  const rooms: Record<string, RoomKind> = {};
 
   const originTx = cx * CHUNK_SIZE;
   const originTy = cy * CHUNK_SIZE;
@@ -89,12 +100,14 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
   };
 
   if (cx === 0 && cy === 0) {
-    // Player has strictly ONE home and ONE workplace in the entire world (INV-BIZ-03)
-    placePoi(3, 3, 'home', 'Sua Casa');
-    placePoi(5, 3, 'market', 'Mercado da Esquina');
+    // Player's single real-sized 5x5 multi-room house (tiles x=2..6, y=2..6)
+    stampPlayerHome(tiles, edges, furniture, buildings, rooms);
+
+    // Single workplace and nearby corner market in adjacent blocks of chunk (0, 0)
+    placePoi(11, 3, 'market', 'Mercado da Esquina');
     placePoi(3, 11, 'work', 'Seu Trabalho');
-    // Extra decorative buildings inside starter blocks
-    tiles[5 * CHUNK_SIZE + 5] = 'building';
+
+    // Decorative neighbor building in south-east block
     tiles[11 * CHUNK_SIZE + 11] = 'building';
   } else {
     // Outer chunks never spawn home or work POIs; only decorative buildings and occasional markets
@@ -121,11 +134,11 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
     }
   }
 
-  return { cx, cy, tiles, pois };
+  return { cx, cy, tiles, pois, edges, furniture, buildings, rooms };
 }
 
 /**
- * Lazy, deterministic chunk cache for an open isometric world.
+ * Lazy, deterministic chunk cache for an open isometric world with edge walls, doors, and buildings.
  */
 export class WorldMap {
   public readonly seed: string;
@@ -155,8 +168,141 @@ export class WorldMap {
     return chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
   }
 
+  public getTileEdges(tx: number, ty: number): TileEdges {
+    const cx = tileToChunkCoord(tx);
+    const cy = tileToChunkCoord(ty);
+    const chunk = this.getChunk(cx, cy);
+    return chunk.edges[tileKey(tx, ty)] ?? { north: 'none', west: 'none' };
+  }
+
+  /**
+   * Returns the edge between two cardinally adjacent tiles.
+   */
+  public getEdgeBetween(fromTx: number, fromTy: number, toTx: number, toTy: number): EdgeKind {
+    const dx = toTx - fromTx;
+    const dy = toTy - fromTy;
+    if (Math.abs(dx) + Math.abs(dy) !== 1) {
+      return 'none';
+    }
+    if (dy === -1) {
+      // Moving north: check north edge of (fromTx, fromTy)
+      return this.getTileEdges(fromTx, fromTy).north;
+    }
+    if (dy === 1) {
+      // Moving south: check north edge of (toTx, toTy)
+      return this.getTileEdges(toTx, toTy).north;
+    }
+    if (dx === -1) {
+      // Moving west: check west edge of (fromTx, fromTy)
+      return this.getTileEdges(fromTx, fromTy).west;
+    }
+    // Moving east: check west edge of (toTx, toTy)
+    return this.getTileEdges(toTx, toTy).west;
+  }
+
+  public setEdgeBetween(
+    fromTx: number,
+    fromTy: number,
+    toTx: number,
+    toTy: number,
+    kind: EdgeKind,
+  ): string | null {
+    const dx = toTx - fromTx;
+    const dy = toTy - fromTy;
+    if (Math.abs(dx) + Math.abs(dy) !== 1) {
+      return null;
+    }
+
+    let ownerTx = fromTx;
+    let ownerTy = fromTy;
+    let side: 'north' | 'west' = 'north';
+
+    if (dy === -1) {
+      ownerTx = fromTx;
+      ownerTy = fromTy;
+      side = 'north';
+    } else if (dy === 1) {
+      ownerTx = toTx;
+      ownerTy = toTy;
+      side = 'north';
+    } else if (dx === -1) {
+      ownerTx = fromTx;
+      ownerTy = fromTy;
+      side = 'west';
+    } else {
+      ownerTx = toTx;
+      ownerTy = toTy;
+      side = 'west';
+    }
+
+    const cx = tileToChunkCoord(ownerTx);
+    const cy = tileToChunkCoord(ownerTy);
+    const chunk = this.getChunk(cx, cy);
+    const tKey = tileKey(ownerTx, ownerTy);
+    const existing = chunk.edges[tKey] ?? { north: 'none', west: 'none' };
+    existing[side] = kind;
+    chunk.edges[tKey] = existing;
+    return `${tKey}:${side}`;
+  }
+
+  public applyOpenDoors(doorKeys: ReadonlyArray<string>): void {
+    for (const key of doorKeys) {
+      const match = /^(-?\d+),(-?\d+):(north|west)$/.exec(key);
+      if (!match) {
+        continue;
+      }
+      const tx = Number(match[1]);
+      const ty = Number(match[2]);
+      const side = match[3] as 'north' | 'west';
+      const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+      const tKey = tileKey(tx, ty);
+      const existing = chunk.edges[tKey];
+      if (existing && existing[side] === 'door_closed') {
+        existing[side] = 'door_open';
+      }
+    }
+  }
+
+  public getFurnitureAt(tx: number, ty: number): FurnitureProp | null {
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.furniture.find((f) => f.tx === tx && f.ty === ty) ?? null;
+  }
+
+  public getFurnitureById(id: string): FurnitureProp | null {
+    const match = /^furniture:[a-z_]+:(-?\d+),(-?\d+)$/.exec(id);
+    if (!match) {
+      return null;
+    }
+    return this.getFurnitureAt(Number(match[1]), Number(match[2]));
+  }
+
+  public getBuildingAt(tx: number, ty: number): BuildingFootprint | null {
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return (
+      chunk.buildings.find(
+        (b) => tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy,
+      ) ?? null
+    );
+  }
+
+  public isInteriorTile(tx: number, ty: number): boolean {
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.rooms[tileKey(tx, ty)] !== undefined;
+  }
+
   public isWalkable(tx: number, ty: number): boolean {
-    return isWalkableTileKind(this.getTile(tx, ty));
+    if (!isWalkableTileKind(this.getTile(tx, ty))) {
+      return false;
+    }
+    return this.getFurnitureAt(tx, ty) === null;
+  }
+
+  public canStepBetween(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {
+    if (!this.isWalkable(toTx, toTy)) {
+      return false;
+    }
+    const edge = this.getEdgeBetween(fromTx, fromTy, toTx, toTy);
+    return !isEdgeBlockingMovement(edge);
   }
 
   public getPoiAt(tx: number, ty: number): Poi | null {

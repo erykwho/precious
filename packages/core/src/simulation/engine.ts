@@ -8,6 +8,7 @@ import {
   formatClockTime,
 } from '../clock/clock.js';
 import {
+  ActionKind,
   ActiveAction,
   DeathCause,
   GameSnapshot,
@@ -29,8 +30,19 @@ import {
 import { ActiveRandomEvent } from '../events/types.js';
 import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
+import {
+  VISION_RADIUS_INDOOR,
+  VISION_RADIUS_OUTDOOR,
+  computeVisibleTiles,
+  vectorToFacingDirection,
+} from '../vision/visibility.js';
 import { WorldMap } from '../world/chunkGenerator.js';
-import { Chunk, Poi, PoiKind } from '../world/types.js';
+import {
+  Chunk,
+  FurnitureProp,
+  Poi,
+  isEdgeBlockingMovement,
+} from '../world/types.js';
 
 export const MAX_STEP_DT_SECONDS = 0.25;
 export const WALK_TILES_PER_REAL_SECOND = 4.2;
@@ -38,10 +50,12 @@ export const WALK_TILES_PER_REAL_SECOND = 4.2;
 export const MARKET_MEAL_COST = 15;
 export const WORK_SHIFT_PAY = 35;
 
-const ACTION_DURATION_MINUTES: Record<PoiKind, number> = {
-  home: 180, // 3h rest
+const ACTION_DURATION_MINUTES: Record<ActionKind, number> = {
+  home: 180,
+  bed: 180, // 3h sleep/rest
   work: 240, // 4h shift
   market: 30, // 30m meal/shopping
+  fridge: 20, // 20m home snack
 };
 
 // Base decay per game hour (60 game minutes)
@@ -74,6 +88,9 @@ export class GameEngine {
   private speed: GameSpeed;
   private clock: GameClock;
   private player: PlayerState;
+  private visibleTiles: Set<string>;
+  private exploredTiles: Set<string>;
+  private openDoors: Set<string>;
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -88,13 +105,19 @@ export class GameEngine {
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
+    // Start on the sidewalk right in front of the player's house front door (4, 7), facing north
     this.player = {
-      x: 1,
-      y: 1,
-      tileX: 1,
-      tileY: 1,
+      x: 4,
+      y: 7,
+      tileX: 4,
+      tileY: 7,
+      facingX: 0,
+      facingY: -1,
+      facingDir: 'NE',
+      currentBuildingId: null,
       path: [],
       pendingPoiId: null,
+      pendingFurnitureId: null,
       activeAction: null,
       needs: {
         health: 100,
@@ -104,6 +127,9 @@ export class GameEngine {
       },
       stepsTaken: 0,
     };
+    this.visibleTiles = new Set<string>();
+    this.exploredTiles = new Set<string>();
+    this.openDoors = new Set<string>();
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -111,27 +137,48 @@ export class GameEngine {
     this.logs = [];
     this.nextLogId = 1;
 
-    this.pushLog('Uma nova vida começou. Toque no mapa para explorar o bairro.');
+    this.recomputeVisibility();
+    this.pushLog('Uma nova vida começou em frente à sua casa. Toque dentro para entrar!');
   }
 
   public static deserialize(
     saved: SavedLifeState,
-    options?: { enableRandomEvents?: boolean },
+    options?: { enableRandomEvents?: boolean; randomEventChance?: number },
   ): GameEngine {
     const engine = new GameEngine({
       seed: saved.seed,
       enableRandomEvents: options?.enableRandomEvents ?? true,
+      randomEventChance: options?.randomEventChance,
     });
     engine.status = saved.status;
     engine.speed = saved.speed;
     engine.clock = createClock(saved.elapsedMinutes);
+
+    const fx = saved.facingX ?? 0;
+    const fy = saved.facingY ?? -1;
+    const fLen = Math.hypot(fx, fy) || 1;
+
+    if (saved.openDoors && saved.openDoors.length > 0) {
+      engine.openDoors = new Set(saved.openDoors);
+      engine.world.applyOpenDoors(saved.openDoors);
+    }
+
+    engine.exploredTiles = new Set(saved.exploredTiles ?? []);
+
+    const building = engine.world.getBuildingAt(saved.tileX, saved.tileY);
+
     engine.player = {
       x: saved.tileX,
       y: saved.tileY,
       tileX: saved.tileX,
       tileY: saved.tileY,
+      facingX: fx / fLen,
+      facingY: fy / fLen,
+      facingDir: vectorToFacingDirection(fx, fy),
+      currentBuildingId: building?.id ?? null,
       path: [],
       pendingPoiId: null,
+      pendingFurnitureId: null,
       activeAction: null,
       needs: {
         health: clampNeed(saved.needs.health),
@@ -149,6 +196,8 @@ export class GameEngine {
     engine.logs = saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }));
     engine.nextLogId =
       engine.logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+
+    engine.recomputeVisibility();
     return engine;
   }
 
@@ -161,10 +210,14 @@ export class GameEngine {
       elapsedMinutes: this.clock.elapsedMinutes,
       tileX: this.player.tileX,
       tileY: this.player.tileY,
+      facingX: this.player.facingX,
+      facingY: this.player.facingY,
       needs: { ...this.player.needs },
       stepsTaken: this.player.stepsTaken,
       eventRollCounter: this.eventRollCounter,
       nextEventCheckMinute: this.nextEventCheckMinute,
+      exploredTiles: Array.from(this.exploredTiles),
+      openDoors: Array.from(this.openDoors),
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -181,6 +234,11 @@ export class GameEngine {
         path: this.player.path.map((p) => ({ ...p })),
         activeAction: this.player.activeAction ? { ...this.player.activeAction } : null,
         needs: { ...this.player.needs },
+      },
+      visibility: {
+        visibleTiles: Array.from(this.visibleTiles),
+        exploredTiles: Array.from(this.exploredTiles),
+        currentBuildingId: this.player.currentBuildingId,
       },
       activeEvent: this.activeEvent
         ? {
@@ -202,9 +260,25 @@ export class GameEngine {
     this.speed = speed;
   }
 
+  public setFacing(dx: number, dy: number): void {
+    const len = Math.hypot(dx, dy);
+    if (len < 0.001) {
+      return;
+    }
+    this.player.facingX = dx / len;
+    this.player.facingY = dy / len;
+    this.player.facingDir = vectorToFacingDirection(this.player.facingX, this.player.facingY);
+    this.recomputeVisibility();
+  }
+
   public setTargetTile(tx: number, ty: number): boolean {
     if (this.status === 'dead' || this.activeEvent !== null) {
       return false;
+    }
+
+    // Turn toward tapped tile even if stationary
+    if (tx !== this.player.tileX || ty !== this.player.tileY) {
+      this.setFacing(tx - this.player.tileX, ty - this.player.tileY);
     }
 
     const poi = this.world.getPoiAt(tx, ty);
@@ -212,12 +286,17 @@ export class GameEngine {
       return this.triggerPoiAction(poi.id);
     }
 
+    const furniture = this.world.getFurnitureAt(tx, ty);
+    if (furniture && furniture.interactive) {
+      return this.triggerFurnitureAction(furniture.id);
+    }
+
     if (!this.world.isWalkable(tx, ty)) {
       return false;
     }
 
     const path = findPath(
-      (x, y) => this.world.isWalkable(x, y),
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
       { tx: this.player.tileX, ty: this.player.tileY },
       { tx, ty },
     );
@@ -228,6 +307,7 @@ export class GameEngine {
 
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
     this.player.path = path;
     return true;
   }
@@ -243,6 +323,7 @@ export class GameEngine {
     }
 
     const { alreadyAdjacent, path } = findPathToAdjacent(
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
       (x, y) => this.world.isWalkable(x, y),
       { tx: this.player.tileX, ty: this.player.tileY },
       { tx: poi.tx, ty: poi.ty },
@@ -251,6 +332,7 @@ export class GameEngine {
     if (alreadyAdjacent) {
       this.player.path = [];
       this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
       return this.startPoiAction(poi);
     }
 
@@ -261,6 +343,44 @@ export class GameEngine {
     this.player.activeAction = null;
     this.player.path = path;
     this.player.pendingPoiId = poi.id;
+    this.player.pendingFurnitureId = null;
+    return true;
+  }
+
+  public triggerFurnitureAction(furnitureId: string): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null) {
+      return false;
+    }
+
+    const furniture = this.world.getFurnitureById(furnitureId);
+    if (!furniture || !furniture.interactive) {
+      return false;
+    }
+
+    const { alreadyAdjacent, path } = findPathToAdjacent(
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+      (x, y) => this.world.isWalkable(x, y),
+      { tx: this.player.tileX, ty: this.player.tileY },
+      { tx: furniture.tx, ty: furniture.ty },
+      (adjTx, adjTy) =>
+        !isEdgeBlockingMovement(this.world.getEdgeBetween(adjTx, adjTy, furniture.tx, furniture.ty)),
+    );
+
+    if (alreadyAdjacent) {
+      this.player.path = [];
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      return this.startFurnitureAction(furniture);
+    }
+
+    if (path.length === 0) {
+      return false;
+    }
+
+    this.player.activeAction = null;
+    this.player.path = path;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = furniture.id;
     return true;
   }
 
@@ -270,6 +390,7 @@ export class GameEngine {
     }
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
     this.player.path = [];
   }
 
@@ -343,8 +464,36 @@ export class GameEngine {
     }
   }
 
+  private recomputeVisibility(): void {
+    const building = this.world.getBuildingAt(this.player.tileX, this.player.tileY);
+    this.player.currentBuildingId = building?.id ?? null;
+
+    const radius = this.player.currentBuildingId ? VISION_RADIUS_INDOOR : VISION_RADIUS_OUTDOOR;
+
+    this.visibleTiles = computeVisibleTiles({
+      origin: { tx: this.player.tileX, ty: this.player.tileY },
+      facingX: this.player.facingX,
+      facingY: this.player.facingY,
+      radius,
+      getEdgeBetween: (fx, fy, tx, ty) => this.world.getEdgeBetween(fx, fy, tx, ty),
+    });
+
+    for (const key of this.visibleTiles) {
+      const [sx, sy] = key.split(',');
+      const tx = Number(sx);
+      const ty = Number(sy);
+      if (this.world.isInteriorTile(tx, ty)) {
+        this.exploredTiles.add(key);
+      }
+    }
+  }
+
   private checkRandomEvents(): void {
     if (!this.enableRandomEvents || this.activeEvent !== null) {
+      return;
+    }
+    // Never ambush the player inside their own home
+    if (this.player.currentBuildingId !== null) {
       return;
     }
     if (this.clock.elapsedMinutes < this.nextEventCheckMinute) {
@@ -358,10 +507,11 @@ export class GameEngine {
     if (roll < this.randomEventChance) {
       const npcTile = findNpcSpawnTile(
         { tx: this.player.tileX, ty: this.player.tileY },
-        (tx, ty) => this.world.isWalkable(tx, ty),
+        (tx, ty) => this.world.canStepBetween(this.player.tileX, this.player.tileY, tx, ty),
       );
       this.player.path = [];
       this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
       this.player.activeAction = null;
       this.activeEvent = createHostileStrangerEvent(npcTile, this.player.needs);
       this.pushLog('Um desconhecido armado surgiu no seu caminho!');
@@ -394,6 +544,28 @@ export class GameEngine {
     return true;
   }
 
+  private startFurnitureAction(furniture: FurnitureProp): boolean {
+    if (furniture.kind !== 'bed' && furniture.kind !== 'fridge') {
+      return false;
+    }
+
+    if (furniture.kind === 'bed') {
+      this.pushLog('Deitou na cama para descansar...');
+    } else if (furniture.kind === 'fridge') {
+      this.pushLog('Preparando um lanche na geladeira...');
+    }
+
+    const duration = ACTION_DURATION_MINUTES[furniture.kind];
+    this.player.activeAction = {
+      kind: furniture.kind,
+      poiId: furniture.id,
+      poiName: furniture.name,
+      remainingMinutes: duration,
+      totalMinutes: duration,
+    };
+    return true;
+  }
+
   private advanceActiveAction(deltaGameMinutes: number): void {
     const action = this.player.activeAction;
     if (!action) {
@@ -404,7 +576,7 @@ export class GameEngine {
     const fraction = appliedMinutes / action.totalMinutes;
     const needs = this.player.needs;
 
-    if (action.kind === 'home') {
+    if (action.kind === 'home' || action.kind === 'bed') {
       needs.energy = clampNeed(needs.energy + 48 * fraction);
       if (needs.hunger > 50 && needs.energy > 50) {
         needs.health = clampNeed(needs.health + 15 * fraction);
@@ -414,6 +586,8 @@ export class GameEngine {
       needs.hunger = clampNeed(needs.hunger - 14 * fraction);
     } else if (action.kind === 'market') {
       needs.hunger = clampNeed(needs.hunger + 50 * fraction);
+    } else if (action.kind === 'fridge') {
+      needs.hunger = clampNeed(needs.hunger + 35 * fraction);
     }
 
     action.remainingMinutes -= appliedMinutes;
@@ -422,10 +596,12 @@ export class GameEngine {
       if (action.kind === 'work') {
         needs.money += WORK_SHIFT_PAY;
         this.pushLog(`Turno concluído em ${action.poiName} (+$${WORK_SHIFT_PAY}).`);
-      } else if (action.kind === 'home') {
-        this.pushLog(`Descanso concluído em ${action.poiName}.`);
+      } else if (action.kind === 'home' || action.kind === 'bed') {
+        this.pushLog('Descanso concluído. Você se sente revigorado.');
       } else if (action.kind === 'market') {
         this.pushLog(`Refeição concluída em ${action.poiName}.`);
+      } else if (action.kind === 'fridge') {
+        this.pushLog('Lanche em casa concluído.');
       }
       this.player.activeAction = null;
     }
@@ -433,12 +609,40 @@ export class GameEngine {
 
   private advanceMovement(effectiveDt: number): void {
     let remainingMove = effectiveDt * WALK_TILES_PER_REAL_SECOND;
+    let tileChanged = false;
 
     while (remainingMove > 0 && this.player.path.length > 0) {
       const nextTile = this.player.path[0]!;
       const dx = nextTile.tx - this.player.x;
       const dy = nextTile.ty - this.player.y;
       const dist = Math.hypot(dx, dy);
+
+      if (dist > 0.001) {
+        this.player.facingX = dx / dist;
+        this.player.facingY = dy / dist;
+        this.player.facingDir = vectorToFacingDirection(dx, dy);
+      }
+
+      // Auto-open closed doors when stepping across them
+      const crossingEdge = this.world.getEdgeBetween(
+        this.player.tileX,
+        this.player.tileY,
+        nextTile.tx,
+        nextTile.ty,
+      );
+      if (crossingEdge === 'door_closed') {
+        const doorKey = this.world.setEdgeBetween(
+          this.player.tileX,
+          this.player.tileY,
+          nextTile.tx,
+          nextTile.ty,
+          'door_open',
+        );
+        if (doorKey) {
+          this.openDoors.add(doorKey);
+        }
+        tileChanged = true;
+      }
 
       if (dist <= remainingMove) {
         this.player.x = nextTile.tx;
@@ -448,6 +652,7 @@ export class GameEngine {
         this.player.path.shift();
         this.player.stepsTaken += 1;
         remainingMove -= dist;
+        tileChanged = true;
       } else {
         this.player.x += (dx / dist) * remainingMove;
         this.player.y += (dy / dist) * remainingMove;
@@ -455,12 +660,25 @@ export class GameEngine {
       }
     }
 
-    if (this.player.path.length === 0 && this.player.pendingPoiId) {
-      const pendingId = this.player.pendingPoiId;
-      this.player.pendingPoiId = null;
-      const poi = this.world.getPoiById(pendingId);
-      if (poi) {
-        this.startPoiAction(poi);
+    if (tileChanged) {
+      this.recomputeVisibility();
+    }
+
+    if (this.player.path.length === 0) {
+      if (this.player.pendingPoiId) {
+        const pendingId = this.player.pendingPoiId;
+        this.player.pendingPoiId = null;
+        const poi = this.world.getPoiById(pendingId);
+        if (poi) {
+          this.startPoiAction(poi);
+        }
+      } else if (this.player.pendingFurnitureId) {
+        const pendingId = this.player.pendingFurnitureId;
+        this.player.pendingFurnitureId = null;
+        const furniture = this.world.getFurnitureById(pendingId);
+        if (furniture) {
+          this.startFurnitureAction(furniture);
+        }
       }
     }
   }
@@ -468,7 +686,8 @@ export class GameEngine {
   private applyNeedChanges(deltaHours: number): void {
     const needs = this.player.needs;
     const isMoving = this.player.path.length > 0;
-    const isResting = this.player.activeAction?.kind === 'home';
+    const isResting =
+      this.player.activeAction?.kind === 'home' || this.player.activeAction?.kind === 'bed';
 
     needs.hunger = clampNeed(needs.hunger - BASE_HUNGER_DECAY_PER_HOUR * deltaHours);
 
@@ -517,6 +736,7 @@ export class GameEngine {
     this.activeEvent = null;
     this.player.path = [];
     this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
     this.player.activeAction = null;
     this.summary = {
       seed: this.world.seed,
