@@ -577,9 +577,6 @@ export class GameEngine {
     }
 
     const building = this.world.getBuildingAt(tileX, tileY);
-    if (building && building.poiId) {
-      return this.triggerPoiAction(building.poiId);
-    }
     if (building && building.kind === 'neighbor_house') {
       const doorEdge = this.world.getEdgeBetween(
         building.doorTile.tx,
@@ -782,7 +779,10 @@ export class GameEngine {
     const commercialBuilding = this.world.getBuildingByPoiId(poi.id);
     if (commercialBuilding) {
       const door = commercialBuilding.doorTile;
-      if (this.player.tileX === door.tx && this.player.tileY === door.ty) {
+      if (
+        (this.player.tileX === door.tx && this.player.tileY === door.ty) ||
+        this.player.currentBuildingId === commercialBuilding.id
+      ) {
         this.player.path = [];
         this.player.pendingPoiId = null;
         this.player.pendingFurnitureId = null;
@@ -1269,6 +1269,16 @@ export class GameEngine {
       this.activeMenu = { kind: 'fridge', title: furniture.name };
       this.pushLog('Abriu a geladeira de casa.');
       return true;
+    }
+    if (furniture.kind === 'cash_register' || furniture.kind === 'desk') {
+      const building = this.world.getBuildingAt(furniture.tx, furniture.ty);
+      if (building?.poiId) {
+        const poi = this.world.getPoiById(building.poiId);
+        if (poi) {
+          return this.startPoiAction(poi);
+        }
+      }
+      return false;
     }
     if (furniture.kind !== 'bed') {
       return false;

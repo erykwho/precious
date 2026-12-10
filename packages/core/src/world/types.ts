@@ -10,7 +10,11 @@ export type TileKind =
   | 'park'
   | 'building'
   | 'floor_wood'
-  | 'floor_tile';
+  | 'floor_tile'
+  | 'floor_carpet'
+  | 'floor_concrete'
+  | 'floor_checkered'
+  | 'floor_parquet';
 
 export type PoiKind = 'home' | 'work' | 'market';
 
@@ -23,9 +27,46 @@ export interface TileEdges {
   west: EdgeKind;
 }
 
-export type RoomKind = 'bedroom' | 'bathroom' | 'kitchen' | 'living_room';
+export type RoomKind =
+  | 'bedroom'
+  | 'bathroom'
+  | 'kitchen'
+  | 'living_room'
+  | 'retail'
+  | 'cafe_floor'
+  | 'clinic_room'
+  | 'office'
+  | 'library'
+  | 'civic_lobby'
+  | 'hallway'
+  | 'storage';
 
-export type FurnitureKind = 'bed' | 'fridge' | 'sofa' | 'table' | 'shower';
+export type FurnitureKind =
+  | 'bed'
+  | 'fridge'
+  | 'sofa'
+  | 'table'
+  | 'shower'
+  | 'stove'
+  | 'sink'
+  | 'toilet'
+  | 'counter'
+  | 'cabinet'
+  | 'bookshelf'
+  | 'tv'
+  | 'radio'
+  | 'desk'
+  | 'cash_register'
+  | 'display_shelf'
+  | 'chair'
+  | 'lamp'
+  | 'rug'
+  | 'wardrobe'
+  | 'medical_bed'
+  | 'coffee_machine'
+  | 'pastry_case'
+  | 'dining_table'
+  | 'plant_pot';
 
 export interface FurnitureProp {
   id: string;
@@ -35,6 +76,10 @@ export interface FurnitureProp {
   ty: number;
   buildingId: string;
   interactive: boolean;
+  /** Optional explicit override; defaults to isFurnitureBlockingMovement(kind) */
+  blocksMovement?: boolean;
+  /** Optional orientation for isometric rendering */
+  facing?: CardinalFacing;
 }
 
 export type BuildingKind =
@@ -260,6 +305,21 @@ export interface Chunk {
 
 export function isWalkableTileKind(kind: TileKind): boolean {
   return kind !== 'building';
+}
+
+export function isInteriorFloorTile(kind: TileKind): boolean {
+  return (
+    kind === 'floor_wood' ||
+    kind === 'floor_tile' ||
+    kind === 'floor_carpet' ||
+    kind === 'floor_concrete' ||
+    kind === 'floor_checkered' ||
+    kind === 'floor_parquet'
+  );
+}
+
+export function isFurnitureBlockingMovement(kind: FurnitureKind): boolean {
+  return kind !== 'rug';
 }
 
 export function isEdgeBlockingMovement(edge: EdgeKind): boolean {

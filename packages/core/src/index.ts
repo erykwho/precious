@@ -10,6 +10,7 @@ export function createBootstrapInfo(): { name: string; version: string } {
 export * from './rng/prng.js';
 export * from './world/types.js';
 export * from './world/houseBlueprint.js';
+export * from './world/commercialInteriors.js';
 export * from './world/houseCatalog.js';
 export * from './world/fixedWorld.js';
 export * from './world/streetscape.js';

@@ -11,6 +11,7 @@ import {
   BuildingFootprint,
   CHUNK_SIZE,
   Chunk,
+  CityId,
   CityRegion,
   FurnitureProp,
   GroundDecal,
@@ -23,6 +24,7 @@ import {
   WORLD_CHUNKS,
   WORLD_SIZE_TILES,
   chunkKey,
+  isInteriorFloorTile,
   tileKey,
   tileToChunkCoord,
   tileToLocalCoord,
@@ -190,18 +192,27 @@ function canPlaceHouse(
       }
       const kind = tiles[idx];
       if (ty >= minTy && ty <= minTy + height - 1 && tx >= minTx && tx <= minTx + width - 1) {
-        if (kind === 'road' || kind === 'building' || kind === 'park') {
+        if (
+          kind === 'road' ||
+          kind === 'building' ||
+          kind === 'park' ||
+          (kind !== undefined && isInteriorFloorTile(kind))
+        ) {
           return false;
         }
       }
     }
   }
 
-  // Front door row must not be on a building or road
+  // Front door row must not be on a building, interior floor, or road
   const doorTy = minTy + height;
   for (let tx = minTx; tx < minTx + width; tx += 1) {
     const kind = tiles[doorTy * WORLD_SIZE_TILES + tx];
-    if (kind === 'road' || kind === 'building') {
+    if (
+      kind === 'road' ||
+      kind === 'building' ||
+      (kind !== undefined && isInteriorFloorTile(kind))
+    ) {
       return false;
     }
   }
@@ -354,7 +365,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 15, 3, 20, 9);
@@ -374,7 +387,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 61, 11, 67, 17);
@@ -394,7 +409,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 69, 27, 74, 33);
@@ -412,7 +429,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 55, 63, 60, 69);
@@ -432,7 +451,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 23, 5, 28, 11);
@@ -451,7 +472,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 17, 26, 22, 32);
@@ -471,7 +494,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 30, 6, 37, 12);
@@ -493,7 +518,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 41, 13, 47, 19);
@@ -519,7 +546,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 72, 11, 78, 17);
@@ -539,7 +568,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 79, 10, 86, 16);
@@ -558,7 +589,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 60, 33, 65, 39);
@@ -576,7 +609,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 27, 47, 32, 53);
@@ -594,7 +629,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 55, 51, 60, 57);
@@ -614,7 +651,9 @@ export function getFixedWorld(): FixedWorldData {
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   });
   markOccupied(occupiedMask, 63, 51, 69, 57);
@@ -663,7 +702,15 @@ export function getFixedWorld(): FixedWorldData {
   tiles[9 * WORLD_SIZE_TILES + 12] = 'sidewalk';
 
   // Systematically populate buildable lots across Vila Aurora, Porto Sol, and Serra Verde
-  // cycling through all 30 distinct layouts + city-specific architectural palettes
+  // cycling through all 30 distinct layouts + city-specific architectural palettes.
+  // Curated ~14 neighbor houses distributed across all 3 cities are enterable ('door_closed'),
+  // while neighbor_house:10,4 and the remaining houses stay 'door_locked'.
+  const cityHouseCounts: Record<CityId, number> = {
+    vila_aurora: 0,
+    porto_sol: 0,
+    serra_verde: 0,
+  };
+
   for (let ty = 3; ty <= WORLD_SIZE_TILES - 9; ty += 7) {
     for (let tx = 3; tx <= WORLD_SIZE_TILES - 9; tx += 7) {
       const layout = HOUSE_LAYOUTS[layoutCursor % HOUSE_LAYOUTS.length]!;
@@ -672,6 +719,13 @@ export function getFixedWorld(): FixedWorldData {
       }
 
       const cityId = getCityAtTile(tx, ty).id;
+      const cityIdx = cityHouseCounts[cityId];
+      cityHouseCounts[cityId] += 1;
+      const isVisitable =
+        (cityId === 'vila_aurora' && cityIdx % 3 === 0) ||
+        (cityId === 'porto_sol' && cityIdx % 3 === 0) ||
+        (cityId === 'serra_verde' && cityIdx % 5 === 0 && cityIdx < 30);
+
       const palette = pickCityBuildingPalette(cityId, layoutCursor);
       const style = buildCityHouseVisualStyle(cityId, layoutCursor + 2);
       const fp = stampHouseLayoutOnGrid({
@@ -681,6 +735,7 @@ export function getFixedWorld(): FixedWorldData {
         palette,
         style,
         cityId,
+        doorKind: isVisitable ? 'door_closed' : 'door_locked',
         gridWidth: WORLD_SIZE_TILES,
         tiles,
         edges,

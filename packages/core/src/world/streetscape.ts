@@ -14,6 +14,7 @@ import {
   TileCoord,
   TileKind,
   WORLD_SIZE_TILES,
+  isInteriorFloorTile,
   isResidentialBuildingKind,
   tileKey,
 } from './types.js';
@@ -286,10 +287,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
     const tile = getTile(tiles, tx, ty);
     if (
+      tile === null ||
       !isTileWalkableBase(tile) ||
       tile === 'road' ||
-      tile === 'floor_wood' ||
-      tile === 'floor_tile'
+      isInteriorFloorTile(tile)
     ) {
       return false;
     }

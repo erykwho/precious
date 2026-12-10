@@ -10,6 +10,7 @@ import {
   generateChunk,
   getCityAtTile,
   getFixedWorld,
+  isInteriorFloorTile,
   isResidentialBuildingKind,
 } from '../src/index.js';
 
@@ -218,7 +219,7 @@ describe('M2: City Identity, 11 Building Archetypes, Rich Exteriors & Signage', 
     );
     const interiorFloorProps = world.streetProps.filter((p) => {
       const tile = world.tiles[p.ty * WORLD_SIZE_TILES + p.tx];
-      return tile === 'floor_wood' || tile === 'floor_tile';
+      return tile !== undefined && isInteriorFloorTile(tile);
     });
 
     expect(roadProps, `streetProps found on road tiles: ${roadProps.map((p) => `${p.id}@(${p.tx},${p.ty})`).join(', ')}`).toEqual([]);
