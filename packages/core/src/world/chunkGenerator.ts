@@ -13,6 +13,7 @@ import {
   TileKind,
   chunkKey,
   isEdgeBlockingMovement,
+  isFurnitureBlockingMovement,
   isWalkableTileKind,
   tileKey,
   tileToChunkCoord,
@@ -158,7 +159,16 @@ export class WorldMap {
 
   public getFurnitureAt(tx: number, ty: number): FurnitureProp | null {
     const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
-    return chunk.furniture.find((f) => f.tx === tx && f.ty === ty) ?? null;
+    return (
+      chunk.furniture.find(
+        (f) =>
+          f.tx === tx &&
+          f.ty === ty &&
+          (f.interactive || (f.blocksMovement ?? isFurnitureBlockingMovement(f.kind))),
+      ) ??
+      chunk.furniture.find((f) => f.tx === tx && f.ty === ty) ??
+      null
+    );
   }
 
   public getFurnitureById(id: string): FurnitureProp | null {
@@ -166,7 +176,10 @@ export class WorldMap {
     if (!match) {
       return null;
     }
-    return this.getFurnitureAt(Number(match[1]), Number(match[2]));
+    const tx = Number(match[1]);
+    const ty = Number(match[2]);
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.furniture.find((f) => f.id === id) ?? null;
   }
 
   public getFixedWorldData() {
@@ -228,7 +241,15 @@ export class WorldMap {
     if (!isWalkableTileKind(this.getTile(tx, ty))) {
       return false;
     }
-    if (this.getFurnitureAt(tx, ty) !== null) {
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    if (
+      chunk.furniture.some(
+        (f) =>
+          f.tx === tx &&
+          f.ty === ty &&
+          (f.blocksMovement ?? isFurnitureBlockingMovement(f.kind)),
+      )
+    ) {
       return false;
     }
     const fixed = getFixedWorld();

@@ -279,11 +279,7 @@ export function createEdgeStyleOverlay(
     return g;
   }
 
-  // Door styles (skip solid leaf if door is currently open)
-  if (edgeKind === 'door_open') {
-    return null;
-  }
-
+  // Door styles (visibility while open is controlled dynamically in IsometricRenderer)
   const doorStyle =
     building.style?.doorStyle ??
     (isCommercial

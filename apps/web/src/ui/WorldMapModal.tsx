@@ -25,6 +25,10 @@ const TILE_COLORS: Record<string, string> = {
   building: '#475569',
   floor_wood: '#92400e',
   floor_tile: '#78716c',
+  floor_carpet: '#8a7e72',
+  floor_concrete: '#71717a',
+  floor_checkered: '#cbd5e1',
+  floor_parquet: '#b45309',
 };
 
 export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {

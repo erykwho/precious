@@ -1,3 +1,4 @@
+import { FURNITURE_LABELS, stampCommercialInterior } from './commercialInteriors.js';
 import {
   BuildingExteriorMeta,
   BuildingFootprint,
@@ -7,6 +8,7 @@ import {
   CommercialBuildingKind,
   DoorStyle,
   EdgeKind,
+  FurnitureKind,
   FurnitureProp,
   GardenStyle,
   HouseVisualStyle,
@@ -15,6 +17,7 @@ import {
   TileEdges,
   TileKind,
   WindowStyle,
+  isFurnitureBlockingMovement,
   tileKey,
 } from './types.js';
 
@@ -388,6 +391,8 @@ export interface StampHouseOnGridParams {
   style: HouseVisualStyle;
   cityId?: CityId;
   exterior?: BuildingExteriorMeta;
+  /** Exterior front door state; defaults to 'door_locked' */
+  doorKind?: 'door_locked' | 'door_closed';
   gridWidth: number;
   tiles: TileKind[];
   edges: Record<string, TileEdges>;
@@ -400,7 +405,8 @@ const PORCH_LAYOUT_IDS = new Set(['layout_10', 'layout_11', 'layout_25', 'layout
 
 /**
  * Stamps any of the 30 architectural house layouts onto a flat world grid of width `gridWidth`.
- * Exterior walls automatically trace the exact silhouette of the layout mask (L, U, T, etc.).
+ * Exterior walls automatically trace the exact silhouette of the layout mask (L, U, T, etc.),
+ * interior partitions divide rooms with guaranteed BFS reachability, and rooms are densely furnished.
  */
 export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): BuildingFootprint {
   const {
@@ -411,6 +417,7 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
     style,
     cityId,
     exterior,
+    doorKind = 'door_locked',
     gridWidth,
     tiles,
     edges,
@@ -474,7 +481,11 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
   };
   buildings.push(footprint);
 
-  // 1. Interior floors & rooms
+  // 1. Interior floors & multi-room assignment
+  const splitY = Math.max(1, Math.floor(layout.height / 2));
+  const splitX = Math.max(1, Math.floor(layout.width / 2));
+  const cellRooms = new Map<string, RoomKind>();
+
   for (let ry = 0; ry < layout.height; ry += 1) {
     for (let rx = 0; rx < layout.width; rx += 1) {
       if (!isCell(rx, ry)) {
@@ -482,12 +493,25 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
       }
       const tx = minTx + rx;
       const ty = minTy + ry;
-      const isUpper = ry < Math.ceil(layout.height / 2);
-      const isRight = rx >= Math.ceil(layout.width / 2);
-      const room: RoomKind = isUpper ? (isRight ? 'kitchen' : 'bedroom') : 'living_room';
-      const floor: TileKind = room === 'kitchen' ? 'floor_tile' : 'floor_wood';
+      let room: RoomKind = 'living_room';
+      let floor: TileKind = cityId === 'vila_aurora' ? 'floor_parquet' : 'floor_wood';
+
+      if (ry < splitY) {
+        if (layout.width >= 5 && rx === splitX) {
+          room = 'bathroom';
+          floor = 'floor_tile';
+        } else if (rx >= splitX) {
+          room = 'kitchen';
+          floor = cityId === 'porto_sol' ? 'floor_tile' : 'floor_checkered';
+        } else {
+          room = 'bedroom';
+          floor = cityId === 'serra_verde' ? 'floor_wood' : 'floor_carpet';
+        }
+      }
+
       tiles[ty * gridWidth + tx] = floor;
       rooms[tileKey(tx, ty)] = room;
+      cellRooms.set(`${rx},${ry}`, room);
     }
   }
 
@@ -509,7 +533,7 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
       if (!isCell(rx, ry + 1)) {
         let kind: EdgeKind = 'wall';
         if (rx === doorRelX && ry === doorRelY) {
-          kind = 'door_locked';
+          kind = doorKind;
         } else if (rx % 2 === 1) {
           kind = 'window';
         }
@@ -532,19 +556,241 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
     }
   }
 
-  // 3. Minimal interior furniture (non-interactive in neighbor houses)
-  const firstCell = Array.from(occupied)[0];
-  if (firstCell) {
-    const [bx, by] = firstCell.split(',').map(Number);
-    furniture.push({
-      id: `furniture:bed:${minTx + (bx ?? 0)},${minTy + (by ?? 0)}`,
-      kind: 'bed',
-      name: 'Cama',
-      tx: minTx + (bx ?? 0),
-      ty: minTy + (by ?? 0),
-      buildingId,
-      interactive: false,
-    });
+  // 2b. Interior room partition walls with guaranteed BFS reachability across all 30 masks
+  const getInnerEdge = (rx1: number, ry1: number, rx2: number, ry2: number): EdgeKind => {
+    const dx = rx2 - rx1;
+    const dy = ry2 - ry1;
+    if (dy === -1) {
+      return edges[tileKey(minTx + rx1, minTy + ry1)]?.north ?? 'none';
+    }
+    if (dy === 1) {
+      return edges[tileKey(minTx + rx2, minTy + ry2)]?.north ?? 'none';
+    }
+    if (dx === -1) {
+      return edges[tileKey(minTx + rx1, minTy + ry1)]?.west ?? 'none';
+    }
+    return edges[tileKey(minTx + rx2, minTy + ry2)]?.west ?? 'none';
+  };
+
+  const setInnerEdge = (rx1: number, ry1: number, rx2: number, ry2: number, kind: EdgeKind): void => {
+    const dx = rx2 - rx1;
+    const dy = ry2 - ry1;
+    if (dy === -1) {
+      setEdge(edges, minTx + rx1, minTy + ry1, 'north', kind);
+    } else if (dy === 1) {
+      setEdge(edges, minTx + rx2, minTy + ry2, 'north', kind);
+    } else if (dx === -1) {
+      setEdge(edges, minTx + rx1, minTy + ry1, 'west', kind);
+    } else if (dx === 1) {
+      setEdge(edges, minTx + rx2, minTy + ry2, 'west', kind);
+    }
+  };
+
+  for (let ry = 0; ry < layout.height; ry += 1) {
+    for (let rx = 0; rx < layout.width; rx += 1) {
+      if (!isCell(rx, ry)) {
+        continue;
+      }
+      const curRoom = cellRooms.get(`${rx},${ry}`);
+      if (isCell(rx, ry - 1)) {
+        const northRoom = cellRooms.get(`${rx},${ry - 1}`);
+        if (
+          northRoom &&
+          curRoom &&
+          northRoom !== curRoom &&
+          !((northRoom === 'kitchen' && curRoom === 'living_room') ||
+            (northRoom === 'living_room' && curRoom === 'kitchen'))
+        ) {
+          setEdge(edges, minTx + rx, minTy + ry, 'north', 'wall');
+        }
+      }
+      if (isCell(rx - 1, ry)) {
+        const westRoom = cellRooms.get(`${rx - 1},${ry}`);
+        if (westRoom && curRoom && westRoom !== curRoom) {
+          setEdge(edges, minTx + rx, minTy + ry, 'west', 'wall');
+        }
+      }
+    }
+  }
+
+  const protectedCells = new Set<string>([`${doorRelX},${doorRelY}`]);
+  const cardinalDirs: ReadonlyArray<[number, number]> = [
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+  ];
+
+  const computeReachable = (blocked: ReadonlySet<string>): Set<string> => {
+    const startKey = `${doorRelX},${doorRelY}`;
+    const visited = new Set<string>();
+    if (!occupied.has(startKey) || blocked.has(startKey)) {
+      return visited;
+    }
+    const queue: Array<[number, number]> = [[doorRelX, doorRelY]];
+    visited.add(startKey);
+    while (queue.length > 0) {
+      const [cx, cy] = queue.shift()!;
+      for (const [dx, dy] of cardinalDirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const nKey = `${nx},${ny}`;
+        if (!occupied.has(nKey) || visited.has(nKey) || blocked.has(nKey)) {
+          continue;
+        }
+        const edge = getInnerEdge(cx, cy, nx, ny);
+        if (edge === 'wall' || edge === 'window' || edge === 'door_locked') {
+          continue;
+        }
+        visited.add(nKey);
+        queue.push([nx, ny]);
+      }
+    }
+    return visited;
+  };
+
+  // Carve interior doors until 100% of occupied cells are reachable from the front entrance
+  const emptyBlocked = new Set<string>();
+  for (let guard = 0; guard < occupied.size; guard += 1) {
+    const visited = computeReachable(emptyBlocked);
+    if (visited.size >= occupied.size) {
+      break;
+    }
+    let carved = false;
+    for (const cellKey of occupied) {
+      if (visited.has(cellKey)) {
+        continue;
+      }
+      const [ux, uy] = cellKey.split(',').map(Number);
+      if (ux === undefined || uy === undefined) {
+        continue;
+      }
+      for (const [dx, dy] of cardinalDirs) {
+        const vx = ux + dx;
+        const vy = uy + dy;
+        const vKey = `${vx},${vy}`;
+        if (!visited.has(vKey)) {
+          continue;
+        }
+        if (getInnerEdge(ux, uy, vx, vy) === 'wall') {
+          setInnerEdge(ux, uy, vx, vy, 'door_closed');
+          protectedCells.add(cellKey);
+          protectedCells.add(vKey);
+          carved = true;
+          break;
+        }
+      }
+      if (carved) {
+        break;
+      }
+    }
+    if (!carved) {
+      break;
+    }
+  }
+
+  // 3. Dense non-blocking multi-room furnishing (non-interactive in neighbor houses)
+  const roomPropQueues: Record<'bedroom' | 'bathroom' | 'kitchen' | 'living_room', ReadonlyArray<FurnitureKind>> = {
+    bedroom: ['bed', 'wardrobe', 'lamp', 'rug'],
+    bathroom: ['toilet', 'sink', 'shower'],
+    kitchen: ['fridge', 'stove', 'counter', 'sink'],
+    living_room: ['sofa', 'tv', 'table', 'bookshelf', 'radio', 'plant_pot', 'rug'],
+  };
+  const roomLimits: Record<'bedroom' | 'bathroom' | 'kitchen' | 'living_room', number> = {
+    bedroom: 2,
+    bathroom: 2,
+    kitchen: 2,
+    living_room: 3,
+  };
+
+  const blockedCells = new Set<string>();
+  const usedPropCells = new Set<string>();
+  const cellsByRoom: Record<'bedroom' | 'bathroom' | 'kitchen' | 'living_room', Array<[number, number]>> = {
+    bedroom: [],
+    bathroom: [],
+    kitchen: [],
+    living_room: [],
+  };
+
+  for (let ry = 0; ry < layout.height; ry += 1) {
+    for (let rx = 0; rx < layout.width; rx += 1) {
+      if (!isCell(rx, ry)) {
+        continue;
+      }
+      const room = cellRooms.get(`${rx},${ry}`);
+      if (
+        room === 'bedroom' ||
+        room === 'bathroom' ||
+        room === 'kitchen' ||
+        room === 'living_room'
+      ) {
+        cellsByRoom[room].push([rx, ry]);
+      }
+    }
+  }
+
+  const roomOrder: ReadonlyArray<'bedroom' | 'bathroom' | 'kitchen' | 'living_room'> = [
+    'bedroom',
+    'bathroom',
+    'kitchen',
+    'living_room',
+  ];
+
+  const seedOffset = Math.abs(minTx * 7 + minTy * 13);
+
+  for (const room of roomOrder) {
+    const candidates = cellsByRoom[room];
+    if (candidates.length === 0) {
+      continue;
+    }
+    const props = roomPropQueues[room];
+    const limit = roomLimits[room];
+    let placedInRoom = 0;
+
+    for (let pIdx = 0; pIdx < props.length && placedInRoom < limit; pIdx += 1) {
+      const propKind =
+        pIdx === 0
+          ? props[0]!
+          : props[((pIdx - 1 + seedOffset) % (props.length - 1)) + 1]!;
+      const blocks = isFurnitureBlockingMovement(propKind);
+
+      for (const [rx, ry] of candidates) {
+        const key = `${rx},${ry}`;
+        if (usedPropCells.has(key)) {
+          continue;
+        }
+        if (blocks) {
+          if (protectedCells.has(key)) {
+            continue;
+          }
+          blockedCells.add(key);
+          const reachable = computeReachable(blockedCells);
+          const expectedReachable = occupied.size - blockedCells.size;
+          if (reachable.size < expectedReachable) {
+            blockedCells.delete(key);
+            continue;
+          }
+        } else if (rx === doorRelX && ry === doorRelY) {
+          continue;
+        }
+
+        usedPropCells.add(key);
+        const tx = minTx + rx;
+        const ty = minTy + ry;
+        furniture.push({
+          id: `furniture:${propKind}:${tx},${ty}`,
+          kind: propKind,
+          name: FURNITURE_LABELS[propKind],
+          tx,
+          ty,
+          buildingId,
+          interactive: false,
+          blocksMovement: blocks,
+        });
+        placedInRoom += 1;
+        break;
+      }
+    }
   }
 
   return footprint;
@@ -565,12 +811,15 @@ export interface StampCommercialBuildingParams {
   gridWidth?: number;
   tiles: TileKind[];
   edges: Record<string, TileEdges>;
+  furniture: FurnitureProp[];
   buildings: BuildingFootprint[];
+  rooms: Record<string, RoomKind>;
   pois: Poi[];
 }
 
 /**
- * Stamps a multi-tile commercial or civic building with rich exterior metadata.
+ * Stamps a multi-tile enterable commercial or civic building with rich exterior metadata,
+ * walkable room-typed interiors, interior partitions, and dense thematic furniture.
  * Only `work_building` and `market_building` register `work`/`market` POIs.
  */
 export function stampCommercialBuilding(params: StampCommercialBuildingParams): BuildingFootprint {
@@ -589,7 +838,9 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
     gridWidth = CHUNK_SIZE,
     tiles,
     edges,
+    furniture,
     buildings,
+    rooms,
     pois,
   } = params;
 
@@ -651,12 +902,20 @@ export function stampCommercialBuilding(params: StampCommercialBuildingParams): 
     });
   }
 
-  // Solid non-walkable building footprint (no interior view in M2)
-  for (let ty = minTy; ty <= maxTy; ty += 1) {
-    for (let tx = minTx; tx <= maxTx; tx += 1) {
-      tiles[ty * gridWidth + tx] = 'building';
-    }
-  }
+  // Walkable multi-room interior floors, partitions & thematic furniture
+  stampCommercialInterior({
+    buildingId,
+    kind,
+    minTx,
+    minTy,
+    width,
+    height,
+    gridWidth,
+    tiles,
+    edges,
+    furniture,
+    rooms,
+  });
 
   // Exterior facade walls with front entrance door and display windows
   for (let tx = minTx; tx <= maxTx; tx += 1) {

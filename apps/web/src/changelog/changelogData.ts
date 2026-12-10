@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.0',
+    date: '10/12/2026',
+    title: 'Interiores Comerciais e Cívicos Entráveis e Mobília Densa',
+    highlights: [
+      'Todos os 14 prédios comerciais e cívicos das 3 cidades agora são 100% entráveis com interiores caminháveis, divisórias internas, portas, cutaway suave de telhado/paredes e Fog-of-War em 3 estados (Mercados, Seu Trabalho, Cafés, Padaria, Clínica, Livraria, Centros Cívicos, Posto Sol e Centro Comercial).',
+      '14 casas vizinhas distribuídas entre Vila Aurora, Porto Sol e Serra Verde agora podem ser visitadas livremente, enquanto todas as 53 casas vizinhas ganharam divisões reais de cômodos e mobília completa.',
+      '6 tipos de pisos internos por cômodo (madeira, cerâmica, carpete, concreto, xadrez e parquet) e 12 arquétipos de cômodos especializados (quarto, banheiro, cozinha, sala, loja, café, consultório, escritório, biblioteca, saguão, corredor e depósito).',
+      '25 tipos de móveis e equipamentos isométricos (fogão, pia, vaso sanitário, balcão, armário, estante, TV, rádio, escrivaninha, caixa registradora, prateleiras, cadeira, abajur, tapete caminhável, guarda-roupa, maca, cafeteira, vitrine de padaria, mesa de refeição e vasos de plantas).',
+      'Interação dupla preservada: mercados e trabalho continuam funcionando pelo toque no prédio ou entrando e tocando diretamente no caixa registradora ou na escrivaninha.',
+    ],
+  },
   {
     version: '1.2.0',
     date: '10/12/2026',

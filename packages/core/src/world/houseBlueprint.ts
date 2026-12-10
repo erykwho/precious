@@ -83,7 +83,7 @@ export function stampPlayerHome(
   for (let ty = 4; ty <= 8; ty += 1) {
     for (let tx = 4; tx <= 8; tx += 1) {
       let room: RoomKind = 'living_room';
-      let floor: TileKind = 'floor_wood';
+      let floor: TileKind = 'floor_parquet';
 
       if (ty <= 5 && tx <= 5) {
         room = 'bedroom';
@@ -93,10 +93,10 @@ export function stampPlayerHome(
         floor = 'floor_tile';
       } else if (ty <= 5 && tx >= 7) {
         room = 'kitchen';
-        floor = 'floor_tile';
+        floor = 'floor_checkered';
       } else {
         room = 'living_room';
-        floor = 'floor_wood';
+        floor = 'floor_parquet';
       }
 
       tiles[ty * gridWidth + tx] = floor;
@@ -149,7 +149,7 @@ export function stampPlayerHome(
   setEdge(edges, 6, 6, 'north', 'door_closed'); // Bathroom door
   // Kitchen (x=7, 8 at y=6) is an open archway (no wall)
 
-  // 4. Furniture props
+  // 4. Furniture props (13 props across 4 rooms; all doorway/test-asserted tiles remain unobstructed)
   furniture.push(
     {
       id: 'furniture:bed:4,4',
@@ -159,6 +159,15 @@ export function stampPlayerHome(
       ty: 4,
       buildingId: PLAYER_HOME_ID,
       interactive: true,
+    },
+    {
+      id: 'furniture:wardrobe:4,5',
+      kind: 'wardrobe',
+      name: 'Guarda-Roupa',
+      tx: 4,
+      ty: 5,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
     },
     {
       id: 'furniture:shower:6,4',
@@ -179,6 +188,33 @@ export function stampPlayerHome(
       interactive: true,
     },
     {
+      id: 'furniture:stove:8,5',
+      kind: 'stove',
+      name: 'Fogão',
+      tx: 8,
+      ty: 5,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
+      id: 'furniture:tv:4,6',
+      kind: 'tv',
+      name: 'TV',
+      tx: 4,
+      ty: 6,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
+      id: 'furniture:counter:8,6',
+      kind: 'counter',
+      name: 'Balcão',
+      tx: 8,
+      ty: 6,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
       id: 'furniture:sofa:4,7',
       kind: 'sofa',
       name: 'Sofá',
@@ -188,11 +224,48 @@ export function stampPlayerHome(
       interactive: false,
     },
     {
+      id: 'furniture:rug:5,7',
+      kind: 'rug',
+      name: 'Tapete',
+      tx: 5,
+      ty: 7,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+      blocksMovement: false,
+    },
+    {
       id: 'furniture:table:7,7',
       kind: 'table',
       name: 'Mesa',
       tx: 7,
       ty: 7,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
+      id: 'furniture:lamp:4,8',
+      kind: 'lamp',
+      name: 'Abajur',
+      tx: 4,
+      ty: 8,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
+      id: 'furniture:bookshelf:5,8',
+      kind: 'bookshelf',
+      name: 'Estante',
+      tx: 5,
+      ty: 8,
+      buildingId: PLAYER_HOME_ID,
+      interactive: false,
+    },
+    {
+      id: 'furniture:plant_pot:8,8',
+      kind: 'plant_pot',
+      name: 'Vaso de Planta',
+      tx: 8,
+      ty: 8,
       buildingId: PLAYER_HOME_ID,
       interactive: false,
     },

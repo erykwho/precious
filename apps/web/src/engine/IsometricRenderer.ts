@@ -12,11 +12,11 @@ import {
   CHUNK_SIZE,
   Chunk,
   EdgeKind,
-  FurnitureProp,
   GameSnapshot,
   NpcSnapshot,
   Poi,
   PoiKind,
+  RoomKind,
   chunkKey,
   getCityAtTile,
   tileKey,
@@ -28,6 +28,7 @@ import {
   createEdgeStyleOverlay,
   decorateBuildingRoof,
 } from './buildingExteriorRenderer';
+import { FurnitureVisual, createFurnitureVisual } from './furnitureRenderer';
 import {
   bakeChunkDecals,
   createParkedVehicleVisual,
@@ -149,12 +150,6 @@ interface DynamicEdgeRef {
   isExteriorBack: boolean;
 }
 
-interface DynamicFurnitureRef {
-  prop: FurnitureProp;
-  sprite: Sprite;
-  label: Text | null;
-}
-
 interface BuildingRoofRef {
   buildingId: string;
   container: Container;
@@ -165,11 +160,12 @@ interface BuiltChunk {
   chunk: Chunk;
   groundContainer: Container;
   decalGraphics: Graphics;
+  rugItems: Array<Container | Sprite | Graphics>;
   depthItems: Array<Container | Sprite | Graphics | Text>;
   roofs: BuildingRoofRef[];
   interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null }>;
   edges: DynamicEdgeRef[];
-  furniture: DynamicFurnitureRef[];
+  furniture: FurnitureVisual[];
 }
 
 function findBuildingForTile(
@@ -184,33 +180,58 @@ function findBuildingForTile(
 
 function findBuildingForEdge(
   buildings: ReadonlyArray<BuildingFootprint>,
+  rooms: Record<string, RoomKind>,
   tx: number,
   ty: number,
   side: 'north' | 'west',
 ): { building: BuildingFootprint | null; isExteriorFront: boolean; isExteriorBack: boolean } {
   for (const b of buildings) {
-    if (side === 'north' && tx >= b.minTx && tx <= b.maxTx) {
+    const inNorthSpan = side === 'north' && tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy + 1;
+    const inWestSpan = side === 'west' && ty >= b.minTy && ty <= b.maxTy && tx >= b.minTx && tx <= b.maxTx + 1;
+    if (!inNorthSpan && !inWestSpan) {
+      continue;
+    }
+
+    if (side === 'north') {
+      const inNorth = rooms[tileKey(tx, ty - 1)] !== undefined;
+      const inSouth = rooms[tileKey(tx, ty)] !== undefined;
+      if (inNorth || inSouth) {
+        if (inNorth && !inSouth) {
+          return { building: b, isExteriorFront: true, isExteriorBack: false };
+        }
+        if (!inNorth && inSouth) {
+          return { building: b, isExteriorFront: false, isExteriorBack: true };
+        }
+        return { building: b, isExteriorFront: false, isExteriorBack: false };
+      }
+      // Fallback to bbox for buildings without room data
       if (ty === b.maxTy + 1) {
         return { building: b, isExteriorFront: true, isExteriorBack: false };
       }
       if (ty === b.minTy) {
         return { building: b, isExteriorFront: false, isExteriorBack: true };
       }
-      if (ty > b.minTy && ty <= b.maxTy) {
-        return { building: b, isExteriorFront: false, isExteriorBack: false };
-      }
+      return { building: b, isExteriorFront: false, isExteriorBack: false };
     }
-    if (side === 'west' && ty >= b.minTy && ty <= b.maxTy) {
-      if (tx === b.maxTx + 1) {
+
+    const inWest = rooms[tileKey(tx - 1, ty)] !== undefined;
+    const inEast = rooms[tileKey(tx, ty)] !== undefined;
+    if (inWest || inEast) {
+      if (inWest && !inEast) {
         return { building: b, isExteriorFront: true, isExteriorBack: false };
       }
-      if (tx === b.minTx) {
+      if (!inWest && inEast) {
         return { building: b, isExteriorFront: false, isExteriorBack: true };
       }
-      if (tx > b.minTx && tx <= b.maxTx) {
-        return { building: b, isExteriorFront: false, isExteriorBack: false };
-      }
+      return { building: b, isExteriorFront: false, isExteriorBack: false };
     }
+    if (tx === b.maxTx + 1) {
+      return { building: b, isExteriorFront: true, isExteriorBack: false };
+    }
+    if (tx === b.minTx) {
+      return { building: b, isExteriorFront: false, isExteriorBack: true };
+    }
+    return { building: b, isExteriorFront: false, isExteriorBack: false };
   }
   return { building: null, isExteriorFront: false, isExteriorBack: false };
 }
@@ -234,6 +255,7 @@ export class IsometricRenderer {
   private readonly worldContainer = new Container();
   private readonly groundLayer = new Container();
   private readonly decalLayer = new Container();
+  private readonly rugLayer = new Container();
   private readonly pathLayer = new Graphics();
   private readonly depthLayer = new Container();
   private readonly roofLayer = new Container();
@@ -337,6 +359,7 @@ export class IsometricRenderer {
 
     this.worldContainer.addChild(this.groundLayer);
     this.worldContainer.addChild(this.decalLayer);
+    this.worldContainer.addChild(this.rugLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
@@ -416,6 +439,10 @@ export class IsometricRenderer {
     built.groundContainer.destroy({ children: true });
     this.decalLayer.removeChild(built.decalGraphics);
     built.decalGraphics.destroy();
+    for (const rug of built.rugItems) {
+      this.rugLayer.removeChild(rug);
+      rug.destroy({ children: true });
+    }
     for (const item of built.depthItems) {
       this.depthLayer.removeChild(item);
       item.destroy({ children: true });
@@ -452,7 +479,8 @@ export class IsometricRenderer {
     const depthItems: Array<Container | Sprite | Graphics | Text> = [];
     const interiorFloors = new Map<string, { sprite: Sprite; buildingId: string | null }>();
     const edges: DynamicEdgeRef[] = [];
-    const furniture: DynamicFurnitureRef[] = [];
+    const rugItems: Array<Container | Sprite | Graphics> = [];
+    const furniture: FurnitureVisual[] = [];
     const roofs: BuildingRoofRef[] = [];
 
     const poiMap = new Map<string, Poi>();
@@ -529,7 +557,7 @@ export class IsometricRenderer {
         if (edgeKind === 'none') {
           continue;
         }
-        const match = findBuildingForEdge(chunk.buildings, tx, ty, side);
+        const match = findBuildingForEdge(chunk.buildings, chunk.rooms, tx, ty, side);
         const facadeTint = match.building
           ? (match.building.style?.facadeColor ?? FACADE_TINT[match.building.palette])
           : TINT_VISIBLE;
@@ -566,41 +594,41 @@ export class IsometricRenderer {
       }
     }
 
-    // 3. Furniture props inside buildings
+    // 3. Furniture props inside buildings (25 kinds; floor-level rugs mount to rugLayer)
     for (const prop of chunk.furniture) {
-      const pos = tileToWorld(prop.tx, prop.ty);
-      const sprite = new Sprite(atlas.getFurniture(prop.kind));
-      sprite.anchor.set(0.5, 48 / 64);
-      sprite.width = 64;
-      sprite.height = 64;
-      sprite.position.set(pos.x, pos.y);
-      sprite.zIndex = (prop.tx + prop.ty) * 10 + 4;
-      this.depthLayer.addChild(sprite);
-      depthItems.push(sprite);
-
-      let label: Text | null = null;
-      if (prop.interactive) {
-        label = new Text({ text: prop.name.toUpperCase(), style: PROP_LABEL_STYLE });
-        label.anchor.set(0.5, 1);
-        label.position.set(pos.x, pos.y - 26);
-        label.zIndex = (prop.tx + prop.ty) * 10 + 8;
-        this.depthLayer.addChild(label);
-        depthItems.push(label);
+      const visual = createFurnitureVisual(prop, atlas, PROP_LABEL_STYLE);
+      if (visual.isFloorLevel) {
+        this.rugLayer.addChild(visual.root);
+        rugItems.push(visual.root);
+      } else {
+        this.depthLayer.addChild(visual.root);
+        depthItems.push(visual.root);
       }
-
-      furniture.push({ prop, sprite, label });
+      if (visual.label) {
+        this.depthLayer.addChild(visual.label);
+        depthItems.push(visual.label);
+      }
+      furniture.push(visual);
     }
 
     // 4. Independent roof containers + garden decorations per building
     for (const b of chunk.buildings) {
       const roofContainer = new Container();
       const roofTexture = atlas.getRoof(b.palette);
-      const isResidential = b.kind === 'neighbor_house' || b.kind === 'player_home';
+      let hasInteriorRooms = false;
+      for (let ty = b.minTy; ty <= b.maxTy && !hasInteriorRooms; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          if (chunk.rooms[tileKey(tx, ty)] !== undefined) {
+            hasInteriorRooms = true;
+            break;
+          }
+        }
+      }
 
       for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
         for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-          // For shaped residential layouts (L, U, T, porches), only roof actual interior cells
-          if (isResidential && chunk.rooms[tileKey(tx, ty)] === undefined) {
+          // For any building with interior rooms (residential L/U/T or commercial), only roof actual room cells
+          if (hasInteriorRooms && chunk.rooms[tileKey(tx, ty)] === undefined) {
             continue;
           }
           const pos = tileToWorld(tx, ty);
@@ -682,6 +710,7 @@ export class IsometricRenderer {
       chunk,
       groundContainer,
       decalGraphics,
+      rugItems,
       depthItems,
       roofs,
       interiorFloors,
@@ -799,22 +828,22 @@ export class IsometricRenderer {
         const insideThisBuilding =
           activeBuildingId !== null && item.prop.buildingId === activeBuildingId;
         if (!insideThisBuilding) {
-          item.sprite.visible = false;
+          item.root.visible = false;
           if (item.label) item.label.visible = false;
           continue;
         }
 
         const tKey = tileKey(item.prop.tx, item.prop.ty);
         if (visibleSet.has(tKey)) {
-          item.sprite.visible = true;
-          item.sprite.tint = TINT_VISIBLE;
+          item.root.visible = true;
+          item.tintTarget.tint = TINT_VISIBLE;
           if (item.label) item.label.visible = true;
         } else if (exploredSet.has(tKey)) {
-          item.sprite.visible = true;
-          item.sprite.tint = TINT_EXPLORED;
+          item.root.visible = true;
+          item.tintTarget.tint = TINT_EXPLORED;
           if (item.label) item.label.visible = false;
         } else {
-          item.sprite.visible = false;
+          item.root.visible = false;
           if (item.label) item.label.visible = false;
         }
       }
