@@ -4,10 +4,13 @@ interface HudProps {
   snapshot: GameSnapshot;
   memorialCount: number;
   canInstallPwa: boolean;
+  updatingApp: boolean;
   onInstallPwa: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
   onOpenMemorial: () => void;
+  onRequestNewLife: () => void;
+  onForceUpdate: () => void;
 }
 
 const ATTENTION_THRESHOLD = 50;
@@ -59,10 +62,13 @@ export function Hud({
   snapshot,
   memorialCount,
   canInstallPwa,
+  updatingApp,
   onInstallPwa,
   onSetSpeed,
   onCancelAction,
   onOpenMemorial,
+  onRequestNewLife,
+  onForceUpdate,
 }: HudProps) {
   const { clock, player, speed, logs } = snapshot;
   const recentLogs = logs.slice(-2);
@@ -120,6 +126,26 @@ export function Hud({
               </button>
             )}
           </div>
+        </div>
+
+        <div className="hud-utility-row">
+          <button
+            type="button"
+            className="utility-btn"
+            onClick={onRequestNewLife}
+            aria-label="Iniciar nova vida"
+          >
+            ✦ Nova Vida
+          </button>
+          <button
+            type="button"
+            className="utility-btn"
+            onClick={onForceUpdate}
+            disabled={updatingApp}
+            aria-label="Forçar atualização do jogo"
+          >
+            {updatingApp ? '↻ Atualizando...' : '↻ Atualizar'}
+          </button>
         </div>
       </header>
 
