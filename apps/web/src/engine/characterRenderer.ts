@@ -211,6 +211,35 @@ function drawTorso(
   const sunlitColor = shadeHex(baseColor, 1.08);
   const shadedColor = shadeHex(baseColor, 0.8);
 
+  if (pose.isLying) {
+    const dx = top.sx - bot.sx;
+    const dy = top.sy - bot.sy;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * 4.6;
+    const ny = (dx / len) * 4.6;
+    g.poly([
+      bot.sx - nx,
+      bot.sy - ny,
+      top.sx - nx,
+      top.sy - ny,
+      top.sx + nx,
+      top.sy + ny,
+      bot.sx + nx,
+      bot.sy + ny,
+    ]).fill(sunlitColor);
+    g.poly([
+      bot.sx,
+      bot.sy,
+      top.sx,
+      top.sy,
+      top.sx + nx,
+      top.sy + ny,
+      bot.sx + nx,
+      bot.sy + ny,
+    ]).fill(shadedColor);
+    return;
+  }
+
   // Volumetric trapezoid torso (slightly leaned from pelvis to chest)
   const shoulderY = top.sy - 3.6;
   const hipY = bot.sy + 1.2;
@@ -329,16 +358,26 @@ function drawHead(
     const eyeAlpha = Math.min(1, (pose.faceFacingCam - 0.08) / 0.32);
     const lEye = pose.leftEye;
     const rEye = pose.rightEye;
-    // Eyes
-    g.circle(lEye.sx, lEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
-    g.circle(rEye.sx, rEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
-    // Subtle eyebrows
-    g.moveTo(lEye.sx - 1.0, lEye.sy - 1.35)
-      .lineTo(lEye.sx + 0.9, lEye.sy - 1.45)
-      .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
-    g.moveTo(rEye.sx - 0.9, rEye.sy - 1.45)
-      .lineTo(rEye.sx + 1.0, rEye.sy - 1.35)
-      .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
+    if (pose.isLying) {
+      // Closed resting eyes
+      g.moveTo(lEye.sx - 1.0, lEye.sy)
+        .lineTo(lEye.sx + 1.0, lEye.sy + 0.2)
+        .stroke({ color: 0x0f172a, width: 0.9, alpha: eyeAlpha });
+      g.moveTo(rEye.sx - 1.0, rEye.sy + 0.2)
+        .lineTo(rEye.sx + 1.0, rEye.sy)
+        .stroke({ color: 0x0f172a, width: 0.9, alpha: eyeAlpha });
+    } else {
+      // Eyes
+      g.circle(lEye.sx, lEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
+      g.circle(rEye.sx, rEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
+      // Subtle eyebrows
+      g.moveTo(lEye.sx - 1.0, lEye.sy - 1.35)
+        .lineTo(lEye.sx + 0.9, lEye.sy - 1.45)
+        .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
+      g.moveTo(rEye.sx - 0.9, rEye.sy - 1.45)
+        .lineTo(rEye.sx + 1.0, rEye.sy - 1.35)
+        .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
+    }
   }
 
   // Hair crown & directional cap
@@ -457,10 +496,12 @@ export function drawArticulatedCharacter(
   const umbrellaHex = desaturateIfDead(appearance.umbrellaHex ?? appearance.accentHex, pose.isDead);
   const hairStyle: HairStyle = appearance.hairStyle ?? 'short';
 
-  // Tight feet contact AO ellipse (never double-shadows with M3 shadowLayer)
-  const aoAlpha = options.castShadowActive ? 0.16 : 0.26;
-  const aoX = pose.isSeated ? pose.bodyScreenX * 2.2 : 0;
-  g.ellipse(aoX, 0.8, 6.4, 2.7).fill({ color: 0x020617, alpha: aoAlpha });
+  // Tight feet contact AO ellipse (never double-shadows with M3 shadowLayer; skip when lying on bed)
+  if (!pose.isLying) {
+    const aoAlpha = options.castShadowActive ? 0.16 : 0.26;
+    const aoX = pose.isSeated ? pose.bodyScreenX * 2.2 : 0;
+    g.ellipse(aoX, 0.8, 6.4, 2.7).fill({ color: 0x020617, alpha: aoAlpha });
+  }
 
   const torsoDepth = (pose.pelvis.depth + pose.chest.depth) * 0.5;
   const sleeveHex = jacketHex ?? shirtHex;

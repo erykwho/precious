@@ -492,7 +492,7 @@ body,
 }
 
 .context-action-bar.driving-offset {
-  bottom: max(186px, calc(env(safe-area-inset-bottom) + 178px));
+  bottom: max(224px, calc(env(safe-area-inset-bottom) + 216px));
 }
 
 /* --- Mobile-First Touch Driving Controls (M1 v1.6.0) --- */
@@ -632,6 +632,42 @@ body,
 
 .driving-handbrake-btn.active {
   background: rgba(220, 38, 38, 0.68);
+}
+
+.driving-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.driving-lights-btn,
+.driving-horn-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 1.05rem;
+}
+
+.driving-lights-btn {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(15, 23, 42, 0.78);
+}
+
+.driving-lights-btn.active {
+  border-color: rgba(253, 224, 71, 0.92);
+  background: rgba(234, 179, 8, 0.42);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.45);
+}
+
+.driving-horn-btn {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.driving-horn-btn.active {
+  border-color: rgba(125, 211, 252, 0.95);
+  background: rgba(14, 165, 233, 0.62);
 }
 
 .driving-btn.disabled,

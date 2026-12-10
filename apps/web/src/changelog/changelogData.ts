@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '1.10.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.10.0',
+    date: '10/12/2026',
+    title: 'Objetos Dinâmicos, Faróis/Buzina, Semáforos e Rotinas Contextuais',
+    highlights: [
+      'Estados persistentes de eletrodomésticos e objetos internos (TV, rádio, fogão, cafeteira, abajures individuais, pia e chuveiro) com efeitos vivos determinísticos (cintilação azulada e iluminação da TV, brilho alaranjado e vapor no fogão/cafeteira, ondas sonoras no rádio, água/névoa na pia e chuveiro) e brisa suave nas cortinas de janelas abertas — tudo sincronizado com a pausa.',
+      'Faróis automáticos/manuais do carro (acendem automaticamente ao entardecer enquanto dirige, apagam ao estacionar e podem ser alternados manualmente por toque no HUD ou tecla L) e buzina interativa (botão no HUD ou tecla H) com onda sonora isométrica e reação de alerta/desvio nos pedestres próximos.',
+      'Cenário urbano ainda mais vivo: semáforos determinísticos nos cruzamentos principais com fases verde/amarelo/vermelho sincronizadas e brilho emissivo dia e noite, telas iluminadas à noite em máquinas de venda e caixas eletrônicos, balanço suave de árvores, cercas vivas e bandeiras conforme o vento/clima, além de vaga-lumes e mariposas sutis ao redor dos postes noturnos.',
+      'Rotinas de NPCs ponderadas por horário do dia (corrida aos cafés e padarias pela manhã, almoço/praças ao meio-dia e retorno calmo à noite), diálogos contextuais cientes do clima, da cidade e da atividade atual do morador, acenos sutis de proximidade, postura deitada/sentada do jogador e micro-feedback flutuante no mundo (+⚡, +$, 💡, 🔊).',
+    ],
+  },
   {
     version: '1.9.0',
     date: '10/12/2026',

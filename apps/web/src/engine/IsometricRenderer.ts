@@ -19,11 +19,13 @@ import {
   PoiKind,
   RoomKind,
   TileKind,
+  TrafficLightAxis,
   WORLD_SIZE_TILES,
   WeatherKind,
   chunkKey,
   edgeKey,
   getCityAtTile,
+  getTrafficLightPhase,
   isResidentialBuildingKind,
   roomKey,
   tileKey,
@@ -50,6 +52,7 @@ import {
 } from './vehicleMath';
 import {
   VehicleEffectsRenderer,
+  drawCarHornRipple,
   renderPlayerCar3D,
 } from './vehicleRenderer';
 import {
@@ -77,17 +80,19 @@ import {
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
 import {
   BUILDING_ARCHETYPE_THEME,
+  type RooftopFlagAnchor,
   bakeBuildingShadows,
   buildPitchedResidentialRoof,
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
   drawEdgeStateOverlay,
+  drawRooftopFlag,
   getWindowLightWorldPos,
   resolveBuildingWallMaterial,
   resolveFlatRoofVariant,
 } from './buildingExteriorRenderer';
-import { FurnitureVisual, createFurnitureVisual } from './furnitureRenderer';
+import { FurnitureVisual, createFurnitureVisual, drawApplianceEffect } from './furnitureRenderer';
 import {
   AnimatedWaterProp,
   bakeChunkDecals,
@@ -296,6 +301,48 @@ interface RainDropSeed {
   splashPhase: number;
 }
 
+interface TrafficLightAnchor {
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  lensX: number;
+  lensRedY: number;
+  lensYellowY: number;
+  lensGreenY: number;
+  axis: TrafficLightAxis;
+}
+
+interface KioskLightAnchor {
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  color: number;
+}
+
+interface WindSwayProp {
+  target: Container | Sprite | Graphics;
+  x: number;
+  y: number;
+  phase: number;
+  strength: number;
+}
+
+interface FloatingFeedbackSlot {
+  active: boolean;
+  text: Text;
+  baseX: number;
+  baseY: number;
+  age: number;
+  duration: number;
+  risePx: number;
+}
+
+const MAX_FLOATING_FEEDBACK = 16;
+
 interface BuiltChunk {
   chunk: Chunk;
   worldBounds: WorldBounds;
@@ -311,6 +358,10 @@ interface BuiltChunk {
   furniture: FurnitureVisual[];
   streetPropVisuals: Map<string, { root: Container | Sprite | Graphics; interactive: boolean }>;
   streetLights: StreetLightAnchor[];
+  trafficLights: TrafficLightAnchor[];
+  kioskLights: KioskLightAnchor[];
+  windSwayProps: WindSwayProp[];
+  rooftopFlags: RooftopFlagAnchor[];
   windowLights: WindowLightAnchor[];
   signLights: SignLightAnchor[];
   waterProps: AnimatedWaterProp[];
@@ -431,6 +482,8 @@ export class IsometricRenderer {
   private weatherTime = 0;
   private waterTime = 0;
   private vehicleAnimTime = 0;
+  private simEffectTime = 0;
+  private lastHornMaxTimer = 0;
   private lastCarIdleJitterZ = 0;
 
   // Pre-allocated reusable Sets (zero per-frame Set allocations)
@@ -438,6 +491,7 @@ export class IsometricRenderer {
   private readonly visibleTilesSet = new Set<string>();
   private readonly exploredTilesSet = new Set<string>();
   private readonly litRoomsSet = new Set<string>();
+  private readonly activeAppliancesSet = new Set<string>();
   private readonly lockedDoorsSet = new Set<string>();
   private readonly openWindowsSet = new Set<string>();
   private readonly closedCurtainsSet = new Set<string>();
@@ -445,6 +499,11 @@ export class IsometricRenderer {
   private readonly drawnHighlightSet = new Set<string>();
   private readonly activeNpcIdsSet = new Set<string>();
   private readonly visibleChunkMap = new Map<string, Chunk>();
+
+  // M5 World-space pooled diegetic micro-feedback layer
+  private readonly feedbackLayer = new Container();
+  private readonly feedbackPool: FloatingFeedbackSlot[] = [];
+  private readonly seenFeedbackIds = new Set<string>();
 
   private readonly playerContainer = new Container();
   private readonly playerBody = new Graphics();
@@ -456,6 +515,7 @@ export class IsometricRenderer {
 
   private readonly carContainer = new Container();
   private readonly carGraphics = new Graphics();
+  private readonly carHornOverlay = new Graphics();
 
   private readonly npcContainer = new Container();
   private readonly hostileNpcBody = new Graphics();
@@ -550,6 +610,7 @@ export class IsometricRenderer {
     this.depthLayer.addChild(this.playerContainer);
 
     this.carContainer.addChild(this.carGraphics);
+    this.carContainer.addChild(this.carHornOverlay);
     this.depthLayer.addChild(this.carContainer);
 
     this.npcContainer.addChild(this.hostileNpcBody);
@@ -572,6 +633,32 @@ export class IsometricRenderer {
 
     this.atmosphere.init(this.atlas.materials.lighting);
     this.worldContainer.addChild(this.atmosphere.cloudShadowLayer);
+
+    // Pre-allocate zero-alloc floating feedback pool in world space (above roofs)
+    this.feedbackPool.length = 0;
+    for (let i = 0; i < MAX_FLOATING_FEEDBACK; i += 1) {
+      const style = new TextStyle({
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: 12,
+        fontWeight: '800',
+        fill: 0xf8fafc,
+        stroke: { color: 0x0f172a, width: 3.5 },
+      });
+      const text = new Text({ text: '', style });
+      text.anchor.set(0.5, 1);
+      text.visible = false;
+      this.feedbackLayer.addChild(text);
+      this.feedbackPool.push({
+        active: false,
+        text,
+        baseX: 0,
+        baseY: 0,
+        age: 0,
+        duration: 1.45,
+        risePx: 28,
+      });
+    }
+    this.worldContainer.addChild(this.feedbackLayer);
 
     this.ambientGradeSprite.blendMode = 'multiply';
     this.ambientGradeSprite.anchor.set(0, 0);
@@ -599,6 +686,8 @@ export class IsometricRenderer {
       this.lastNpcs = [];
       this.playerCharState.lastPoseKey = '';
       this.hostileNpcCharState.lastPoseKey = '';
+      this.resetFloatingFeedback();
+      this.feedbackPool.length = 0;
       this.vehicleEffects.clearReferences();
       this.lightPool.clearReferences();
       this.wetReflectionPool.clearReferences();
@@ -640,6 +729,9 @@ export class IsometricRenderer {
     }
 
     this.animTime += dtSeconds;
+    if (snapshot.speed > 0 && snapshot.status === 'alive') {
+      this.simEffectTime += Math.min(Math.max(0, dtSeconds), 0.25) * Math.min(snapshot.speed, 2);
+    }
 
     if (this.lastSeed !== snapshot.seed) {
       this.clearAllChunks();
@@ -652,7 +744,10 @@ export class IsometricRenderer {
       this.playerCharState.lastPoseKey = '';
       this.hostileNpcCharState.lastPoseKey = '';
       this.vehicleAnimTime = 0;
+      this.simEffectTime = 0;
+      this.lastHornMaxTimer = 0;
       this.lastCarIdleJitterZ = 0;
+      this.resetFloatingFeedback();
       this.vehicleEffects.reset();
       this.lastSeed = snapshot.seed;
       this.followPlayer = true;
@@ -669,9 +764,11 @@ export class IsometricRenderer {
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds, ambientGrade);
     this.renderWeather(snapshot, dtSeconds);
     this.renderAnimatedWater(snapshot, dtSeconds, ambientGrade);
+    this.updateLivingStreetscape(snapshot);
     this.renderPath(snapshot);
     this.renderProximityHighlight(snapshot);
-    this.renderActors(snapshot, dtSeconds, shadowParams.active, ambientGrade.emissiveStrength);
+    this.renderActors(snapshot, dtSeconds, shadowParams.active);
+    this.updateFloatingFeedback(snapshot, dtSeconds);
     renderDynamicShadows(
       this.shadowLayer,
       shadowParams,
@@ -808,6 +905,10 @@ export class IsometricRenderer {
     const furniture: FurnitureVisual[] = [];
     const roofs: BuildingRoofRef[] = [];
     const roofByBuildingId = new Map<string, BuildingRoofRef>();
+    const trafficLights: TrafficLightAnchor[] = [];
+    const kioskLights: KioskLightAnchor[] = [];
+    const windSwayProps: WindSwayProp[] = [];
+    const rooftopFlags: RooftopFlagAnchor[] = [];
 
     const poiMap = new Map<string, Poi>();
     for (const poi of chunk.pois) {
@@ -1093,6 +1194,10 @@ export class IsometricRenderer {
         this.depthLayer.addChild(visual.label);
         depthItems.push(visual.label);
       }
+      if (visual.effectOverlay) {
+        this.depthLayer.addChild(visual.effectOverlay);
+        depthItems.push(visual.effectOverlay);
+      }
       furniture.push(visual);
     }
 
@@ -1105,7 +1210,7 @@ export class IsometricRenderer {
 
       if (theme.roofType === 'pitched_residential') {
         const pitchedHandle = buildPitchedResidentialRoof(roofContainer, b, cityId, chunk.rooms);
-        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, pitchedHandle);
+        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, pitchedHandle, rooftopFlags);
       } else {
         // Commercial / civic weathered tar & gravel flat roof + 3D parapet & props
         const flatRoofTex = atlas.getFlatRoof(resolveFlatRoofVariant(b.kind));
@@ -1132,7 +1237,7 @@ export class IsometricRenderer {
             roofContainer.addChild(roofTile);
           }
         }
-        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms);
+        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, undefined, rooftopFlags);
       }
 
       // Render garden variety (flowerbeds, hedges, stone path, ornamental trees) in front yard
@@ -1233,6 +1338,64 @@ export class IsometricRenderer {
           headY: pos.y - 34,
           kind: 'lantern_post',
         });
+      } else if (prop.kind === 'traffic_light') {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
+        const axis: TrafficLightAxis =
+          prop.metadata?.axis === 'ns' || prop.metadata?.axis === 'ew'
+            ? prop.metadata.axis
+            : prop.facing === 'N' || prop.facing === 'S'
+              ? 'ns'
+              : 'ew';
+        trafficLights.push({
+          tx: prop.tx,
+          ty: prop.ty,
+          x: pos.x,
+          y: pos.y,
+          lensX: pos.x + armDir * 9,
+          lensRedY: pos.y - 45.5,
+          lensYellowY: pos.y - 41,
+          lensGreenY: pos.y - 36.5,
+          axis,
+        });
+      } else if (prop.kind === 'vending_machine') {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        const scr = isoLocal(pos.x, pos.y, -0.03, 0.19, 17);
+        kioskLights.push({
+          tx: prop.tx,
+          ty: prop.ty,
+          x: pos.x,
+          y: pos.y,
+          screenX: scr[0],
+          screenY: scr[1],
+          color: 0x7dd3fc,
+        });
+      } else if (prop.kind === 'atm') {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        const scr = isoLocal(pos.x, pos.y, 0, 0.19, 17.5);
+        kioskLights.push({
+          tx: prop.tx,
+          ty: prop.ty,
+          x: pos.x,
+          y: pos.y,
+          screenX: scr[0],
+          screenY: scr[1],
+          color: 0x38bdf8,
+        });
+      } else if (
+        prop.kind === 'park_tree' ||
+        prop.kind === 'pine_tree' ||
+        prop.kind === 'flowering_tree' ||
+        prop.kind === 'hedge'
+      ) {
+        const pos = tileToWorld(prop.tx, prop.ty);
+        windSwayProps.push({
+          target: item,
+          x: pos.x,
+          y: pos.y,
+          phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
+          strength: prop.kind === 'hedge' ? 0.45 : 1.0,
+        });
       }
     }
 
@@ -1263,6 +1426,10 @@ export class IsometricRenderer {
       furniture,
       streetPropVisuals,
       streetLights,
+      trafficLights,
+      kioskLights,
+      windSwayProps,
+      rooftopFlags,
       windowLights,
       signLights,
       waterProps,
@@ -1311,6 +1478,7 @@ export class IsometricRenderer {
     IsometricRenderer.refillSet(this.visibleTilesSet, snapshot.visibility.visibleTiles);
     IsometricRenderer.refillSet(this.exploredTilesSet, snapshot.visibility.exploredTiles);
     IsometricRenderer.refillSet(this.litRoomsSet, snapshot.litRooms);
+    IsometricRenderer.refillSet(this.activeAppliancesSet, snapshot.activeAppliances);
     IsometricRenderer.refillSet(this.lockedDoorsSet, snapshot.lockedDoors);
     IsometricRenderer.refillSet(this.openWindowsSet, snapshot.openWindows);
     IsometricRenderer.refillSet(this.closedCurtainsSet, snapshot.closedCurtains);
@@ -1456,7 +1624,18 @@ export class IsometricRenderer {
 
         if (ref.stateOverlay) {
           const hasState = isLocked || isWindowOpen || isCurtainClosed;
-          const stateKey = `${isLocked ? 1 : 0}${isHomeLock ? 1 : 0}${isWindowOpen ? 1 : 0}${isCurtainClosed ? 1 : 0}`;
+          const visibleState = !shouldCutaway && ref.sprite.visible && hasState;
+          let breezeBin = 0;
+          if (visibleState && isWindowOpen) {
+            const wKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+            const windSpeed =
+              wKind === 'storm' ? 12 : wKind === 'rain' ? 8.5 : wKind === 'overcast' ? 5.5 : 4.0;
+            const phase = this.simEffectTime * windSpeed + (ref.tx * 1.7 + ref.ty * 2.3);
+            breezeBin = Math.round(Math.sin(phase) * 6);
+          }
+          const stateKey = isWindowOpen
+            ? `${isLocked ? 1 : 0}${isHomeLock ? 1 : 0}1${isCurtainClosed ? 1 : 0}:${breezeBin}`
+            : `${isLocked ? 1 : 0}${isHomeLock ? 1 : 0}0${isCurtainClosed ? 1 : 0}`;
           if (stateKey !== ref.lastStateKey) {
             ref.lastStateKey = stateKey;
             drawEdgeStateOverlay(ref.stateOverlay, ref.side, {
@@ -1464,43 +1643,64 @@ export class IsometricRenderer {
               isHomeLock,
               isWindowOpen,
               isCurtainClosed,
+              breezeSway: breezeBin / 6,
             });
           }
-          ref.stateOverlay.visible = !shouldCutaway && ref.sprite.visible && hasState;
+          ref.stateOverlay.visible = visibleState;
           ref.stateOverlay.alpha = ref.sprite.alpha;
         }
       }
 
-      // 4. Furniture props: visible only inside the active building & respecting PZ fog-of-war + searched state
+      // 4. Furniture props: visible only inside the active building & respecting PZ fog-of-war + searched state + M5 appliance overlays
       for (const item of built.furniture) {
         const insideThisBuilding =
           activeBuildingId !== null && item.prop.buildingId === activeBuildingId;
         if (!insideThisBuilding) {
           item.root.visible = false;
           if (item.label) item.label.visible = false;
+          if (item.effectOverlay) item.effectOverlay.visible = false;
           continue;
         }
 
         const tKey = tileKey(item.prop.tx, item.prop.ty);
         if (visibleSet.has(tKey)) {
           item.root.visible = true;
+          const isApplianceActive = this.activeAppliancesSet.has(item.prop.id);
+          let isLampLit = false;
           if (searchedSet.has(item.prop.id)) {
             item.tintTarget.tint = TINT_SEARCHED;
           } else if (item.prop.kind === 'lamp') {
             const rKind = built.chunk.rooms[tKey];
             const rKey = rKind ? roomKey(item.prop.buildingId, rKind) : '';
-            item.tintTarget.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : TINT_VISIBLE;
+            isLampLit = isApplianceActive || litRoomsSet.has(rKey);
+            item.tintTarget.tint = isLampLit ? TINT_VISIBLE_LIT : TINT_VISIBLE;
           } else {
             item.tintTarget.tint = TINT_VISIBLE;
           }
           if (item.label) item.label.visible = true;
+          if (item.effectOverlay) {
+            const shouldAnimate = item.prop.kind === 'lamp' ? isLampLit : isApplianceActive;
+            if (shouldAnimate) {
+              item.effectOverlay.visible = true;
+              drawApplianceEffect(
+                item.effectOverlay,
+                item.prop.kind,
+                this.simEffectTime,
+                hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2,
+              );
+            } else {
+              item.effectOverlay.visible = false;
+            }
+          }
         } else if (exploredSet.has(tKey)) {
           item.root.visible = true;
           item.tintTarget.tint = TINT_EXPLORED;
           if (item.label) item.label.visible = false;
+          if (item.effectOverlay) item.effectOverlay.visible = false;
         } else {
           item.root.visible = false;
           if (item.label) item.label.visible = false;
+          if (item.effectOverlay) item.effectOverlay.visible = false;
         }
       }
 
@@ -1757,7 +1957,6 @@ export class IsometricRenderer {
     snapshot: GameSnapshot,
     dtSeconds: number,
     castShadowActive: boolean,
-    emissiveStrength: number,
   ): void {
     const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
@@ -1767,10 +1966,13 @@ export class IsometricRenderer {
       snapshot.player.insidePoiId === null &&
       !snapshot.car.inCar;
     const playerVisible = snapshot.player.insidePoiId === null && !snapshot.car.inCar;
-    const playerSeated =
-      snapshot.player.gait === 'seated' ||
-      snapshot.player.activeAction?.kind === 'bed' ||
-      snapshot.player.activeAction?.kind === 'home';
+    const playerPosture =
+      snapshot.player.posture ??
+      (snapshot.player.activeAction?.kind === 'bed' || snapshot.player.activeAction?.kind === 'home'
+        ? 'lying'
+        : snapshot.player.gait === 'seated'
+          ? 'seated'
+          : 'standing');
 
     this.playerBody.visible = playerVisible;
     if (playerVisible) {
@@ -1783,7 +1985,8 @@ export class IsometricRenderer {
           stridePhase: snapshot.player.stridePhase,
           bodyLean: snapshot.player.bodyLean,
           gait: snapshot.player.gait,
-          isSeated: playerSeated,
+          isSeated: playerPosture === 'seated',
+          posture: playerPosture,
           hasUmbrella: isRaining && isPlayerOutdoors && snapshot.status === 'alive',
           hasShoppingBag: false,
           isDead: snapshot.status === 'dead',
@@ -1797,7 +2000,7 @@ export class IsometricRenderer {
     this.playerContainer.position.set(pos.x, pos.y);
     this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
 
-    this.renderCar(snapshot, dtSeconds, emissiveStrength);
+    this.renderCar(snapshot, dtSeconds);
 
     this.playerOverlay.clear();
     const action = snapshot.player.activeAction;
@@ -1806,7 +2009,7 @@ export class IsometricRenderer {
       const barW = 34;
       const barH = 5;
       const bx = -barW / 2;
-      const by = -56;
+      const by = playerPosture === 'lying' ? -36 : playerPosture === 'seated' ? -48 : -56;
       this.playerOverlay.roundRect(bx, by, barW, barH, 2.5).fill({ color: 0x0f172a, alpha: 0.85 });
       this.playerOverlay
         .roundRect(bx + 1, by + 1, Math.max(2, (barW - 2) * progress), barH - 2, 2)
@@ -1993,6 +2196,7 @@ export class IsometricRenderer {
 
     const activeBuildingId = snapshot.visibility.currentBuildingId;
     const hasLitRooms = (snapshot.litRooms?.length ?? 0) > 0;
+    const hasActiveAppliances = (snapshot.activeAppliances?.length ?? 0) > 0;
     const e = ambientGrade.emissiveStrength;
     const wetness = ambientGrade.wetness;
     const weatherIntensity = snapshot.weather?.intensity ?? 0;
@@ -2001,24 +2205,14 @@ export class IsometricRenderer {
         ? wetness * (0.45 + 0.55 * weatherIntensity)
         : 0;
 
-    if (
-      e <= 0.02 &&
-      (!activeBuildingId || !hasLitRooms) &&
-      !snapshot.car.inCar &&
-      !snapshot.car.brakeLightsOn &&
-      !snapshot.car.reverseLightsOn
-    ) {
-      this.lightPool.endFrame();
-      this.wetReflectionPool.endFrame();
-      return;
-    }
-
     const tex = atlas.materials.lighting;
     const paneG = this.lightPool.windowPaneGraphics;
     const closedCurtainsSet = this.closedCurtainsSet;
     const litRoomsSet = this.litRoomsSet;
     const visibleSet =
-      activeBuildingId !== null && hasLitRooms ? this.visibleTilesSet : null;
+      activeBuildingId !== null && (hasLitRooms || hasActiveAppliances)
+        ? this.visibleTilesSet
+        : null;
     const viewBounds = this.getViewBounds(240);
 
     // 1. Streetlamps & lantern_posts (frustum culled, soft volumetric + ground pool + wet reflection)
@@ -2103,6 +2297,28 @@ export class IsometricRenderer {
                 0.5,
                 0.08,
               );
+            }
+          }
+
+          // M5 subtle deterministic night fireflies/moths orbiting lit streetlamps (zero-alloc, paused at speed === 0)
+          if (ambientGrade.nightFactor > 0.35 && weatherKind !== 'storm') {
+            const bugAlphaBase =
+              Math.min(1, (ambientGrade.nightFactor - 0.35) / 0.45) *
+              (weatherKind === 'rain' ? 0.35 : 0.85);
+            const count = 2 + (hash2d(sl.tx, sl.ty, 0x4d4f5448) & 1);
+            const bugColor = sl.kind === 'lantern_post' ? 0xbef264 : 0xfef08a;
+            for (let b = 0; b < count; b += 1) {
+              const p0 = hash01(sl.tx * 7 + b, sl.ty * 13 + b, 0x46495245);
+              const spd = hash01(sl.tx * 11 + b, sl.ty * 5 + b, 0x4d4f5449);
+              const rx = hash01(sl.tx * 3 + b, sl.ty * 17 + b, 0x52584255);
+              const ry = hash01(sl.tx * 19 + b, sl.ty * 7 + b, 0x52594255);
+              const a = this.simEffectTime * (1.2 + spd * 0.9) + p0 * Math.PI * 2;
+              const bx = sl.headX + Math.cos(a) * (7 + rx * 9);
+              const by = sl.headY + 4 + Math.sin(a * 1.65 + p0 * 5) * (4 + ry * 5);
+              const blink =
+                0.35 + 0.65 * Math.max(0, Math.sin(this.simEffectTime * (2.2 + spd * 1.6) + p0 * 9));
+              paneG.circle(bx, by, 3.0).fill({ color: bugColor, alpha: blink * bugAlphaBase * 0.24 });
+              paneG.circle(bx, by, 1.15).fill({ color: bugColor, alpha: blink * bugAlphaBase * 0.92 });
             }
           }
         }
@@ -2231,10 +2447,88 @@ export class IsometricRenderer {
           }
         }
       }
+      // 3b. Night screen glows on vending machines & ATMs (M5)
+      for (const built of this.builtChunks.values()) {
+        if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+          continue;
+        }
+        for (let i = 0; i < built.kioskLights.length; i += 1) {
+          const kl = built.kioskLights[i]!;
+          if (
+            kl.x < viewBounds.minX ||
+            kl.x > viewBounds.maxX ||
+            kl.y < viewBounds.minY ||
+            kl.y > viewBounds.maxY
+          ) {
+            continue;
+          }
+          this.lightPool.emit(tex.light_radial_soft, kl.screenX, kl.screenY, 34, 28, kl.color, 0.44 * e);
+          this.lightPool.emit(tex.light_radial_soft, kl.x + 4, kl.y + 6, 62, 32, kl.color, 0.2 * e);
+          if (
+            wetStrength > 0.02 &&
+            (this.getOutdoorTileFlags(kl.tx, kl.ty) & OUTDOOR_WET_PAVED) !== 0
+          ) {
+            this.wetReflectionPool.emit(
+              tex.light_wet_reflection,
+              kl.x + 4,
+              kl.y + 10,
+              24,
+              54,
+              kl.color,
+              0.24 * wetStrength * e,
+              0.5,
+              0.1,
+            );
+          }
+        }
+      }
     }
 
-    // 4. Switchable interior room lamps & ceiling glow when inside a building
-    if (activeBuildingId !== null && hasLitRooms && visibleSet) {
+    // 3c. Cycling intersection traffic lights (active both day and night, M5)
+    for (const built of this.builtChunks.values()) {
+      if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+        continue;
+      }
+      for (let i = 0; i < built.trafficLights.length; i += 1) {
+        const tl = built.trafficLights[i]!;
+        if (
+          tl.x < viewBounds.minX ||
+          tl.x > viewBounds.maxX ||
+          tl.y < viewBounds.minY ||
+          tl.y > viewBounds.maxY
+        ) {
+          continue;
+        }
+        const phase = getTrafficLightPhase(snapshot.clock.elapsedMinutes, tl.axis);
+        const color = phase === 'red' ? 0xef4444 : phase === 'yellow' ? 0xfacc15 : 0x22c55e;
+        const lensY =
+          phase === 'red' ? tl.lensRedY : phase === 'yellow' ? tl.lensYellowY : tl.lensGreenY;
+        paneG.circle(tl.lensX, lensY, 2.2).fill({ color, alpha: 0.95 });
+        this.lightPool.emit(tex.light_radial_soft, tl.lensX, lensY, 28, 28, color, 0.36 + 0.44 * e);
+        if (e > 0.05) {
+          this.lightPool.emit(tex.light_radial_soft, tl.x, tl.y, 74, 37, color, 0.14 * e);
+          if (
+            wetStrength > 0.02 &&
+            (this.getOutdoorTileFlags(tl.tx, tl.ty) & OUTDOOR_WET_PAVED) !== 0
+          ) {
+            this.wetReflectionPool.emit(
+              tex.light_wet_reflection,
+              tl.x,
+              tl.y + 4,
+              26,
+              64,
+              color,
+              0.22 * wetStrength * e,
+              0.5,
+              0.08,
+            );
+          }
+        }
+      }
+    }
+
+    // 4. Switchable interior room lamps, ceiling glow & live M5 appliance lights (TV/stove/lamp/coffee)
+    if (activeBuildingId !== null && (hasLitRooms || hasActiveAppliances) && visibleSet) {
       const indoorBoost = 0.65 + 0.55 * ambientGrade.nightFactor;
       for (const built of this.builtChunks.values()) {
         if (!built.hasBuilding(activeBuildingId)) {
@@ -2242,55 +2536,115 @@ export class IsometricRenderer {
         }
         for (let i = 0; i < built.furniture.length; i += 1) {
           const item = built.furniture[i]!;
-          if (item.prop.kind !== 'lamp' || item.prop.buildingId !== activeBuildingId) {
+          if (item.prop.buildingId !== activeBuildingId) {
             continue;
           }
           const tKey = tileKey(item.prop.tx, item.prop.ty);
-          const rKind = built.chunk.rooms[tKey];
-          if (rKind && visibleSet.has(tKey) && litRoomsSet.has(roomKey(activeBuildingId, rKind))) {
+          if (!visibleSet.has(tKey)) {
+            continue;
+          }
+          const isIndividuallyActive = this.activeAppliancesSet.has(item.prop.id);
+          if (item.prop.kind === 'lamp') {
+            const rKind = built.chunk.rooms[tKey];
+            const isRoomLit = rKind ? litRoomsSet.has(roomKey(activeBuildingId, rKind)) : false;
+            if (isIndividuallyActive || isRoomLit) {
+              const p = tileToWorld(item.prop.tx, item.prop.ty);
+              const mult = isIndividuallyActive && isRoomLit ? 1.18 : 1.0;
+              this.lightPool.emit(
+                tex.light_radial_soft,
+                p.x,
+                p.y - 6,
+                136,
+                68,
+                0xf59e0b,
+                Math.min(0.42, 0.22 * indoorBoost * mult),
+              );
+              this.lightPool.emit(
+                tex.light_radial_soft,
+                p.x,
+                p.y - 6,
+                54,
+                27,
+                0xfef3c7,
+                Math.min(0.42, 0.3 * indoorBoost * mult),
+              );
+            }
+          } else if (item.prop.kind === 'tv' && isIndividuallyActive) {
+            const seedPhase = hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2;
+            const flicker =
+              0.72 +
+              0.16 * Math.sin(this.simEffectTime * 7.3 + seedPhase) +
+              0.12 * Math.sin(this.simEffectTime * 19.1 + seedPhase * 2.1);
             const p = tileToWorld(item.prop.tx, item.prop.ty);
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 6,
-              136,
-              68,
-              0xf59e0b,
-              0.22 * indoorBoost,
+              p.y - 12,
+              104,
+              52,
+              0x38bdf8,
+              0.24 * flicker * indoorBoost,
             );
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 6,
-              54,
-              27,
-              0xfef3c7,
-              0.30 * indoorBoost,
+              p.y - 12,
+              44,
+              24,
+              0xe0f2fe,
+              0.3 * flicker * indoorBoost,
+            );
+          } else if (item.prop.kind === 'stove' && isIndividuallyActive) {
+            const seedPhase = hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2;
+            const pulse = 0.78 + 0.22 * Math.sin(this.simEffectTime * 5.2 + seedPhase);
+            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              p.x,
+              p.y - 14,
+              72,
+              36,
+              0xf97316,
+              0.22 * pulse * indoorBoost,
+            );
+          } else if (item.prop.kind === 'coffee_machine' && isIndividuallyActive) {
+            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              p.x,
+              p.y - 14,
+              34,
+              18,
+              0xf59e0b,
+              0.12 * indoorBoost,
             );
           }
         }
-        for (const [tKey, entry] of built.interiorFloors.entries()) {
-          if (entry.buildingId !== activeBuildingId || !visibleSet.has(tKey)) {
-            continue;
-          }
-          if (litRoomsSet.has(roomKey(activeBuildingId, entry.roomKind))) {
-            this.lightPool.emit(
-              tex.light_radial_soft,
-              entry.sprite.x,
-              entry.sprite.y,
-              74,
-              37,
-              0xfde68a,
-              0.11 * indoorBoost,
-            );
+        if (hasLitRooms) {
+          for (const [tKey, entry] of built.interiorFloors.entries()) {
+            if (entry.buildingId !== activeBuildingId || !visibleSet.has(tKey)) {
+              continue;
+            }
+            if (litRoomsSet.has(roomKey(activeBuildingId, entry.roomKind))) {
+              this.lightPool.emit(
+                tex.light_radial_soft,
+                entry.sprite.x,
+                entry.sprite.y,
+                74,
+                37,
+                0xfde68a,
+                0.11 * indoorBoost,
+              );
+            }
           }
         }
       }
     }
 
     // 5. Car volumetric headlights, taillights, brake/reverse glows & wet reflections
+    // Strictly obeys car.headlightsOn (OFF when parked at dusk/night, ON when driving/toggled)
     const car = snapshot.car;
-    const carHeadlightStrength = car.inCar ? Math.max(0.22, e) : e > 0.15 ? e : 0;
+    const carHeadlightStrength = car.headlightsOn ? Math.max(0.28, e) : 0;
     if (carHeadlightStrength > 0.04 || car.brakeLightsOn || car.reverseLightsOn) {
       const carPos = tileToWorld(car.x, car.y);
       const anchors = getPlayerCarLightAnchors(car, carPos.x, carPos.y, this.lastCarIdleJitterZ);
@@ -2600,11 +2954,164 @@ export class IsometricRenderer {
     return closest;
   }
 
-  private renderCar(
-    snapshot: GameSnapshot,
-    dtSeconds: number,
-    emissiveStrength: number,
-  ): void {
+  private updateLivingStreetscape(snapshot: GameSnapshot): void {
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const amp =
+      weatherKind === 'storm'
+        ? 0.088
+        : weatherKind === 'rain'
+          ? 0.052
+          : weatherKind === 'overcast'
+            ? 0.03
+            : 0.018;
+    const freq =
+      weatherKind === 'storm'
+        ? 4.1
+        : weatherKind === 'rain'
+          ? 2.75
+          : weatherKind === 'overcast'
+            ? 1.85
+            : 1.35;
+    const windScale =
+      weatherKind === 'storm' ? 2.1 : weatherKind === 'rain' ? 1.55 : weatherKind === 'overcast' ? 1.2 : 0.9;
+
+    const viewBounds = this.getViewBounds(220);
+    for (const built of this.builtChunks.values()) {
+      if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+        continue;
+      }
+      for (let i = 0; i < built.windSwayProps.length; i += 1) {
+        const p = built.windSwayProps[i]!;
+        if (
+          p.x < viewBounds.minX ||
+          p.x > viewBounds.maxX ||
+          p.y < viewBounds.minY ||
+          p.y > viewBounds.maxY
+        ) {
+          continue;
+        }
+        p.target.skew.x = Math.sin(this.simEffectTime * freq + p.phase) * amp * p.strength;
+      }
+      for (let i = 0; i < built.rooftopFlags.length; i += 1) {
+        const f = built.rooftopFlags[i]!;
+        if (
+          f.x < viewBounds.minX ||
+          f.x > viewBounds.maxX ||
+          f.y < viewBounds.minY ||
+          f.y > viewBounds.maxY
+        ) {
+          continue;
+        }
+        drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase);
+      }
+    }
+  }
+
+  private resetFloatingFeedback(): void {
+    for (let i = 0; i < this.feedbackPool.length; i += 1) {
+      const slot = this.feedbackPool[i]!;
+      slot.active = false;
+      slot.text.visible = false;
+      slot.age = 0;
+    }
+    this.seenFeedbackIds.clear();
+  }
+
+  private updateFloatingFeedback(snapshot: GameSnapshot, dtSeconds: number): void {
+    const events = snapshot.worldFeedbackEvents ?? [];
+    for (let i = 0; i < events.length; i += 1) {
+      const ev = events[i]!;
+      const key = String(ev.id);
+      if (this.seenFeedbackIds.has(key)) {
+        continue;
+      }
+      if (this.seenFeedbackIds.size > 64) {
+        this.seenFeedbackIds.clear();
+      }
+      this.seenFeedbackIds.add(key);
+
+      let slot: FloatingFeedbackSlot | null = null;
+      let oldestSlot: FloatingFeedbackSlot | null = null;
+      for (let s = 0; s < this.feedbackPool.length; s += 1) {
+        const cand = this.feedbackPool[s]!;
+        if (!cand.active) {
+          slot = cand;
+          break;
+        }
+        if (!oldestSlot || cand.age > oldestSlot.age) {
+          oldestSlot = cand;
+        }
+      }
+      const target = slot ?? oldestSlot;
+      if (!target) {
+        continue;
+      }
+
+      const pos = tileToWorld(ev.x, ev.y);
+      let overlapCount = 0;
+      for (let s = 0; s < this.feedbackPool.length; s += 1) {
+        const other = this.feedbackPool[s]!;
+        if (
+          other.active &&
+          other !== target &&
+          Math.abs(other.baseX - pos.x) < 20 &&
+          other.age < 0.45
+        ) {
+          overlapCount += 1;
+        }
+      }
+
+      const color =
+        ev.kind === 'money'
+          ? ev.text.includes('-')
+            ? 0xfca5a5
+            : 0xfef08a
+          : ev.kind === 'energy' || ev.kind === 'health' || ev.kind === 'hunger'
+            ? 0x4ade80
+            : ev.kind === 'horn'
+              ? 0x38bdf8
+              : ev.kind === 'headlights'
+                ? 0xfef08a
+                : 0xf8fafc;
+
+      target.active = true;
+      target.baseX = pos.x;
+      target.baseY = pos.y - 44 - overlapCount * 14;
+      target.age = 0;
+      target.duration = 1.45;
+      target.risePx = 28;
+      target.text.text = ev.text;
+      target.text.style.fill = color;
+      target.text.position.set(target.baseX, target.baseY);
+      target.text.alpha = 0;
+      target.text.scale.set(0.8);
+      target.text.visible = true;
+    }
+
+    const simRunning = snapshot.speed > 0 && snapshot.status === 'alive';
+    const dt = simRunning ? Math.min(Math.max(0, dtSeconds), 0.25) * Math.min(snapshot.speed, 2) : 0;
+
+    for (let i = 0; i < this.feedbackPool.length; i += 1) {
+      const slot = this.feedbackPool[i]!;
+      if (!slot.active) {
+        continue;
+      }
+      slot.age += dt;
+      if (slot.age >= slot.duration) {
+        slot.active = false;
+        slot.text.visible = false;
+        continue;
+      }
+      const t = Math.min(1, slot.age / slot.duration);
+      const easeOut = 1 - (1 - t) * (1 - t);
+      slot.text.position.set(slot.baseX, slot.baseY - easeOut * slot.risePx);
+      const scale = t < 0.14 ? 0.78 + (t / 0.14) * 0.28 : 1.06 - Math.min(0.06, (t - 0.14) * 0.2);
+      slot.text.scale.set(scale);
+      slot.text.alpha = t < 0.12 ? t / 0.12 : t > 0.72 ? (1 - t) / 0.28 : 1.0;
+    }
+  }
+
+  private renderCar(snapshot: GameSnapshot, dtSeconds: number): void {
     const car = snapshot.car;
     const pos = tileToWorld(car.x, car.y);
     this.lastCarPos = { x: pos.x, y: pos.y, inCar: car.inCar };
@@ -2626,8 +3133,18 @@ export class IsometricRenderer {
     );
     this.lastCarIdleJitterZ = idleJitterZ;
 
-    const headlightsOn = car.inCar || emissiveStrength > 0.15;
+    // Strictly obey core car.headlightsOn (never force headlights on for parked cars at dusk)
+    const headlightsOn = Boolean(car.headlightsOn);
     renderPlayerCar3D(this.carGraphics, car, { headlightsOn, idleJitterZ });
+
+    const hornTimer = car.hornTimer ?? 0;
+    if (hornTimer > 0) {
+      this.lastHornMaxTimer = Math.max(this.lastHornMaxTimer, hornTimer);
+    } else {
+      this.lastHornMaxTimer = 0;
+    }
+    drawCarHornRipple(this.carHornOverlay, hornTimer, this.lastHornMaxTimer, car.heading);
+
     this.vehicleEffects.update(snapshot, dtSeconds);
   }
 

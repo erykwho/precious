@@ -269,13 +269,15 @@ export interface EdgeStateOverlayParams {
   isHomeLock: boolean;
   isWindowOpen: boolean;
   isCurtainClosed: boolean;
+  /** Deterministic [-1, 1] breeze sway factor when window is open */
+  breezeSway?: number;
 }
 
 /**
- * Draws dynamic M4 visual state overlays on a reusable per-edge Graphics node:
+ * Draws dynamic M4/M5 visual state overlays on a reusable per-edge Graphics node:
  * - Locked door padlock badge (amber for player_home lock, red for locked neighbor door)
- * - Closed curtains (opaque pleated drape + curtain rod blocking window pane)
- * - Open window (darkened lower aperture + raised sash + subtle airflow wisps)
+ * - Closed curtains (opaque pleated drape + curtain rod blocking window pane; gently billows if window is open)
+ * - Open window (darkened lower aperture + raised sash + swaying sheer side curtains + animated airflow wisps)
  */
 export function drawEdgeStateOverlay(
   g: Graphics,
@@ -283,6 +285,7 @@ export function drawEdgeStateOverlay(
   state: EdgeStateOverlayParams,
 ): void {
   g.clear();
+  const sway = state.breezeSway ?? 0;
 
   if (state.isLocked) {
     const center = wallPoint(side, 0, 0.055, 17);
@@ -297,14 +300,31 @@ export function drawEdgeStateOverlay(
   }
 
   if (state.isCurtainClosed) {
-    drawWallQuad(g, side, -0.28, 0.28, 14, 32, 0.045)
-      .fill(0xfef3c7)
-      .stroke({ color: 0x92400e, width: 1.1 });
-    for (const pleat of [-0.14, 0, 0.14]) {
-      drawWallLine(g, side, pleat, 14.5, pleat, 31.5, 0.048).stroke({
-        color: 0xd6d3d1,
-        width: 1,
-      });
+    if (state.isWindowOpen && Math.abs(sway) > 0.01) {
+      const botOut = 0.045 + sway * 0.025;
+      const lat = sway * 0.035;
+      const tl = wallPoint(side, -0.28, 0.045, 32);
+      const tr = wallPoint(side, 0.28, 0.045, 32);
+      const br = wallPoint(side, 0.28 + lat, botOut, 14);
+      const bl = wallPoint(side, -0.28 + lat, botOut, 14);
+      g.poly([...tl, ...tr, ...br, ...bl])
+        .fill(0xfef3c7)
+        .stroke({ color: 0x92400e, width: 1.1 });
+      for (const pleat of [-0.14, 0, 0.14]) {
+        const pTop = wallPoint(side, pleat, 0.048, 31.5);
+        const pBot = wallPoint(side, pleat + lat, botOut + 0.003, 14.5);
+        g.moveTo(pTop[0], pTop[1]).lineTo(pBot[0], pBot[1]).stroke({ color: 0xd6d3d1, width: 1 });
+      }
+    } else {
+      drawWallQuad(g, side, -0.28, 0.28, 14, 32, 0.045)
+        .fill(0xfef3c7)
+        .stroke({ color: 0x92400e, width: 1.1 });
+      for (const pleat of [-0.14, 0, 0.14]) {
+        drawWallLine(g, side, pleat, 14.5, pleat, 31.5, 0.048).stroke({
+          color: 0xd6d3d1,
+          width: 1,
+        });
+      }
     }
     drawWallLine(g, side, -0.32, 32.5, 0.32, 32.5, 0.052).stroke({
       color: 0x78350f,
@@ -321,12 +341,27 @@ export function drawEdgeStateOverlay(
       color: 0xf8fafc,
       width: 1.5,
     });
-    // Subtle cyan airflow wisps
-    const w0 = wallPoint(side, -0.14, 0.052, 17);
-    const w1 = wallPoint(side, 0.14, 0.052, 18.5);
+    // Flanking translucent sheer curtains billowing softly with the breeze
+    const sheerOut = 0.048 + Math.abs(sway) * 0.018;
+    const sheerLat = sway * 0.045;
+    for (const [a0, a1] of [
+      [-0.28, -0.18],
+      [0.18, 0.28],
+    ] as const) {
+      const c0 = wallPoint(side, a0, 0.047, 31.5);
+      const c1 = wallPoint(side, a1, 0.047, 31.5);
+      const c2 = wallPoint(side, a1 + sheerLat, sheerOut, 15);
+      const c3 = wallPoint(side, a0 + sheerLat, sheerOut, 15);
+      g.poly([...c0, ...c1, ...c2, ...c3]).fill({ color: 0xfef3c7, alpha: 0.65 });
+    }
+    // Subtle animated cyan airflow wisps
+    const wShift = sway * 0.05;
+    const zLift = Math.abs(sway) * 0.7;
+    const w0 = wallPoint(side, -0.14 + wShift, 0.052, 17 + zLift);
+    const w1 = wallPoint(side, 0.14 + wShift, 0.052, 18.5 + zLift);
     g.moveTo(w0[0], w0[1]).lineTo(w1[0], w1[1]).stroke({ color: 0x7dd3fc, width: 1.2, alpha: 0.8 });
-    const w2 = wallPoint(side, -0.1, 0.052, 19.5);
-    const w3 = wallPoint(side, 0.16, 0.052, 20.5);
+    const w2 = wallPoint(side, -0.1 - wShift * 0.7, 0.052, 19.5 - zLift * 0.4);
+    const w3 = wallPoint(side, 0.16 - wShift * 0.7, 0.052, 20.5 - zLift * 0.4);
     g.moveTo(w2[0], w2[1]).lineTo(w3[0], w3[1]).stroke({ color: 0x7dd3fc, width: 1.1, alpha: 0.65 });
   }
 }
@@ -1265,6 +1300,54 @@ function drawCommercialParapet(g: Graphics, building: BuildingFootprint): void {
   g.moveTo(sw[0], sw[1]).lineTo(se[0], se[1]).lineTo(ne[0], ne[1]).stroke({ color: 0x334155, width: 1.1, alpha: 0.65 });
 }
 
+export interface RooftopFlagAnchor {
+  graphics: Graphics;
+  x: number;
+  y: number;
+  phase: number;
+}
+
+/**
+ * Draws a deterministic 2-segment billowing civic rooftop pennant driven by `simTime`
+ * and weather `windScale` (freezes cleanly when paused, INV-SIM-01).
+ */
+export function drawRooftopFlag(
+  g: Graphics,
+  x: number,
+  y: number,
+  simTime: number,
+  windScale: number,
+  phase = 0,
+): void {
+  g.clear();
+  const w1 = Math.sin(simTime * (3.2 * windScale) + phase) * (1.2 + windScale * 0.7);
+  const w2 = Math.sin(simTime * (3.2 * windScale) + phase - 1.2) * (1.8 + windScale * 1.1);
+  // First segment attached to pole
+  g.poly([
+    x,
+    y,
+    x + 5.2,
+    y + 0.8 + w1 * 0.6,
+    x + 5.2,
+    y + 4.4 + w1 * 0.6,
+    x,
+    y + 5.0,
+  ]).fill(0x2563eb);
+  // Trailing pennant tip
+  g.poly([
+    x + 5.2,
+    y + 0.8 + w1 * 0.6,
+    x + 10.6,
+    y + 2.4 + w2 * 0.8,
+    x + 5.2,
+    y + 4.4 + w1 * 0.6,
+  ]).fill(0x3b82f6);
+  // Gold stripe accent
+  g.moveTo(x + 0.6, y + 2.5)
+    .lineTo(x + 5.2, y + 2.6 + w1 * 0.6)
+    .stroke({ color: 0xfacc15, width: 1.0 });
+}
+
 /**
  * Adds awnings, framed fascia signboards, 3D parapets, rooftop AC/vents/skylights/chimneys/cupola,
  * and gas station forecourt canopies directly into `roofContainer` (auto-fades on cutaway).
@@ -1275,6 +1358,7 @@ export function decorateBuildingRoof(
   cityId: CityId,
   chunkRooms: Record<string, RoomKind>,
   pitchedHandle?: PitchedRoofHandle,
+  outFlags?: RooftopFlagAnchor[],
 ): void {
   const theme = BUILDING_ARCHETYPE_THEME[building.kind];
   const g = new Graphics();
@@ -1389,7 +1473,13 @@ export function decorateBuildingRoof(
       .lineTo(finial[0], finial[1] - 11)
       .stroke({ color: 0xe2e8f0, width: 1.6 });
     g.circle(finial[0], finial[1] - 12, 2.3).fill(0xfacc15);
-    g.poly([finial[0] + 1, finial[1] - 11, finial[0] + 10, finial[1] - 8.5, finial[0] + 1, finial[1] - 6]).fill(0x2563eb);
+    const flagG = new Graphics();
+    const flagX = finial[0] + 1;
+    const flagY = finial[1] - 11;
+    const flagPhase = ((building.minTx * 19 + building.minTy * 31) % 628) / 100;
+    drawRooftopFlag(flagG, flagX, flagY, 0, 1.0, flagPhase);
+    roofContainer.addChild(flagG);
+    outFlags?.push({ graphics: flagG, x: flagX, y: flagY, phase: flagPhase });
   } else if (theme.roofType === 'gas_canopy' || building.exterior?.hasCanopy) {
     drawCommercialParapet(g, building);
     // Cantilevered forecourt canopy extending 1.5 tiles south over the pumps

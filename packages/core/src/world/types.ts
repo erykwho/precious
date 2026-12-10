@@ -227,7 +227,12 @@ export type StreetPropKind =
   // Urban services (M4) (3)
   | 'vending_machine'
   | 'atm'
-  | 'water_fountain';
+  | 'water_fountain'
+  // Living streetscape (M5) (1)
+  | 'traffic_light';
+
+export type TrafficLightAxis = 'ns' | 'ew';
+export type TrafficLightPhase = 'green' | 'yellow' | 'red';
 
 export interface StreetProp {
   id: string;

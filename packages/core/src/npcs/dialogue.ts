@@ -1,8 +1,18 @@
+import type { WeatherKind } from '../weather/weatherSystem.js';
+import type { CityId } from '../world/types.js';
+import type { NpcActivity } from './npcManager.js';
 import { NpcPersona, NpcProfile } from './personas.js';
 
 export type DialogueTone = 'friendly' | 'curious' | 'direct' | 'farewell';
 
 export type DialogueTopic = 'routine' | 'work' | 'hobby' | 'neighborhood' | 'advice' | 'farewell';
+
+export interface DialogueContext {
+  weatherKind?: WeatherKind;
+  cityId?: CityId;
+  npcActivity?: NpcActivity;
+  activityTarget?: string;
+}
 
 export interface DialogueOption {
   id: string;
@@ -628,15 +638,97 @@ function buildOptionsForTurn(turn: number, usedTopics: ReadonlySet<DialogueTopic
   return selected;
 }
 
+export const WEATHER_DIALOGUE_REMARKS: Record<
+  'overcast' | 'rain' | 'storm',
+  ReadonlyArray<string>
+> = {
+  overcast: [
+    'O céu está bem fechado hoje, parece que vem mudança no tempo.',
+    'Dia nublado e fresco — ótimo para caminhar sem pressa.',
+    'Essas nuvens cinzentas deixam a cidade com um ar mais calmo.',
+  ],
+  rain: [
+    'Que chuva teimosa! Espero que você esteja com guarda-chuva.',
+    'O asfalto fica escorregadio com essa chuva — todo cuidado é pouco.',
+    'Estou tentando chegar logo em casa antes de me molhar ainda mais.',
+  ],
+  storm: [
+    'Essa tempestade está forte demais! Melhor procurar abrigo logo.',
+    'Com esse vento e temporal, ninguém aguenta ficar na rua.',
+    'Trovão e chuva pesada — hoje o melhor lugar é dentro de casa.',
+  ],
+};
+
+export const CITY_DIALOGUE_REMARKS: Record<CityId, ReadonlyArray<string>> = {
+  vila_aurora: [
+    'Aqui em Vila Aurora todo mundo se conhece pelo nome e a praça é sempre acolhedora.',
+    'Vila Aurora tem esse ritmo residencial arborizado que dá paz de espírito.',
+    'Morar em Vila Aurora é bom porque o mercado e a padaria ficam a poucos passos.',
+  ],
+  porto_sol: [
+    'Porto Sol é sempre mais movimentada — o centro comercial não para um minuto.',
+    'Aqui em Porto Sol a brisa do porto e os cafés movimentados dão vida ao bairro.',
+    'Trabalhar e circular por Porto Sol exige ritmo, mas tem tudo por perto.',
+  ],
+  serra_verde: [
+    'Em Serra Verde o ar da montanha e os pinheiros deixam qualquer passeio mais leve.',
+    'As estradas sinuosas de Serra Verde valem cada curva pela vista do parque.',
+    'Serra Verde é mais tranquila que o centro — ótima para respirar fundo.',
+  ],
+};
+
+export const ACTIVITY_DIALOGUE_REMARKS: Record<
+  'sitting' | 'visiting_shop' | 'plaza_social',
+  ReadonlyArray<string>
+> = {
+  sitting: [
+    'Estava só descansando um pouco neste banco e observando o movimento.',
+    'Nada como sentar uns minutos ao ar livre para recuperar o fôlego.',
+    'Esse banco é meu ponto favorito para ver o dia passar.',
+  ],
+  visiting_shop: [
+    'Passei aqui em {target} para resolver umas compras do dia.',
+    'Sempre dou uma parada em {target} quando estou por este quarteirão.',
+    'Vim conferir as novidades de {target} antes de seguir caminho.',
+  ],
+  plaza_social: [
+    'Adoro passar um tempo perto de {target} e sentir a cidade viva.',
+    'A praça perto de {target} é sempre o melhor lugar para espairecer.',
+    'Vim dar uma volta por {target} para aproveitar o clima da praça.',
+  ],
+};
+
+function formatActivityRemark(template: string, target?: string): string {
+  return template.replaceAll('{target}', target ?? 'o comércio local');
+}
+
 export function createDialogueSession(
   npcId: string,
   persona: NpcPersona,
   hour: number,
   seed: number,
+  context?: DialogueContext,
 ): ActiveDialogue {
   const pack = DIALOGUE_DICTIONARY[persona.profile];
   const period = getDayPeriod(hour);
   const rawGreeting = pick(pack.greetings[period], seed);
+  let npcText = formatPersonaText(rawGreeting, persona);
+
+  if (context) {
+    const ctxSeed = Math.abs(seed >>> 3);
+    if (context.weatherKind === 'rain' || context.weatherKind === 'storm') {
+      npcText = `${npcText} ${pick(WEATHER_DIALOGUE_REMARKS[context.weatherKind], ctxSeed)}`;
+    } else if (
+      context.npcActivity === 'sitting' ||
+      context.npcActivity === 'visiting_shop' ||
+      context.npcActivity === 'plaza_social'
+    ) {
+      const remark = pick(ACTIVITY_DIALOGUE_REMARKS[context.npcActivity], ctxSeed);
+      npcText = `${npcText} ${formatActivityRemark(remark, context.activityTarget)}`;
+    } else if (context.weatherKind === 'overcast' && Math.abs(seed) % 3 === 0) {
+      npcText = `${npcText} ${pick(WEATHER_DIALOGUE_REMARKS.overcast, ctxSeed)}`;
+    }
+  }
 
   return {
     npcId,
@@ -646,7 +738,7 @@ export function createDialogueSession(
     npcOccupation: persona.occupation,
     npcProfile: persona.profile,
     npcProfileLabel: persona.profileLabel,
-    npcText: formatPersonaText(rawGreeting, persona),
+    npcText,
     turn: 0,
     options: buildOptionsForTurn(0, new Set()),
   };
@@ -658,6 +750,7 @@ export function advanceDialogueSession(
   optionId: string,
   usedTopics: Set<DialogueTopic>,
   seed: number,
+  context?: DialogueContext,
 ): { next: ActiveDialogue | null; farewellText: string | null } {
   const chosen = session.options.find((o) => o.id === optionId);
   if (!chosen) {
@@ -673,12 +766,29 @@ export function advanceDialogueSession(
 
   usedTopics.add(chosen.topic);
   const rawReply = pick(pack.topics[chosen.topic], seed);
+  let npcText = formatPersonaText(rawReply, persona);
+
+  if (context) {
+    const ctxSeed = Math.abs(seed >>> 2);
+    if (chosen.topic === 'neighborhood' && context.cityId) {
+      npcText = `${npcText} ${pick(CITY_DIALOGUE_REMARKS[context.cityId], ctxSeed)}`;
+    } else if (
+      chosen.topic === 'routine' &&
+      (context.npcActivity === 'sitting' ||
+        context.npcActivity === 'visiting_shop' ||
+        context.npcActivity === 'plaza_social')
+    ) {
+      const remark = pick(ACTIVITY_DIALOGUE_REMARKS[context.npcActivity], ctxSeed + 1);
+      npcText = `${npcText} ${formatActivityRemark(remark, context.activityTarget)}`;
+    }
+  }
+
   const nextTurn = session.turn + 1;
 
   return {
     next: {
       ...session,
-      npcText: formatPersonaText(rawReply, persona),
+      npcText,
       turn: nextTurn,
       options: buildOptionsForTurn(nextTurn, usedTopics),
     },

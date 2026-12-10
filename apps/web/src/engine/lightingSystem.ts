@@ -473,6 +473,9 @@ export function extractPropShadowCasters(
       case 'traffic_sign':
         casters.push({ x: pos.x, y: pos.y, heightScale: 0.52, radiusX: 2.6, radiusY: 1.5, shape: 'pole' });
         break;
+      case 'traffic_light':
+        casters.push({ x: pos.x, y: pos.y, heightScale: 0.9, radiusX: 3.8, radiusY: 2.0, shape: 'pole' });
+        break;
       case 'gazebo':
         casters.push({ x: pos.x, y: pos.y, heightScale: 0.80, radiusX: 24, radiusY: 12, shape: 'box' });
         break;
@@ -871,7 +874,8 @@ export function renderDynamicShadows(
     activeBuildingId === null
   ) {
     const pPos = tileToWorld(snapshot.player.x, snapshot.player.y);
-    drawActorShadow(g, pPos.x, pPos.y, dxPerUnit, dyPerUnit, 0.56, color, alpha * 0.92);
+    const pHeight = snapshot.player.posture === 'seated' ? 0.4 : 0.56;
+    drawActorShadow(g, pPos.x, pPos.y, dxPerUnit, dyPerUnit, pHeight, color, alpha * 0.92);
   }
 
   // 6. Outdoor Resident NPC shadows

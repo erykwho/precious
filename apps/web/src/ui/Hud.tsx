@@ -235,6 +235,7 @@ export function Hud({
         {nearCar && !mapNavMode && (
           <div className={`fuel-pill ${fuelSeverity}`} aria-label={`Combustível do carro: ${fuelPct}%`}>
             ⛽ Combustível: <strong>{fuelPct}%</strong>
+            {car.headlightsOn ? ' · 💡' : ''}
           </div>
         )}
 

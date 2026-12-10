@@ -5,6 +5,8 @@ export interface DrivingControlsProps {
   car: CarState;
   carFuel: number;
   onControlsChange: (input: Partial<VehicleControlInput>) => void;
+  onToggleHeadlights: () => void;
+  onHonkHorn: () => void;
 }
 
 type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
@@ -13,7 +15,13 @@ type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
  * Mobile-first multi-touch driving controls (>= 48px targets, safe-area aware).
  * Leaves the canvas unobstructed so single-tap Tap-to-Drive autopilot still works.
  */
-export function DrivingControls({ car, carFuel, onControlsChange }: DrivingControlsProps) {
+export function DrivingControls({
+  car,
+  carFuel,
+  onControlsChange,
+  onToggleHeadlights,
+  onHonkHorn,
+}: DrivingControlsProps) {
   const activePointersRef = useRef<Map<number, ControlButtonKey>>(new Map());
   const [pressedSet, setPressedSet] = useState<ReadonlySet<ControlButtonKey>>(() => new Set());
   const onControlsChangeRef = useRef(onControlsChange);
@@ -113,6 +121,47 @@ export function DrivingControls({ car, carFuel, onControlsChange }: DrivingContr
         <div className="driving-speed-pill" aria-live="off">
           <span className={`driving-gear gear-${gearLabel.toLowerCase()}`}>{gearLabel}</span>
           <span className="driving-kmh">{speedKmh} km/h</span>
+        </div>
+        <div className="driving-utility-row">
+          <button
+            type="button"
+            className={`driving-btn driving-lights-btn ${car.headlightsOn ? 'active' : ''}`}
+            aria-label={car.headlightsOn ? 'Apagar faróis' : 'Acender faróis'}
+            aria-pressed={car.headlightsOn}
+            title="Faróis (L)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onToggleHeadlights();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onToggleHeadlights();
+              }
+            }}
+          >
+            💡
+          </button>
+          <button
+            type="button"
+            className={`driving-btn driving-horn-btn ${car.hornTimer > 0 ? 'active' : ''}`}
+            aria-label="Buzinar"
+            title="Buzina (H)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onHonkHorn();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onHonkHorn();
+              }
+            }}
+          >
+            📣
+          </button>
         </div>
         <div className="driving-pedal-row">
           <button

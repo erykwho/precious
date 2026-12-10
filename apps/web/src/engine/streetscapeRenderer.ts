@@ -368,7 +368,8 @@ function getStreetPropZIndex(prop: StreetProp): number {
     prop.kind === 'notice_board' ||
     prop.kind === 'fuel_pump' ||
     prop.kind === 'vending_machine' ||
-    prop.kind === 'atm'
+    prop.kind === 'atm' ||
+    prop.kind === 'traffic_light'
   ) {
     return base + 5.2;
   }
@@ -1225,6 +1226,27 @@ export function createStreetPropVisual(
         .quadraticCurveTo(top[0] - 1, top[1] - 6, top[0] + 2, top[1] - 1)
         .stroke({ color: 0x38bdf8, width: 1.4 });
       g.circle(top[0] + 2, top[1], 1.4).fill(0x0ea5e9);
+      return g;
+    }
+
+    case 'traffic_light': {
+      // Steel traffic signal pole with cantilever arm and 3-lens vertical housing
+      g.ellipse(0, 1, 7, 3.2).fill({ color: 0x020617, alpha: 0.3 });
+      g.ellipse(0, 0, 3.8, 1.9).fill(0x1e293b);
+      g.rect(-1.5, -46, 3, 46).fill(0x334155);
+      g.rect(-1.5, -46, 1.1, 46).fill(0x64748b);
+      const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
+      const hx = armDir * 9;
+      g.moveTo(0, -44)
+        .lineTo(hx, -46)
+        .stroke({ color: 0x334155, width: 2.4 });
+      g.roundRect(hx - 3.6, -49, 7.2, 16, 1.6)
+        .fill(0x0f172a)
+        .stroke({ color: 0x475569, width: 1 });
+      // Dim unlit lens sockets (live emissive glows are drawn in IsometricRenderer lightingLayer)
+      g.circle(hx, -45.5, 1.8).fill(0x450a0a);
+      g.circle(hx, -41, 1.8).fill(0x422006);
+      g.circle(hx, -36.5, 1.8).fill(0x052e16);
       return g;
     }
   }

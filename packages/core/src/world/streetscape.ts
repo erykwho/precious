@@ -13,11 +13,42 @@ import {
   StreetPropKind,
   TileCoord,
   TileKind,
+  TrafficLightAxis,
+  TrafficLightPhase,
   WORLD_SIZE_TILES,
   isInteriorFloorTile,
   isResidentialBuildingKind,
   tileKey,
 } from './types.js';
+
+/** Full deterministic traffic light cycle in game minutes (4.0 min = 10s at 1x) */
+export const TRAFFIC_LIGHT_CYCLE_MINUTES = 4.0;
+
+/**
+ * Pure deterministic traffic light phase calculator (INV-ARCH-01 / INV-ARCH-02).
+ * Includes a 0.1-minute all-red clearance interval between orthogonal phases so
+ * 'ns' and 'ew' are NEVER simultaneously 'green'.
+ */
+export function getTrafficLightPhase(
+  elapsedMinutes: number,
+  axis: TrafficLightAxis,
+): TrafficLightPhase {
+  if (!Number.isFinite(elapsedMinutes)) {
+    return axis === 'ns' ? 'green' : 'red';
+  }
+  const t =
+    ((elapsedMinutes % TRAFFIC_LIGHT_CYCLE_MINUTES) + TRAFFIC_LIGHT_CYCLE_MINUTES) %
+    TRAFFIC_LIGHT_CYCLE_MINUTES;
+  if (axis === 'ns') {
+    if (t < 1.6) return 'green';
+    if (t < 1.9) return 'yellow';
+    return 'red';
+  }
+  if (t < 2.0) return 'red';
+  if (t < 3.6) return 'green';
+  if (t < 3.9) return 'yellow';
+  return 'red';
+}
 
 export interface CommercialParkingLotDef {
   id: string;
@@ -970,6 +1001,68 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         })
       ) {
         signPlaced.push({ tx: nx, ty: ny });
+      }
+    }
+  }
+
+  // 3e-bis. Cycling traffic lights at major road intersections (non-blocking, strictly on sidewalks)
+  const trafficLightPlaced: TileCoord[] = [];
+  for (const curb of curbSidewalkTiles) {
+    const hasRoadNS =
+      getTile(tiles, curb.tx, curb.ty - 1) === 'road' ||
+      getTile(tiles, curb.tx, curb.ty + 1) === 'road';
+    const hasRoadEW =
+      getTile(tiles, curb.tx - 1, curb.ty) === 'road' ||
+      getTile(tiles, curb.tx + 1, curb.ty) === 'road';
+    // Intersection corner: adjacent to road on one axis and within 2 tiles of road on the other
+    const nearRoadNS =
+      hasRoadNS ||
+      getTile(tiles, curb.tx, curb.ty - 2) === 'road' ||
+      getTile(tiles, curb.tx, curb.ty + 2) === 'road';
+    const nearRoadEW =
+      hasRoadEW ||
+      getTile(tiles, curb.tx - 2, curb.ty) === 'road' ||
+      getTile(tiles, curb.tx + 2, curb.ty) === 'road';
+    if (!((hasRoadNS && nearRoadEW) || (hasRoadEW && nearRoadNS))) {
+      continue;
+    }
+    if (!isFarEnough(trafficLightPlaced, curb.tx, curb.ty, 9)) {
+      continue;
+    }
+    const axis: TrafficLightAxis =
+      curb.roadFacing === 'N' || curb.roadFacing === 'S' ? 'ns' : 'ew';
+    if (
+      tryAddProp('traffic_light', curb.tx, curb.ty, curb.roadFacing, 'Semáforo', {
+        metadata: { axis },
+      })
+    ) {
+      trafficLightPlaced.push({ tx: curb.tx, ty: curb.ty });
+    }
+  }
+  // Fallback near crosswalks if any city corner had tight spacing
+  if (trafficLightPlaced.length < 4) {
+    for (const cwKey of crosswalkTiles) {
+      const [sx, sy] = cwKey.split(',');
+      const cx = Number(sx);
+      const cy = Number(sy);
+      for (const d of CARDINALS) {
+        const nx = cx + d.dx;
+        const ny = cy + d.dy;
+        if (getTile(tiles, nx, ny) !== 'sidewalk') {
+          continue;
+        }
+        if (!isFarEnough(trafficLightPlaced, nx, ny, 7)) {
+          continue;
+        }
+        const axis: TrafficLightAxis = d.facing === 'N' || d.facing === 'S' ? 'ns' : 'ew';
+        if (
+          tryAddProp('traffic_light', nx, ny, d.facing, 'Semáforo', {
+            metadata: { axis },
+          })
+        ) {
+          trafficLightPlaced.push({ tx: nx, ty: ny });
+          break;
+        }
       }
     }
   }

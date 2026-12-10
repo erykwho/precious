@@ -22,6 +22,8 @@ import {
   Needs,
   PlayerState,
   VehicleControlInput,
+  WorldFeedbackEvent,
+  WorldFeedbackKind,
   WorldInteractionOption,
 } from '../entities/types.js';
 import {
@@ -48,6 +50,7 @@ import {
 } from '../inventory/items.js';
 import {
   ActiveDialogue,
+  DialogueContext,
   DialogueTopic,
   advanceDialogueSession,
   createDialogueSession,
@@ -193,6 +196,10 @@ export class GameEngine {
   private openWindows: Set<string>;
   private closedCurtains: Set<string>;
   private litRooms: Set<string>;
+  private activeAppliances: Set<string>;
+  private headlightsManualOverride: boolean;
+  private worldFeedbackEvents: WorldFeedbackEvent[];
+  private nextFeedbackId: number;
   private carFuel: number;
   private searchedContainers: Set<string>;
   private carTrunkStock: InventorySlot[];
@@ -204,6 +211,7 @@ export class GameEngine {
   private interactionCounter: number;
   private lastAtmBonusDay: number;
   private activeDialogue: ActiveDialogue | null;
+  private dialogueContext: DialogueContext | null;
   private dialogueUsedTopics: Set<DialogueTopic>;
   private dialogueCounter: number;
   private activeEvent: ActiveRandomEvent | null;
@@ -244,6 +252,7 @@ export class GameEngine {
       facingY: -1,
       facingDir: 'NE',
       ...initialLoc,
+      posture: 'standing',
       currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -274,6 +283,10 @@ export class GameEngine {
     this.openWindows = new Set<string>();
     this.closedCurtains = new Set<string>();
     this.litRooms = new Set<string>();
+    this.activeAppliances = new Set<string>();
+    this.headlightsManualOverride = false;
+    this.worldFeedbackEvents = [];
+    this.nextFeedbackId = 1;
     this.carFuel = MAX_CAR_FUEL;
     this.searchedContainers = new Set<string>();
     this.carTrunkStock = createStarterCarTrunkStock();
@@ -285,6 +298,7 @@ export class GameEngine {
     this.interactionCounter = 0;
     this.lastAtmBonusDay = -1;
     this.activeDialogue = null;
+    this.dialogueContext = null;
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
     this.activeEvent = null;
@@ -458,6 +472,7 @@ export class GameEngine {
         inCar ? Math.sin(carHeading) : normFy,
       ),
       ...restoredLoc,
+      posture: inCar ? 'seated' : 'standing',
       currentBuildingId: building?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -483,6 +498,27 @@ export class GameEngine {
     );
     engine.car.tileX = safeCar.tx;
     engine.car.tileY = safeCar.ty;
+    engine.car.hornTimer = 0;
+    const autoHeadlights = engine.isDuskOrNight();
+    engine.car.headlightsOn = inCar
+      ? typeof saved.carHeadlightsOn === 'boolean'
+        ? saved.carHeadlightsOn
+        : autoHeadlights
+      : false;
+    engine.headlightsManualOverride =
+      inCar &&
+      typeof saved.carHeadlightsOn === 'boolean' &&
+      saved.carHeadlightsOn !== autoHeadlights;
+    engine.activeAppliances = new Set(
+      Array.isArray(saved.activeAppliances)
+        ? saved.activeAppliances
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+        : [],
+    );
+    engine.worldFeedbackEvents = [];
+    engine.nextFeedbackId = 1;
+    engine.dialogueContext = null;
     engine.vehicleInput = createNeutralVehicleInput();
     engine.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     engine.lastVisibilityFacingAngle = engine.player.facingAngle;
@@ -545,6 +581,8 @@ export class GameEngine {
       carY: this.car.y,
       carHeading: this.car.heading,
       inCar: this.car.inCar,
+      carHeadlightsOn: this.car.headlightsOn,
+      activeAppliances: Array.from(this.activeAppliances),
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
@@ -643,6 +681,8 @@ export class GameEngine {
         ? { title: this.activeNotice.title, lines: [...this.activeNotice.lines] }
         : null,
       weather: { ...this.weather },
+      activeAppliances: Array.from(this.activeAppliances),
+      worldFeedbackEvents: this.worldFeedbackEvents.map((e) => ({ ...e })),
     };
   }
 
@@ -723,6 +763,7 @@ export class GameEngine {
 
     if (!this.car.inCar) {
       this.ensureSafePlayerPosition();
+      this.player.posture = 'standing';
       this.player.path = [];
       this.player.insidePoiId = null;
       this.player.activeAction = null;
@@ -800,6 +841,9 @@ export class GameEngine {
     this.vehicleInput = createNeutralVehicleInput();
     this.car.inCar = true;
     this.car.controlMode = 'autopilot';
+    this.headlightsManualOverride = false;
+    this.car.headlightsOn = this.isDuskOrNight();
+    this.car.hornTimer = 0;
     this.player.x = this.car.x;
     this.player.y = this.car.y;
     this.player.tileX = this.car.tileX;
@@ -809,6 +853,7 @@ export class GameEngine {
     this.player.speed = 0;
     this.player.angularVelocity = 0;
     this.player.gait = 'seated';
+    this.player.posture = 'seated';
     this.player.bodyLean = 0;
     this.player.facingAngle = this.car.heading;
     this.player.lookAngle = this.car.heading;
@@ -840,12 +885,16 @@ export class GameEngine {
     this.car.roll = 0;
     this.car.brakeLightsOn = false;
     this.car.reverseLightsOn = false;
+    this.car.headlightsOn = false;
+    this.car.hornTimer = 0;
+    this.headlightsManualOverride = false;
 
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.speed = 0;
     this.player.angularVelocity = 0;
     this.player.gait = 'idle';
+    this.player.posture = 'standing';
     this.player.bodyLean = 0;
 
     // Place player on nearest walkable sidewalk/road tile adjacent to the car
@@ -885,6 +934,87 @@ export class GameEngine {
 
   public toggleCar(): boolean {
     return this.car.inCar ? this.exitCar() : this.enterCar();
+  }
+
+  private isDuskOrNight(): boolean {
+    return this.clock.hour >= 18 || this.clock.hour < 6;
+  }
+
+  private syncCarHeadlightsAuto(): void {
+    if (!this.car.inCar) {
+      this.car.headlightsOn = false;
+      this.headlightsManualOverride = false;
+      return;
+    }
+    if (!this.headlightsManualOverride) {
+      this.car.headlightsOn = this.isDuskOrNight();
+    }
+  }
+
+  private emitWorldFeedback(
+    kind: WorldFeedbackKind,
+    icon: string,
+    label: string,
+    x = this.player.x,
+    y = this.player.y,
+    ttl = 1.8,
+  ): void {
+    const text = label ? `${icon} ${label}` : icon;
+    this.worldFeedbackEvents.push({
+      id: this.nextFeedbackId++,
+      kind,
+      icon,
+      label,
+      text,
+      x,
+      y,
+      ttl,
+      maxTtl: ttl,
+    });
+    if (this.worldFeedbackEvents.length > 16) {
+      this.worldFeedbackEvents.shift();
+    }
+  }
+
+  public toggleCarHeadlights(): void {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      !this.car.inCar
+    ) {
+      return;
+    }
+    this.car.headlightsOn = !this.car.headlightsOn;
+    this.headlightsManualOverride = true;
+    this.emitWorldFeedback(
+      'headlights',
+      '💡',
+      this.car.headlightsOn ? 'Faróis ON' : 'Faróis OFF',
+      this.car.x,
+      this.car.y,
+      1.5,
+    );
+    this.pushLog(this.car.headlightsOn ? 'Faróis do carro ligados.' : 'Faróis do carro desligados.');
+  }
+
+  public honkCarHorn(): void {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      !this.car.inCar
+    ) {
+      return;
+    }
+    this.car.hornTimer = 1.0;
+    const alerted = this.npcManager.reactToCarHorn(this.car.x, this.car.y, 8.5);
+    this.emitWorldFeedback('horn', '🔊', 'Buzina!', this.car.x, this.car.y, 1.4);
+    this.pushLog(
+      alerted > 0
+        ? 'Bip-bip! Pedestres próximos ouviram a buzina e abriram espaço.'
+        : 'Bip-bip! Você buzinou o carro.',
+    );
   }
 
   private ensureSafePlayerPosition(): boolean {
@@ -1055,6 +1185,7 @@ export class GameEngine {
 
     // Direct 360-degree straight line if completely unobstructed!
     if (hasClearWalkableLine(canStep, isWalkable, this.player.x, this.player.y, tx, ty)) {
+      this.player.posture = 'standing';
       this.player.insidePoiId = null;
       this.player.activeAction = null;
       this.player.pendingPoiId = null;
@@ -1078,6 +1209,7 @@ export class GameEngine {
       ty,
     });
 
+    this.player.posture = 'standing';
     this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
@@ -1173,6 +1305,7 @@ export class GameEngine {
     }
 
     if (hasClearWalkableLine(canStep, isWalkable, startX, startY, destX, destY)) {
+      this.player.posture = 'standing';
       this.player.insidePoiId = null;
       this.player.activeAction = null;
       this.player.pendingPoiId = null;
@@ -1191,6 +1324,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.posture = 'standing';
     this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
@@ -1315,6 +1449,9 @@ export class GameEngine {
     this.player.pendingFurnitureId = null;
     this.player.pendingNpcId = null;
     this.player.path = [];
+    if (!this.car.inCar) {
+      this.player.posture = 'standing';
+    }
   }
 
   public interactWithNpc(npcId: string): boolean {
@@ -1372,6 +1509,9 @@ export class GameEngine {
       return false;
     }
 
+    const preTalkActivity = entry.npc.activity;
+    const preTalkTarget = entry.npc.activityTarget;
+
     this.npcManager.setTalking(npcId, true, {
       tx: this.player.tileX,
       ty: this.player.tileY,
@@ -1381,8 +1521,20 @@ export class GameEngine {
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter += 1;
     const seed = this.seedHash ^ (this.dialogueCounter * 2654435761) ^ this.clock.day;
+    this.dialogueContext = {
+      weatherKind: this.weather.kind,
+      cityId: getCityAtTile(this.player.tileX, this.player.tileY).id,
+      npcActivity: preTalkActivity,
+      activityTarget: preTalkTarget,
+    };
 
-    this.activeDialogue = createDialogueSession(npcId, entry.persona, this.clock.hour, seed);
+    this.activeDialogue = createDialogueSession(
+      npcId,
+      entry.persona,
+      this.clock.hour,
+      seed,
+      this.dialogueContext,
+    );
     this.pushLog(`Você começou a conversar com ${entry.persona.name}.`);
     return true;
   }
@@ -1407,11 +1559,13 @@ export class GameEngine {
       optionId,
       this.dialogueUsedTopics,
       seed,
+      this.dialogueContext ?? undefined,
     );
 
     if (next === null) {
       const npcId = this.activeDialogue.npcId;
       this.activeDialogue = null;
+      this.dialogueContext = null;
       this.dialogueUsedTopics.clear();
       this.npcManager.setTalking(npcId, false);
       if (farewellText) {
@@ -1430,6 +1584,7 @@ export class GameEngine {
     }
     const npcId = this.activeDialogue.npcId;
     this.activeDialogue = null;
+    this.dialogueContext = null;
     this.dialogueUsedTopics.clear();
     this.npcManager.setTalking(npcId, false);
   }
@@ -1509,6 +1664,21 @@ export class GameEngine {
 
     this.clock = advanceClock(this.clock, deltaGameMinutes);
     this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
+    if (this.car.hornTimer > 0) {
+      this.car.hornTimer = Math.max(0, this.car.hornTimer - effectiveDt);
+    }
+    this.syncCarHeadlightsAuto();
+    if (this.worldFeedbackEvents.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this.worldFeedbackEvents.length; i += 1) {
+        const ev = this.worldFeedbackEvents[i]!;
+        ev.ttl -= effectiveDt;
+        if (ev.ttl > 0) {
+          this.worldFeedbackEvents[writeIdx++] = ev;
+        }
+      }
+      this.worldFeedbackEvents.length = writeIdx;
+    }
 
     if (this.player.activeAction) {
       this.advanceActiveAction(deltaGameMinutes);
@@ -1857,6 +2027,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.posture = 'lying';
     this.pushLog('Deitou na cama para descansar...');
 
     const duration = ACTION_DURATION_MINUTES[furniture.kind];
@@ -1899,8 +2070,10 @@ export class GameEngine {
     if (action.remainingMinutes <= 0.001) {
       if (action.kind === 'work') {
         needs.money += WORK_SHIFT_PAY;
+        this.emitWorldFeedback('money', '💵', `+$${WORK_SHIFT_PAY}`);
         this.pushLog(`Turno concluído em ${action.poiName} (+$${WORK_SHIFT_PAY}).`);
       } else if (action.kind === 'home' || action.kind === 'bed') {
+        this.emitWorldFeedback('energy', '⚡', 'Descansado');
         this.pushLog('Descanso concluído. Você se sente revigorado.');
       } else if (action.kind === 'market') {
         this.pushLog(`Refeição concluída em ${action.poiName}.`);
@@ -1909,6 +2082,9 @@ export class GameEngine {
       }
       this.player.activeAction = null;
       this.player.insidePoiId = null;
+      if (!this.car.inCar) {
+        this.player.posture = 'standing';
+      }
     }
   }
 
@@ -2125,6 +2301,9 @@ export class GameEngine {
     this.player.vx = res.state.vx;
     this.player.vy = res.state.vy;
     this.player.speed = res.state.speed;
+    if (this.player.speed > 0.05) {
+      this.player.posture = 'standing';
+    }
     this.player.facingAngle = res.state.facingAngle;
     this.player.angularVelocity = res.state.angularVelocity;
     this.player.lookAngle = res.state.lookAngle;
@@ -2370,6 +2549,27 @@ export class GameEngine {
         });
       }
 
+      options.push({
+        id: 'car:headlights',
+        kind: 'car_headlights',
+        label: this.car.headlightsOn ? 'Apagar Faróis' : 'Acender Faróis',
+        icon: '💡',
+        targetTx: this.car.tileX,
+        targetTy: this.car.tileY,
+        priority: 76,
+        detail: 'Alterna os faróis do carro (L)',
+      });
+      options.push({
+        id: 'car:horn',
+        kind: 'car_horn',
+        label: 'Buzinar',
+        icon: '📣',
+        targetTx: this.car.tileX,
+        targetTy: this.car.tileY,
+        priority: 74,
+        detail: 'Toca a buzina e alerta pedestres próximos (H)',
+      });
+
       return options.sort((a, b) => b.priority - a.priority);
     }
 
@@ -2597,39 +2797,45 @@ export class GameEngine {
             }
           }
           break;
-        case 'stove':
+        case 'stove': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:stove:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Cozinhar Refeição',
+            label: isOn ? 'Desligar Fogão' : 'Cozinhar Refeição',
             icon: '🍳',
             targetTx: fx,
             targetTy: fy,
             priority: 84,
           });
           break;
-        case 'sink':
+        }
+        case 'sink': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:sink:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Lavar o Rosto',
+            label: isOn ? 'Fechar Torneira' : 'Lavar o Rosto',
             icon: '🚰',
             targetTx: fx,
             targetTy: fy,
             priority: 78,
           });
           break;
-        case 'shower':
+        }
+        case 'shower': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:shower:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Tomar Banho',
+            label: isOn ? 'Desligar Chuveiro' : 'Tomar Banho',
             icon: '🚿',
             targetTx: fx,
             targetTy: fy,
             priority: 80,
           });
           break;
+        }
         case 'toilet':
           options.push({
             id: `appliance:toilet:${furniture.id}`,
@@ -2641,28 +2847,45 @@ export class GameEngine {
             priority: 76,
           });
           break;
-        case 'tv':
+        case 'tv': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:tv:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Assistir TV',
+            label: isOn ? 'Desligar TV' : 'Assistir TV',
             icon: '📺',
             targetTx: fx,
             targetTy: fy,
             priority: 78,
           });
           break;
-        case 'radio':
+        }
+        case 'radio': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:radio:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Ouvir Rádio',
+            label: isOn ? 'Desligar Rádio' : 'Ouvir Rádio',
             icon: '📻',
             targetTx: fx,
             targetTy: fy,
             priority: 76,
           });
           break;
+        }
+        case 'lamp': {
+          const isOn = this.activeAppliances.has(furniture.id);
+          options.push({
+            id: `appliance:lamp:${furniture.id}`,
+            kind: 'appliance_use',
+            label: isOn ? 'Apagar Abajur' : 'Acender Abajur',
+            icon: '💡',
+            targetTx: fx,
+            targetTy: fy,
+            priority: 74,
+          });
+          break;
+        }
         case 'sofa':
           options.push({
             id: `appliance:sofa:${furniture.id}`,
@@ -2697,17 +2920,19 @@ export class GameEngine {
             disabled: this.player.needs.money < CLINIC_CARE_COST,
           });
           break;
-        case 'coffee_machine':
+        case 'coffee_machine': {
+          const isOn = this.activeAppliances.has(furniture.id);
           options.push({
             id: `appliance:coffee_machine:${furniture.id}`,
             kind: 'appliance_use',
-            label: 'Preparar Café',
+            label: isOn ? 'Desligar Cafeteira' : 'Preparar Café',
             icon: '☕',
             targetTx: fx,
             targetTy: fy,
             priority: 84,
           });
           break;
+        }
         case 'cabinet': {
           const searched = this.searchedContainers.has(furniture.id);
           options.push({
@@ -3051,9 +3276,11 @@ export class GameEngine {
         const rKey = option.id.slice('light:toggle:'.length);
         if (this.litRooms.has(rKey)) {
           this.litRooms.delete(rKey);
+          this.emitWorldFeedback('appliance', '💡', 'Luz OFF');
           this.pushLog('Você apagou a luz do cômodo.');
         } else {
           this.litRooms.add(rKey);
+          this.emitWorldFeedback('appliance', '💡', 'Luz ON');
           this.pushLog('Você acendeu a luz do cômodo.');
         }
         return true;
@@ -3061,7 +3288,8 @@ export class GameEngine {
 
       case 'appliance_use': {
         const parts = option.id.split(':');
-        const applianceKind = parts[1];
+        const applianceKind = parts[1] ?? '';
+        const furnitureId = option.id.slice(`appliance:${applianceKind}:`.length);
         const h = hashCoords(
           this.seedHash ^ (this.interactionCounter * 2246822519),
           option.targetTx,
@@ -3069,41 +3297,97 @@ export class GameEngine {
         );
         switch (applianceKind) {
           case 'stove':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '🍳', 'Fogão OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você desligou o fogão.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.hunger = clampNeed(this.player.needs.hunger + 22);
             this.player.needs.energy = clampNeed(this.player.needs.energy - 3);
+            this.emitWorldFeedback('hunger', '🍳', '+22 Fome', option.targetTx, option.targetTy);
             this.pushLog('Você preparou uma refeição quente no fogão (+22 fome).');
             return true;
           case 'sink':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '🚰', 'Torneira OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você fechou a torneira da pia.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 6);
             this.player.needs.health = clampNeed(this.player.needs.health + 2);
+            this.emitWorldFeedback('energy', '⚡', '+6', option.targetTx, option.targetTy);
             this.pushLog('Você lavou o rosto na pia e se sentiu revigorado (+6 energia, +2 saúde).');
             return true;
           case 'shower':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '🚿', 'Chuveiro OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você desligou o chuveiro.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 14);
             this.player.needs.health = clampNeed(this.player.needs.health + 4);
+            this.emitWorldFeedback('energy', '⚡', '+14', option.targetTx, option.targetTy);
             this.pushLog('Você tomou um banho relaxante (+14 energia, +4 saúde).');
             return true;
           case 'toilet':
             this.player.needs.energy = clampNeed(this.player.needs.energy + 5);
+            this.emitWorldFeedback('energy', '⚡', '+5', option.targetTx, option.targetTy);
             this.pushLog('Você usou o banheiro e se sentiu mais confortável (+5 energia).');
             return true;
           case 'tv':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '📺', 'TV OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você desligou a TV.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 5);
+            this.emitWorldFeedback('appliance', '📺', 'TV ON', option.targetTx, option.targetTy);
             this.pushLog(TV_BROADCASTS[h % TV_BROADCASTS.length]!);
             return true;
           case 'radio':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '📻', 'Rádio OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você desligou o rádio.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 4);
+            this.emitWorldFeedback('appliance', '📻', 'Rádio ON', option.targetTx, option.targetTy);
             this.pushLog(RADIO_BROADCASTS[h % RADIO_BROADCASTS.length]!);
             return true;
+          case 'lamp':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '💡', 'Abajur OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você apagou o abajur.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
+            this.emitWorldFeedback('appliance', '💡', 'Abajur ON', option.targetTx, option.targetTy);
+            this.pushLog('Você acendeu o abajur.');
+            return true;
           case 'sofa':
+            this.player.posture = 'seated';
             this.player.needs.energy = clampNeed(this.player.needs.energy + 12);
             if (this.player.needs.hunger > 40) {
               this.player.needs.health = clampNeed(this.player.needs.health + 2);
             }
+            this.emitWorldFeedback('energy', '⚡', '+12', option.targetTx, option.targetTy);
             this.pushLog('Você descansou no sofá por alguns minutos (+12 energia).');
             return true;
           case 'chair':
+            this.player.posture = 'seated';
             this.player.needs.energy = clampNeed(this.player.needs.energy + 7);
+            this.emitWorldFeedback('energy', '⚡', '+7', option.targetTx, option.targetTy);
             this.pushLog('Você sentou na cadeira para recuperar o fôlego (+7 energia).');
             return true;
           case 'medical_bed':
@@ -3111,15 +3395,25 @@ export class GameEngine {
               this.pushLog(`Sem dinheiro suficiente ($${CLINIC_CARE_COST}) para atendimento.`);
               return false;
             }
+            this.player.posture = 'lying';
             this.player.needs.money = Math.max(0, this.player.needs.money - CLINIC_CARE_COST);
             this.player.needs.health = clampNeed(this.player.needs.health + 45);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 15);
+            this.emitWorldFeedback('health', '❤️', '+45 Saúde', option.targetTx, option.targetTy);
             this.pushLog(
               `Atendimento médico realizado (-$${CLINIC_CARE_COST}, +45 saúde, +15 energia).`,
             );
             return true;
           case 'coffee_machine':
+            if (this.activeAppliances.has(furnitureId)) {
+              this.activeAppliances.delete(furnitureId);
+              this.emitWorldFeedback('appliance', '☕', 'Cafeteira OFF', option.targetTx, option.targetTy);
+              this.pushLog('Você desligou a máquina de café.');
+              return true;
+            }
+            this.activeAppliances.add(furnitureId);
             this.player.needs.energy = clampNeed(this.player.needs.energy + 16);
+            this.emitWorldFeedback('energy', '☕', '+16 ⚡', option.targetTx, option.targetTy);
             this.pushLog('Você preparou um café fresco na máquina (+16 energia).');
             return true;
           default:
@@ -3224,11 +3518,23 @@ export class GameEngine {
         return true;
       }
 
+      case 'car_headlights': {
+        this.toggleCarHeadlights();
+        return true;
+      }
+
+      case 'car_horn': {
+        this.honkCarHorn();
+        return true;
+      }
+
       case 'bench_rest': {
+        this.player.posture = 'seated';
         this.player.needs.energy = clampNeed(this.player.needs.energy + 10);
         if (this.player.needs.hunger > 40) {
           this.player.needs.health = clampNeed(this.player.needs.health + 2);
         }
+        this.emitWorldFeedback('energy', '⚡', '+10');
         this.pushLog('Você descansou no banco da praça observando a cidade (+10 energia).');
         return true;
       }
@@ -3237,6 +3543,7 @@ export class GameEngine {
         this.player.needs.hunger = clampNeed(this.player.needs.hunger + 6);
         this.player.needs.energy = clampNeed(this.player.needs.energy + 8);
         this.player.needs.health = clampNeed(this.player.needs.health + 2);
+        this.emitWorldFeedback('energy', '💧', '+8 ⚡');
         this.pushLog('Você bebeu água fresca (+6 fome, +8 energia, +2 saúde).');
         return true;
       }
@@ -3267,6 +3574,7 @@ export class GameEngine {
         const item = FOOD_CATALOG[itemId];
         this.player.needs.money = Math.max(0, this.player.needs.money - VENDING_PRICE);
         this.addItemToSlots(this.inventoryItems, itemId, 1);
+        this.emitWorldFeedback('money', '💸', `-$${VENDING_PRICE}`);
         this.pushLog(`Comprou ${item.icon} ${item.name} na máquina de vendas (-$${VENDING_PRICE}).`);
         return true;
       }
@@ -3281,6 +3589,7 @@ export class GameEngine {
           this.player.needs.money += ATM_DAILY_BONUS;
           lines[0] = `Saldo disponível: $${Math.round(this.player.needs.money)}`;
           lines.push(`Rendimento diário creditado: +$${ATM_DAILY_BONUS}!`);
+          this.emitWorldFeedback('money', '💵', `+$${ATM_DAILY_BONUS}`);
           this.pushLog(`Caixa Eletrônico: rendimento diário de +$${ATM_DAILY_BONUS} creditado.`);
         } else {
           lines.push('Rendimento diário já retirado hoje. Volte amanhã!');

@@ -215,6 +215,8 @@ export function createDefaultCarState(
     wheelSpinPhase: 0,
     surface,
     controlMode: 'autopilot',
+    headlightsOn: false,
+    hornTimer: 0,
   };
 }
 
