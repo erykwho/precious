@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DevNeedKey,
   FoodItemId,
   GameEngine,
   GameSnapshot,
@@ -60,6 +61,13 @@ export function App() {
       return true;
     }
   });
+  const [devMode, setDevMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('precious:devMode') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
 
@@ -87,6 +95,18 @@ export function App() {
     });
   }, []);
 
+  const handleToggleDevMode = useCallback(() => {
+    setDevMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('precious:devMode', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const persistEngine = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) {
@@ -94,6 +114,47 @@ export function App() {
     }
     void storage.saveCurrentLife(engine.serialize());
   }, []);
+
+  const handleDevAddMoney = useCallback(
+    (amount: number) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      if (engine.devAddMoney(amount)) {
+        setSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine],
+  );
+
+  const handleDevSetNeed = useCallback(
+    (need: DevNeedKey, value: number) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      if (engine.devSetNeed(need, value)) {
+        const updated = engine.getSnapshot();
+        setSnapshot(updated);
+        persistEngine();
+        if (
+          updated.status === 'dead' &&
+          updated.summary &&
+          recordedDeathSeedRef.current !== updated.seed
+        ) {
+          recordedDeathSeedRef.current = updated.seed;
+          setSettingsOpen(false);
+          void storage.appendMemorial(updated.summary).then(async () => {
+            const list = await storage.loadMemorial();
+            setMemorial(list);
+          });
+        }
+      }
+    },
+    [persistEngine],
+  );
 
   const startNewLife = useCallback(() => {
     const fresh = new GameEngine({ seed: generateRandomSeed() });
@@ -680,11 +741,17 @@ export function App() {
         <SettingsModal
           minimapVisible={minimapVisible}
           showLogs={showLogs}
+          devMode={devMode}
+          needs={snapshot?.player.needs ?? null}
+          isAlive={snapshot?.status === 'alive'}
           memorialCount={memorial.length}
           canInstallPwa={canInstall}
           updatingApp={updatingApp}
           onToggleMinimap={handleToggleMinimap}
           onToggleLogs={handleToggleLogs}
+          onToggleDevMode={handleToggleDevMode}
+          onDevAddMoney={handleDevAddMoney}
+          onDevSetNeed={handleDevSetNeed}
           onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onOpenChangelog={() => setChangelogOpen(true)}
