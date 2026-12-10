@@ -1,0 +1,96 @@
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  highlights: ReadonlyArray<string>;
+}
+
+export const APP_VERSION = '0.9.0';
+
+export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '0.9.0',
+    date: '10/12/2026',
+    title: 'Histórico de Versões & Changelog',
+    highlights: [
+      'Botão de versão/changelog no HUD para saber exatamente qual versão está rodando.',
+      'Histórico completo de atualizações acessível dentro do jogo.',
+    ],
+  },
+  {
+    version: '0.8.0',
+    date: '10/12/2026',
+    title: '100 Personas de NPC, Conversas e Quarteirões Maiores',
+    highlights: [
+      'Quarteirões maiores (24×24) com múltiplas casas, ruas de 2 faixas e calçadas largas.',
+      'Trabalho e Mercado como pequenos prédios comerciais sem interior (o personagem entra lá dentro).',
+      '100 personas únicas de NPC com casas próprias, caminhada lenta realista e visuais diversos.',
+      'Dicionário extenso de conversas por perfil com opções de resposta selecionáveis.',
+    ],
+  },
+  {
+    version: '0.7.0',
+    date: '10/12/2026',
+    title: 'Mini Mapa e Controle Arrastar para Mover',
+    highlights: [
+      'Mini Mapa no HUD mostrando o jogador, sua Casa e seu Trabalho alinhados à visão isométrica.',
+      'Segurar e arrastar agora movimenta o personagem por padrão.',
+      'Botão 🗺 dedicado para alternar para o Modo Navegação de Mapa.',
+    ],
+  },
+  {
+    version: '0.6.0',
+    date: '10/12/2026',
+    title: 'Inventário Portátil e Animação de Caminhada',
+    highlights: [
+      'Inventário portátil com dinheiro e comidas realistas (banana, maçã, barra de cereal, salgadinho, sanduíche).',
+      'Menus interativos para comprar comida no Mercado e retirar gratuitamente da Geladeira de casa.',
+      'Animação articulada de caminhada em 8 quadros nas 4 direções.',
+    ],
+  },
+  {
+    version: '0.5.0',
+    date: '10/12/2026',
+    title: 'Ritmo Realista, Moodles Circulares e Utilidades',
+    highlights: [
+      'Velocidade do tempo ajustada para 1 dia no jogo = 1 hora real.',
+      'Estados do personagem movidos para a lateral em formato circular, exibidos apenas em atenção ou crítico.',
+      'Botões Nova Vida e Forçar Atualização (limpeza de cache do PWA).',
+    ],
+  },
+  {
+    version: '0.4.0',
+    date: '10/12/2026',
+    title: 'Gráficos 2× Semi-Realistas e Casas Vizinhas',
+    highlights: [
+      'Sprites 2× HiDPI com texturas procedurais de reboco, madeira, telhas e asfalto.',
+      'Casas vizinhas procedurais com plantas, telhados variados e portas trancadas.',
+    ],
+  },
+  {
+    version: '0.3.0',
+    date: '10/12/2026',
+    title: 'Casa em Tamanho Real e Visão Estilo Project Zomboid',
+    highlights: [
+      'Casa do jogador com 4 cômodos (Quarto, Banheiro, Cozinha e Sala), portas, janelas e móveis.',
+      'Cone de visão direcional, fog-of-war em 3 estados, fade de telhado e cutaway de paredes.',
+    ],
+  },
+  {
+    version: '0.2.0',
+    date: '09/12/2026',
+    title: 'PWA Offline e Eventos Aleatórios',
+    highlights: [
+      'Aplicativo instalável no celular (PWA) com suporte offline.',
+      'Eventos aleatórios determinísticos com encontro de NPC hostil e 100% de sobrevivência ao entregar dinheiro.',
+    ],
+  },
+  {
+    version: '0.1.0',
+    date: '09/12/2026',
+    title: 'MVP Inicial — Precious',
+    highlights: [
+      'Mundo isométrico aberto com simulação determinística, necessidades, trabalho, permadeath e Memorial.',
+    ],
+  },
+];

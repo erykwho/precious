@@ -1,4 +1,5 @@
 import { GameSnapshot, GameSpeed, formatClockTime } from '@precious/core';
+import { APP_VERSION } from '../changelog/changelogData';
 import { MiniMap } from './MiniMap';
 
 interface HudProps {
@@ -11,6 +12,7 @@ interface HudProps {
   onCancelAction: () => void;
   onOpenInventory: () => void;
   onOpenMemorial: () => void;
+  onOpenChangelog: () => void;
   onRequestNewLife: () => void;
   onForceUpdate: () => void;
 }
@@ -70,6 +72,7 @@ export function Hud({
   onCancelAction,
   onOpenInventory,
   onOpenMemorial,
+  onOpenChangelog,
   onRequestNewLife,
   onForceUpdate,
 }: HudProps) {
@@ -156,6 +159,15 @@ export function Hud({
             aria-label="Forçar atualização do jogo"
           >
             {updatingApp ? '↻ Atualizando...' : '↻ Atualizar'}
+          </button>
+          <button
+            type="button"
+            className="utility-btn"
+            onClick={onOpenChangelog}
+            aria-label="Abrir histórico de mudanças e versão"
+            title="Ver versão e histórico de mudanças"
+          >
+            📜 v{APP_VERSION}
           </button>
         </div>
 
