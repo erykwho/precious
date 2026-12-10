@@ -179,6 +179,73 @@ function drawWallLine(
   return g.moveTo(p0[0], p0[1]).lineTo(p1[0], p1[1]);
 }
 
+export interface EdgeStateOverlayParams {
+  isLocked: boolean;
+  isHomeLock: boolean;
+  isWindowOpen: boolean;
+  isCurtainClosed: boolean;
+}
+
+/**
+ * Draws dynamic M4 visual state overlays on a reusable per-edge Graphics node:
+ * - Locked door padlock badge (amber for player_home lock, red for locked neighbor door)
+ * - Closed curtains (opaque pleated drape + curtain rod blocking window pane)
+ * - Open window (darkened lower aperture + raised sash + subtle airflow wisps)
+ */
+export function drawEdgeStateOverlay(
+  g: Graphics,
+  side: 'north' | 'west',
+  state: EdgeStateOverlayParams,
+): void {
+  g.clear();
+
+  if (state.isLocked) {
+    const center = wallPoint(side, 0, 0.055, 17);
+    g.circle(center[0], center[1], 5.5).fill({ color: 0x0f172a, alpha: 0.88 });
+    const bodyColor = state.isHomeLock ? 0xf59e0b : 0xef4444;
+    // Shackle arc
+    g.arc(center[0], center[1] - 1.5, 2.2, Math.PI, 0).stroke({ color: 0xf8fafc, width: 1.3 });
+    // Lock body
+    g.roundRect(center[0] - 2.8, center[1] - 1.2, 5.6, 4.4, 1).fill(bodyColor);
+    g.circle(center[0], center[1] + 1, 0.9).fill(0x0f172a);
+    return;
+  }
+
+  if (state.isCurtainClosed) {
+    drawWallQuad(g, side, -0.28, 0.28, 14, 32, 0.045)
+      .fill(0xfef3c7)
+      .stroke({ color: 0x92400e, width: 1.1 });
+    for (const pleat of [-0.14, 0, 0.14]) {
+      drawWallLine(g, side, pleat, 14.5, pleat, 31.5, 0.048).stroke({
+        color: 0xd6d3d1,
+        width: 1,
+      });
+    }
+    drawWallLine(g, side, -0.32, 32.5, 0.32, 32.5, 0.052).stroke({
+      color: 0x78350f,
+      width: 1.6,
+    });
+    return;
+  }
+
+  if (state.isWindowOpen) {
+    // Darkened open lower sash aperture
+    drawWallQuad(g, side, -0.24, 0.24, 14, 22, 0.04).fill({ color: 0x0f172a, alpha: 0.65 });
+    // Raised sash bar
+    drawWallLine(g, side, -0.26, 22.5, 0.26, 22.5, 0.046).stroke({
+      color: 0xf8fafc,
+      width: 1.5,
+    });
+    // Subtle cyan airflow wisps
+    const w0 = wallPoint(side, -0.14, 0.052, 17);
+    const w1 = wallPoint(side, 0.14, 0.052, 18.5);
+    g.moveTo(w0[0], w0[1]).lineTo(w1[0], w1[1]).stroke({ color: 0x7dd3fc, width: 1.2, alpha: 0.8 });
+    const w2 = wallPoint(side, -0.1, 0.052, 19.5);
+    const w3 = wallPoint(side, 0.16, 0.052, 20.5);
+    g.moveTo(w2[0], w2[1]).lineTo(w3[0], w3[1]).stroke({ color: 0x7dd3fc, width: 1.1, alpha: 0.65 });
+  }
+}
+
 /**
  * Renders architectural windowStyle (4) & doorStyle (4) overlays on camera-facing exterior facades.
  * Baked once per chunk (zero per-frame allocations) and hidden cleanly during wall cutaway.

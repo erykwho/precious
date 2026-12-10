@@ -123,6 +123,9 @@ const SOLID_PROP_KINDS = new Set<StreetPropKind>([
   'bench',
   'notice_board',
   'fuel_pump',
+  'vending_machine',
+  'atm',
+  'water_fountain',
 ]);
 
 const INTERACTIVE_PROP_KINDS = new Set<StreetPropKind>([
@@ -134,6 +137,9 @@ const INTERACTIVE_PROP_KINDS = new Set<StreetPropKind>([
   'fountain',
   'notice_board',
   'fuel_pump',
+  'vending_machine',
+  'atm',
+  'water_fountain',
 ]);
 
 const VEHICLE_COLORS: ReadonlyArray<number> = [
@@ -1030,6 +1036,131 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     // Bollards along commercial curb edge
     tryAddProp('bollard', b.minTx, b.doorTile.ty + 1, 'S', 'Balizador');
     tryAddProp('bollard', b.maxTx, b.doorTile.ty + 1, 'S', 'Balizador');
+  }
+
+  // 3h. M4 Urban Services: water fountains (1 per park), vending machines & ATMs (1 per city)
+  const urbanServicePlacements: ReadonlyArray<{
+    kind: StreetPropKind;
+    label: string;
+    facing: CardinalFacing;
+    candidates: ReadonlyArray<[number, number]>;
+  }> = [
+    // Water fountains in the 3 city parks
+    {
+      kind: 'water_fountain',
+      label: 'Bebedouro da Praça',
+      facing: 'S',
+      candidates: [
+        [29, 25],
+        [31, 25],
+        [29, 27],
+        [28, 28],
+      ],
+    },
+    {
+      kind: 'water_fountain',
+      label: 'Bebedouro do Mirante',
+      facing: 'S',
+      candidates: [
+        [69, 34],
+        [71, 34],
+        [69, 35],
+        [71, 35],
+      ],
+    },
+    {
+      kind: 'water_fountain',
+      label: 'Bebedouro da Serra',
+      facing: 'S',
+      candidates: [
+        [39, 65],
+        [36, 65],
+        [39, 67],
+        [36, 67],
+      ],
+    },
+    // Vending machines (1 per city)
+    {
+      kind: 'vending_machine',
+      label: 'Máquina de Vendas',
+      facing: 'S',
+      candidates: [
+        [15, 7],
+        [20, 4],
+        [30, 11],
+        [23, 10],
+        [15, 10],
+      ],
+    },
+    {
+      kind: 'vending_machine',
+      label: 'Máquina de Vendas',
+      facing: 'S',
+      candidates: [
+        [61, 15],
+        [67, 12],
+        [79, 15],
+        [69, 31],
+        [61, 16],
+      ],
+    },
+    {
+      kind: 'vending_machine',
+      label: 'Máquina de Vendas',
+      facing: 'S',
+      candidates: [
+        [55, 67],
+        [60, 68],
+        [27, 52],
+        [60, 55],
+        [55, 68],
+      ],
+    },
+    // ATMs (1 per city)
+    {
+      kind: 'atm',
+      label: 'Caixa Eletrônico — Vila Aurora',
+      facing: 'S',
+      candidates: [
+        [34, 11],
+        [26, 11],
+        [16, 10],
+        [36, 11],
+        [31, 11],
+      ],
+    },
+    {
+      kind: 'atm',
+      label: 'Caixa Eletrônico — Porto Sol',
+      facing: 'S',
+      candidates: [
+        [66, 16],
+        [78, 15],
+        [86, 15],
+        [74, 31],
+        [73, 15],
+      ],
+    },
+    {
+      kind: 'atm',
+      label: 'Caixa Eletrônico — Serra Verde',
+      facing: 'S',
+      candidates: [
+        [65, 56],
+        [61, 56],
+        [55, 68],
+        [32, 52],
+        [59, 68],
+      ],
+    },
+  ];
+
+  for (const placement of urbanServicePlacements) {
+    for (const [tx, ty] of placement.candidates) {
+      if (tryAddProp(placement.kind, tx, ty, placement.facing, placement.label)) {
+        break;
+      }
+    }
   }
 
   // =========================================================================

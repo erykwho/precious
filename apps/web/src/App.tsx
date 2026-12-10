@@ -5,6 +5,7 @@ import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { ChangelogModal } from './ui/ChangelogModal';
+import { ContextActionBar } from './ui/ContextActionBar';
 import { DeathModal } from './ui/DeathModal';
 import { DialogueModal } from './ui/DialogueModal';
 import { EventModal } from './ui/EventModal';
@@ -12,6 +13,7 @@ import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
 import { InventoryModal } from './ui/InventoryModal';
 import { MemorialModal } from './ui/MemorialModal';
+import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { WorldMapModal } from './ui/WorldMapModal';
 
@@ -387,6 +389,69 @@ export function App() {
     persistEngine();
   }, [persistEngine]);
 
+  const handleExecuteInteraction = useCallback(
+    (interactionId: string) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      if (engine.executeWorldInteraction(interactionId)) {
+        setSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine],
+  );
+
+  const handleTakeFromCarTrunk = useCallback(
+    (itemId: FoodItemId) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      if (engine.takeFromCarTrunk(itemId)) {
+        setSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine],
+  );
+
+  const handleStoreInCarTrunk = useCallback(
+    (itemId: FoodItemId) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      if (engine.storeInCarTrunk(itemId)) {
+        setSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine],
+  );
+
+  const handleCloseNotice = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.closeNotice();
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
+  const anyModalOpen =
+    settingsOpen ||
+    inventoryOpen ||
+    memorialOpen ||
+    changelogOpen ||
+    worldMapOpen ||
+    confirmNewLifeOpen ||
+    Boolean(snapshot?.activeEvent) ||
+    Boolean(snapshot?.activeDialogue) ||
+    Boolean(snapshot?.activeMenu) ||
+    Boolean(snapshot?.activeNotice);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -410,6 +475,17 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
+
+      {snapshot &&
+        snapshot.status === 'alive' &&
+        !mapNavMode &&
+        !anyModalOpen &&
+        snapshot.nearbyInteractions.length > 0 && (
+          <ContextActionBar
+            interactions={snapshot.nearbyInteractions}
+            onExecute={handleExecuteInteraction}
+          />
+        )}
 
       {settingsOpen && (
         <SettingsModal
@@ -450,10 +526,21 @@ export function App() {
             menu={snapshot.activeMenu}
             inventory={snapshot.inventory}
             fridgeStock={snapshot.fridgeStock}
+            carTrunkStock={snapshot.carTrunkStock}
             onBuy={handleBuyFood}
             onTakeFromFridge={handleTakeFromFridge}
+            onTakeFromCarTrunk={handleTakeFromCarTrunk}
+            onStoreInCarTrunk={handleStoreInCarTrunk}
             onClose={handleCloseFoodMenu}
           />
+        )}
+
+      {snapshot?.status === 'alive' &&
+        !snapshot.activeEvent &&
+        !snapshot.activeDialogue &&
+        !snapshot.activeMenu &&
+        snapshot.activeNotice && (
+          <NoticeBoardModal notice={snapshot.activeNotice} onClose={handleCloseNotice} />
         )}
 
       {inventoryOpen && snapshot?.status === 'alive' && (

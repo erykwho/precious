@@ -58,14 +58,14 @@ body,
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 44px;
+  padding: 0 10px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.56);
   border: 1px solid rgba(148, 163, 184, 0.18);
   backdrop-filter: blur(8px);
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   box-shadow: 0 4px 12px rgba(2, 6, 23, 0.22);
 }
 
@@ -106,7 +106,7 @@ body,
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  height: 36px;
+  height: 44px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.56);
   border: 1px solid rgba(148, 163, 184, 0.18);
@@ -114,8 +114,8 @@ body,
 }
 
 .speed-seg {
-  min-width: 32px;
-  height: 30px;
+  min-width: 40px;
+  height: 40px;
   padding: 0 7px;
   border-radius: 999px;
   border: none;
@@ -127,19 +127,25 @@ body,
   transition: background 0.15s ease, color 0.15s ease;
 }
 
+@media (min-width: 390px) {
+  .speed-seg {
+    min-width: 44px;
+  }
+}
+
 .speed-seg.active {
   background: rgba(56, 189, 248, 0.28);
   color: #f8fafc;
 }
 
 .hud-ghost-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.18);
   background: rgba(15, 23, 42, 0.56);
   color: #cbd5e1;
-  font-size: 1rem;
+  font-size: 1.05rem;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -203,21 +209,32 @@ body,
 
 .minimap-hide-btn {
   position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 22px;
-  height: 22px;
+  top: -12px;
+  right: -12px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(15, 23, 42, 0.82);
-  color: #94a3b8;
-  font-size: 0.62rem;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 0.66rem;
   font-weight: 700;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+}
+
+.minimap-hide-btn::before {
+  content: '';
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.86);
+  z-index: -1;
 }
 
 .minimap-hide-btn:active {
@@ -227,8 +244,8 @@ body,
 
 .minimap-restore-btn {
   pointer-events: auto;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.18);
   background: rgba(15, 23, 42, 0.5);
@@ -248,7 +265,7 @@ body,
 /* --- Right-side Circular Status Moodles (Attention & Critical only) --- */
 .status-rail {
   position: absolute;
-  top: max(54px, calc(env(safe-area-inset-top) + 48px));
+  top: max(60px, calc(env(safe-area-inset-top) + 56px));
   right: max(10px, env(safe-area-inset-right));
   z-index: 24;
   display: flex;
@@ -356,7 +373,7 @@ body,
   justify-content: space-between;
   gap: 10px;
   max-width: 100%;
-  padding: 6px 10px 6px 12px;
+  padding: 2px 3px 2px 12px;
   border-radius: 999px;
   background: rgba(2, 132, 199, 0.82);
   border: 1px solid rgba(125, 211, 252, 0.35);
@@ -366,14 +383,41 @@ body,
 }
 
 .cancel-action-btn {
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 56px;
+  padding: 0 14px;
   border-radius: 999px;
   border: none;
   background: rgba(15, 23, 42, 0.65);
   color: #f8fafc;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
+}
+
+.fuel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.64);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px);
+}
+
+.fuel-pill.low {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.fuel-pill.critical {
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(127, 29, 29, 0.78);
+  color: #fecaca;
 }
 
 .log-whisper {
@@ -395,17 +439,152 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 4px 12px;
+  min-height: 44px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid rgba(125, 211, 252, 0.45);
   background: rgba(14, 165, 233, 0.84);
   color: #ffffff;
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
   backdrop-filter: blur(8px);
+}
+
+/* --- Mobile-First Contextual Action Bar (M4) --- */
+.context-action-bar {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left));
+  right: max(62px, calc(env(safe-area-inset-right) + 54px));
+  bottom: max(100px, calc(env(safe-area-inset-bottom) + 92px));
+  z-index: 23;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.context-action-scroll {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  padding: 2px 4px;
+}
+
+.context-action-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.context-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.36);
+  cursor: pointer;
+}
+
+.context-pill-primary {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(14, 165, 233, 0.34);
+}
+
+.context-pill:active:not(:disabled) {
+  transform: scale(0.95);
+  background: rgba(30, 41, 59, 0.94);
+}
+
+.context-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* --- Non-Blocking City-Entry Banner (M4) --- */
+.city-entry-banner {
+  position: absolute;
+  top: max(60px, calc(env(safe-area-inset-top) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: min(86vw, 340px);
+  padding: 8px 18px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  backdrop-filter: blur(10px);
+  text-align: center;
+  animation: city-banner-fade 3.2s ease forwards;
+}
+
+.city-entry-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.02em;
+}
+
+.city-entry-sub {
+  font-size: 0.72rem;
+  color: #cbd5e1;
+}
+
+@keyframes city-banner-fade {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  12%,
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+
+/* --- Notice Board Modal Cards (M4) --- */
+.notice-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.notice-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  border-left: 3px solid #38bdf8;
+  color: #e2e8f0;
+  font-size: 0.86rem;
+  line-height: 1.4;
 }
 
 /* --- Bottom-Right Minimal Action Dock --- */
@@ -421,8 +600,8 @@ body,
 
 .dock-btn {
   position: relative;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.2);
   background: rgba(15, 23, 42, 0.56);
@@ -468,8 +647,10 @@ body,
 
 /* --- Shared small icon button (used inside modals) --- */
 .icon-btn {
-  width: 40px;
-  height: 40px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background: rgba(15, 23, 42, 0.78);

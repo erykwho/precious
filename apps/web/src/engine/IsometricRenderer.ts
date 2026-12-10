@@ -18,7 +18,9 @@ import {
   PoiKind,
   RoomKind,
   chunkKey,
+  edgeKey,
   getCityAtTile,
+  roomKey,
   tileKey,
 } from '@precious/core';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
@@ -27,12 +29,15 @@ import {
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
+  drawEdgeStateOverlay,
 } from './buildingExteriorRenderer';
 import { FurnitureVisual, createFurnitureVisual } from './furnitureRenderer';
 import {
   bakeChunkDecals,
   createParkedVehicleVisual,
   createStreetPropVisual,
+  isoLocal,
+  shadeHex,
 } from './streetscapeRenderer';
 
 const MIN_ZOOM = 0.6;
@@ -40,6 +45,9 @@ const MAX_ZOOM = 2.4;
 const TAP_THRESHOLD_PX = 12;
 
 const TINT_VISIBLE = 0xffffff;
+const TINT_VISIBLE_LIT = 0xfff4d2;
+const TINT_VISIBLE_DIM = 0xb8c7dc;
+const TINT_SEARCHED = 0xa8b8cc;
 const TINT_EXPLORED = 0x5c6d85;
 const TINT_UNSEEN = 0x0b1120;
 
@@ -144,6 +152,8 @@ interface DynamicEdgeRef {
   side: 'north' | 'west';
   sprite: Sprite;
   overlay: Graphics | null;
+  stateOverlay: Graphics | null;
+  lastStateKey: string;
   buildingId: string | null;
   facadeTint: number;
   isExteriorFront: boolean;
@@ -163,9 +173,10 @@ interface BuiltChunk {
   rugItems: Array<Container | Sprite | Graphics>;
   depthItems: Array<Container | Sprite | Graphics | Text>;
   roofs: BuildingRoofRef[];
-  interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null }>;
+  interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null; roomKind: RoomKind }>;
   edges: DynamicEdgeRef[];
   furniture: FurnitureVisual[];
+  streetPropVisuals: Map<string, { root: Container | Graphics; interactive: boolean }>;
 }
 
 function findBuildingForTile(
@@ -257,6 +268,7 @@ export class IsometricRenderer {
   private readonly decalLayer = new Container();
   private readonly rugLayer = new Container();
   private readonly pathLayer = new Graphics();
+  private readonly highlightLayer = new Graphics();
   private readonly depthLayer = new Container();
   private readonly roofLayer = new Container();
   private readonly nightOverlay = new Graphics();
@@ -362,6 +374,7 @@ export class IsometricRenderer {
     this.worldContainer.addChild(this.decalLayer);
     this.worldContainer.addChild(this.rugLayer);
     this.worldContainer.addChild(this.pathLayer);
+    this.worldContainer.addChild(this.highlightLayer);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
 
@@ -422,6 +435,7 @@ export class IsometricRenderer {
     this.syncChunks(visibleChunks);
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
     this.renderPath(snapshot);
+    this.renderProximityHighlight(snapshot);
     this.renderActors(snapshot, dtSeconds);
     this.updateCamera(snapshot);
     this.updateHoldSteering(dtSeconds);
@@ -478,7 +492,10 @@ export class IsometricRenderer {
     const atlas = this.atlas!;
     const groundContainer = new Container();
     const depthItems: Array<Container | Sprite | Graphics | Text> = [];
-    const interiorFloors = new Map<string, { sprite: Sprite; buildingId: string | null }>();
+    const interiorFloors = new Map<
+      string,
+      { sprite: Sprite; buildingId: string | null; roomKind: RoomKind }
+    >();
     const edges: DynamicEdgeRef[] = [];
     const rugItems: Array<Container | Sprite | Graphics> = [];
     const furniture: FurnitureVisual[] = [];
@@ -508,11 +525,13 @@ export class IsometricRenderer {
         floorSprite.position.set(pos.x, pos.y);
         groundContainer.addChild(floorSprite);
 
-        if (chunk.rooms[tKey] !== undefined) {
+        const roomKind = chunk.rooms[tKey];
+        if (roomKind !== undefined) {
           const ownerBuilding = findBuildingForTile(chunk.buildings, tx, ty);
           interiorFloors.set(tKey, {
             sprite: floorSprite,
             buildingId: ownerBuilding?.id ?? null,
+            roomKind,
           });
         }
 
@@ -581,12 +600,24 @@ export class IsometricRenderer {
           }
         }
 
+        let stateOverlay: Graphics | null = null;
+        if (edgeKind !== 'wall') {
+          stateOverlay = new Graphics();
+          stateOverlay.position.set(pos.x, pos.y);
+          stateOverlay.zIndex = (tx + ty) * 10 - 1.4;
+          stateOverlay.visible = false;
+          this.depthLayer.addChild(stateOverlay);
+          depthItems.push(stateOverlay);
+        }
+
         edges.push({
           tx,
           ty,
           side,
           sprite,
           overlay,
+          stateOverlay,
+          lastStateKey: '',
           buildingId: match.building?.id ?? null,
           facadeTint,
           isExteriorFront: match.isExteriorFront,
@@ -694,10 +725,14 @@ export class IsometricRenderer {
     }
 
     // 5. Street props, perimeter fences/hedges, and park landmarks (Y-sorted in depthLayer)
+    const streetPropVisuals = new Map<string, { root: Container | Graphics; interactive: boolean }>();
     for (const prop of chunk.streetProps ?? []) {
       const item = createStreetPropVisual(prop);
       this.depthLayer.addChild(item);
       depthItems.push(item);
+      if (prop.interactive) {
+        streetPropVisuals.set(prop.id, { root: item, interactive: true });
+      }
     }
 
     // 6. Ambient parked vehicles (Y-sorted in depthLayer)
@@ -717,6 +752,7 @@ export class IsometricRenderer {
       interiorFloors,
       edges,
       furniture,
+      streetPropVisuals,
     };
   }
 
@@ -744,6 +780,11 @@ export class IsometricRenderer {
 
     const visibleSet = new Set(snapshot.visibility.visibleTiles);
     const exploredSet = new Set(snapshot.visibility.exploredTiles);
+    const litRoomsSet = new Set(snapshot.litRooms ?? []);
+    const lockedDoorsSet = new Set(snapshot.lockedDoors ?? []);
+    const openWindowsSet = new Set(snapshot.openWindows ?? []);
+    const closedCurtainsSet = new Set(snapshot.closedCurtains ?? []);
+    const searchedSet = new Set(snapshot.searchedContainers ?? []);
     const playerDepth = snapshot.player.x + snapshot.player.y;
 
     for (const built of this.builtChunks.values()) {
@@ -755,14 +796,15 @@ export class IsometricRenderer {
         roof.container.visible = roof.alpha > 0.02;
       }
 
-      // 2. Interior floors: 3-state PZ Fog-of-War inside active building; hidden under roofs elsewhere
+      // 2. Interior floors: 3-state PZ Fog-of-War + litRooms warm glow vs dim unlit tint
       for (const [tKey, entry] of built.interiorFloors.entries()) {
         const insideThisBuilding =
           activeBuildingId !== null && entry.buildingId === activeBuildingId;
         if (!insideThisBuilding) {
           entry.sprite.tint = TINT_UNSEEN;
         } else if (visibleSet.has(tKey)) {
-          entry.sprite.tint = TINT_VISIBLE;
+          const rKey = entry.buildingId ? roomKey(entry.buildingId, entry.roomKind) : '';
+          entry.sprite.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : TINT_VISIBLE_DIM;
         } else if (exploredSet.has(tKey)) {
           entry.sprite.tint = TINT_EXPLORED;
         } else {
@@ -770,10 +812,11 @@ export class IsometricRenderer {
         }
       }
 
-      // 3. Edges: live door state, per-building cutaway, and facade palette tint
+      // 3. Edges: live door/lock/window/curtain state, per-building cutaway, and facade palette tint
       for (const ref of built.edges) {
         const currentEdge =
           built.chunk.edges[tileKey(ref.tx, ref.ty)]?.[ref.side] ?? 'none';
+        const eKey = edgeKey(ref.tx, ref.ty, ref.side);
         const insideThisBuilding =
           activeBuildingId !== null && ref.buildingId === activeBuildingId;
         const edgeDepth = ref.tx + ref.ty;
@@ -791,10 +834,16 @@ export class IsometricRenderer {
         ref.sprite.width = 64;
         ref.sprite.height = 96;
 
+        const isLocked = currentEdge === 'door_locked' || lockedDoorsSet.has(eKey);
+        const isHomeLock = lockedDoorsSet.has(eKey);
+        const isWindowOpen = currentEdge === 'window' && openWindowsSet.has(eKey);
+        const isCurtainClosed = currentEdge === 'window' && closedCurtainsSet.has(eKey);
+        const effectiveTint = isLocked ? shadeHex(ref.facadeTint, 0.78) : ref.facadeTint;
+
         if (!insideThisBuilding) {
           // Closed/neighbor building: render only exterior facade walls (mobile GPU optimization)
           ref.sprite.visible = ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.tint = ref.facadeTint;
+          ref.sprite.tint = effectiveTint;
           ref.sprite.alpha = 1;
         } else {
           const neighborKey =
@@ -807,7 +856,7 @@ export class IsometricRenderer {
           const isExp = exploredSet.has(ownKey) || exploredSet.has(neighborKey);
 
           ref.sprite.visible = isVis || isExp || ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.tint = isVis ? ref.facadeTint : isExp ? TINT_EXPLORED : TINT_UNSEEN;
+          ref.sprite.tint = isVis ? effectiveTint : isExp ? TINT_EXPLORED : TINT_UNSEEN;
           ref.sprite.alpha = shouldCutaway ? 0.72 : 1;
         }
 
@@ -822,9 +871,25 @@ export class IsometricRenderer {
             ref.overlay.alpha = ref.sprite.alpha;
           }
         }
+
+        if (ref.stateOverlay) {
+          const hasState = isLocked || isWindowOpen || isCurtainClosed;
+          const stateKey = `${isLocked ? 1 : 0}${isHomeLock ? 1 : 0}${isWindowOpen ? 1 : 0}${isCurtainClosed ? 1 : 0}`;
+          if (stateKey !== ref.lastStateKey) {
+            ref.lastStateKey = stateKey;
+            drawEdgeStateOverlay(ref.stateOverlay, ref.side, {
+              isLocked,
+              isHomeLock,
+              isWindowOpen,
+              isCurtainClosed,
+            });
+          }
+          ref.stateOverlay.visible = !shouldCutaway && ref.sprite.visible && hasState;
+          ref.stateOverlay.alpha = ref.sprite.alpha;
+        }
       }
 
-      // 4. Furniture props: visible only inside the active building & respecting PZ fog-of-war
+      // 4. Furniture props: visible only inside the active building & respecting PZ fog-of-war + searched state
       for (const item of built.furniture) {
         const insideThisBuilding =
           activeBuildingId !== null && item.prop.buildingId === activeBuildingId;
@@ -837,7 +902,15 @@ export class IsometricRenderer {
         const tKey = tileKey(item.prop.tx, item.prop.ty);
         if (visibleSet.has(tKey)) {
           item.root.visible = true;
-          item.tintTarget.tint = TINT_VISIBLE;
+          if (searchedSet.has(item.prop.id)) {
+            item.tintTarget.tint = TINT_SEARCHED;
+          } else if (item.prop.kind === 'lamp') {
+            const rKind = built.chunk.rooms[tKey];
+            const rKey = rKind ? roomKey(item.prop.buildingId, rKind) : '';
+            item.tintTarget.tint = litRoomsSet.has(rKey) ? TINT_VISIBLE_LIT : TINT_VISIBLE;
+          } else {
+            item.tintTarget.tint = TINT_VISIBLE;
+          }
           if (item.label) item.label.visible = true;
         } else if (exploredSet.has(tKey)) {
           item.root.visible = true;
@@ -848,6 +921,80 @@ export class IsometricRenderer {
           if (item.label) item.label.visible = false;
         }
       }
+
+      // 5. Street container searched feedback (mailbox, trash_bin, dumpster)
+      for (const [propId, visual] of built.streetPropVisuals.entries()) {
+        visual.root.alpha = searchedSet.has(propId) ? 0.72 : 1;
+      }
+    }
+  }
+
+  private renderProximityHighlight(snapshot: GameSnapshot): void {
+    this.highlightLayer.clear();
+
+    // Subtle warm radial glow around visible lamps in lit rooms
+    if (snapshot.visibility.currentBuildingId && snapshot.litRooms && snapshot.litRooms.length > 0) {
+      const litSet = new Set(snapshot.litRooms);
+      const visSet = new Set(snapshot.visibility.visibleTiles);
+      for (const built of this.builtChunks.values()) {
+        for (const item of built.furniture) {
+          if (
+            item.prop.kind === 'lamp' &&
+            item.prop.buildingId === snapshot.visibility.currentBuildingId
+          ) {
+            const tKey = tileKey(item.prop.tx, item.prop.ty);
+            const rKind = built.chunk.rooms[tKey];
+            if (rKind && visSet.has(tKey) && litSet.has(roomKey(item.prop.buildingId, rKind))) {
+              const p = tileToWorld(item.prop.tx, item.prop.ty);
+              this.highlightLayer
+                .ellipse(p.x, p.y - 6, 22, 11)
+                .fill({ color: 0xfde047, alpha: 0.22 });
+            }
+          }
+        }
+      }
+    }
+
+    if (snapshot.status !== 'alive' || !snapshot.nearbyInteractions || snapshot.nearbyInteractions.length === 0) {
+      return;
+    }
+
+    const pulse = 1 + Math.sin(this.animTime * 5.2) * 0.1;
+    const primary = snapshot.nearbyInteractions[0]!;
+    const getPos = (tx: number, ty: number, edgeSide?: 'north' | 'west'): [number, number] => {
+      const base = tileToWorld(tx, ty);
+      if (edgeSide === 'north') {
+        return isoLocal(base.x, base.y, 0, -0.45, 0);
+      }
+      if (edgeSide === 'west') {
+        return isoLocal(base.x, base.y, -0.45, 0, 0);
+      }
+      return [base.x, base.y];
+    };
+
+    const [px, py] = getPos(primary.targetTx, primary.targetTy, primary.edgeSide);
+    this.highlightLayer
+      .ellipse(px, py, 22 * pulse, 11 * pulse)
+      .fill({ color: 0x38bdf8, alpha: 0.16 });
+    this.highlightLayer
+      .ellipse(px, py, 17 * pulse, 8.5 * pulse)
+      .stroke({ color: 0x7dd3fc, width: 2, alpha: 0.88 });
+
+    // Subtle secondary rings on up to 2 additional distinct nearby targets
+    const drawn = new Set<string>([`${primary.targetTx},${primary.targetTy}:${primary.edgeSide ?? ''}`]);
+    let secondaryCount = 0;
+    for (let i = 1; i < snapshot.nearbyInteractions.length && secondaryCount < 2; i += 1) {
+      const opt = snapshot.nearbyInteractions[i]!;
+      const k = `${opt.targetTx},${opt.targetTy}:${opt.edgeSide ?? ''}`;
+      if (drawn.has(k)) {
+        continue;
+      }
+      drawn.add(k);
+      const [sx, sy] = getPos(opt.targetTx, opt.targetTy, opt.edgeSide);
+      this.highlightLayer
+        .ellipse(sx, sy, 14, 7)
+        .stroke({ color: 0x7dd3fc, width: 1.2, alpha: 0.34 });
+      secondaryCount += 1;
     }
   }
 

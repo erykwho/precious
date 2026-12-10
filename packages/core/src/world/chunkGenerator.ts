@@ -8,16 +8,19 @@ import {
   GroundDecal,
   ParkedVehicle,
   Poi,
+  RoomKind,
   StreetProp,
   TileCoord,
   TileEdges,
   TileKind,
   WORLD_SIZE_TILES,
   chunkKey,
+  getEdgeKeyBetween,
   isEdgeBlockingMovement,
   isFurnitureBlockingMovement,
   isInteriorFloorTile,
   isWalkableTileKind,
+  parseEdgeKey,
   tileKey,
   tileToChunkCoord,
   tileToLocalCoord,
@@ -149,22 +152,51 @@ export class WorldMap {
     return `${tKey}:${side}`;
   }
 
+  public getEdgeByKey(key: string): EdgeKind {
+    const parsed = parseEdgeKey(key);
+    if (!parsed) {
+      return 'none';
+    }
+    return this.getTileEdges(parsed.tx, parsed.ty)[parsed.side];
+  }
+
+  public setEdgeByKey(key: string, kind: EdgeKind): boolean {
+    const parsed = parseEdgeKey(key);
+    if (!parsed) {
+      return false;
+    }
+    const chunk = this.getChunk(tileToChunkCoord(parsed.tx), tileToChunkCoord(parsed.ty));
+    const tKey = tileKey(parsed.tx, parsed.ty);
+    const existing = chunk.edges[tKey] ?? { north: 'none', west: 'none' };
+    existing[parsed.side] = kind;
+    chunk.edges[tKey] = existing;
+    return true;
+  }
+
   public applyOpenDoors(doorKeys: ReadonlyArray<string>): void {
     for (const key of doorKeys) {
-      const match = /^(-?\d+),(-?\d+):(north|west)$/.exec(key);
-      if (!match) {
-        continue;
-      }
-      const tx = Number(match[1]);
-      const ty = Number(match[2]);
-      const side = match[3] as 'north' | 'west';
-      const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
-      const tKey = tileKey(tx, ty);
-      const existing = chunk.edges[tKey];
-      if (existing && existing[side] === 'door_closed') {
-        existing[side] = 'door_open';
+      const current = this.getEdgeByKey(key);
+      if (current === 'door_closed') {
+        this.setEdgeByKey(key, 'door_open');
       }
     }
+  }
+
+  public applyLockedDoors(doorKeys: ReadonlyArray<string>): void {
+    for (const key of doorKeys) {
+      const current = this.getEdgeByKey(key);
+      if (current === 'door_closed' || current === 'door_open') {
+        this.setEdgeByKey(key, 'door_locked');
+      }
+    }
+  }
+
+  public getRoomAt(tx: number, ty: number): RoomKind | null {
+    if (!isInsideFixedWorld(tx, ty)) {
+      return null;
+    }
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.rooms[tileKey(tx, ty)] ?? null;
   }
 
   public getFurnitureAt(tx: number, ty: number): FurnitureProp | null {
@@ -278,7 +310,11 @@ export class WorldMap {
     return !isEdgeBlockingMovement(edge);
   }
 
-  public isTileEscapable(tx: number, ty: number): boolean {
+  public isTileEscapable(
+    tx: number,
+    ty: number,
+    unlockableDoorKeys?: ReadonlySet<string>,
+  ): boolean {
     if (!Number.isInteger(tx) || !Number.isInteger(ty)) {
       return false;
     }
@@ -286,9 +322,22 @@ export class WorldMap {
       return false;
     }
 
+    const canEscapeStep = (fx: number, fy: number, nx: number, ny: number): boolean => {
+      if (this.canStepBetween(fx, fy, nx, ny)) {
+        return true;
+      }
+      if (unlockableDoorKeys && unlockableDoorKeys.size > 0 && this.isWalkable(nx, ny)) {
+        const eKey = getEdgeKeyBetween(fx, fy, nx, ny);
+        if (eKey !== null && unlockableDoorKeys.has(eKey)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     let hasStepNeighbor = false;
     for (const [dx, dy] of CARDINAL_OFFSETS) {
-      if (this.canStepBetween(tx, ty, tx + dx, ty + dy)) {
+      if (canEscapeStep(tx, ty, tx + dx, ty + dy)) {
         hasStepNeighbor = true;
         break;
       }
@@ -320,7 +369,7 @@ export class WorldMap {
         if (visited.has(nKey)) {
           continue;
         }
-        if (!this.canStepBetween(cx, cy, nx, ny)) {
+        if (!canEscapeStep(cx, cy, nx, ny)) {
           continue;
         }
         visited.add(nKey);

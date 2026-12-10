@@ -5,9 +5,22 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.3.1';
+export const APP_VERSION = '1.4.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.4.0',
+    date: '10/12/2026',
+    title: 'Interações Profundas no Mundo, Lojas Especializadas e Barra de Ação Mobile',
+    highlights: [
+      'Nova Barra de Ação Contextual mobile-first com botões de 1 toque (>= 44px) e anel pulsante de destaque no objeto interativo mais próximo.',
+      'Mecânicas completas de portas, janelas e cortinas: abrir/fechar e trancar/destrancar portas de casa, bater na porta de vizinhos, abrir/fechar janelas e fechar cortinas que bloqueiam linha de visão.',
+      'Equipamentos internos e utilidades: interruptores de luz por cômodo com feedback visual, fogão para cozinhar, pia/chuveiro/vaso sanitário, TV/rádio com transmissões locais e descanso em sofás, cadeiras e bancos de praça.',
+      'Contêineres vasculháveis (armários, estantes, caixas de correio, lixeiras e porta-malas do carro), 5 lojas especializadas (Mercado, Café, Padaria, Clínica e Livraria) e catálogo expandido com 18 itens.',
+      'Serviços urbanos interativos: murais comunitários legíveis em cada cidade, máquinas de venda, caixas eletrônicos, bebedouros, bomba de combustível no Posto Sol com medidor no HUD, pontos de ônibus para viagem rápida ($4) e banner suave ao entrar em outra cidade.',
+      'Ergonomia mobile aprimorada com todos os controles interativos do HUD ajustados para alvos de toque confortáveis (>= 44px).',
+    ],
+  },
   {
     version: '1.3.1',
     date: '10/12/2026',

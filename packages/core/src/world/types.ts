@@ -223,7 +223,11 @@ export type StreetPropKind =
   | 'welcome_sign'
   | 'street_sign'
   | 'notice_board'
-  | 'fuel_pump';
+  | 'fuel_pump'
+  // Urban services (M4) (3)
+  | 'vending_machine'
+  | 'atm'
+  | 'water_fountain';
 
 export interface StreetProp {
   id: string;
@@ -332,6 +336,45 @@ export function isEdgeBlockingVision(edge: EdgeKind): boolean {
 
 export function tileKey(tx: number, ty: number): string {
   return `${tx},${ty}`;
+}
+
+export type EdgeSide = 'north' | 'west';
+
+export function edgeKey(tx: number, ty: number, side: EdgeSide): string {
+  return `${tx},${ty}:${side}`;
+}
+
+export function parseEdgeKey(key: string): { tx: number; ty: number; side: EdgeSide } | null {
+  const match = /^(-?\d+),(-?\d+):(north|west)$/.exec(key);
+  if (!match) {
+    return null;
+  }
+  return {
+    tx: Number(match[1]),
+    ty: Number(match[2]),
+    side: match[3] as EdgeSide,
+  };
+}
+
+export function getEdgeKeyBetween(
+  fromTx: number,
+  fromTy: number,
+  toTx: number,
+  toTy: number,
+): string | null {
+  const dx = toTx - fromTx;
+  const dy = toTy - fromTy;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) {
+    return null;
+  }
+  if (dy === -1) return edgeKey(fromTx, fromTy, 'north');
+  if (dy === 1) return edgeKey(toTx, toTy, 'north');
+  if (dx === -1) return edgeKey(fromTx, fromTy, 'west');
+  return edgeKey(toTx, toTy, 'west');
+}
+
+export function roomKey(buildingId: string, room: RoomKind): string {
+  return `${buildingId}:${room}`;
 }
 
 export function tileToChunkCoord(t: number): number {

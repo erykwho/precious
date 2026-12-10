@@ -1,9 +1,36 @@
-import { FOOD_CATALOG, FoodItemId, InventorySnapshot } from '@precious/core';
+import {
+  FOOD_CATALOG,
+  FoodItemDefinition,
+  FoodItemId,
+  InventorySnapshot,
+  ItemCategory,
+} from '@precious/core';
 
 interface InventoryModalProps {
   inventory: InventorySnapshot;
   onConsume: (itemId: FoodItemId) => void;
   onClose: () => void;
+}
+
+function formatItemEffects(def: FoodItemDefinition): string {
+  const parts: string[] = [];
+  if (def.hungerRestore > 0) parts.push(`+${def.hungerRestore} fome`);
+  if (def.energyRestore > 0) parts.push(`+${def.energyRestore} energia`);
+  if (def.healthRestore > 0) parts.push(`+${def.healthRestore} saúde`);
+  return parts.length > 0 ? parts.join(' • ') : def.description;
+}
+
+function getConsumeVerb(category?: ItemCategory): string {
+  switch (category) {
+    case 'drink':
+      return 'Beber';
+    case 'medical':
+      return 'Usar';
+    case 'book':
+      return 'Ler';
+    default:
+      return 'Comer';
+  }
 }
 
 export function InventoryModal({ inventory, onConsume, onClose }: InventoryModalProps) {
@@ -37,13 +64,16 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
 
         {inventory.items.length === 0 ? (
           <p className="modal-subtitle">
-            Nenhuma comida no inventário. Visite o Mercado ou a Geladeira de casa para levar lanches
-            com você.
+            Sua mochila está vazia. Visite mercados, cafés, padaria, clínica, livraria ou a
+            geladeira de casa para levar suprimentos.
           </p>
         ) : (
           <ul className="inv-list">
             {inventory.items.map((slot) => {
               const def = FOOD_CATALOG[slot.itemId];
+              if (!def) {
+                return null;
+              }
               return (
                 <li key={slot.itemId} className="inv-row">
                   <div className="inv-item-info">
@@ -52,10 +82,7 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
                       <div className="inv-item-name">
                         {def.name} <span className="inv-qty">×{slot.quantity}</span>
                       </div>
-                      <div className="inv-item-stats">
-                        +{def.hungerRestore} fome
-                        {def.energyRestore > 0 ? ` • +${def.energyRestore} energia` : ''}
-                      </div>
+                      <div className="inv-item-stats">{formatItemEffects(def)}</div>
                     </div>
                   </div>
                   <button
@@ -63,7 +90,7 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
                     className="inv-action-btn"
                     onClick={() => onConsume(slot.itemId)}
                   >
-                    Comer
+                    {getConsumeVerb(def.category)}
                   </button>
                 </li>
               );
