@@ -1,4 +1,5 @@
-import { MinimapSnapshot } from '@precious/core';
+import { MinimapSnapshot, getFixedWorld, isResidentialBuildingKind } from '@precious/core';
+import { BUILDING_ARCHETYPE_THEME } from '../engine/buildingExteriorRenderer';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
@@ -88,6 +89,31 @@ export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: M
             <circle className="minimap-ring" cx={CENTER} cy={CENTER} r={MAX_PLOT_RADIUS * 0.5} />
             <line className="minimap-axis" x1={CENTER} y1={6} x2={CENTER} y2={SIZE - 6} />
             <line className="minimap-axis" x1={6} y1={CENTER} x2={SIZE - 6} y2={CENTER} />
+
+            {/* Nearby commercial & civic landmarks */}
+            {getFixedWorld().buildings.map((b) => {
+              if (isResidentialBuildingKind(b.kind) || b.kind === 'work_building') {
+                return null;
+              }
+              const cx = (b.minTx + b.maxTx) / 2;
+              const cy = (b.minTy + b.maxTy) / 2;
+              const pos = projectDeltaToMinimap(cx - minimap.playerX, cy - minimap.playerY);
+              if (pos.clamped) {
+                return null;
+              }
+              return (
+                <circle
+                  key={b.id}
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={2.1}
+                  fill={BUILDING_ARCHETYPE_THEME[b.kind].mapColor}
+                  fillOpacity={0.85}
+                  stroke="#0f172a"
+                  strokeWidth={0.6}
+                />
+              );
+            })}
 
             {/* Landmarks: Home & Work */}
             {minimap.markers.map((marker) => {

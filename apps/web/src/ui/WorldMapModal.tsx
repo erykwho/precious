@@ -5,7 +5,9 @@ import {
   WORLD_SIZE_TILES,
   getCityAtTile,
   getFixedWorld,
+  isResidentialBuildingKind,
 } from '@precious/core';
+import { BUILDING_ARCHETYPE_THEME } from '../engine/buildingExteriorRenderer';
 
 interface WorldMapModalProps {
   snapshot: GameSnapshot;
@@ -51,25 +53,25 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       }
     }
 
-    // 2. Buildings (color-coded by type / custom roof color)
+    // 2. Buildings (color-coded by archetype / residential roof color)
     for (const b of world.buildings) {
       const bx = b.minTx * CANVAS_SCALE;
       const by = b.minTy * CANVAS_SCALE;
       const bw = (b.maxTx - b.minTx + 1) * CANVAS_SCALE;
       const bh = (b.maxTy - b.minTy + 1) * CANVAS_SCALE;
 
-      if (b.kind === 'player_home') {
-        ctx.fillStyle = '#38bdf8';
-      } else if (b.kind === 'work_building') {
-        ctx.fillStyle = '#fbbf24';
-      } else if (b.kind === 'market_building') {
-        ctx.fillStyle = '#34d399';
-      } else if (b.style) {
+      if (b.kind === 'neighbor_house' && b.style) {
         ctx.fillStyle = `#${b.style.roofColor.toString(16).padStart(6, '0')}`;
       } else {
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = BUILDING_ARCHETYPE_THEME[b.kind].mapColor;
       }
       ctx.fillRect(bx, by, bw, bh);
+
+      if (!isResidentialBuildingKind(b.kind)) {
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+      }
     }
 
     // 3. Active travel route (walking or driving)
@@ -185,6 +187,26 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
           <span className="minimap-legend-item">
             <span className="minimap-dot" style={{ background: '#34d399' }} />
             Mercados
+          </span>
+          <span className="minimap-legend-item">
+            <span className="minimap-dot" style={{ background: '#f59e0b' }} />
+            Café/Padaria
+          </span>
+          <span className="minimap-legend-item">
+            <span className="minimap-dot" style={{ background: '#f43f5e' }} />
+            Clínica
+          </span>
+          <span className="minimap-legend-item">
+            <span className="minimap-dot" style={{ background: '#ef4444' }} />
+            Posto
+          </span>
+          <span className="minimap-legend-item">
+            <span className="minimap-dot" style={{ background: '#60a5fa' }} />
+            Cívico/Comercial
+          </span>
+          <span className="minimap-legend-item">
+            <span className="minimap-dot" style={{ background: '#a78bfa' }} />
+            Livraria
           </span>
         </div>
       </div>

@@ -37,7 +37,24 @@ export interface FurnitureProp {
   interactive: boolean;
 }
 
-export type BuildingKind = 'player_home' | 'neighbor_house' | 'work_building' | 'market_building';
+export type BuildingKind =
+  | 'player_home'
+  | 'neighbor_house'
+  | 'work_building'
+  | 'market_building'
+  | 'cafe'
+  | 'clinic'
+  | 'civic_hall'
+  | 'gas_station'
+  | 'bookstore'
+  | 'bakery'
+  | 'office_plaza';
+
+export type CommercialBuildingKind = Exclude<BuildingKind, 'player_home' | 'neighbor_house'>;
+
+export function isResidentialBuildingKind(kind: BuildingKind): boolean {
+  return kind === 'player_home' || kind === 'neighbor_house';
+}
 
 export type BuildingPalette = 'terracotta' | 'slate' | 'brick';
 
@@ -51,6 +68,31 @@ export interface HouseVisualStyle {
   windowStyle: WindowStyle;
   doorStyle: DoorStyle;
   gardenStyle: GardenStyle;
+}
+
+export type RooftopFeatureKind =
+  | 'ac_unit'
+  | 'vent'
+  | 'chimney'
+  | 'skylight'
+  | 'solar_panel'
+  | 'canopy_sign';
+
+export interface BuildingExteriorMeta {
+  /** Striped commercial awning accent color (hex) */
+  awningColor?: number;
+  /** Secondary awning stripe color (hex, defaults to warm white in renderer) */
+  awningStripeColor?: number;
+  /** Short signboard label displayed on the facade */
+  signText?: string;
+  /** Signboard background color (hex) */
+  signColor?: number;
+  /** Rooftop details (AC units, vents, chimneys, skylights, etc.) */
+  rooftopFeatures?: ReadonlyArray<RooftopFeatureKind>;
+  /** Renders front porch / entry steps on south facade */
+  hasPorch?: boolean;
+  /** Renders drive-through fuel canopy extending south over forecourt (gas_station) */
+  hasCanopy?: boolean;
 }
 
 export type CityId = 'vila_aurora' | 'porto_sol' | 'serra_verde';
@@ -86,6 +128,10 @@ export interface BuildingFootprint {
   layoutId?: string;
   /** Rich visual customization (facade, roof, windows, door, garden) */
   style?: HouseVisualStyle;
+  /** Owning city region for architectural identity & UI badges */
+  cityId?: CityId;
+  /** Rich exterior architectural details (awnings, signboards, rooftop units, porches, canopies) */
+  exterior?: BuildingExteriorMeta;
 }
 
 export interface TileCoord {
@@ -127,7 +173,12 @@ export type StreetPropKind =
   | 'park_tree'
   | 'pine_tree'
   | 'flowering_tree'
-  | 'lantern_post';
+  | 'lantern_post'
+  // Signage, landmarks & station props (4)
+  | 'welcome_sign'
+  | 'street_sign'
+  | 'notice_board'
+  | 'fuel_pump';
 
 export interface StreetProp {
   id: string;

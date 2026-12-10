@@ -1,8 +1,8 @@
 import { stampPlayerHome } from './houseBlueprint.js';
 import {
   HOUSE_LAYOUTS,
-  HOUSE_PALETTES,
-  buildHouseVisualStyle,
+  buildCityHouseVisualStyle,
+  pickCityBuildingPalette,
   stampCommercialBuilding,
   stampHouseLayoutOnGrid,
 } from './houseCatalog.js';
@@ -350,6 +350,7 @@ export function getFixedWorld(): FixedWorldData {
     slotLocalY: 4,
     kind: 'market_building',
     name: 'Mercado da Esquina',
+    cityId: 'vila_aurora',
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
@@ -369,6 +370,7 @@ export function getFixedWorld(): FixedWorldData {
     slotLocalY: 12,
     kind: 'work_building',
     name: 'Seu Trabalho',
+    cityId: 'porto_sol',
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
@@ -388,6 +390,7 @@ export function getFixedWorld(): FixedWorldData {
     slotLocalY: 28,
     kind: 'market_building',
     name: 'Mercado do Porto',
+    cityId: 'porto_sol',
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
@@ -405,6 +408,7 @@ export function getFixedWorld(): FixedWorldData {
     slotLocalY: 64,
     kind: 'market_building',
     name: 'Empório da Serra',
+    cityId: 'serra_verde',
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
@@ -413,6 +417,208 @@ export function getFixedWorld(): FixedWorldData {
   });
   markOccupied(occupiedMask, 55, 63, 60, 69);
   tiles[68 * WORLD_SIZE_TILES + 58] = 'sidewalk';
+
+  // 4a. M2 New Commercial & Civic Buildings across Vila Aurora, Porto Sol, Serra Verde & Highway
+
+  // 1. Padaria Pão Quente (Vila Aurora): (24..27, 6..9), door at (26, 10)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 24,
+    slotLocalY: 6,
+    kind: 'bakery',
+    name: 'Padaria Pão Quente',
+    cityId: 'vila_aurora',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 23, 5, 28, 11);
+  tiles[10 * WORLD_SIZE_TILES + 26] = 'sidewalk';
+  tiles[11 * WORLD_SIZE_TILES + 26] = 'sidewalk';
+
+  // 2. Café Aurora (Vila Aurora): (18..21, 27..30), door at (20, 31)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 18,
+    slotLocalY: 27,
+    kind: 'cafe',
+    name: 'Café Aurora',
+    cityId: 'vila_aurora',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 17, 26, 22, 32);
+  tiles[31 * WORLD_SIZE_TILES + 20] = 'sidewalk';
+
+  // 3. Centro Cívico Aurora (Vila Aurora): (31..36, 7..10), door at (34, 11)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 31,
+    slotLocalY: 7,
+    kind: 'civic_hall',
+    name: 'Centro Cívico Aurora',
+    width: 6,
+    height: 4,
+    cityId: 'vila_aurora',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 30, 6, 37, 12);
+  tiles[11 * WORLD_SIZE_TILES + 34] = 'sidewalk';
+  tiles[12 * WORLD_SIZE_TILES + 34] = 'sidewalk';
+  tiles[13 * WORLD_SIZE_TILES + 34] = 'sidewalk';
+
+  // 4. Posto Sol (Vila Aurora highway border): (42..46, 14..16), door at (44, 17)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 42,
+    slotLocalY: 14,
+    kind: 'gas_station',
+    name: 'Posto Sol',
+    width: 5,
+    height: 3,
+    cityId: 'vila_aurora',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 41, 13, 47, 19);
+  for (let ty = 17; ty <= 19; ty += 1) {
+    for (let tx = 41; tx <= 47; tx += 1) {
+      if (tiles[ty * WORLD_SIZE_TILES + tx] === 'grass') {
+        tiles[ty * WORLD_SIZE_TILES + tx] = 'sidewalk';
+      }
+    }
+  }
+
+  // 5. Clínica Saúde Vital (Porto Sol): (73..77, 12..15), door at (75, 16)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 73,
+    slotLocalY: 12,
+    kind: 'clinic',
+    name: 'Clínica Saúde Vital',
+    width: 5,
+    height: 4,
+    cityId: 'porto_sol',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 72, 11, 78, 17);
+  tiles[16 * WORLD_SIZE_TILES + 75] = 'sidewalk';
+
+  // 6. Centro Comercial Porto Sol (Porto Sol): (80..85, 11..14), door at (83, 15)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 80,
+    slotLocalY: 11,
+    kind: 'office_plaza',
+    name: 'Centro Comercial Porto Sol',
+    width: 6,
+    height: 4,
+    cityId: 'porto_sol',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 79, 10, 86, 16);
+  tiles[15 * WORLD_SIZE_TILES + 83] = 'sidewalk';
+  tiles[16 * WORLD_SIZE_TILES + 83] = 'sidewalk';
+
+  // 7. Café do Cais (Porto Sol): (61..64, 34..37), door at (63, 38)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 61,
+    slotLocalY: 34,
+    kind: 'cafe',
+    name: 'Café do Cais',
+    cityId: 'porto_sol',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 60, 33, 65, 39);
+  tiles[38 * WORLD_SIZE_TILES + 63] = 'sidewalk';
+
+  // 8. Livraria da Serra (Serra Verde): (28..31, 48..51), door at (30, 52)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 28,
+    slotLocalY: 48,
+    kind: 'bookstore',
+    name: 'Livraria da Serra',
+    cityId: 'serra_verde',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 27, 47, 32, 53);
+  tiles[52 * WORLD_SIZE_TILES + 30] = 'sidewalk';
+
+  // 9. Café da Serra (Serra Verde): (56..59, 52..55), door at (58, 56)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 56,
+    slotLocalY: 52,
+    kind: 'cafe',
+    name: 'Café da Serra',
+    cityId: 'serra_verde',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 55, 51, 60, 57);
+  tiles[56 * WORLD_SIZE_TILES + 58] = 'sidewalk';
+
+  // 10. Centro Comunitário da Serra (Serra Verde): (64..68, 52..55), door at (66, 56)
+  stampCommercialBuilding({
+    originTx: 0,
+    originTy: 0,
+    slotLocalX: 64,
+    slotLocalY: 52,
+    kind: 'civic_hall',
+    name: 'Centro Comunitário da Serra',
+    width: 5,
+    height: 4,
+    cityId: 'serra_verde',
+    gridWidth: WORLD_SIZE_TILES,
+    tiles,
+    edges,
+    buildings,
+    pois,
+  });
+  markOccupied(occupiedMask, 63, 51, 69, 57);
+  tiles[56 * WORLD_SIZE_TILES + 66] = 'sidewalk';
 
   // 4b. Stamp paved commercial parking lots & aprons before residential houses
   for (const lot of COMMERCIAL_PARKING_LOTS) {
@@ -442,8 +648,9 @@ export function getFixedWorld(): FixedWorldData {
     minTx: 10,
     minTy: 4,
     layout: nextDoorLayout,
-    palette: 'slate',
-    style: buildHouseVisualStyle(1),
+    palette: pickCityBuildingPalette('vila_aurora', 1),
+    style: buildCityHouseVisualStyle('vila_aurora', 1),
+    cityId: 'vila_aurora',
     gridWidth: WORLD_SIZE_TILES,
     tiles,
     edges,
@@ -456,7 +663,7 @@ export function getFixedWorld(): FixedWorldData {
   tiles[9 * WORLD_SIZE_TILES + 12] = 'sidewalk';
 
   // Systematically populate buildable lots across Vila Aurora, Porto Sol, and Serra Verde
-  // cycling through all 30 distinct layouts + diverse visual styles
+  // cycling through all 30 distinct layouts + city-specific architectural palettes
   for (let ty = 3; ty <= WORLD_SIZE_TILES - 9; ty += 7) {
     for (let tx = 3; tx <= WORLD_SIZE_TILES - 9; tx += 7) {
       const layout = HOUSE_LAYOUTS[layoutCursor % HOUSE_LAYOUTS.length]!;
@@ -464,14 +671,16 @@ export function getFixedWorld(): FixedWorldData {
         continue;
       }
 
-      const palette = HOUSE_PALETTES[layoutCursor % HOUSE_PALETTES.length]!;
-      const style = buildHouseVisualStyle(layoutCursor + 2);
+      const cityId = getCityAtTile(tx, ty).id;
+      const palette = pickCityBuildingPalette(cityId, layoutCursor);
+      const style = buildCityHouseVisualStyle(cityId, layoutCursor + 2);
       const fp = stampHouseLayoutOnGrid({
         minTx: tx,
         minTy: ty,
         layout,
         palette,
         style,
+        cityId,
         gridWidth: WORLD_SIZE_TILES,
         tiles,
         edges,
@@ -626,6 +835,14 @@ export function cloneFixedChunk(cx: number, cy: number): Chunk {
       ...b,
       doorTile: { ...b.doorTile },
       style: b.style ? { ...b.style } : undefined,
+      exterior: b.exterior
+        ? {
+            ...b.exterior,
+            rooftopFeatures: b.exterior.rooftopFeatures
+              ? [...b.exterior.rooftopFeatures]
+              : undefined,
+          }
+        : undefined,
     })),
     rooms: { ...base.rooms },
     streetProps: base.streetProps.map((p) => ({

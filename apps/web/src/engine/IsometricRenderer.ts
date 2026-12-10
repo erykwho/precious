@@ -18,10 +18,16 @@ import {
   Poi,
   PoiKind,
   chunkKey,
+  getCityAtTile,
   tileKey,
 } from '@precious/core';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
+import {
+  createBuildingGroundDetails,
+  createEdgeStyleOverlay,
+  decorateBuildingRoof,
+} from './buildingExteriorRenderer';
 import {
   bakeChunkDecals,
   createParkedVehicleVisual,
@@ -136,6 +142,7 @@ interface DynamicEdgeRef {
   ty: number;
   side: 'north' | 'west';
   sprite: Sprite;
+  overlay: Graphics | null;
   buildingId: string | null;
   facadeTint: number;
   isExteriorFront: boolean;
@@ -536,11 +543,21 @@ export class IsometricRenderer {
         this.depthLayer.addChild(sprite);
         depthItems.push(sprite);
 
+        let overlay: Graphics | null = null;
+        if (match.building && match.isExteriorFront) {
+          overlay = createEdgeStyleOverlay(edgeKind, side, match.building, tx, ty);
+          if (overlay) {
+            this.depthLayer.addChild(overlay);
+            depthItems.push(overlay);
+          }
+        }
+
         edges.push({
           tx,
           ty,
           side,
           sprite,
+          overlay,
           buildingId: match.building?.id ?? null,
           facadeTint,
           isExteriorFront: match.isExteriorFront,
@@ -636,20 +653,12 @@ export class IsometricRenderer {
         depthItems.push(gardenG);
       }
 
-      // Show roof badge for player's home and commercial buildings (Work, Market)
-      if (b.kind === 'player_home' || b.kind === 'work_building' || b.kind === 'market_building') {
-        const badgeText =
-          b.kind === 'work_building'
-            ? 'TRABALHO'
-            : b.kind === 'market_building'
-              ? 'MERCADO'
-              : b.name.toUpperCase();
-        const centerPos = tileToWorld((b.minTx + b.maxTx) / 2, (b.minTy + b.maxTy) / 2);
-        const roofLabel = new Text({ text: badgeText, style: LABEL_TEXT_STYLE });
-        roofLabel.anchor.set(0.5, 0.5);
-        roofLabel.position.set(centerPos.x, centerPos.y - 54);
-        roofContainer.addChild(roofLabel);
-      }
+      const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
+      decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms);
+
+      const groundDetails = createBuildingGroundDetails(b);
+      this.depthLayer.addChild(groundDetails);
+      depthItems.push(groundDetails);
 
       this.roofLayer.addChild(roofContainer);
       roofs.push({ buildingId: b.id, container: roofContainer, alpha: 1 });
@@ -770,6 +779,18 @@ export class IsometricRenderer {
           ref.sprite.visible = isVis || isExp || ref.isExteriorFront || ref.isExteriorBack;
           ref.sprite.tint = isVis ? ref.facadeTint : isExp ? TINT_EXPLORED : TINT_UNSEEN;
           ref.sprite.alpha = shouldCutaway ? 0.72 : 1;
+        }
+
+        if (ref.overlay) {
+          if (shouldCutaway) {
+            ref.overlay.visible = false;
+          } else if (!insideThisBuilding) {
+            ref.overlay.visible = ref.sprite.visible;
+            ref.overlay.alpha = 1;
+          } else {
+            ref.overlay.visible = ref.sprite.visible && currentEdge !== 'door_open';
+            ref.overlay.alpha = ref.sprite.alpha;
+          }
         }
       }
 

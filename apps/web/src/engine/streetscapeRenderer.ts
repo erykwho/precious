@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
   CardinalFacing,
   GroundDecal,
@@ -45,7 +45,7 @@ function drawIsoQuad(
   return g.poly([...p0, ...p1, ...p2, ...p3]);
 }
 
-function drawIsoPrism(
+export function drawIsoPrism(
   g: Graphics,
   cx: number,
   cy: number,
@@ -73,7 +73,7 @@ function drawIsoPrism(
   g.poly([...se0, ...se1, ...se2, ...se3]).fill(rightColor);
 }
 
-function shadeHex(color: number, factor: number): number {
+export function shadeHex(color: number, factor: number): number {
   const r = Math.min(255, Math.max(0, Math.round(((color >> 16) & 0xff) * factor)));
   const g = Math.min(255, Math.max(0, Math.round(((color >> 8) & 0xff) * factor)));
   const b = Math.min(255, Math.max(0, Math.round((color & 0xff) * factor)));
@@ -357,7 +357,11 @@ function getStreetPropZIndex(prop: StreetProp): number {
     prop.kind === 'gazebo' ||
     prop.kind === 'park_tree' ||
     prop.kind === 'pine_tree' ||
-    prop.kind === 'flowering_tree'
+    prop.kind === 'flowering_tree' ||
+    prop.kind === 'welcome_sign' ||
+    prop.kind === 'street_sign' ||
+    prop.kind === 'notice_board' ||
+    prop.kind === 'fuel_pump'
   ) {
     return base + 5.2;
   }
@@ -378,9 +382,9 @@ function drawFenceBounds(facing: CardinalFacing): { u0: number; v0: number; u1: 
 }
 
 /**
- * Builds a Y-sorted isometric PixiJS Graphics visual for any StreetPropKind.
+ * Builds a Y-sorted isometric PixiJS visual for any StreetPropKind.
  */
-export function createStreetPropVisual(prop: StreetProp): Graphics {
+export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
   const g = new Graphics();
   const pos = tileToWorld(prop.tx, prop.ty);
   g.position.set(pos.x, pos.y);
@@ -686,6 +690,155 @@ export function createStreetPropVisual(prop: StreetProp): Graphics {
       ] as const) {
         g.circle(bx, by, 2.3).fill(c);
       }
+      return g;
+    }
+
+    case 'welcome_sign': {
+      const container = new Container();
+      container.position.set(pos.x, pos.y);
+      container.zIndex = getStreetPropZIndex(prop);
+
+      const sg = new Graphics();
+      const targetCity =
+        typeof prop.metadata?.cityId === 'string' ? prop.metadata.cityId : prop.cityId;
+      const headerColor =
+        targetCity === 'porto_sol'
+          ? 0x0284c7
+          : targetCity === 'serra_verde'
+            ? 0x92400e
+            : 0x15803d;
+      const borderColor =
+        targetCity === 'porto_sol'
+          ? 0x7dd3fc
+          : targetCity === 'serra_verde'
+            ? 0xfcd34d
+            : 0x86efac;
+
+      // Ground shadow & twin masonry/timber pillars
+      sg.ellipse(0, 2, 22, 7.5).fill({ color: 0x020617, alpha: 0.3 });
+      drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
+      drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
+      // Small flowerbed bases
+      sg.ellipse(-17, 1, 5.5, 2.5).fill(0x166534);
+      sg.circle(-18, -0.5, 1.5).fill(0xf43f5e);
+      sg.ellipse(17, 1, 5.5, 2.5).fill(0x166534);
+      sg.circle(18, -0.5, 1.5).fill(0xfbbf24);
+
+      // Horizontal monument signboard + decorative gable cap
+      sg.roundRect(-25, -36, 50, 19, 3)
+        .fill(headerColor)
+        .stroke({ color: borderColor, width: 1.5 });
+      sg.poly([0, -42, 27, -35, -27, -35]).fill(shadeHex(headerColor, 0.72));
+
+      const cityDisplay =
+        targetCity === 'porto_sol'
+          ? 'PORTO SOL'
+          : targetCity === 'serra_verde'
+            ? 'SERRA VERDE'
+            : 'VILA AURORA';
+
+      const subText = new Text({
+        text: 'BEM-VINDO A',
+        style: new TextStyle({
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: 5.5,
+          fontWeight: '700',
+          fill: '#fef3c7',
+        }),
+      });
+      subText.anchor.set(0.5, 0.5);
+      subText.position.set(0, -31);
+
+      const titleText = new Text({
+        text: cityDisplay,
+        style: new TextStyle({
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: 7.5,
+          fontWeight: '800',
+          fill: '#ffffff',
+        }),
+      });
+      titleText.anchor.set(0.5, 0.5);
+      titleText.position.set(0, -22.5);
+
+      container.addChild(sg, subText, titleText);
+      return container;
+    }
+
+    case 'street_sign': {
+      g.ellipse(0, 1, 5.5, 2.5).fill({ color: 0x020617, alpha: 0.25 });
+      g.rect(-1.1, -34, 2.2, 34).fill(0x64748b);
+      g.circle(0, -35, 2).fill(0x94a3b8);
+      // Two crossed isometric green street-name blades
+      g.poly([-12, -31, 10, -25.5, 10, -21.5, -12, -27])
+        .fill(0x15803d)
+        .stroke({ color: 0xf8fafc, width: 0.9 });
+      g.moveTo(-8, -28.2).lineTo(6, -24.7).stroke({ color: 0xf8fafc, width: 1.1, alpha: 0.85 });
+
+      g.poly([-10, -25.5, 12, -31, 12, -27, -10, -21.5])
+        .fill(0x166534)
+        .stroke({ color: 0xf8fafc, width: 0.9 });
+      g.moveTo(-6, -24.7).lineTo(8, -28.2).stroke({ color: 0xf8fafc, width: 1.1, alpha: 0.85 });
+      return g;
+    }
+
+    case 'notice_board': {
+      g.ellipse(0, 2, 14, 5.5).fill({ color: 0x020617, alpha: 0.28 });
+      // Twin wooden posts
+      g.rect(-11, -28, 2.6, 28).fill(0x78350f);
+      g.rect(8.4, -28, 2.6, 28).fill(0x78350f);
+      // Framed corkboard
+      g.roundRect(-12.5, -28, 25, 16, 1.5)
+        .fill(0xb45309)
+        .stroke({ color: 0x78350f, width: 1.4 });
+      g.rect(-10.5, -26, 21, 12).fill(0xd97706);
+      // Small protective pitched shingle roof cap
+      g.poly([0, -34, 15, -27.5, -15, -27.5]).fill(0x57534e);
+      // Colorful pinned community flyers with tiny pushpins
+      const flyers: ReadonlyArray<[number, number, number, number, number, number]> = [
+        [-9, -24.5, 5.5, 4.5, 0xfef08a, 0xef4444],
+        [-2.5, -25, 5, 5.5, 0xf8fafc, 0x2563eb],
+        [4, -24.5, 5, 4.5, 0xbae6fd, 0xef4444],
+        [-8.5, -19, 5, 4, 0xfecdd3, 0x2563eb],
+        [2.5, -19, 6, 4, 0xbbf7d0, 0xef4444],
+      ];
+      for (const [fx, fy, fw, fh, fc, pin] of flyers) {
+        g.rect(fx, fy, fw, fh).fill(fc);
+        g.circle(fx + fw / 2, fy + 0.8, 0.9).fill(pin);
+      }
+      return g;
+    }
+
+    case 'fuel_pump': {
+      // Concrete island curb
+      drawIsoPrism(g, 0, 0, -0.34, -0.22, 0.34, 0.22, 0, 3.5, 0xcbd5e1, 0x94a3b8, 0x64748b);
+      // Tall white fuel dispenser cabinet
+      drawIsoPrism(g, 0, 0, -0.2, -0.14, 0.2, 0.14, 3.5, 28, 0xdc2626, 0xf8fafc, 0xe2e8f0);
+      // Yellow/red brand stripe at top
+      const b0 = isoLocal(0, 0, -0.2, 0.14, 24);
+      const b1 = isoLocal(0, 0, 0.2, 0.14, 24);
+      const b2 = isoLocal(0, 0, 0.2, 0.14, 28);
+      const b3 = isoLocal(0, 0, -0.2, 0.14, 28);
+      g.poly([...b0, ...b1, ...b2, ...b3]).fill(0xdc2626);
+      const y0 = isoLocal(0, 0, -0.2, 0.14, 22.5);
+      const y1 = isoLocal(0, 0, 0.2, 0.14, 22.5);
+      g.moveTo(y0[0], y0[1]).lineTo(y1[0], y1[1]).stroke({ color: 0xfacc15, width: 1.8 });
+      // Dark digital price screen with green LED bar
+      const s0 = isoLocal(0, 0, -0.14, 0.145, 16);
+      const s1 = isoLocal(0, 0, 0.14, 0.145, 16);
+      const s2 = isoLocal(0, 0, 0.14, 0.145, 21);
+      const s3 = isoLocal(0, 0, -0.14, 0.145, 21);
+      g.poly([...s0, ...s1, ...s2, ...s3]).fill(0x0f172a);
+      const led0 = isoLocal(0, 0, -0.1, 0.15, 18.5);
+      const led1 = isoLocal(0, 0, 0.08, 0.15, 18.5);
+      g.moveTo(led0[0], led0[1]).lineTo(led1[0], led1[1]).stroke({ color: 0x22c55e, width: 1.5 });
+      // Curved black fuel hose + nozzle
+      const hTop = isoLocal(0, 0, 0.22, 0.02, 22);
+      const hCtrl = isoLocal(0, 0, 0.38, 0.05, 12);
+      const hBot = isoLocal(0, 0, 0.22, 0.05, 11);
+      g.moveTo(hTop[0], hTop[1])
+        .quadraticCurveTo(hCtrl[0], hCtrl[1], hBot[0], hBot[1])
+        .stroke({ color: 0x1e293b, width: 1.8 });
       return g;
     }
   }
