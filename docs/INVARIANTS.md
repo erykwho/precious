@@ -97,6 +97,14 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - Os NPCs caminham **devagar** pela cidade (`1.05` tiles/s em 1x), fazem pausas naturais (`idle`) nas calçadas/parques durante o dia (`06:30`–`22:00`) e retornam para suas casas à noite (`at_home`).
 - O jogador pode tocar em qualquer NPC visível para caminhar até ele e iniciar uma conversa (`activeDialogue`), escolhendo entre diferentes opções de resposta (`selectDialogueOption`) alimentadas por um dicionário extenso (`DIALOGUE_DICTIONARY`) personalizado pelo perfil, horário do dia e dados da persona. Enquanto conversa, o relógio e decaimento ficam pausados e o NPC permanece parado olhando para o jogador.
 
+### INV-BIZ-09: Mapa Fixo com 3 Cidades, Ruas Sinuosas Largas e 30 Layouts de Casas
+- O mundo é um **mapa fixo de `96×96` tiles** (`4×4` chunks de `24×24`) contendo **3 cidades distintas** (`FIXED_CITIES`):
+  - **Vila Aurora** (Noroeste): bairro residencial arborizado com a **Casa do Jogador** e o **Mercado da Esquina**.
+  - **Porto Sol** (Nordeste): centro comercial com o **Trabalho do Jogador** (`work_building`) e o **Mercado do Porto**.
+  - **Serra Verde** (Sul): cidade serrana com estradas sinuosas, parque central e o **Empório da Serra**.
+- As ruas possuem **4+ tiles de largura** (cabendo dois carros com folga) com **curvas sinuosas** (splines) e calçadas de 2 tiles, formando quarteirões de formatos irregulares e variados.
+- O catálogo arquitetônico possui **30 layouts distintos de casa** (`HOUSE_LAYOUTS`, incluindo plantas retangulares, em L, U, T, varandas e recuos), combinados com 10 cores de fachada, 6 cores de telhado, 4 estilos de janela, 4 estilos de porta e 5 estilos de jardim (`HouseVisualStyle`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -123,3 +131,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 22 | Reformulação do mapa para quarteirões maiores (`24×24`, 6 lotes por quarteirão, ruas/calçadas largas de 2 tiles) e prédios comerciais multi-tile para Trabalho e Mercado sem visualização interna (`insidePoiId`). |
 | 2026-12-10 | PR 23 | 100 personas de NPC (`INV-BIZ-08`), casas próprias, rotina realista andando devagar pela cidade e dicionário extenso de conversas com múltiplas opções de resposta no `@precious/core`. |
 | 2026-12-10 | PR 24 | Renderização de NPCs residentes com visuais diversos e animação de caminhada no `IsometricRenderer`, toque para conversar e modal interativo `DialogueModal` no `apps/web`. |
+| 2026-12-10 | PR 26 | Mapa fixo de `96×96` com 3 cidades (Vila Aurora, Porto Sol, Serra Verde), ruas sinuosas de 4 tiles de largura, quarteirões irregulares e 30 layouts distintos de casas (`INV-BIZ-09`). |

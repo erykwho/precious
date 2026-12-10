@@ -51,6 +51,7 @@ export function stampPlayerHome(
   furniture: FurnitureProp[],
   buildings: BuildingFootprint[],
   rooms: Record<string, RoomKind>,
+  gridWidth = CHUNK_SIZE,
 ): void {
   buildings.push({ ...PLAYER_HOME_FOOTPRINT });
 
@@ -74,7 +75,7 @@ export function stampPlayerHome(
         floor = 'floor_wood';
       }
 
-      tiles[ty * CHUNK_SIZE + tx] = floor;
+      tiles[ty * gridWidth + tx] = floor;
       rooms[tileKey(tx, ty)] = room;
     }
   }

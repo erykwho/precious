@@ -32,15 +32,15 @@ describe('Neighbor houses (procedural catalog, locked doors, and player_home uni
   it('blocks entry into locked neighbor houses and logs a locked-door message when tapped', () => {
     const engine = new GameEngine({ seed: 'locked-neighbor', enableRandomEvents: false });
 
-    // Starter 24x24 block has wide 2-tile roads, wide 2-tile sidewalks, and 3 neighbor houses in the same block
-    expect(engine.world.getTile(0, 5)).toBe('road');
-    expect(engine.world.getTile(1, 5)).toBe('road');
-    expect(engine.world.getTile(2, 5)).toBe('sidewalk');
-    expect(engine.world.getTile(3, 5)).toBe('sidewalk');
+    // Avenida Aurora in Vila Aurora is 4 tiles wide (fits 2 cars comfortably)
+    expect(engine.world.getTile(8, 12)).toBe('road');
+    expect(engine.world.getTile(8, 13)).toBe('road');
+    expect(engine.world.getTile(8, 14)).toBe('road');
+    expect(engine.world.getTile(8, 15)).toBe('road');
 
     const starterChunk = engine.world.getChunk(0, 0);
     const starterNeighbors = starterChunk.buildings.filter((b) => b.kind === 'neighbor_house');
-    expect(starterNeighbors.length).toBeGreaterThanOrEqual(3);
+    expect(starterNeighbors.length).toBeGreaterThanOrEqual(2);
 
     // Neighbor house next door at x=10..14, y=4..7 with locked door at (12, 8)
     const neighbor = engine.world.getBuildingAt(12, 6);

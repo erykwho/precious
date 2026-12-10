@@ -18,8 +18,8 @@ describe('Minimap snapshot', () => {
     expect(home!.ty).toBe(6);
 
     expect(work).toBeDefined();
-    expect(work!.tx).toBe(6);
-    expect(work!.ty).toBe(17);
+    expect(work!.tx).toBe(64);
+    expect(work!.ty).toBe(13);
   });
 
   it('tracks updated player position as the player walks', () => {
