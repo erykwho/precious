@@ -16,6 +16,7 @@ import {
   LifeStatus,
   LifeSummary,
   LogEntry,
+  MinimapMarker,
   Needs,
   PlayerState,
 } from '../entities/types.js';
@@ -251,6 +252,33 @@ export class GameEngine {
     };
   }
 
+  private getMinimapMarkers(): MinimapMarker[] {
+    const starter = this.world.getChunk(0, 0);
+    const markers: MinimapMarker[] = [];
+
+    const homeBuilding = starter.buildings.find((b) => b.kind === 'player_home');
+    if (homeBuilding) {
+      markers.push({
+        kind: 'home',
+        label: 'Casa',
+        tx: (homeBuilding.minTx + homeBuilding.maxTx) / 2,
+        ty: (homeBuilding.minTy + homeBuilding.maxTy) / 2,
+      });
+    }
+
+    const workPoi = starter.pois.find((p) => p.kind === 'work');
+    if (workPoi) {
+      markers.push({
+        kind: 'work',
+        label: 'Trabalho',
+        tx: workPoi.tx,
+        ty: workPoi.ty,
+      });
+    }
+
+    return markers;
+  }
+
   public getSnapshot(): GameSnapshot {
     return {
       seed: this.world.seed,
@@ -275,6 +303,13 @@ export class GameEngine {
         visibleTiles: Array.from(this.visibleTiles),
         exploredTiles: Array.from(this.exploredTiles),
         currentBuildingId: this.player.currentBuildingId,
+      },
+      minimap: {
+        playerX: this.player.x,
+        playerY: this.player.y,
+        facingX: this.player.facingX,
+        facingY: this.player.facingY,
+        markers: this.getMinimapMarkers(),
       },
       activeEvent: this.activeEvent
         ? {

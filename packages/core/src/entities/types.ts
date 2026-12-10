@@ -80,6 +80,21 @@ export interface VisibilitySnapshot {
   currentBuildingId: string | null;
 }
 
+export interface MinimapMarker {
+  kind: 'home' | 'work';
+  label: string;
+  tx: number;
+  ty: number;
+}
+
+export interface MinimapSnapshot {
+  playerX: number;
+  playerY: number;
+  facingX: number;
+  facingY: number;
+  markers: MinimapMarker[];
+}
+
 export interface LogEntry {
   id: number;
   day: number;
@@ -97,6 +112,7 @@ export interface GameSnapshot {
   fridgeStock: InventorySlot[];
   activeMenu: ActiveFoodMenu | null;
   visibility: VisibilitySnapshot;
+  minimap: MinimapSnapshot;
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
   logs: ReadonlyArray<LogEntry>;
