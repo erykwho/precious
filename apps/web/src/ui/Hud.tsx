@@ -10,6 +10,7 @@ interface HudProps {
   onInstallPwa: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
+  onToggleCar: () => void;
   onOpenInventory: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
@@ -70,13 +71,14 @@ export function Hud({
   onInstallPwa,
   onSetSpeed,
   onCancelAction,
+  onToggleCar,
   onOpenInventory,
   onOpenMemorial,
   onOpenChangelog,
   onRequestNewLife,
   onForceUpdate,
 }: HudProps) {
-  const { clock, player, speed, logs } = snapshot;
+  const { clock, player, car, speed, logs } = snapshot;
   const recentLogs = logs.slice(-2);
 
   const allStatuses: StatusMoodleSpec[] = [
@@ -135,6 +137,14 @@ export function Hud({
         </div>
 
         <div className="hud-utility-row">
+          <button
+            type="button"
+            className={`utility-btn ${car.inCar ? 'utility-btn-active' : ''}`}
+            onClick={onToggleCar}
+            aria-label={car.inCar ? 'Sair do carro' : 'Entrar no carro'}
+          >
+            {car.inCar ? '🚗 Sair do Carro' : '🚗 Carro'}
+          </button>
           <button
             type="button"
             className="utility-btn"

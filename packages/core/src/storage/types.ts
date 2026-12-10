@@ -22,6 +22,9 @@ export interface SavedLifeState {
   openDoors?: string[];
   inventoryItems?: InventorySlot[];
   fridgeStock?: InventorySlot[];
+  carTileX?: number;
+  carTileY?: number;
+  inCar?: boolean;
   summary: LifeSummary | null;
   logs: LogEntry[];
 }

@@ -213,6 +213,7 @@ export interface IsometricRendererCallbacks {
   onTileTap: (tx: number, ty: number) => void;
   onTileSteer?: (tx: number, ty: number) => void;
   onNpcTap?: (npcId: string) => void;
+  onCarTap?: () => void;
 }
 
 export class IsometricRenderer {
@@ -228,12 +229,16 @@ export class IsometricRenderer {
   private readonly playerSprite = new Sprite();
   private readonly playerOverlay = new Graphics();
 
+  private readonly carContainer = new Container();
+  private readonly carGraphics = new Graphics();
+
   private readonly npcContainer = new Container();
   private readonly npcSprite = new Sprite();
   private readonly npcOverlay = new Graphics();
 
   private readonly residentVisuals = new Map<string, ResidentNpcVisual>();
   private lastNpcs: NpcSnapshot[] = [];
+  private lastCarPos: { x: number; y: number; inCar: boolean } | null = null;
 
   private readonly builtChunks = new Map<string, BuiltChunk>();
   private readonly callbacks: IsometricRendererCallbacks;
@@ -303,6 +308,9 @@ export class IsometricRenderer {
     this.playerContainer.addChild(this.playerSprite);
     this.playerContainer.addChild(this.playerOverlay);
     this.depthLayer.addChild(this.playerContainer);
+
+    this.carContainer.addChild(this.carGraphics);
+    this.depthLayer.addChild(this.carContainer);
 
     this.npcSprite.texture = this.atlas.get('npc_hostile');
     this.npcSprite.anchor.set(0.5, 56 / 64);
@@ -758,13 +766,15 @@ export class IsometricRenderer {
       this.walkAnimTime = 0;
     }
 
-    this.playerSprite.visible = snapshot.player.insidePoiId === null;
+    this.playerSprite.visible = snapshot.player.insidePoiId === null && !snapshot.car.inCar;
     this.playerSprite.texture = atlas.getPlayerFrame(snapshot.player.facingDir, frameIdx);
     this.playerSprite.width = 48;
     this.playerSprite.height = 64;
     this.playerSprite.tint = snapshot.status === 'dead' ? 0x64748b : 0xffffff;
     this.playerContainer.position.set(pos.x, pos.y);
     this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
+
+    this.renderCar(snapshot);
 
     this.playerOverlay.clear();
     const action = snapshot.player.activeAction;
@@ -1082,18 +1092,128 @@ export class IsometricRenderer {
     return closest;
   }
 
+  private renderCar(snapshot: GameSnapshot): void {
+    const car = snapshot.car;
+    const pos = tileToWorld(car.x, car.y);
+    this.lastCarPos = { x: pos.x, y: pos.y, inCar: car.inCar };
+    this.carContainer.position.set(pos.x, pos.y);
+    this.carContainer.zIndex = (car.x + car.y) * 10 + 6.5;
+
+    const g = this.carGraphics;
+    g.clear();
+
+    const isNight = snapshot.clock.hour < 6 || snapshot.clock.hour >= 19;
+    // Isometric axis direction: SE/NW aligns along (+2, +1), SW/NE aligns along (-2, +1)
+    const dir = car.facingDir;
+    const alongX = dir === 'SE' ? 1 : dir === 'NW' ? -1 : dir === 'NE' ? 1 : -1;
+    const alongY = dir === 'SE' ? 0.5 : dir === 'NW' ? -0.5 : dir === 'NE' ? -0.5 : 0.5;
+    // Perpendicular width axis
+    const perpX = -alongY * 1.1;
+    const perpY = alongX * 0.55;
+
+    const L = 20; // half length
+    const W = 10; // half width
+    const H = 10; // body height
+
+    const pt = (l: number, w: number, z: number): [number, number] => [
+      l * alongX + w * perpX,
+      l * alongY + w * perpY - z,
+    ];
+
+    // Soft ground shadow
+    const s0 = pt(L + 3, W + 2, -1);
+    const s1 = pt(L + 3, -W - 2, -1);
+    const s2 = pt(-L - 3, -W - 2, -1);
+    const s3 = pt(-L - 3, W + 2, -1);
+    g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.42 });
+
+    // Lower metallic chassis (dark side + bright hood/trunk)
+    const b0 = pt(L, W, 2);
+    const b1 = pt(L, -W, 2);
+    const b2 = pt(-L, -W, 2);
+    const b3 = pt(-L, W, 2);
+    const t0 = pt(L, W, H);
+    const t1 = pt(L, -W, H);
+    const t2 = pt(-L, -W, H);
+    const t3 = pt(-L, W, H);
+
+    // Side skirts
+    g.poly([...b0, ...b3, ...t3, ...t0]).fill(0x1d4ed8);
+    g.poly([...b1, ...b2, ...t2, ...t1]).fill(0x1e40af);
+    g.poly([...b0, ...b1, ...t1, ...t0]).fill(0x2563eb);
+    g.poly([...b2, ...b3, ...t3, ...t2]).fill(0x1e3a8a);
+    // Top hood / deck
+    g.poly([...t0, ...t1, ...t2, ...t3]).fill(0x3b82f6);
+
+    // Cabin / roof & tinted windshield
+    const cL = 10;
+    const cW = 8;
+    const cH = 18;
+    const cb0 = pt(cL, cW, H);
+    const cb1 = pt(cL, -cW, H);
+    const cb2 = pt(-cL - 2, -cW, H);
+    const cb3 = pt(-cL - 2, cW, H);
+    const ct0 = pt(cL - 3, cW - 1.5, cH);
+    const ct1 = pt(cL - 3, -cW + 1.5, cH);
+    const ct2 = pt(-cL, -cW + 1.5, cH);
+    const ct3 = pt(-cL, cW - 1.5, cH);
+
+    // Windshield & windows
+    g.poly([...cb0, ...cb1, ...ct1, ...ct0]).fill(0x0f172a);
+    g.poly([...cb0, ...cb3, ...ct3, ...ct0]).fill(0x1e293b);
+    g.poly([...cb1, ...cb2, ...ct2, ...ct1]).fill(0x1e293b);
+    // Roof panel
+    g.poly([...ct0, ...ct1, ...ct2, ...ct3]).fill(0x60a5fa);
+
+    // Headlights (bright glow at night or while driving)
+    const hl1 = pt(L + 0.5, W * 0.55, 6);
+    const hl2 = pt(L + 0.5, -W * 0.55, 6);
+    if (car.inCar || isNight) {
+      const beam1 = pt(L + 26, W * 1.4, 1);
+      const beam2 = pt(L + 26, -W * 1.4, 1);
+      g.poly([...hl1, ...beam1, ...beam2, ...hl2]).fill({
+        color: 0xfef08a,
+        alpha: isNight ? 0.24 : 0.1,
+      });
+    }
+    g.circle(hl1[0], hl1[1], 2.2).fill(0xfef9c3);
+    g.circle(hl2[0], hl2[1], 2.2).fill(0xfef9c3);
+
+    // Taillights
+    const tl1 = pt(-L - 0.5, W * 0.55, 6);
+    const tl2 = pt(-L - 0.5, -W * 0.55, 6);
+    g.circle(tl1[0], tl1[1], 2).fill(0xef4444);
+    g.circle(tl2[0], tl2[1], 2).fill(0xef4444);
+  }
+
+  private isParkedCarTapped(clientX: number, clientY: number): boolean {
+    if (!this.containerEl || !this.lastCarPos || this.lastCarPos.inCar) {
+      return false;
+    }
+    const rect = this.app.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const wx = (sx - this.worldContainer.position.x) / this.zoom;
+    const wy = (sy - this.worldContainer.position.y) / this.zoom;
+    return Math.hypot(wx - this.lastCarPos.x, wy - (this.lastCarPos.y - 8)) <= 28;
+  }
+
   private readonly handlePointerUp = (e: PointerEvent) => {
     const wasSingleTap = this.activePointers.size === 1 && !this.dragMoved && !this.isSteering;
     this.activePointers.delete(e.pointerId);
 
     if (wasSingleTap && !this.mapNavigationMode) {
-      const tappedNpc = this.findTappedNpc(e.clientX, e.clientY);
-      if (tappedNpc && this.callbacks.onNpcTap) {
-        this.callbacks.onNpcTap(tappedNpc.id);
+      if (this.isParkedCarTapped(e.clientX, e.clientY) && this.callbacks.onCarTap) {
+        this.callbacks.onCarTap();
       } else {
-        const tile = this.clientToTile(e.clientX, e.clientY);
-        if (tile) {
-          this.callbacks.onTileTap(tile.tx, tile.ty);
+        const tappedNpc = this.findTappedNpc(e.clientX, e.clientY);
+        if (tappedNpc && this.callbacks.onNpcTap) {
+          this.callbacks.onNpcTap(tappedNpc.id);
+        } else {
+          const tile = this.clientToTile(e.clientX, e.clientY);
+          if (tile) {
+            this.callbacks.onTileTap(tile.tx, tile.ty);
+          }
         }
       }
     }
