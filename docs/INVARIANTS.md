@@ -112,3 +112,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 16 | Redução da velocidade do tempo para `1 dia = 1 hora real` (`0.4 min/s`, `INV-SIM-02`) e HUD com indicadores circulares laterais exibidos apenas em atenção (`<=50%`) ou crítico (`<=25%`). |
 | 2026-12-10 | PR 19 | Inventário portátil (`INV-BIZ-07`) com dinheiro e alimentos realistas (banana, maçã, barra de cereal, salgadinho, sanduíche) adquiríveis no Mercado e na Geladeira. |
 | 2026-12-10 | PR 20 | Controle touch-first atualizado (`INV-ARCH-04`): segurar e arrastar movimenta o personagem por padrão (`steerTowardTile`), com botão dedicado para alternar para o Modo Navegação de Mapa. |
+| 2026-12-10 | PR 21 | Adicionado Mini Mapa no HUD (`minimap` no `GameSnapshot`) exibindo o jogador, sua Casa e seu Trabalho alinhados à orientação isométrica. |

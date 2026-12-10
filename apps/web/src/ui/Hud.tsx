@@ -1,4 +1,5 @@
 import { GameSnapshot, GameSpeed, formatClockTime } from '@precious/core';
+import { MiniMap } from './MiniMap';
 
 interface HudProps {
   snapshot: GameSnapshot;
@@ -157,6 +158,8 @@ export function Hud({
             {updatingApp ? '↻ Atualizando...' : '↻ Atualizar'}
           </button>
         </div>
+
+        <MiniMap minimap={snapshot.minimap} />
       </header>
 
       {activeMoodles.length > 0 && (

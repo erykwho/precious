@@ -150,6 +150,70 @@ body,
   cursor: wait;
 }
 
+/* --- MiniMap --- */
+.minimap-card {
+  pointer-events: auto;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.38);
+}
+
+.minimap-svg {
+  display: block;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.55);
+}
+
+.minimap-ring {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1;
+}
+
+.minimap-axis {
+  stroke: rgba(148, 163, 184, 0.14);
+  stroke-width: 1;
+}
+
+.minimap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.minimap-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.minimap-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.minimap-dot-home {
+  background: #38bdf8;
+}
+
+.minimap-dot-work {
+  background: #fbbf24;
+}
+
 /* --- Right-side Circular Status Moodles (Attention & Critical only) --- */
 .status-rail {
   position: absolute;
