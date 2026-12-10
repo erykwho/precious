@@ -53,11 +53,11 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - Se `hunger > 50` e `energy > 50` e o personagem estiver descansando, a `health` recupera lentamente.
 
 ### INV-BIZ-03: Interação com Pontos de Interesse (POIs)
-- O mundo procedural gera blocos urbanos com ruas/calçadas caminháveis e POIs básicos:
-  - **Casa (`home`)**: **única no mundo inteiro** por vida (no chunk inicial `(0, 0)`). Permite descansar (recupera `energy` e, se bem alimentado, `health`, avançando o tempo).
-  - **Trabalho (`work`)**: **único no mundo inteiro** por vida (no chunk inicial `(0, 0)`). Permite trabalhar (consome `energy` e `hunger`, gera `money`, avançando o tempo).
-  - **Mercado (`market`)**: pode aparecer no bairro inicial e ocasionalmente (no máximo 1 por chunk) em outros chunks do mundo aberto. Permite comprar comida (consome `money`, restaura `hunger`).
-- O jogador precisa estar adjacente ou sobre o tile do POI para executar sua ação (ao tocar em um POI distante, o personagem caminha até lá automaticamente e interage ao chegar).
+- O mundo procedural gera quarteirões amplos (`24×24` tiles por chunk) com **ruas largas de 2 faixas**, **calçadas largas de 2 tiles** e **6 lotes por quarteirão** comportando múltiplas casas e estabelecimentos:
+  - **Casa (`home` / `player_home`)**: **única no mundo inteiro** por vida (no chunk inicial `(0, 0)`, tiles `4..8, 4..8`). Permite descansar na cama e pegar comida na geladeira.
+  - **Trabalho (`work` / `work_building`)**: **único no mundo inteiro** por vida (no chunk inicial `(0, 0)`). É um pequeno prédio comercial multi-tile (`5×4`) sem visualização interna; o personagem caminha até a porta, entra (`insidePoiId !== null`) e permanece lá dentro enquanto trabalha (ganhando `money` e consumindo `energy`/`hunger`).
+  - **Mercado (`market` / `market_building`)**: pequeno prédio comercial multi-tile (`4×4`) sem visualização interna presente no bairro inicial e ocasionalmente (no máximo 1 por chunk) em outros quarteirões. O personagem caminha até a porta, entra (`insidePoiId !== null`) e escolhe comidas para comprar no inventário, saindo pela porta ao fechar o menu.
+- O jogador precisa estar na porta do prédio ou adjacente ao móvel para executar sua ação (ao tocar em um destino distante, o personagem caminha até lá automaticamente e interage ao chegar).
 
 ### INV-BIZ-04: Permadeath (Roguelike de Vida Real)
 - Quando `health <= 0` (ou ao atingir a expectativa máxima de vida configurada para a run), o status da vida transita **irreversivelmente** para `'dead'`.
@@ -75,14 +75,15 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - `flee` (Fugir) e `fight` (Enfrentar): podem resultar em morte imediata (`causeOfDeath: 'npc_attack'`).
 
 ### INV-BIZ-06: Edificações em Tamanho Real e Visibilidade (Estilo Project Zomboid)
-- A **Casa do Jogador (`player_home`)** é uma edificação multi-tile caminhável (`5×5` tiles em `(2..6, 2..6)` no chunk `(0, 0)`) dividida em 4 cômodos (Quarto, Banheiro, Cozinha, Sala) com paredes baseadas em **arestas** (`north` / `west`), portas, janelas e móveis interativos (`bed` para descansar, `fridge` para lanchar).
-- **Casas Vizinhas (`neighbor_house`):** quarteirões livres nos chunks geram deterministicamente casas vizinhas em tamanho real a partir de 3 plantas (`compact_4x4`, `rect_5x4`, `standard_5x5`) e 3 paletas (`terracotta`, `slate`, `brick`). Suas portas externas nascem como `'door_locked'` (bloqueando movimento e visão); tocar nelas leva o jogador até a porta e registra aviso de porta trancada.
+- A **Casa do Jogador (`player_home`)** é uma edificação multi-tile caminhável (`5×5` tiles em `(4..8, 4..8)` no chunk `(0, 0)`) dividida em 4 cômodos (Quarto, Banheiro, Cozinha, Sala) com paredes baseadas em **arestas** (`north` / `west`), portas, janelas e móveis interativos (`bed` para descansar, `fridge` para pegar comida).
+- **Casas Vizinhas (`neighbor_house`):** cada quarteirão de `24×24` possui 6 lotes que geram deterministicamente múltiplas casas vizinhas lado a lado a partir de 3 plantas (`compact_4x4`, `rect_5x4`, `standard_5x5`) e 3 paletas (`terracotta`, `slate`, `brick`). Suas portas externas nascem como `'door_locked'` (bloqueando movimento e visão); tocar nelas leva o jogador até a porta e registra aviso de porta trancada.
+- **Prédios Comerciais (`work_building`, `market_building`):** edificações multi-tile sem visualização interna; quando o jogador entra pela porta (`insidePoiId !== null`), seu sprite fica oculto até concluir/cancelar a ação ou fechar o menu.
 - Paredes (`wall`), janelas (`window`) e portas trancadas (`door_locked`) bloqueiam movimentação; portas fechadas (`door_closed`) abrem automaticamente ao serem atravessadas pelo jogador e persistem no save (`openDoors`).
 - O campo de visão é calculado de forma pura e determinística em `packages/core/src/vision/`:
   - **Cone direcional** (`~120°` na direção `facing` do personagem) + **aura de percepção próxima** (`1.65` tiles em 360°).
   - Paredes, portas fechadas e portas trancadas bloqueiam linha de visão; portas abertas e janelas próximas permitem visão.
   - Tiles internos possuem 3 estados de visibilidade: `visible` (visível agora), `explored` (memória escurecida persistida no save) e `unseen` (oculto).
-- Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de sua casa (`currentBuildingId !== null`).
+- Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de sua casa (`currentBuildingId !== null`) ou de um prédio comercial (`insidePoiId !== null`).
 
 ### INV-BIZ-07: Inventário Portátil e Alimentação
 - O personagem carrega um **inventário portátil** com **dinheiro** e **alimentos realistas** (`banana`, `apple`, `cereal_bar`, `chips`, `sandwich`), limitado a `INVENTORY_MAX_ITEMS = 12` itens.
@@ -113,3 +114,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 19 | Inventário portátil (`INV-BIZ-07`) com dinheiro e alimentos realistas (banana, maçã, barra de cereal, salgadinho, sanduíche) adquiríveis no Mercado e na Geladeira. |
 | 2026-12-10 | PR 20 | Controle touch-first atualizado (`INV-ARCH-04`): segurar e arrastar movimenta o personagem por padrão (`steerTowardTile`), com botão dedicado para alternar para o Modo Navegação de Mapa. |
 | 2026-12-10 | PR 21 | Adicionado Mini Mapa no HUD (`minimap` no `GameSnapshot`) exibindo o jogador, sua Casa e seu Trabalho alinhados à orientação isométrica. |
+| 2026-12-10 | PR 22 | Reformulação do mapa para quarteirões maiores (`24×24`, 6 lotes por quarteirão, ruas/calçadas largas de 2 tiles) e prédios comerciais multi-tile para Trabalho e Mercado sem visualização interna (`insidePoiId`). |

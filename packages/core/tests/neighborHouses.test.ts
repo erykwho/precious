@@ -32,17 +32,27 @@ describe('Neighbor houses (procedural catalog, locked doors, and player_home uni
   it('blocks entry into locked neighbor houses and logs a locked-door message when tapped', () => {
     const engine = new GameEngine({ seed: 'locked-neighbor', enableRandomEvents: false });
 
-    // Starter chunk (0, 0) has a neighbor house at x=10..14, y=10..13 with locked door at (12, 14)
-    const neighbor = engine.world.getBuildingAt(12, 12);
+    // Starter 24x24 block has wide 2-tile roads, wide 2-tile sidewalks, and 3 neighbor houses in the same block
+    expect(engine.world.getTile(0, 5)).toBe('road');
+    expect(engine.world.getTile(1, 5)).toBe('road');
+    expect(engine.world.getTile(2, 5)).toBe('sidewalk');
+    expect(engine.world.getTile(3, 5)).toBe('sidewalk');
+
+    const starterChunk = engine.world.getChunk(0, 0);
+    const starterNeighbors = starterChunk.buildings.filter((b) => b.kind === 'neighbor_house');
+    expect(starterNeighbors.length).toBeGreaterThanOrEqual(3);
+
+    // Neighbor house next door at x=10..14, y=4..7 with locked door at (12, 8)
+    const neighbor = engine.world.getBuildingAt(12, 6);
     expect(neighbor).not.toBeNull();
     expect(neighbor?.kind).toBe('neighbor_house');
 
-    // Direct step through locked front door (12, 14) -> (12, 13) must be blocked
-    expect(engine.world.getEdgeBetween(12, 14, 12, 13)).toBe('door_locked');
-    expect(engine.world.canStepBetween(12, 14, 12, 13)).toBe(false);
+    // Direct step through locked front door (12, 8) -> (12, 7) must be blocked
+    expect(engine.world.getEdgeBetween(12, 8, 12, 7)).toBe('door_locked');
+    expect(engine.world.canStepBetween(12, 8, 12, 7)).toBe(false);
 
-    // Tapping inside neighbor house routes player to doorTile (12, 14) and logs locked message
-    engine.setTargetTile(12, 12);
+    // Tapping inside neighbor house routes player to doorTile (12, 8) and logs locked message
+    engine.setTargetTile(12, 6);
     for (let i = 0; i < 80; i += 1) {
       engine.step(0.2);
     }

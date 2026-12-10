@@ -1,4 +1,4 @@
-export const CHUNK_SIZE = 16;
+export const CHUNK_SIZE = 24;
 
 export type TileKind =
   | 'grass'
@@ -34,7 +34,7 @@ export interface FurnitureProp {
   interactive: boolean;
 }
 
-export type BuildingKind = 'player_home' | 'neighbor_house';
+export type BuildingKind = 'player_home' | 'neighbor_house' | 'work_building' | 'market_building';
 
 export type BuildingPalette = 'terracotta' | 'slate' | 'brick';
 
@@ -49,6 +49,8 @@ export interface BuildingFootprint {
   maxTy: number;
   /** Walkable sidewalk tile directly outside the front door */
   doorTile: TileCoord;
+  /** Linked POI id for commercial buildings (work_building, market_building) */
+  poiId?: string;
 }
 
 export interface TileCoord {

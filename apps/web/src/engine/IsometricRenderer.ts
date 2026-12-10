@@ -450,8 +450,8 @@ export class IsometricRenderer {
           });
         }
 
-        // External 1-tile buildings (Work, Market)
-        if (kind === 'building') {
+        // Legacy 1-tile buildings (only when not part of a multi-tile BuildingFootprint)
+        if (kind === 'building' && !findBuildingForTile(chunk.buildings, tx, ty)) {
           const itemContainer = new Container();
           itemContainer.zIndex = (tx + ty) * 10 + 5;
           const g = new Graphics();
@@ -554,10 +554,16 @@ export class IsometricRenderer {
         }
       }
 
-      // Highlight only the player's own home with a roof badge
-      if (b.kind === 'player_home') {
+      // Show roof badge for player's home and commercial buildings (Work, Market)
+      if (b.kind === 'player_home' || b.kind === 'work_building' || b.kind === 'market_building') {
+        const badgeText =
+          b.kind === 'work_building'
+            ? 'TRABALHO'
+            : b.kind === 'market_building'
+              ? 'MERCADO'
+              : b.name.toUpperCase();
         const centerPos = tileToWorld((b.minTx + b.maxTx) / 2, (b.minTy + b.maxTy) / 2);
-        const roofLabel = new Text({ text: b.name.toUpperCase(), style: LABEL_TEXT_STYLE });
+        const roofLabel = new Text({ text: badgeText, style: LABEL_TEXT_STYLE });
         roofLabel.anchor.set(0.5, 0.5);
         roofLabel.position.set(centerPos.x, centerPos.y - 54);
         roofContainer.addChild(roofLabel);
@@ -740,6 +746,7 @@ export class IsometricRenderer {
       this.walkAnimTime = 0;
     }
 
+    this.playerSprite.visible = snapshot.player.insidePoiId === null;
     this.playerSprite.texture = atlas.getPlayerFrame(snapshot.player.facingDir, frameIdx);
     this.playerSprite.width = 48;
     this.playerSprite.height = 64;

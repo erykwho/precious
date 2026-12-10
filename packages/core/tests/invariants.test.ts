@@ -106,37 +106,48 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
 });
 
 describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', () => {
-  it('walks to a POI and completes work shift to earn money', () => {
+  it('walks to work building door, enters insidePoiId while working, and earns money on completion', () => {
     const engine = new GameEngine({ seed: 'poi-work', enableRandomEvents: false });
     const initialMoney = engine.getNeeds().money;
 
-    // Starter work is at (3, 11)
-    const accepted = engine.setTargetTile(3, 11);
+    // Starter work building is at x=4..8, y=16..19 (door at 6, 20)
+    const accepted = engine.setTargetTile(6, 17);
     expect(accepted).toBe(true);
 
-    // At 0.4 game min/s (1x), a 240-min shift takes 600 real seconds = 2400 steps of 0.25s
-    for (let i = 0; i < 2600; i += 1) {
+    // Walk to door and enter work building
+    for (let i = 0; i < 80; i += 1) {
+      engine.step(0.25);
+    }
+    expect(engine.getSnapshot().player.insidePoiId).not.toBeNull();
+
+    // Finish 240-min shift (600 real seconds = 2400 steps of 0.25s)
+    for (let i = 0; i < 2520; i += 1) {
       engine.step(0.25);
     }
 
     const snap = engine.getSnapshot();
     expect(snap.player.needs.money).toBe(initialMoney + WORK_SHIFT_PAY);
+    expect(snap.player.insidePoiId).toBeNull();
     expect(snap.player.stepsTaken).toBeGreaterThan(0);
   });
 
-  it('prevents market purchase when money is below item price', () => {
+  it('prevents market purchase when money is below item price and enters/exits market building', () => {
     const engine = new GameEngine({ seed: 'broke-market', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.money = 2; // Less than cheapest food ($3 banana)
-    saved.tileX = 11;
-    saved.tileY = 2; // adjacent to starter market (11, 3)
+    saved.tileX = 18;
+    saved.tileY = 8; // front door of starter market building (x=16..19, y=4..7)
     const broke = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    expect(broke.setTargetTile(11, 3)).toBe(true);
+    expect(broke.setTargetTile(17, 5)).toBe(true);
     expect(broke.getSnapshot().activeMenu?.kind).toBe('market');
+    expect(broke.getSnapshot().player.insidePoiId).not.toBeNull();
     expect(broke.buyFoodItem('banana')).toBe(false);
     expect(broke.buyFoodItem('sandwich')).toBe(false);
     expect(broke.getNeeds().money).toBe(2);
+
+    broke.closeFoodMenu();
+    expect(broke.getSnapshot().player.insidePoiId).toBeNull();
   });
 
   it('keeps health, energy, and hunger clamped in [0, 100]', () => {
@@ -145,11 +156,11 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     saved.needs.energy = 99;
     saved.needs.hunger = 99;
     saved.needs.health = 99;
-    saved.tileX = 3;
-    saved.tileY = 2; // adjacent to bed (2, 2) inside bedroom
+    saved.tileX = 5;
+    saved.tileY = 4; // adjacent to bed (4, 4) inside bedroom
     const rested = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    rested.setTargetTile(2, 2);
+    rested.setTargetTile(4, 4);
     for (let i = 0; i < 1900; i += 1) {
       rested.step(0.25);
     }

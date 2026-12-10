@@ -4,6 +4,7 @@ import {
   CHUNK_SIZE,
   EdgeKind,
   FurnitureProp,
+  Poi,
   RoomKind,
   TileEdges,
   TileKind,
@@ -221,5 +222,96 @@ export function stampNeighborHouse(params: StampNeighborHouseParams): void {
       buildingId,
       interactive: false,
     });
+  }
+}
+
+export interface StampCommercialBuildingParams {
+  originTx: number;
+  originTy: number;
+  slotLocalX: number;
+  slotLocalY: number;
+  kind: 'work_building' | 'market_building';
+  name: string;
+  tiles: TileKind[];
+  edges: Record<string, TileEdges>;
+  buildings: BuildingFootprint[];
+  pois: Poi[];
+}
+
+/**
+ * Stamps a small multi-tile commercial building (Workplace or Market) with NO interior view.
+ * Characters enter through the front door and remain inside while working or shopping.
+ */
+export function stampCommercialBuilding(params: StampCommercialBuildingParams): void {
+  const { originTx, originTy, slotLocalX, slotLocalY, kind, name, tiles, edges, buildings, pois } =
+    params;
+
+  const width = kind === 'work_building' ? 5 : 4;
+  const height = 4;
+  const palette: BuildingPalette = kind === 'work_building' ? 'slate' : 'brick';
+
+  const minLx = slotLocalX;
+  const minLy = slotLocalY;
+  const maxLx = minLx + width - 1;
+  const maxLy = minLy + height - 1;
+
+  const minTx = originTx + minLx;
+  const minTy = originTy + minLy;
+  const maxTx = originTx + maxLx;
+  const maxTy = originTy + maxLy;
+
+  const doorTx = minTx + Math.floor(width / 2);
+  const doorTy = maxTy + 1;
+  const centerTx = Math.floor((minTx + maxTx) / 2);
+  const centerTy = Math.floor((minTy + maxTy) / 2);
+
+  const poiKind: 'work' | 'market' = kind === 'work_building' ? 'work' : 'market';
+  const poiId = `${poiKind}:${centerTx},${centerTy}`;
+  const buildingId = `${kind}:${minTx},${minTy}`;
+
+  buildings.push({
+    id: buildingId,
+    kind,
+    palette,
+    name,
+    minTx,
+    minTy,
+    maxTx,
+    maxTy,
+    doorTile: { tx: doorTx, ty: doorTy },
+    poiId,
+  });
+
+  pois.push({
+    id: poiId,
+    kind: poiKind,
+    name,
+    tx: centerTx,
+    ty: centerTy,
+  });
+
+  // Solid non-walkable building footprint (no interior view)
+  for (let ly = minLy; ly <= maxLy; ly += 1) {
+    for (let lx = minLx; lx <= maxLx; lx += 1) {
+      tiles[ly * CHUNK_SIZE + lx] = 'building';
+    }
+  }
+
+  // Exterior facade walls with front entrance door and display windows
+  for (let tx = minTx; tx <= maxTx; tx += 1) {
+    setEdge(edges, tx, minTy, 'north', tx === minTx + 1 || tx === maxTx - 1 ? 'window' : 'wall');
+    let southEdge: EdgeKind = 'window';
+    if (tx === doorTx) {
+      southEdge = 'door_closed';
+    } else if (tx === minTx || tx === maxTx) {
+      southEdge = 'wall';
+    }
+    setEdge(edges, tx, maxTy + 1, 'north', southEdge);
+  }
+
+  for (let ty = minTy; ty <= maxTy; ty += 1) {
+    const isWin = ty === minTy + 1 || ty === maxTy - 1;
+    setEdge(edges, minTx, ty, 'west', isWin ? 'window' : 'wall');
+    setEdge(edges, maxTx + 1, ty, 'west', isWin ? 'window' : 'wall');
   }
 }
