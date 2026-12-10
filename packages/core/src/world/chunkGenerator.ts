@@ -1,6 +1,11 @@
 import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { stampPlayerHome } from './houseBlueprint.js';
 import {
+  HOUSE_BLUEPRINTS,
+  HOUSE_PALETTES,
+  stampNeighborHouse,
+} from './houseCatalog.js';
+import {
   BuildingFootprint,
   CHUNK_SIZE,
   Chunk,
@@ -107,29 +112,56 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
     placePoi(11, 3, 'market', 'Mercado da Esquina');
     placePoi(3, 11, 'work', 'Seu Trabalho');
 
-    // Decorative neighbor building in south-east block
-    tiles[11 * CHUNK_SIZE + 11] = 'building';
+    // Real-sized neighbor house in south-east block of starter chunk
+    stampNeighborHouse({
+      originTx,
+      originTy,
+      blockLocalX: 10,
+      blockLocalY: 10,
+      blueprint: 'rect_5x4',
+      palette: 'slate',
+      tiles,
+      edges,
+      furniture,
+      buildings,
+      rooms,
+    });
   } else {
-    // Outer chunks never spawn home or work POIs; only decorative buildings and occasional markets
-    const blockOffsets: Array<[number, number]> = [
-      [3, 3],
-      [11, 3],
-      [3, 11],
-      [11, 11],
+    // Outer chunks: 4 city blocks (8x8 each, buildable 5x5 at local 2 or 10)
+    // Never spawn player_home or work POIs; mix neighbor houses, occasional market, and open parks
+    const blockOrigins: Array<[number, number]> = [
+      [2, 2],
+      [10, 2],
+      [2, 10],
+      [10, 10],
     ];
     let marketPlacedInChunk = false;
 
-    for (const [bx, by] of blockOffsets) {
+    for (const [bx, by] of blockOrigins) {
       const roll = rng();
-      if (!marketPlacedInChunk && roll < 0.25) {
-        const offsetX = Math.floor(rng() * 3);
-        const offsetY = Math.floor(rng() * 3);
+      if (roll < 0.55) {
+        const blueprint =
+          HOUSE_BLUEPRINTS[Math.floor(rng() * HOUSE_BLUEPRINTS.length)] ?? 'standard_5x5';
+        const palette =
+          HOUSE_PALETTES[Math.floor(rng() * HOUSE_PALETTES.length)] ?? 'terracotta';
+        stampNeighborHouse({
+          originTx,
+          originTy,
+          blockLocalX: bx,
+          blockLocalY: by,
+          blueprint,
+          palette,
+          tiles,
+          edges,
+          furniture,
+          buildings,
+          rooms,
+        });
+      } else if (!marketPlacedInChunk && roll < 0.72) {
+        const offsetX = 1 + Math.floor(rng() * 3);
+        const offsetY = 1 + Math.floor(rng() * 3);
         placePoi(bx + offsetX, by + offsetY, 'market');
         marketPlacedInChunk = true;
-      } else if (roll < 0.85) {
-        const offsetX = Math.floor(rng() * 3);
-        const offsetY = Math.floor(rng() * 3);
-        tiles[(by + offsetY) * CHUNK_SIZE + (bx + offsetX)] = 'building';
       }
     }
   }

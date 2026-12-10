@@ -13,11 +13,14 @@ export const PLAYER_HOME_ID = 'player_home';
 
 export const PLAYER_HOME_FOOTPRINT: BuildingFootprint = {
   id: PLAYER_HOME_ID,
+  kind: 'player_home',
+  palette: 'terracotta',
   name: 'Sua Casa',
   minTx: 2,
   minTy: 2,
   maxTx: 6,
   maxTy: 6,
+  doorTile: { tx: 4, ty: 7 },
 };
 
 function setEdge(

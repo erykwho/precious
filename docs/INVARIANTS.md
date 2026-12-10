@@ -75,10 +75,11 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-BIZ-06: Edificações em Tamanho Real e Visibilidade (Estilo Project Zomboid)
 - A **Casa do Jogador (`player_home`)** é uma edificação multi-tile caminhável (`5×5` tiles em `(2..6, 2..6)` no chunk `(0, 0)`) dividida em 4 cômodos (Quarto, Banheiro, Cozinha, Sala) com paredes baseadas em **arestas** (`north` / `west`), portas, janelas e móveis interativos (`bed` para descansar, `fridge` para lanchar).
-- Paredes (`wall`) e janelas (`window`) bloqueiam movimentação; portas fechadas (`door_closed`) abrem automaticamente ao serem atravessadas pelo jogador e persistem no save (`openDoors`).
+- **Casas Vizinhas (`neighbor_house`):** quarteirões livres nos chunks geram deterministicamente casas vizinhas em tamanho real a partir de 3 plantas (`compact_4x4`, `rect_5x4`, `standard_5x5`) e 3 paletas (`terracotta`, `slate`, `brick`). Suas portas externas nascem como `'door_locked'` (bloqueando movimento e visão); tocar nelas leva o jogador até a porta e registra aviso de porta trancada.
+- Paredes (`wall`), janelas (`window`) e portas trancadas (`door_locked`) bloqueiam movimentação; portas fechadas (`door_closed`) abrem automaticamente ao serem atravessadas pelo jogador e persistem no save (`openDoors`).
 - O campo de visão é calculado de forma pura e determinística em `packages/core/src/vision/`:
   - **Cone direcional** (`~120°` na direção `facing` do personagem) + **aura de percepção próxima** (`1.65` tiles em 360°).
-  - Paredes e portas fechadas bloqueiam linha de visão; portas abertas e janelas próximas permitem visão.
+  - Paredes, portas fechadas e portas trancadas bloqueiam linha de visão; portas abertas e janelas próximas permitem visão.
   - Tiles internos possuem 3 estados de visibilidade: `visible` (visível agora), `explored` (memória escurecida persistida no save) e `unseen` (oculto).
 - Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de sua casa (`currentBuildingId !== null`).
 
@@ -98,3 +99,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 9 | Casa em tamanho real (`5×5`, 4 cômodos, paredes em arestas, portas, janelas, Cama e Geladeira) e motor de visibilidade estilo Project Zomboid (`INV-BIZ-06`). |
 | 2026-12-10 | PR 10 | Pipeline de sprites pixel art isométrico (`spriteRegistry.ts`, 27 PNGs modulares, `docs/SPRITES.md`) com filtro `nearest-neighbor`. |
 | 2026-12-10 | PR 11 | Renderização com sprites pixel art, Y-sort real, fade de telhado, cutaway de paredes frontais e fog-of-war em 3 estados dentro da casa. |
+| 2026-12-10 | PR 12 | Catálogo de 3 plantas de casas vizinhas (`compact_4x4`, `rect_5x4`, `standard_5x5`), 3 paletas e portas externas trancadas (`door_locked`) no `@precious/core`. |
