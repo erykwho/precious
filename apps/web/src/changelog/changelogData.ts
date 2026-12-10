@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.0.2';
+export const APP_VERSION = '2.0.3';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.3',
+    date: '10/12/2026',
+    title: 'Transição Automática ao Dormir ou Trabalhar',
+    highlights: [
+      'Ao dormir (cama/casa) ou trabalhar, o jogo agora transiciona suavemente direto para o fim da atividade ou para o instante em que ela for interrompida (estado crítico, evento ou morte).',
+      'Exibe um resumo rápido com horário inicial/final e mudanças de dinheiro/estados (toque na tela para continuar imediatamente).',
+    ],
+  },
   {
     version: '2.0.2',
     date: '10/12/2026',
