@@ -1,6 +1,8 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
 import { InventorySlot } from '../inventory/items.js';
+import { ActiveDialogue } from '../npcs/dialogue.js';
+import { NpcSnapshot } from '../npcs/npcManager.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { PoiKind, TileCoord } from '../world/types.js';
 
@@ -68,6 +70,7 @@ export interface PlayerState {
   path: TileCoord[];
   pendingPoiId: string | null;
   pendingFurnitureId: string | null;
+  pendingNpcId: string | null;
   activeAction: ActiveAction | null;
   needs: Needs;
   stepsTaken: number;
@@ -115,6 +118,8 @@ export interface GameSnapshot {
   activeMenu: ActiveFoodMenu | null;
   visibility: VisibilitySnapshot;
   minimap: MinimapSnapshot;
+  npcs: NpcSnapshot[];
+  activeDialogue: ActiveDialogue | null;
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
   logs: ReadonlyArray<LogEntry>;

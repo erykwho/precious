@@ -38,7 +38,15 @@ import {
   countInventoryItems,
   createStarterFridgeStock,
 } from '../inventory/items.js';
+import {
+  ActiveDialogue,
+  DialogueTopic,
+  advanceDialogueSession,
+  createDialogueSession,
+} from '../npcs/dialogue.js';
+import { NpcManager } from '../npcs/npcManager.js';
 import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
+import { hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import {
   VISION_RADIUS_INDOOR,
@@ -92,6 +100,8 @@ export interface CreateEngineOptions {
 
 export class GameEngine {
   public readonly world: WorldMap;
+  private readonly npcManager: NpcManager;
+  private readonly seedHash: number;
   private readonly enableRandomEvents: boolean;
   private readonly randomEventChance: number;
   private status: LifeStatus;
@@ -104,6 +114,9 @@ export class GameEngine {
   private inventoryItems: InventorySlot[];
   private fridgeStock: InventorySlot[];
   private activeMenu: ActiveFoodMenu | null;
+  private activeDialogue: ActiveDialogue | null;
+  private dialogueUsedTopics: Set<DialogueTopic>;
+  private dialogueCounter: number;
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -113,6 +126,8 @@ export class GameEngine {
 
   constructor(options: CreateEngineOptions) {
     this.world = new WorldMap(options.seed);
+    this.npcManager = new NpcManager(options.seed);
+    this.seedHash = hashSeed(options.seed);
     this.enableRandomEvents = options.enableRandomEvents ?? true;
     this.randomEventChance = options.randomEventChance ?? HOSTILE_STRANGER_CHANCE;
     this.status = 'alive';
@@ -132,6 +147,7 @@ export class GameEngine {
       path: [],
       pendingPoiId: null,
       pendingFurnitureId: null,
+      pendingNpcId: null,
       activeAction: null,
       needs: {
         health: 100,
@@ -147,6 +163,9 @@ export class GameEngine {
     this.inventoryItems = [{ itemId: 'cereal_bar', quantity: 1 }];
     this.fridgeStock = createStarterFridgeStock();
     this.activeMenu = null;
+    this.activeDialogue = null;
+    this.dialogueUsedTopics = new Set<DialogueTopic>();
+    this.dialogueCounter = 0;
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -155,6 +174,12 @@ export class GameEngine {
     this.nextLogId = 1;
 
     this.recomputeVisibility();
+    this.npcManager.syncNearbyResidents(
+      this.world,
+      this.player.tileX,
+      this.player.tileY,
+      this.clock.hour + this.clock.minute / 60,
+    );
     this.pushLog('Uma nova vida começou em frente à sua casa. Toque dentro para entrar!');
   }
 
@@ -208,6 +233,7 @@ export class GameEngine {
       path: [],
       pendingPoiId: null,
       pendingFurnitureId: null,
+      pendingNpcId: null,
       activeAction: null,
       needs: {
         health: clampNeed(saved.needs.health),
@@ -227,6 +253,12 @@ export class GameEngine {
       engine.logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
 
     engine.recomputeVisibility();
+    engine.npcManager.syncNearbyResidents(
+      engine.world,
+      engine.player.tileX,
+      engine.player.tileY,
+      engine.clock.hour + engine.clock.minute / 60,
+    );
     return engine;
   }
 
@@ -313,6 +345,13 @@ export class GameEngine {
         facingY: this.player.facingY,
         markers: this.getMinimapMarkers(),
       },
+      npcs: this.npcManager.getSnapshots(),
+      activeDialogue: this.activeDialogue
+        ? {
+            ...this.activeDialogue,
+            options: this.activeDialogue.options.map((o) => ({ ...o })),
+          }
+        : null,
       activeEvent: this.activeEvent
         ? {
             ...this.activeEvent,
@@ -345,15 +384,21 @@ export class GameEngine {
   }
 
   public setTargetTile(tx: number, ty: number): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null) {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
 
     this.activeMenu = null;
+    this.player.pendingNpcId = null;
 
     // Turn toward tapped tile even if stationary
     if (tx !== this.player.tileX || ty !== this.player.tileY) {
       this.setFacing(tx - this.player.tileX, ty - this.player.tileY);
+    }
+
+    const npc = this.npcManager.getVisibleNpcAtTile(tx, ty);
+    if (npc) {
+      return this.interactWithNpc(npc.id);
     }
 
     const poi = this.world.getPoiAt(tx, ty);
@@ -595,7 +640,125 @@ export class GameEngine {
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = null;
     this.player.path = [];
+  }
+
+  public interactWithNpc(npcId: string): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      return false;
+    }
+
+    const entry = this.npcManager.getNpcById(npcId);
+    if (!entry || entry.npc.activity === 'at_home') {
+      return false;
+    }
+
+    const dist =
+      Math.abs(this.player.tileX - entry.npc.tileX) +
+      Math.abs(this.player.tileY - entry.npc.tileY);
+
+    if (dist <= 1) {
+      this.player.path = [];
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.pendingNpcId = null;
+      return this.startNpcDialogue(npcId);
+    }
+
+    const { alreadyAdjacent, path } = findPathToAdjacent(
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+      (x, y) => this.world.isWalkable(x, y),
+      { tx: this.player.tileX, ty: this.player.tileY },
+      { tx: entry.npc.tileX, ty: entry.npc.tileY },
+    );
+
+    if (alreadyAdjacent) {
+      this.player.path = [];
+      this.player.pendingNpcId = null;
+      return this.startNpcDialogue(npcId);
+    }
+
+    if (path.length === 0) {
+      return false;
+    }
+
+    this.activeMenu = null;
+    this.player.insidePoiId = null;
+    this.player.activeAction = null;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = npcId;
+    this.player.path = path;
+    return true;
+  }
+
+  private startNpcDialogue(npcId: string): boolean {
+    const entry = this.npcManager.getNpcById(npcId);
+    if (!entry || entry.npc.activity === 'at_home') {
+      return false;
+    }
+
+    this.npcManager.setTalking(npcId, true, {
+      tx: this.player.tileX,
+      ty: this.player.tileY,
+    });
+    this.setFacing(entry.npc.tileX - this.player.tileX, entry.npc.tileY - this.player.tileY);
+
+    this.dialogueUsedTopics = new Set<DialogueTopic>();
+    this.dialogueCounter += 1;
+    const seed = this.seedHash ^ (this.dialogueCounter * 2654435761) ^ this.clock.day;
+
+    this.activeDialogue = createDialogueSession(npcId, entry.persona, this.clock.hour, seed);
+    this.pushLog(`Você começou a conversar com ${entry.persona.name}.`);
+    return true;
+  }
+
+  public selectDialogueOption(optionId: string): boolean {
+    if (this.status === 'dead' || !this.activeDialogue) {
+      return false;
+    }
+
+    const entry = this.npcManager.getNpcById(this.activeDialogue.npcId);
+    if (!entry) {
+      this.closeDialogue();
+      return false;
+    }
+
+    this.dialogueCounter += 1;
+    const seed = this.seedHash ^ (this.dialogueCounter * 2246822519) ^ this.clock.minute;
+
+    const { next, farewellText } = advanceDialogueSession(
+      this.activeDialogue,
+      entry.persona,
+      optionId,
+      this.dialogueUsedTopics,
+      seed,
+    );
+
+    if (next === null) {
+      const npcId = this.activeDialogue.npcId;
+      this.activeDialogue = null;
+      this.dialogueUsedTopics.clear();
+      this.npcManager.setTalking(npcId, false);
+      if (farewellText) {
+        this.pushLog(`${entry.persona.name}: "${farewellText}"`);
+      }
+      return true;
+    }
+
+    this.activeDialogue = next;
+    return true;
+  }
+
+  public closeDialogue(): void {
+    if (!this.activeDialogue) {
+      return;
+    }
+    const npcId = this.activeDialogue.npcId;
+    this.activeDialogue = null;
+    this.dialogueUsedTopics.clear();
+    this.npcManager.setTalking(npcId, false);
   }
 
   /**
@@ -642,6 +805,7 @@ export class GameEngine {
       this.status === 'dead' ||
       this.speed === 0 ||
       this.activeEvent !== null ||
+      this.activeDialogue !== null ||
       dtSeconds <= 0
     ) {
       return;
@@ -659,6 +823,8 @@ export class GameEngine {
     } else if (this.player.path.length > 0) {
       this.advanceMovement(effectiveDt);
     }
+
+    this.npcManager.step(this.world, effectiveDt, this.clock.hour + this.clock.minute / 60);
 
     this.applyNeedChanges(deltaHours);
     this.checkPermadeath();
@@ -964,6 +1130,12 @@ export class GameEngine {
 
     if (tileChanged) {
       this.recomputeVisibility();
+      this.npcManager.syncNearbyResidents(
+        this.world,
+        this.player.tileX,
+        this.player.tileY,
+        this.clock.hour + this.clock.minute / 60,
+      );
     }
 
     if (this.player.path.length === 0) {
@@ -980,6 +1152,20 @@ export class GameEngine {
         const furniture = this.world.getFurnitureById(pendingId);
         if (furniture) {
           this.startFurnitureAction(furniture);
+        }
+      } else if (this.player.pendingNpcId) {
+        const pendingId = this.player.pendingNpcId;
+        this.player.pendingNpcId = null;
+        const entry = this.npcManager.getNpcById(pendingId);
+        if (entry && entry.npc.activity !== 'at_home') {
+          const dist =
+            Math.abs(this.player.tileX - entry.npc.tileX) +
+            Math.abs(this.player.tileY - entry.npc.tileY);
+          if (dist <= 2) {
+            this.startNpcDialogue(pendingId);
+          } else {
+            this.interactWithNpc(pendingId);
+          }
         }
       }
     }
