@@ -15,6 +15,7 @@ export * from './world/fixedWorld.js';
 export * from './world/chunkGenerator.js';
 export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
+export * from './pathfinding/carNav.js';
 export * from './clock/clock.js';
 export * from './entities/types.js';
 export * from './inventory/items.js';

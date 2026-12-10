@@ -92,6 +92,15 @@ export function App() {
           setSnapshot(engine.getSnapshot());
         }
       },
+      onCarTap: () => {
+        const engine = engineRef.current;
+        if (!engine) {
+          return;
+        }
+        if (engine.enterCar()) {
+          setSnapshot(engine.getSnapshot());
+        }
+      },
     });
     rendererRef.current = renderer;
 
@@ -326,6 +335,16 @@ export function App() {
     setSnapshot(engine.getSnapshot());
   }, []);
 
+  const handleToggleCar = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.toggleCar();
+    setSnapshot(engine.getSnapshot());
+    persistEngine();
+  }, [persistEngine]);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -339,6 +358,7 @@ export function App() {
           onInstallPwa={() => void promptInstall()}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
+          onToggleCar={handleToggleCar}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onOpenChangelog={() => setChangelogOpen(true)}

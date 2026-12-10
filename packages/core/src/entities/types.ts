@@ -71,9 +71,19 @@ export interface PlayerState {
   pendingPoiId: string | null;
   pendingFurnitureId: string | null;
   pendingNpcId: string | null;
+  pendingBoardCar: boolean;
   activeAction: ActiveAction | null;
   needs: Needs;
   stepsTaken: number;
+}
+
+export interface CarState {
+  x: number;
+  y: number;
+  tileX: number;
+  tileY: number;
+  facingDir: FacingDirection;
+  inCar: boolean;
 }
 
 export interface VisibilitySnapshot {
@@ -113,6 +123,7 @@ export interface GameSnapshot {
   speed: GameSpeed;
   clock: GameClock;
   player: PlayerState;
+  car: CarState;
   inventory: InventorySnapshot;
   fridgeStock: InventorySlot[];
   activeMenu: ActiveFoodMenu | null;

@@ -11,6 +11,7 @@ import {
   ActionKind,
   ActiveAction,
   ActiveFoodMenu,
+  CarState,
   DeathCause,
   GameSnapshot,
   LifeStatus,
@@ -46,6 +47,7 @@ import {
 } from '../npcs/dialogue.js';
 import { NpcManager } from '../npcs/npcManager.js';
 import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
+import { CAR_DRIVE_TILES_PER_REAL_SECOND, findCarPath } from '../pathfinding/carNav.js';
 import { hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import {
@@ -60,6 +62,7 @@ import {
   FurnitureProp,
   Poi,
   isEdgeBlockingMovement,
+  tileKey,
 } from '../world/types.js';
 
 export const MAX_STEP_DT_SECONDS = 0.25;
@@ -108,6 +111,7 @@ export class GameEngine {
   private speed: GameSpeed;
   private clock: GameClock;
   private player: PlayerState;
+  private car: CarState;
   private visibleTiles: Set<string>;
   private exploredTiles: Set<string>;
   private openDoors: Set<string>;
@@ -148,6 +152,7 @@ export class GameEngine {
       pendingPoiId: null,
       pendingFurnitureId: null,
       pendingNpcId: null,
+      pendingBoardCar: false,
       activeAction: null,
       needs: {
         health: 100,
@@ -156,6 +161,14 @@ export class GameEngine {
         money: 40,
       },
       stepsTaken: 0,
+    };
+    this.car = {
+      x: 6,
+      y: 12,
+      tileX: 6,
+      tileY: 12,
+      facingDir: 'SE',
+      inCar: false,
     };
     this.visibleTiles = new Set<string>();
     this.exploredTiles = new Set<string>();
@@ -180,7 +193,7 @@ export class GameEngine {
       this.player.tileY,
       this.clock.hour + this.clock.minute / 60,
     );
-    this.pushLog('Uma nova vida começou em frente à sua casa. Toque dentro para entrar!');
+    this.pushLog('Uma nova vida começou em Vila Aurora. Seu carro está estacionado na avenida!');
   }
 
   public static deserialize(
@@ -234,6 +247,7 @@ export class GameEngine {
       pendingPoiId: null,
       pendingFurnitureId: null,
       pendingNpcId: null,
+      pendingBoardCar: false,
       activeAction: null,
       needs: {
         health: clampNeed(saved.needs.health),
@@ -242,6 +256,16 @@ export class GameEngine {
         money: Math.max(0, Math.round(saved.needs.money * 100) / 100),
       },
       stepsTaken: Math.max(0, saved.stepsTaken),
+    };
+    const carTx = saved.carTileX ?? 6;
+    const carTy = saved.carTileY ?? 12;
+    engine.car = {
+      x: carTx,
+      y: carTy,
+      tileX: carTx,
+      tileY: carTy,
+      facingDir: 'SE',
+      inCar: Boolean(saved.inCar),
     };
     engine.activeEvent = null;
     engine.eventRollCounter = saved.eventRollCounter ?? 0;
@@ -281,6 +305,9 @@ export class GameEngine {
       openDoors: Array.from(this.openDoors),
       inventoryItems: this.inventoryItems.map((s) => ({ ...s })),
       fridgeStock: this.fridgeStock.map((s) => ({ ...s })),
+      carTileX: this.car.tileX,
+      carTileY: this.car.tileY,
+      inCar: this.car.inCar,
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -325,6 +352,7 @@ export class GameEngine {
         activeAction: this.player.activeAction ? { ...this.player.activeAction } : null,
         needs: { ...this.player.needs },
       },
+      car: { ...this.car },
       inventory: {
         money: Math.round(this.player.needs.money),
         items: this.inventoryItems.map((s) => ({ ...s })),
@@ -383,6 +411,113 @@ export class GameEngine {
     this.recomputeVisibility();
   }
 
+  private getBlockedNpcTileKeys(): Set<string> {
+    const blocked = new Set<string>();
+    for (const npc of this.npcManager.getSnapshots()) {
+      blocked.add(tileKey(npc.tileX, npc.tileY));
+    }
+    return blocked;
+  }
+
+  public enterCar(): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      return false;
+    }
+    if (this.car.inCar) {
+      return true;
+    }
+
+    const dist =
+      Math.abs(this.player.tileX - this.car.tileX) + Math.abs(this.player.tileY - this.car.tileY);
+
+    if (dist <= 3) {
+      this.boardCarNow();
+      return true;
+    }
+
+    const { alreadyAdjacent, path } = findPathToAdjacent(
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+      (x, y) => this.world.isWalkable(x, y),
+      { tx: this.player.tileX, ty: this.player.tileY },
+      { tx: this.car.tileX, ty: this.car.tileY },
+    );
+
+    if (alreadyAdjacent) {
+      this.boardCarNow();
+      return true;
+    }
+
+    if (path.length === 0) {
+      return false;
+    }
+
+    this.activeMenu = null;
+    this.player.insidePoiId = null;
+    this.player.activeAction = null;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = null;
+    this.player.pendingBoardCar = true;
+    this.player.path = path;
+    return true;
+  }
+
+  private boardCarNow(): void {
+    this.activeMenu = null;
+    this.player.insidePoiId = null;
+    this.player.activeAction = null;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = null;
+    this.player.pendingBoardCar = false;
+    this.player.path = [];
+    this.car.inCar = true;
+    this.player.x = this.car.x;
+    this.player.y = this.car.y;
+    this.player.tileX = this.car.tileX;
+    this.player.tileY = this.car.tileY;
+    this.recomputeVisibility();
+    this.pushLog('Você entrou no carro. Toque em qualquer rua ou destino para dirigir!');
+  }
+
+  public exitCar(): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null || !this.car.inCar) {
+      return false;
+    }
+
+    this.player.path = [];
+    this.car.inCar = false;
+
+    // Place player on nearest walkable sidewalk/road tile adjacent to the car
+    const offsets: ReadonlyArray<[number, number]> = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+      [-1, -1],
+      [1, -1],
+    ];
+    for (const [dx, dy] of offsets) {
+      const tx = this.car.tileX + dx;
+      const ty = this.car.tileY + dy;
+      if (this.world.isWalkable(tx, ty) && !this.world.isInteriorTile(tx, ty)) {
+        this.player.x = tx;
+        this.player.y = ty;
+        this.player.tileX = tx;
+        this.player.tileY = ty;
+        break;
+      }
+    }
+
+    this.recomputeVisibility();
+    this.pushLog('Você estacionou e saiu do carro.');
+    return true;
+  }
+
+  public toggleCar(): boolean {
+    return this.car.inCar ? this.exitCar() : this.enterCar();
+  }
+
   public setTargetTile(tx: number, ty: number): boolean {
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
@@ -390,10 +525,39 @@ export class GameEngine {
 
     this.activeMenu = null;
     this.player.pendingNpcId = null;
+    this.player.pendingBoardCar = false;
+
+    // When driving, use collision-avoiding road navigation (stays on wide roads & avoids NPCs)
+    if (this.car.inCar) {
+      const carPath = findCarPath(
+        (x, y) => this.world.getTile(x, y),
+        this.getBlockedNpcTileKeys(),
+        { tx: this.car.tileX, ty: this.car.tileY },
+        { tx, ty },
+      );
+      if (carPath.length === 0) {
+        return false;
+      }
+      this.player.activeAction = null;
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.path = carPath;
+      return true;
+    }
 
     // Turn toward tapped tile even if stationary
     if (tx !== this.player.tileX || ty !== this.player.tileY) {
       this.setFacing(tx - this.player.tileX, ty - this.player.tileY);
+    }
+
+    // Tapping directly on the parked car boards it
+    if (
+      Math.abs(tx - this.car.tileX) <= 1 &&
+      Math.abs(ty - this.car.tileY) <= 1 &&
+      tx === this.car.tileX &&
+      ty === this.car.tileY
+    ) {
+      return this.enterCar();
     }
 
     const npc = this.npcManager.getVisibleNpcAtTile(tx, ty);
@@ -478,11 +642,30 @@ export class GameEngine {
    * the pointer is currently over an unwalkable building or wall.
    */
   public steerTowardTile(tx: number, ty: number): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null) {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
 
     this.activeMenu = null;
+    this.player.pendingBoardCar = false;
+
+    if (this.car.inCar) {
+      const carPath = findCarPath(
+        (x, y) => this.world.getTile(x, y),
+        this.getBlockedNpcTileKeys(),
+        { tx: this.car.tileX, ty: this.car.tileY },
+        { tx, ty },
+      );
+      if (carPath.length === 0) {
+        return false;
+      }
+      this.player.activeAction = null;
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.pendingNpcId = null;
+      this.player.path = carPath;
+      return true;
+    }
 
     const startX = this.player.tileX;
     const startY = this.player.tileY;
@@ -1076,11 +1259,29 @@ export class GameEngine {
   }
 
   private advanceMovement(effectiveDt: number): void {
-    let remainingMove = effectiveDt * WALK_TILES_PER_REAL_SECOND;
+    const moveSpeed = this.car.inCar ? CAR_DRIVE_TILES_PER_REAL_SECOND : WALK_TILES_PER_REAL_SECOND;
+    let remainingMove = effectiveDt * moveSpeed;
     let tileChanged = false;
 
     while (remainingMove > 0 && this.player.path.length > 0) {
       const nextTile = this.player.path[0]!;
+
+      // Dynamic collision avoidance while driving: if an NPC stepped into nextTile, reroute around them
+      if (this.car.inCar) {
+        const blocked = this.getBlockedNpcTileKeys();
+        if (blocked.has(tileKey(nextTile.tx, nextTile.ty))) {
+          const finalGoal = this.player.path[this.player.path.length - 1]!;
+          const reroute = findCarPath(
+            (x, y) => this.world.getTile(x, y),
+            blocked,
+            { tx: this.car.tileX, ty: this.car.tileY },
+            finalGoal,
+          );
+          this.player.path = reroute;
+          break;
+        }
+      }
+
       const dx = nextTile.tx - this.player.x;
       const dy = nextTile.ty - this.player.y;
       const dist = Math.hypot(dx, dy);
@@ -1089,27 +1290,32 @@ export class GameEngine {
         this.player.facingX = dx / dist;
         this.player.facingY = dy / dist;
         this.player.facingDir = vectorToFacingDirection(dx, dy);
+        if (this.car.inCar) {
+          this.car.facingDir = this.player.facingDir;
+        }
       }
 
-      // Auto-open closed doors when stepping across them
-      const crossingEdge = this.world.getEdgeBetween(
-        this.player.tileX,
-        this.player.tileY,
-        nextTile.tx,
-        nextTile.ty,
-      );
-      if (crossingEdge === 'door_closed') {
-        const doorKey = this.world.setEdgeBetween(
+      // Auto-open closed doors when stepping across them on foot
+      if (!this.car.inCar) {
+        const crossingEdge = this.world.getEdgeBetween(
           this.player.tileX,
           this.player.tileY,
           nextTile.tx,
           nextTile.ty,
-          'door_open',
         );
-        if (doorKey) {
-          this.openDoors.add(doorKey);
+        if (crossingEdge === 'door_closed') {
+          const doorKey = this.world.setEdgeBetween(
+            this.player.tileX,
+            this.player.tileY,
+            nextTile.tx,
+            nextTile.ty,
+            'door_open',
+          );
+          if (doorKey) {
+            this.openDoors.add(doorKey);
+          }
+          tileChanged = true;
         }
-        tileChanged = true;
       }
 
       if (dist <= remainingMove) {
@@ -1126,6 +1332,13 @@ export class GameEngine {
         this.player.y += (dy / dist) * remainingMove;
         remainingMove = 0;
       }
+
+      if (this.car.inCar) {
+        this.car.x = this.player.x;
+        this.car.y = this.player.y;
+        this.car.tileX = this.player.tileX;
+        this.car.tileY = this.player.tileY;
+      }
     }
 
     if (tileChanged) {
@@ -1139,7 +1352,10 @@ export class GameEngine {
     }
 
     if (this.player.path.length === 0) {
-      if (this.player.pendingPoiId) {
+      if (this.player.pendingBoardCar) {
+        this.player.pendingBoardCar = false;
+        this.boardCarNow();
+      } else if (this.player.pendingPoiId) {
         const pendingId = this.player.pendingPoiId;
         this.player.pendingPoiId = null;
         const poi = this.world.getPoiById(pendingId);
@@ -1173,7 +1389,7 @@ export class GameEngine {
 
   private applyNeedChanges(deltaHours: number): void {
     const needs = this.player.needs;
-    const isMoving = this.player.path.length > 0;
+    const isWalking = this.player.path.length > 0 && !this.car.inCar;
     const isResting =
       this.player.activeAction?.kind === 'home' || this.player.activeAction?.kind === 'bed';
 
@@ -1181,7 +1397,7 @@ export class GameEngine {
 
     if (!isResting) {
       const energyRate =
-        BASE_ENERGY_DECAY_PER_HOUR + (isMoving ? WALKING_ENERGY_EXTRA_PER_HOUR : 0);
+        BASE_ENERGY_DECAY_PER_HOUR + (isWalking ? WALKING_ENERGY_EXTRA_PER_HOUR : 0);
       needs.energy = clampNeed(needs.energy - energyRate * deltaHours);
     }
 
