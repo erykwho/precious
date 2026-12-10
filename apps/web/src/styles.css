@@ -757,3 +757,68 @@ body,
   background: rgba(30, 41, 59, 0.5);
   color: #94a3b8;
 }
+
+/* --- NPC Dialogue Modal --- */
+.dialogue-card {
+  max-width: 430px;
+  text-align: left;
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.dialogue-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dialogue-badge {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  margin-bottom: 6px;
+}
+
+.dialogue-name {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #f8fafc;
+}
+
+.dialogue-meta {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.dialogue-bubble {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.dialogue-text {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: #f1f5f9;
+}
+
+.dialogue-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dialogue-choice {
+  min-height: 46px;
+  justify-content: center;
+}
+
+.dialogue-tone-farewell {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.58);
+  color: #cbd5e1;
+}
