@@ -3790,6 +3790,107 @@ export class GameEngine {
   }
 
   /**
+   * Deterministically fast-forwards an active sleep ('bed' | 'home') or 'work' activity
+   * via standard step() increments until the activity completes or is interrupted
+   * (critical need, random event, or death).
+   */
+  public fastForwardActiveAction(): ActivityTransitionResult | null {
+    const action = this.player.activeAction;
+    if (
+      this.status === 'dead' ||
+      !action ||
+      (action.kind !== 'bed' && action.kind !== 'home' && action.kind !== 'work')
+    ) {
+      return null;
+    }
+
+    const actionKind = action.kind;
+    const poiName = action.poiName;
+    const startElapsed = this.clock.elapsedMinutes;
+    const startTime = formatClockTime(this.clock);
+    const startDay = this.clock.day;
+    const startMoney = this.player.needs.money;
+    const startEnergy = this.player.needs.energy;
+    const startHunger = this.player.needs.hunger;
+    const startHealth = this.player.needs.health;
+
+    const wasWorkCritical = actionKind === 'work' && this.isPlayerCritical();
+    const wasSleepCritical =
+      (actionKind === 'bed' || actionKind === 'home') &&
+      (this.player.needs.hunger <= CRITICAL_NEED_THRESHOLD ||
+        this.player.needs.health <= CRITICAL_NEED_THRESHOLD);
+
+    const savedSpeed = this.speed;
+    if (this.speed === 0) {
+      this.speed = 1;
+    }
+
+    let outcome: ActivityTransitionResult['outcome'] = 'completed';
+    const isDead = (): boolean => this.status === 'dead';
+    const MAX_STEPS = 4000;
+
+    for (let i = 0; i < MAX_STEPS; i += 1) {
+      if (isDead()) {
+        outcome = 'interrupted_death';
+        break;
+      }
+      if (this.activeEvent !== null) {
+        outcome = 'interrupted_event';
+        break;
+      }
+      if (this.player.activeAction === null) {
+        outcome = 'completed';
+        break;
+      }
+
+      // Check for critical interruption during activity
+      if (actionKind === 'work' && !wasWorkCritical && this.isPlayerCritical()) {
+        this.cancelAction();
+        this.pushLog('Trabalho interrompido: um estado entrou em nível crítico!');
+        outcome = 'interrupted_critical';
+        break;
+      }
+      if (
+        (actionKind === 'bed' || actionKind === 'home') &&
+        !wasSleepCritical &&
+        (this.player.needs.hunger <= CRITICAL_NEED_THRESHOLD ||
+          this.player.needs.health <= CRITICAL_NEED_THRESHOLD)
+      ) {
+        this.cancelAction();
+        this.pushLog('Você acordou: fome ou saúde entrou em nível crítico!');
+        outcome = 'interrupted_critical';
+        break;
+      }
+
+      this.step(MAX_STEP_DT_SECONDS);
+    }
+
+    // Re-check terminal state after final step
+    if (isDead()) {
+      outcome = 'interrupted_death';
+    } else if (this.activeEvent !== null) {
+      outcome = 'interrupted_event';
+    }
+
+    this.speed = savedSpeed;
+
+    return {
+      actionKind,
+      poiName,
+      outcome,
+      elapsedGameMinutes: Math.max(0, this.clock.elapsedMinutes - startElapsed),
+      startTime,
+      endTime: formatClockTime(this.clock),
+      startDay,
+      endDay: this.clock.day,
+      moneyDelta: Math.round(this.player.needs.money - startMoney),
+      energyDelta: Math.round(this.player.needs.energy - startEnergy),
+      hungerDelta: Math.round(this.player.needs.hunger - startHunger),
+      healthDelta: Math.round(this.player.needs.health - startHealth),
+    };
+  }
+
+  /**
    * Testing helper to inspect or verify edge conditions without leaking mutable internals.
    */
   public getNeeds(): Readonly<Needs> {
@@ -3798,3 +3899,18 @@ export class GameEngine {
 }
 
 export type DevNeedKey = 'health' | 'energy' | 'hunger';
+
+export interface ActivityTransitionResult {
+  actionKind: ActionKind;
+  poiName: string;
+  outcome: 'completed' | 'interrupted_critical' | 'interrupted_event' | 'interrupted_death';
+  elapsedGameMinutes: number;
+  startTime: string;
+  endTime: string;
+  startDay: number;
+  endDay: number;
+  moneyDelta: number;
+  energyDelta: number;
+  hungerDelta: number;
+  healthDelta: number;
+}

@@ -12,6 +12,10 @@ import { IsometricRenderer } from './engine/IsometricRenderer';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
+import {
+  ActivityTransitionOverlay,
+  ActivityTransitionView,
+} from './ui/ActivityTransitionOverlay';
 import { ChangelogModal } from './ui/ChangelogModal';
 import { ContextActionBar } from './ui/ContextActionBar';
 import { DeathModal } from './ui/DeathModal';
@@ -532,6 +536,114 @@ export function App() {
     setSnapshot(engine.getSnapshot());
   }, []);
 
+  const [activityTransition, setActivityTransition] = useState<ActivityTransitionView | null>(null);
+  const transitionInProgressRef = useRef(false);
+  const transitionTimersRef = useRef<number[]>([]);
+
+  const clearTransitionTimers = useCallback(() => {
+    for (const id of transitionTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    transitionTimersRef.current = [];
+  }, []);
+
+  const dismissActivityTransition = useCallback(() => {
+    clearTransitionTimers();
+    setActivityTransition((prev) => (prev ? { ...prev, phase: 'exiting' } : null));
+    const exitId = window.setTimeout(() => {
+      setActivityTransition(null);
+      transitionInProgressRef.current = false;
+    }, 320);
+    transitionTimersRef.current.push(exitId);
+  }, [clearTransitionTimers]);
+
+  useEffect(() => {
+    return () => {
+      clearTransitionTimers();
+    };
+  }, [clearTransitionTimers]);
+
+  const activeActionKind = snapshot?.player.activeAction?.kind ?? null;
+  const activeActionPoiName = snapshot?.player.activeAction?.poiName ?? '';
+  const activeSpeed = snapshot?.speed ?? 0;
+  const activeStatus = snapshot?.status ?? 'dead';
+
+  useEffect(() => {
+    if (
+      activeStatus !== 'alive' ||
+      activeSpeed === 0 ||
+      transitionInProgressRef.current ||
+      (activeActionKind !== 'bed' && activeActionKind !== 'home' && activeActionKind !== 'work')
+    ) {
+      return;
+    }
+
+    const actionKind = activeActionKind;
+    const poiName = activeActionPoiName;
+    transitionInProgressRef.current = true;
+    clearTransitionTimers();
+
+    setActivityTransition({
+      phase: 'entering',
+      actionKind,
+      poiName,
+      result: null,
+    });
+
+    const runId = window.setTimeout(() => {
+      const engine = engineRef.current;
+      if (!engine) {
+        setActivityTransition(null);
+        transitionInProgressRef.current = false;
+        return;
+      }
+
+      const result = engine.fastForwardActiveAction();
+      const updated = engine.getSnapshot();
+      setSnapshot(updated);
+      void storage.saveCurrentLife(engine.serialize());
+
+      if (
+        updated.status === 'dead' &&
+        updated.summary &&
+        recordedDeathSeedRef.current !== updated.seed
+      ) {
+        recordedDeathSeedRef.current = updated.seed;
+        void storage.appendMemorial(updated.summary).then(async () => {
+          const list = await storage.loadMemorial();
+          setMemorial(list);
+        });
+      }
+
+      if (!result || result.outcome === 'interrupted_death') {
+        setActivityTransition(null);
+        transitionInProgressRef.current = false;
+        return;
+      }
+
+      setActivityTransition({
+        phase: 'summary',
+        actionKind,
+        poiName,
+        result,
+      });
+
+      const autoDismissId = window.setTimeout(() => {
+        dismissActivityTransition();
+      }, 1500);
+      transitionTimersRef.current.push(autoDismissId);
+    }, 420);
+
+    transitionTimersRef.current.push(runId);
+  }, [
+    activeActionKind,
+    activeActionPoiName,
+    activeSpeed,
+    activeStatus,
+    clearTransitionTimers,
+    dismissActivityTransition,
+  ]);
+
   const anyModalOpen =
     settingsOpen ||
     inventoryOpen ||
@@ -539,6 +651,7 @@ export function App() {
     changelogOpen ||
     worldMapOpen ||
     confirmNewLifeOpen ||
+    Boolean(activityTransition) ||
     Boolean(snapshot?.activeEvent) ||
     Boolean(snapshot?.activeDialogue) ||
     Boolean(snapshot?.activeMenu) ||
@@ -847,6 +960,12 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+      {activityTransition && (
+        <ActivityTransitionOverlay
+          transition={activityTransition}
+          onDismiss={dismissActivityTransition}
+        />
       )}
     </div>
   );
