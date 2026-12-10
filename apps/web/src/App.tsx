@@ -4,6 +4,7 @@ import { IsometricRenderer } from './engine/IsometricRenderer';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
+import { ChangelogModal } from './ui/ChangelogModal';
 import { DeathModal } from './ui/DeathModal';
 import { DialogueModal } from './ui/DialogueModal';
 import { EventModal } from './ui/EventModal';
@@ -28,6 +29,7 @@ export function App() {
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [mapNavMode, setMapNavMode] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -339,6 +341,7 @@ export function App() {
           onCancelAction={handleCancelAction}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
+          onOpenChangelog={() => setChangelogOpen(true)}
           onRequestNewLife={() => setConfirmNewLifeOpen(true)}
           onForceUpdate={handleForceUpdate}
         />
@@ -437,6 +440,8 @@ export function App() {
       {memorialOpen && (
         <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
       )}
+
+      {changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
 
       {confirmNewLifeOpen && (
         <div
