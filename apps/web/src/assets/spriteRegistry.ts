@@ -106,7 +106,7 @@ const PLAYER_DIR_MAP: Record<FacingDirection, SpriteId> = {
 let cachedAtlas: SpriteAtlas | null = null;
 
 /**
- * Loads all isometric pixel-art sprites with nearest-neighbor scaling so pixel art stays razor sharp.
+ * Loads all 2x HiDPI semi-realistic isometric sprites with linear filtering.
  */
 export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
   if (cachedAtlas) {
@@ -119,7 +119,7 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
   await Promise.all(
     entries.map(async ([id, url]) => {
       const tex = await Assets.load<Texture>(url);
-      tex.source.scaleMode = 'nearest';
+      tex.source.scaleMode = 'linear';
       textures.set(id, tex);
     }),
   );
