@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.9.0',
+    date: '10/12/2026',
+    title: 'Personagens Articulados em 360° e Veículos 3D Realistas',
+    highlights: [
+      'Personagens articulados em 360° para o jogador, NPCs residentes e encontros na rua: pernas e braços em 2 segmentos com elevação de pé na passada, torso volumétrico sombreado com inclinação de corrida/curva (bodyLean), cabeça e olhar independentes (±65°), cabelos variados por persona, postura sentada em bancos/descanso, sacolas de compras e guarda-chuvas detalhados na chuva e tempestade.',
+      'Cache dirty-flag por pose quantizada (bins de 5° em rotação/olhar e 16 passos de marcha) eliminando redesenhos redundantes em personagens parados e oclusão suave sob os pés integrada às sombras direcionais sem sombra dupla.',
+      'Veículos 3D projetados em 360° (carro do jogador e todos os 5 arquétipos estacionados: sedã, táxi, picape, van e caminhão de entregas) com sombreamento metálico direcional contínuo, para-choques, grade dianteira, retrovisores, vidros escurecidos com reflexo diagonal de céu e 4 rodas visíveis com esterçamento frontal e raios giratórios.',
+      'Inclinação realista de suspensão (pitch/roll), faróis, luzes de freio (incluindo brake-light central) e ré alinhadas em 360° com os fachos volumétricos e reflexos no asfalto molhado, vibração sutil de motor em marcha lenta e partículas determinísticas de escapamento, poeira fora de estrada, spray na chuva e fumaça de drift sincronizadas com a pausa.',
+    ],
+  },
   {
     version: '1.8.0',
     date: '10/12/2026',

@@ -35,7 +35,23 @@ import {
   type WallEdgeMode,
   type WallMaterialKind,
 } from '../assets/proceduralMaterials';
-import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
+import { SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
+import {
+  HOSTILE_NPC_APPEARANCE,
+  PLAYER_APPEARANCE,
+  type ArticulatedCharacterState,
+  type CharacterAppearance,
+  deriveNpcHairStyle,
+  updateArticulatedCharacter,
+} from './characterRenderer';
+import {
+  computeIdleVibrationZ,
+  getPlayerCarLightAnchors,
+} from './vehicleMath';
+import {
+  VehicleEffectsRenderer,
+  renderPlayerCar3D,
+} from './vehicleRenderer';
 import {
   OUTDOOR_OPEN_SKY,
   OUTDOOR_WET_PAVED,
@@ -380,7 +396,8 @@ interface ResidentNpcVisual {
   container: Container;
   body: Graphics;
   label: Text;
-  walkPhase: number;
+  appearance: CharacterAppearance;
+  characterState: ArticulatedCharacterState;
 }
 
 export interface IsometricRendererCallbacks {
@@ -409,9 +426,12 @@ export class IsometricRenderer {
   private readonly vignetteSprite = new Sprite(Texture.WHITE);
   private readonly atmosphere = new AtmosphereSystem();
   private readonly weatherLayer = new Graphics();
+  private readonly vehicleEffects = new VehicleEffectsRenderer();
   private readonly rainDrops: RainDropSeed[] = [];
   private weatherTime = 0;
   private waterTime = 0;
+  private vehicleAnimTime = 0;
+  private lastCarIdleJitterZ = 0;
 
   // Pre-allocated reusable Sets (zero per-frame Set allocations)
   private readonly activeChunkKeysSet = new Set<string>();
@@ -427,14 +447,22 @@ export class IsometricRenderer {
   private readonly visibleChunkMap = new Map<string, Chunk>();
 
   private readonly playerContainer = new Container();
-  private readonly playerSprite = new Sprite();
+  private readonly playerBody = new Graphics();
+  private readonly playerCharState: ArticulatedCharacterState = {
+    graphics: this.playerBody,
+    lastPoseKey: '',
+  };
   private readonly playerOverlay = new Graphics();
 
   private readonly carContainer = new Container();
   private readonly carGraphics = new Graphics();
 
   private readonly npcContainer = new Container();
-  private readonly npcSprite = new Sprite();
+  private readonly hostileNpcBody = new Graphics();
+  private readonly hostileNpcCharState: ArticulatedCharacterState = {
+    graphics: this.hostileNpcBody,
+    lastPoseKey: '',
+  };
   private readonly npcOverlay = new Graphics();
 
   private readonly residentVisuals = new Map<string, ResidentNpcVisual>();
@@ -455,7 +483,6 @@ export class IsometricRenderer {
   private followPlayer = true;
   private mapNavigationMode = false;
   private animTime = 0;
-  private walkAnimTime = 0;
   private lastSeed = '';
 
   // Pointer & touch gesture tracking
@@ -518,22 +545,14 @@ export class IsometricRenderer {
     this.rugLayer.sortableChildren = true;
     this.roofLayer.sortableChildren = true;
 
-    this.playerSprite.texture = this.atlas.get('player_ne');
-    this.playerSprite.anchor.set(0.5, 56 / 64);
-    this.playerSprite.width = 48;
-    this.playerSprite.height = 64;
-    this.playerContainer.addChild(this.playerSprite);
+    this.playerContainer.addChild(this.playerBody);
     this.playerContainer.addChild(this.playerOverlay);
     this.depthLayer.addChild(this.playerContainer);
 
     this.carContainer.addChild(this.carGraphics);
     this.depthLayer.addChild(this.carContainer);
 
-    this.npcSprite.texture = this.atlas.get('npc_hostile');
-    this.npcSprite.anchor.set(0.5, 56 / 64);
-    this.npcSprite.width = 48;
-    this.npcSprite.height = 64;
-    this.npcContainer.addChild(this.npcSprite);
+    this.npcContainer.addChild(this.hostileNpcBody);
     this.npcContainer.addChild(this.npcOverlay);
     this.npcContainer.visible = false;
     this.depthLayer.addChild(this.npcContainer);
@@ -547,6 +566,7 @@ export class IsometricRenderer {
     this.worldContainer.addChild(this.rugLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.highlightLayer);
+    this.worldContainer.addChild(this.vehicleEffects.graphics);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
 
@@ -575,6 +595,11 @@ export class IsometricRenderer {
     this.destroyed = true;
     if (this.initialized) {
       this.clearAllChunks();
+      this.residentVisuals.clear();
+      this.lastNpcs = [];
+      this.playerCharState.lastPoseKey = '';
+      this.hostileNpcCharState.lastPoseKey = '';
+      this.vehicleEffects.clearReferences();
       this.lightPool.clearReferences();
       this.wetReflectionPool.clearReferences();
       this.atmosphere.clearReferences();
@@ -618,6 +643,17 @@ export class IsometricRenderer {
 
     if (this.lastSeed !== snapshot.seed) {
       this.clearAllChunks();
+      for (const visual of this.residentVisuals.values()) {
+        this.depthLayer.removeChild(visual.container);
+        visual.container.destroy({ children: true });
+      }
+      this.residentVisuals.clear();
+      this.lastNpcs = [];
+      this.playerCharState.lastPoseKey = '';
+      this.hostileNpcCharState.lastPoseKey = '';
+      this.vehicleAnimTime = 0;
+      this.lastCarIdleJitterZ = 0;
+      this.vehicleEffects.reset();
       this.lastSeed = snapshot.seed;
       this.followPlayer = true;
     }
@@ -635,7 +671,7 @@ export class IsometricRenderer {
     this.renderAnimatedWater(snapshot, dtSeconds, ambientGrade);
     this.renderPath(snapshot);
     this.renderProximityHighlight(snapshot);
-    this.renderActors(snapshot);
+    this.renderActors(snapshot, dtSeconds, shadowParams.active, ambientGrade.emissiveStrength);
     renderDynamicShadows(
       this.shadowLayer,
       shadowParams,
@@ -1717,31 +1753,51 @@ export class IsometricRenderer {
       .fill({ color: 0xf8fafc, alpha: 0.45 * fade });
   }
 
-  private renderActors(snapshot: GameSnapshot): void {
-    const atlas = this.atlas!;
+  private renderActors(
+    snapshot: GameSnapshot,
+    dtSeconds: number,
+    castShadowActive: boolean,
+    emissiveStrength: number,
+  ): void {
     const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
-    const isMoving =
-      (snapshot.player.speed > 0.12 || snapshot.player.path.length > 0) && snapshot.speed > 0;
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
+    const isPlayerOutdoors =
+      snapshot.player.currentBuildingId === null &&
+      snapshot.player.insidePoiId === null &&
+      !snapshot.car.inCar;
+    const playerVisible = snapshot.player.insidePoiId === null && !snapshot.car.inCar;
+    const playerSeated =
+      snapshot.player.gait === 'seated' ||
+      snapshot.player.activeAction?.kind === 'bed' ||
+      snapshot.player.activeAction?.kind === 'home';
 
-    let frameIdx = 0;
-    if (isMoving) {
-      const twoPi = Math.PI * 2;
-      const wrappedPhase = ((snapshot.player.stridePhase % twoPi) + twoPi) % twoPi;
-      frameIdx =
-        1 + (Math.floor((wrappedPhase / twoPi) * PLAYER_WALK_FRAMES) % PLAYER_WALK_FRAMES);
-    } else {
-      this.walkAnimTime = 0;
+    this.playerBody.visible = playerVisible;
+    if (playerVisible) {
+      updateArticulatedCharacter(
+        this.playerCharState,
+        PLAYER_APPEARANCE,
+        {
+          facingAngle: snapshot.player.facingAngle,
+          lookAngle: snapshot.player.lookAngle,
+          stridePhase: snapshot.player.stridePhase,
+          bodyLean: snapshot.player.bodyLean,
+          gait: snapshot.player.gait,
+          isSeated: playerSeated,
+          hasUmbrella: isRaining && isPlayerOutdoors && snapshot.status === 'alive',
+          hasShoppingBag: false,
+          isDead: snapshot.status === 'dead',
+          castShadowActive: castShadowActive && isPlayerOutdoors,
+          speechMode: 'none',
+        },
+        { castShadowActive: castShadowActive && isPlayerOutdoors },
+      );
     }
 
-    this.playerSprite.visible = snapshot.player.insidePoiId === null && !snapshot.car.inCar;
-    this.playerSprite.texture = atlas.getPlayerFrame(snapshot.player.facingDir, frameIdx);
-    this.playerSprite.width = 48;
-    this.playerSprite.height = 64;
-    this.playerSprite.tint = snapshot.status === 'dead' ? 0x64748b : 0xffffff;
     this.playerContainer.position.set(pos.x, pos.y);
     this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
 
-    this.renderCar(snapshot);
+    this.renderCar(snapshot, dtSeconds, emissiveStrength);
 
     this.playerOverlay.clear();
     const action = snapshot.player.activeAction;
@@ -1757,10 +1813,33 @@ export class IsometricRenderer {
         .fill(0x38bdf8);
     }
 
-    // Active random event NPC
+    // Active random event NPC (articulated 360°, oriented dynamically toward player)
     const eventNpc = snapshot.activeEvent?.npc;
     if (eventNpc) {
       const npcPos = tileToWorld(eventNpc.tx, eventNpc.ty);
+      const faceToPlayer = Math.atan2(
+        snapshot.player.y - eventNpc.ty,
+        snapshot.player.x - eventNpc.tx,
+      );
+      updateArticulatedCharacter(
+        this.hostileNpcCharState,
+        HOSTILE_NPC_APPEARANCE,
+        {
+          facingAngle: faceToPlayer,
+          lookAngle: faceToPlayer,
+          stridePhase: 0,
+          bodyLean: 0.12,
+          gait: 'idle',
+          isSeated: false,
+          hasUmbrella: isRaining,
+          hasShoppingBag: false,
+          isDead: false,
+          castShadowActive,
+          speechMode: 'none',
+        },
+        { castShadowActive },
+      );
+
       const pulse = Math.sin(this.animTime * 8) * 2.5;
       this.npcContainer.visible = true;
       this.npcContainer.position.set(npcPos.x, npcPos.y);
@@ -1777,14 +1856,15 @@ export class IsometricRenderer {
       this.npcContainer.visible = false;
     }
 
-    this.renderResidentNpcs(snapshot);
+    this.renderResidentNpcs(snapshot, castShadowActive);
   }
 
-  private renderResidentNpcs(snapshot: GameSnapshot): void {
+  private renderResidentNpcs(snapshot: GameSnapshot, castShadowActive: boolean): void {
     this.lastNpcs = snapshot.npcs;
     const activeIds = this.activeNpcIdsSet;
     activeIds.clear();
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
 
     for (const npc of snapshot.npcs) {
       activeIds.add(npc.id);
@@ -1799,18 +1879,50 @@ export class IsometricRenderer {
         label.position.set(0, -45);
         container.addChild(body, label);
         this.depthLayer.addChild(container);
-        visual = { container, body, label, walkPhase: 0 };
+        const appearance: CharacterAppearance = {
+          ...npc.appearance,
+          hairStyle: deriveNpcHairStyle(npc.personaId),
+        };
+        visual = {
+          container,
+          body,
+          label,
+          appearance,
+          characterState: { graphics: body, lastPoseKey: '' },
+        };
         this.residentVisuals.set(npc.id, visual);
       }
 
-      if ((npc.isMoving || npc.speed > 0.08) && snapshot.speed > 0) {
-        visual.walkPhase = npc.stridePhase;
-      } else {
-        visual.walkPhase = 0;
-      }
+      const isSitting = npc.activity === 'sitting' || npc.gait === 'seated';
+      const hasUmbrella = isRaining && npc.activity !== 'at_home';
+      const speechMode =
+        npc.activity === 'talking'
+          ? 'talking'
+          : npc.activity === 'plaza_social'
+            ? 'plaza_social'
+            : 'none';
 
-      visual.label.position.set(0, npc.activity === 'sitting' ? -39 : -45);
-      this.drawResidentNpcBody(visual.body, npc, visual.walkPhase, weatherKind);
+      visual.label.position.set(0, isSitting ? -39 : hasUmbrella ? -52 : -45);
+      updateArticulatedCharacter(
+        visual.characterState,
+        visual.appearance,
+        {
+          facingAngle: npc.facingAngle,
+          lookAngle: npc.lookAngle,
+          stridePhase: npc.stridePhase,
+          bodyLean: npc.bodyLean,
+          gait: npc.gait,
+          isSeated: isSitting,
+          hasUmbrella,
+          hasShoppingBag: npc.activity === 'visiting_shop',
+          isDead: false,
+          castShadowActive,
+          speechMode,
+          socialBobPhase:
+            speechMode === 'plaza_social' ? this.animTime * 3.2 + (npc.tileX + npc.tileY) : 0,
+        },
+        { castShadowActive },
+      );
 
       const pos = tileToWorld(npc.x, npc.y);
       visual.container.position.set(pos.x, pos.y);
@@ -1824,129 +1936,6 @@ export class IsometricRenderer {
         visual.container.destroy({ children: true });
         this.residentVisuals.delete(id);
       }
-    }
-  }
-
-  private drawResidentNpcBody(
-    g: Graphics,
-    npc: NpcSnapshot,
-    walkPhase: number,
-    weatherKind: WeatherKind,
-  ): void {
-    g.clear();
-    const { skinHex, hairHex, shirtHex, pantsHex, accentHex } = npc.appearance;
-    const isNpcMoving = npc.isMoving || npc.speed > 0.08;
-    const stride = isNpcMoving ? Math.sin(walkPhase) : 0;
-    const bob = isNpcMoving ? Math.abs(Math.sin(walkPhase)) * 1.4 : 0;
-    const faceOffsetX = Math.max(
-      -1.6,
-      Math.min(1.6, (Math.cos(npc.facingAngle) - Math.sin(npc.facingAngle)) * 1.4),
-    );
-    const isSitting = npc.activity === 'sitting';
-    const seatDrop = isSitting ? 6 : 0;
-
-    if (isSitting) {
-      // Ground shadow
-      g.ellipse(0, 2, 9, 4).fill({ color: 0x020617, alpha: 0.30 });
-
-      // Seated bent legs (upper thighs + forward-tucked shins)
-      g.roundRect(-4.6, -11, 4.0, 5.5, 1.5).fill(pantsHex);
-      g.roundRect(0.6, -11, 4.0, 5.5, 1.5).fill(pantsHex);
-      const shinHex = shadeHex(pantsHex, 0.88);
-      g.roundRect(-4.8, -6.5, 3.6, 6.2, 1.4).fill(shinHex);
-      g.roundRect(1.2, -6.5, 3.6, 6.2, 1.4).fill(shinHex);
-      // Shoes
-      g.ellipse(-3.0, -0.5, 2.5, 1.3).fill(0x1e293b);
-      g.ellipse(3.0, -0.5, 2.5, 1.3).fill(0x1e293b);
-
-      // Torso lowered by seatDrop
-      g.roundRect(-5.5, -24, 11, 15, 3).fill(shirtHex);
-      g.roundRect(-3.2, -24, 6.4, 3.2, 1.2).fill(accentHex);
-
-      // Relaxed resting arms toward lap
-      g.roundRect(-7.6, -22, 3.0, 10, 1.4).fill(shirtHex);
-      g.circle(-6.1, -11.5, 1.5).fill(skinHex);
-      g.roundRect(4.6, -22, 3.0, 10, 1.4).fill(shirtHex);
-      g.circle(6.1, -11.5, 1.5).fill(skinHex);
-
-      // Head & hair lowered by seatDrop
-      g.circle(0, -29.5, 5.2).fill(skinHex);
-      g.ellipse(faceOffsetX * -0.4, -32.5, 5.3, 3.2).fill(hairHex);
-      if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
-        g.circle(faceOffsetX - 1.4, -29.2, 0.8).fill(0x0f172a);
-        g.circle(faceOffsetX + 1.4, -29.2, 0.8).fill(0x0f172a);
-      }
-    } else {
-      // Ground shadow
-      g.ellipse(0, 1, 10, 4.5).fill({ color: 0x020617, alpha: 0.34 });
-
-      // Legs (articulated stride)
-      const leftLegY = -stride * 2.5;
-      const rightLegY = stride * 2.5;
-      g.roundRect(-4.5, -15 + leftLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
-      g.roundRect(0.9, -15 + rightLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
-      // Shoes
-      g.ellipse(-2.7, -1.5 + leftLegY - bob, 2.6, 1.4).fill(0x1e293b);
-      g.ellipse(2.7, -1.5 + rightLegY - bob, 2.6, 1.4).fill(0x1e293b);
-
-      // Back arm
-      const armSwing = -stride * 3.0;
-      g.roundRect(-7.8, -28 + armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
-      g.circle(-6.3, -16.5 + armSwing - bob, 1.6).fill(skinHex);
-
-      // Torso / shirt + collar accent
-      g.roundRect(-5.5, -30 - bob, 11, 16, 3).fill(shirtHex);
-      g.roundRect(-3.2, -30 - bob, 6.4, 3.2, 1.2).fill(accentHex);
-
-      // Front arm
-      g.roundRect(4.8, -28 - armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
-      g.circle(6.3, -16.5 - armSwing - bob, 1.6).fill(skinHex);
-
-      // Head & hair
-      g.circle(0, -35.5 - bob, 5.2).fill(skinHex);
-      g.ellipse(faceOffsetX * -0.4, -38.5 - bob, 5.3, 3.2).fill(hairHex);
-      // Eyes (only when facing south/front)
-      if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
-        g.circle(faceOffsetX - 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
-        g.circle(faceOffsetX + 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
-      }
-
-      // Kraft shopping bag when visiting a shop
-      if (npc.activity === 'visiting_shop') {
-        g.roundRect(5.2, -16.5 - bob, 5.4, 6.5, 1)
-          .fill(0xd97706)
-          .stroke({ color: 0x78350f, width: 0.9 });
-        g.arc(7.9, -16.5 - bob, 1.8, Math.PI, 0).stroke({ color: 0x78350f, width: 1 });
-      }
-    }
-
-    // Rain / storm umbrella for outdoor NPCs
-    if ((weatherKind === 'rain' || weatherKind === 'storm') && npc.activity !== 'at_home') {
-      const yOffset = seatDrop - bob;
-      g.moveTo(6.2, -17 + yOffset)
-        .lineTo(2, -46 + yOffset)
-        .stroke({ color: 0x334155, width: 1.3 });
-      g.ellipse(1.5, -45.5 + yOffset, 11.5, 4.8)
-        .fill(accentHex)
-        .stroke({ color: shadeHex(accentHex, 0.7), width: 1 });
-    }
-
-    // Subtle talking speech indicator when conversing
-    if (npc.activity === 'talking') {
-      g.roundRect(-7, -58, 14, 9, 4)
-        .fill(0x38bdf8)
-        .stroke({ color: 0x0f172a, width: 1.2 });
-      g.circle(-3, -53.5, 1.1).fill(0xffffff);
-      g.circle(0, -53.5, 1.1).fill(0xffffff);
-      g.circle(3, -53.5, 1.1).fill(0xffffff);
-    } else if (npc.activity === 'plaza_social') {
-      // Subtle warm social bubble distinct from player 'talking'
-      const floatY = Math.sin(this.animTime * 3.2 + (npc.tileX + npc.tileY)) * 1.2;
-      g.roundRect(-6, -54 + floatY, 12, 7.5, 3.5)
-        .fill({ color: 0xfef3c7, alpha: 0.88 })
-        .stroke({ color: 0x92400e, width: 1 });
-      g.circle(-2.2, -50.2 + floatY, 0.95).fill(0x92400e);
-      g.circle(2.2, -50.2 + floatY, 0.95).fill(0x92400e);
     }
   }
 
@@ -2012,7 +2001,13 @@ export class IsometricRenderer {
         ? wetness * (0.45 + 0.55 * weatherIntensity)
         : 0;
 
-    if (e <= 0.02 && (!activeBuildingId || !hasLitRooms) && !snapshot.car.inCar) {
+    if (
+      e <= 0.02 &&
+      (!activeBuildingId || !hasLitRooms) &&
+      !snapshot.car.inCar &&
+      !snapshot.car.brakeLightsOn &&
+      !snapshot.car.reverseLightsOn
+    ) {
       this.lightPool.endFrame();
       this.wetReflectionPool.endFrame();
       return;
@@ -2298,24 +2293,11 @@ export class IsometricRenderer {
     const carHeadlightStrength = car.inCar ? Math.max(0.22, e) : e > 0.15 ? e : 0;
     if (carHeadlightStrength > 0.04 || car.brakeLightsOn || car.reverseLightsOn) {
       const carPos = tileToWorld(car.x, car.y);
-      const cosH = Math.cos(car.heading);
-      const sinH = Math.sin(car.heading);
-      const alongX = cosH - sinH;
-      const alongY = (cosH + sinH) * 0.5;
-      const perpX = (-sinH - cosH) * 0.65;
-      const perpY = (-sinH + cosH) * 0.325;
-      const beamAngle = Math.atan2(alongY, alongX);
-      const L = 20;
-      const W = 10;
-
-      const cPt = (l: number, wOff: number, z: number): [number, number] => [
-        carPos.x + l * alongX + wOff * perpX,
-        carPos.y + l * alongY + wOff * perpY - z,
-      ];
+      const anchors = getPlayerCarLightAnchors(car, carPos.x, carPos.y, this.lastCarIdleJitterZ);
+      const beamAngle = anchors.beamAngle;
 
       if (carHeadlightStrength > 0.04) {
-        const hl1 = cPt(L + 1, W * 0.55, 5.5);
-        const hl2 = cPt(L + 1, -W * 0.55, 5.5);
+        const [hl1, hl2] = anchors.headlights;
 
         this.lightPool.emit(
           tex.light_headlight_beam,
@@ -2365,7 +2347,7 @@ export class IsometricRenderer {
           (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
             0
         ) {
-          const frontRoad = cPt(L + 22, 0, 0);
+          const frontRoad = anchors.frontRoad;
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
             frontRoad[0],
@@ -2382,8 +2364,7 @@ export class IsometricRenderer {
 
       const tailStrength = Math.max(carHeadlightStrength, car.brakeLightsOn ? 0.9 : 0);
       if (tailStrength > 0.04) {
-        const tl1 = cPt(-L - 1, W * 0.55, 5.5);
-        const tl2 = cPt(-L - 1, -W * 0.55, 5.5);
+        const [tl1, tl2] = anchors.taillights;
         const tailColor = car.brakeLightsOn ? 0xff1f4b : 0xef4444;
         const tailSize = car.brakeLightsOn ? 28 : 18;
         const tailAlpha = car.brakeLightsOn ? 0.46 : 0.24 * tailStrength;
@@ -2395,7 +2376,7 @@ export class IsometricRenderer {
           (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
             0
         ) {
-          const rearRoad = cPt(-L - 10, 0, 0);
+          const rearRoad = anchors.rearRoad;
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
             rearRoad[0],
@@ -2411,8 +2392,7 @@ export class IsometricRenderer {
       }
 
       if (car.reverseLightsOn) {
-        const rl1 = cPt(-L - 1, W * 0.26, 5.5);
-        const rl2 = cPt(-L - 1, -W * 0.26, 5.5);
+        const [rl1, rl2] = anchors.reverseLights;
         this.lightPool.emit(tex.light_radial_soft, rl1[0], rl1[1], 18, 18, 0xf8fafc, 0.38);
         this.lightPool.emit(tex.light_radial_soft, rl2[0], rl2[1], 18, 18, 0xf8fafc, 0.38);
       }
@@ -2620,111 +2600,35 @@ export class IsometricRenderer {
     return closest;
   }
 
-  private renderCar(snapshot: GameSnapshot): void {
+  private renderCar(
+    snapshot: GameSnapshot,
+    dtSeconds: number,
+    emissiveStrength: number,
+  ): void {
     const car = snapshot.car;
     const pos = tileToWorld(car.x, car.y);
     this.lastCarPos = { x: pos.x, y: pos.y, inCar: car.inCar };
     this.carContainer.position.set(pos.x, pos.y);
     this.carContainer.zIndex = (car.x + car.y) * 10 + 6.5;
 
-    const g = this.carGraphics;
-    g.clear();
-
-    // Continuous 360-degree isometric projection basis from car.heading
-    const cosH = Math.cos(car.heading);
-    const sinH = Math.sin(car.heading);
-    const alongX = cosH - sinH;
-    const alongY = (cosH + sinH) * 0.5;
-    const perpX = (-sinH - cosH) * 0.65;
-    const perpY = (-sinH + cosH) * 0.325;
-
-    const L = 20; // half length
-    const W = 10; // half width
-    const H = 10; // body height
-
-    const pt = (l: number, w: number, z: number): [number, number] => {
-      const zEff = z + (l / L) * car.pitch * 1.4 + (w / W) * car.roll * 1.6;
-      return [l * alongX + w * perpX, l * alongY + w * perpY - zEff];
-    };
-
-    // Soft ground shadow
-    const s0 = pt(L + 3, W + 2, -1);
-    const s1 = pt(L + 3, -W - 2, -1);
-    const s2 = pt(-L - 3, -W - 2, -1);
-    const s3 = pt(-L - 3, W + 2, -1);
-    g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.42 });
-
-    // Lower metallic chassis (painter's order back-to-front by screen Y)
-    const b0 = pt(L, W, 2);
-    const b1 = pt(L, -W, 2);
-    const b2 = pt(-L, -W, 2);
-    const b3 = pt(-L, W, 2);
-    const t0 = pt(L, W, H);
-    const t1 = pt(L, -W, H);
-    const t2 = pt(-L, -W, H);
-    const t3 = pt(-L, W, H);
-
-    const chassisFaces: Array<{ pts: number[]; color: number; depthY: number }> = [
-      { pts: [...b0, ...b3, ...t3, ...t0], color: 0x1d4ed8, depthY: perpY },
-      { pts: [...b1, ...b2, ...t2, ...t1], color: 0x1e40af, depthY: -perpY },
-      { pts: [...b0, ...b1, ...t1, ...t0], color: 0x2563eb, depthY: alongY },
-      { pts: [...b2, ...b3, ...t3, ...t2], color: 0x1e3a8a, depthY: -alongY },
-    ];
-    chassisFaces.sort((a, b) => a.depthY - b.depthY);
-    for (const face of chassisFaces) {
-      g.poly(face.pts).fill(face.color);
+    // INV-SIM-01: vehicle idle vibration & particle clocks advance strictly while running & alive
+    const simRunning = snapshot.speed > 0 && snapshot.status === 'alive';
+    if (simRunning) {
+      this.vehicleAnimTime += Math.min(Math.max(0, dtSeconds), 0.25) * Math.min(snapshot.speed, 2);
     }
-    // Top hood / deck
-    g.poly([...t0, ...t1, ...t2, ...t3]).fill(0x3b82f6);
 
-    // Cabin / roof & tinted windshield
-    const cL = 10;
-    const cW = 8;
-    const cH = 18;
-    const cb0 = pt(cL, cW, H);
-    const cb1 = pt(cL, -cW, H);
-    const cb2 = pt(-cL - 2, -cW, H);
-    const cb3 = pt(-cL - 2, cW, H);
-    const ct0 = pt(cL - 3, cW - 1.5, cH);
-    const ct1 = pt(cL - 3, -cW + 1.5, cH);
-    const ct2 = pt(-cL, -cW + 1.5, cH);
-    const ct3 = pt(-cL, cW - 1.5, cH);
+    const idleJitterZ = computeIdleVibrationZ(
+      car.inCar,
+      car.speed,
+      snapshot.carFuel,
+      simRunning,
+      this.vehicleAnimTime,
+    );
+    this.lastCarIdleJitterZ = idleJitterZ;
 
-    const cabinFaces: Array<{ pts: number[]; color: number; depthY: number }> = [
-      { pts: [...cb0, ...cb1, ...ct1, ...ct0], color: 0x0f172a, depthY: alongY },
-      { pts: [...cb2, ...cb3, ...ct3, ...ct2], color: 0x172554, depthY: -alongY },
-      { pts: [...cb0, ...cb3, ...ct3, ...ct0], color: 0x1e293b, depthY: perpY },
-      { pts: [...cb1, ...cb2, ...ct2, ...ct1], color: 0x1e293b, depthY: -perpY },
-    ];
-    cabinFaces.sort((a, b) => a.depthY - b.depthY);
-    for (const face of cabinFaces) {
-      g.poly(face.pts).fill(face.color);
-    }
-    // Roof panel
-    g.poly([...ct0, ...ct1, ...ct2, ...ct3]).fill(0x60a5fa);
-
-    // Headlights (soft volumetric beams are rendered in lightPool; keep crisp chassis lenses)
-    const hl1 = pt(L + 0.5, W * 0.55, 6);
-    const hl2 = pt(L + 0.5, -W * 0.55, 6);
-    g.circle(hl1[0], hl1[1], 2.2).fill(0xfef9c3);
-    g.circle(hl2[0], hl2[1], 2.2).fill(0xfef9c3);
-
-    // Taillights, brake glow halos & reverse pips
-    const tl1 = pt(-L - 0.5, W * 0.55, 6);
-    const tl2 = pt(-L - 0.5, -W * 0.55, 6);
-    if (car.brakeLightsOn) {
-      g.circle(tl1[0], tl1[1], 4.2).fill({ color: 0xff1f4b, alpha: 0.45 });
-      g.circle(tl2[0], tl2[1], 4.2).fill({ color: 0xff1f4b, alpha: 0.45 });
-    }
-    g.circle(tl1[0], tl1[1], 2).fill(car.brakeLightsOn ? 0xff2e55 : 0xef4444);
-    g.circle(tl2[0], tl2[1], 2).fill(car.brakeLightsOn ? 0xff2e55 : 0xef4444);
-
-    if (car.reverseLightsOn) {
-      const rl1 = pt(-L - 0.5, W * 0.26, 6);
-      const rl2 = pt(-L - 0.5, -W * 0.26, 6);
-      g.circle(rl1[0], rl1[1], 1.6).fill(0xf8fafc);
-      g.circle(rl2[0], rl2[1], 1.6).fill(0xf8fafc);
-    }
+    const headlightsOn = car.inCar || emissiveStrength > 0.15;
+    renderPlayerCar3D(this.carGraphics, car, { headlightsOn, idleJitterZ });
+    this.vehicleEffects.update(snapshot, dtSeconds);
   }
 
   private isParkedCarTapped(clientX: number, clientY: number): boolean {

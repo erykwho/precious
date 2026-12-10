@@ -20,6 +20,11 @@ import {
   computeCloudShadowAlpha,
   type CastShadowParams,
 } from './lightingMath';
+import {
+  VEHICLE_SPECS,
+  cardinalFacingToHeading,
+  getVehicleFootprintCorners,
+} from './vehicleMath';
 
 export interface ViewBounds {
   minX: number;
@@ -524,58 +529,15 @@ export function extractParkedVehicleCasters(
   const casters: ParkedVehicleShadowCaster[] = [];
   for (const v of vehicles ?? []) {
     const pos = tileToWorld(v.tx, v.ty);
-    let halfL = 17;
-    let halfW = 8.5;
-    let heightScale = 0.34;
-    if (v.kind === 'pickup') {
-      halfL = 18.5;
-      halfW = 9;
-      heightScale = 0.38;
-    } else if (v.kind === 'van') {
-      halfL = 19;
-      halfW = 9.5;
-      heightScale = 0.42;
-    } else if (v.kind === 'delivery_truck') {
-      halfL = 22;
-      halfW = 10.5;
-      heightScale = 0.48;
-    }
-
-    let alongX = 1;
-    let alongY = 0.5;
-    let perpX = -0.65;
-    let perpY = 0.325;
-    if (v.facing === 'W') {
-      alongX = -1;
-      alongY = -0.5;
-      perpX = 0.65;
-      perpY = -0.325;
-    } else if (v.facing === 'S') {
-      alongX = -1;
-      alongY = 0.5;
-      perpX = -0.65;
-      perpY = -0.325;
-    } else if (v.facing === 'N') {
-      alongX = 1;
-      alongY = -0.5;
-      perpX = 0.65;
-      perpY = 0.325;
-    }
-
-    const pt = (l: number, w: number): [number, number] => [
-      pos.x + l * alongX + w * perpX,
-      pos.y + l * alongY + w * perpY,
-    ];
-    const fl = pt(halfL, halfW);
-    const fr = pt(halfL, -halfW);
-    const br = pt(-halfL, -halfW);
-    const bl = pt(-halfL, halfW);
+    const spec = VEHICLE_SPECS[v.kind];
+    const heading = cardinalFacingToHeading(v.facing);
+    const corners = getVehicleFootprintCorners(pos.x, pos.y, heading, v.kind);
 
     casters.push({
       x: pos.x,
       y: pos.y,
-      heightScale,
-      corners: [fl[0], fl[1], fr[0], fr[1], br[0], br[1], bl[0], bl[1]],
+      heightScale: spec.shadowHeightScale,
+      corners,
     });
   }
   return casters;
@@ -890,25 +852,16 @@ export function renderDynamicShadows(
     carPos.y >= viewBounds.minY &&
     carPos.y <= viewBounds.maxY
   ) {
-    const cosH = Math.cos(car.heading);
-    const sinH = Math.sin(car.heading);
-    const alongX = cosH - sinH;
-    const alongY = (cosH + sinH) * 0.5;
-    const perpX = (-sinH - cosH) * 0.65;
-    const perpY = (-sinH + cosH) * 0.325;
-    const L = 20;
-    const W = 10;
-    const cdx = dxPerUnit * 0.36;
-    const cdy = dyPerUnit * 0.36;
-    const pt = (l: number, w: number): [number, number] => [
-      carPos.x + l * alongX + w * perpX + cdx,
-      carPos.y + l * alongY + w * perpY + cdy,
-    ];
-    const f0 = pt(L, W);
-    const f1 = pt(L, -W);
-    const f2 = pt(-L, -W);
-    const f3 = pt(-L, W);
-    g.poly([...f0, ...f1, ...f2, ...f3]).fill({ color, alpha: alpha * 0.92 });
+    const spec = VEHICLE_SPECS.player_sedan;
+    const cdx = dxPerUnit * spec.shadowHeightScale;
+    const cdy = dyPerUnit * spec.shadowHeightScale;
+    const c = getVehicleFootprintCorners(carPos.x, carPos.y, car.heading, 'player_sedan');
+    g.poly([
+      c[0] + cdx, c[1] + cdy,
+      c[2] + cdx, c[3] + cdy,
+      c[4] + cdx, c[5] + cdy,
+      c[6] + cdx, c[7] + cdy,
+    ]).fill({ color, alpha: alpha * 0.92 });
   }
 
   // 5. Outdoor Player shadow
