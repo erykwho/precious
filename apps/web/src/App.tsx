@@ -12,6 +12,7 @@ import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
 import { InventoryModal } from './ui/InventoryModal';
 import { MemorialModal } from './ui/MemorialModal';
+import { SettingsModal } from './ui/SettingsModal';
 import { WorldMapModal } from './ui/WorldMapModal';
 
 const storage = new LocalStorageAdapter();
@@ -32,10 +33,49 @@ export function App() {
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [worldMapOpen, setWorldMapOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [mapNavMode, setMapNavMode] = useState(false);
+  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('precious:minimapVisible') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [showLogs, setShowLogs] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('precious:showLogs') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
+
+  const handleToggleMinimap = useCallback(() => {
+    setMinimapVisible((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('precious:minimapVisible', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleLogs = useCallback(() => {
+    setShowLogs((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('precious:showLogs', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const persistEngine = useCallback(() => {
     const engine = engineRef.current;
@@ -354,73 +394,41 @@ export function App() {
       {snapshot && (
         <Hud
           snapshot={snapshot}
-          memorialCount={memorial.length}
-          canInstallPwa={canInstall}
-          updatingApp={updatingApp}
-          onInstallPwa={() => void promptInstall()}
+          minimapVisible={minimapVisible}
+          showLogs={showLogs}
+          mapNavMode={mapNavMode}
+          onToggleMinimap={handleToggleMinimap}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
           onToggleCar={handleToggleCar}
+          onToggleMapNavMode={handleToggleMapNavMode}
+          onZoomIn={() => rendererRef.current?.zoomIn()}
+          onZoomOut={() => rendererRef.current?.zoomOut()}
+          onRecenter={handleRecenter}
           onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenInventory={() => setInventoryOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          minimapVisible={minimapVisible}
+          showLogs={showLogs}
+          memorialCount={memorial.length}
+          canInstallPwa={canInstall}
+          updatingApp={updatingApp}
+          onToggleMinimap={handleToggleMinimap}
+          onToggleLogs={handleToggleLogs}
+          onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onOpenChangelog={() => setChangelogOpen(true)}
           onRequestNewLife={() => setConfirmNewLifeOpen(true)}
           onForceUpdate={handleForceUpdate}
+          onInstallPwa={() => void promptInstall()}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
-
-      {mapNavMode && (
-        <button
-          type="button"
-          className="map-mode-banner"
-          onClick={handleRecenter}
-          aria-label="Sair do modo de navegação pelo mapa e voltar ao personagem"
-        >
-          🗺 Modo Mapa · Voltar ao personagem
-        </button>
-      )}
-
-      <div className="camera-controls">
-        <button
-          type="button"
-          className={`icon-btn ${mapNavMode ? 'active' : ''}`}
-          aria-label={
-            mapNavMode
-              ? 'Desativar modo de navegação pelo mapa'
-              : 'Ativar modo de navegação pelo mapa'
-          }
-          aria-pressed={mapNavMode}
-          title={mapNavMode ? 'Voltar a mover o personagem' : 'Navegar pelo mapa'}
-          onClick={handleToggleMapNavMode}
-        >
-          🗺
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Aumentar zoom"
-          onClick={() => rendererRef.current?.zoomIn()}
-        >
-          +
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Diminuir zoom"
-          onClick={() => rendererRef.current?.zoomOut()}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Centralizar no personagem"
-          onClick={handleRecenter}
-        >
-          ◎
-        </button>
-      </div>
 
       {snapshot?.status === 'alive' && snapshot.activeEvent && (
         <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />

@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.3',
+    date: '10/12/2026',
+    title: 'HUD Discreto, Menu de Configurações e Mini Mapa Compacto',
+    highlights: [
+      'HUD reformulado com visual translúcido e minimalista exibindo apenas o essencial na tela (hora, dia, idade, dinheiro, velocidade e ações rápidas).',
+      'Novo menu ⚙ Configurações reunindo Memorial, Nova Vida, Mapa das 3 Cidades, Histórico/Versão, Atualização, Instalação PWA e preferências visuais.',
+      'Mini Mapa menor e discreto no canto inferior esquerdo com botão para esconder/mostrar quando quiser.',
+    ],
+  },
   {
     version: '1.0.2',
     date: '10/12/2026',
