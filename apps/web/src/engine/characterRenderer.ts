@@ -1,0 +1,528 @@
+import type { Graphics } from 'pixi.js';
+import type { NpcAppearance } from '@precious/core';
+import {
+  type CharacterPose,
+  type CharacterPoseInput,
+  type Limb2Seg,
+  computeCharacterPose,
+  computeCharacterPoseKey,
+} from './characterMath';
+import { shadeHex } from './streetscapeRenderer';
+
+export type HairStyle = 'short' | 'parted' | 'bob' | 'bun';
+
+export interface CharacterAppearance extends NpcAppearance {
+  jacketHex?: number;
+  shoeHex?: number;
+  umbrellaHex?: number;
+  hairStyle?: HairStyle;
+}
+
+export interface ArticulatedCharacterOptions {
+  castShadowActive: boolean;
+}
+
+export interface ArticulatedCharacterState {
+  graphics: Graphics;
+  lastPoseKey: string;
+}
+
+export const PLAYER_APPEARANCE: CharacterAppearance = {
+  skinHex: 0xe8b896,
+  hairHex: 0x3b2416,
+  shirtHex: 0x2b4c7e,
+  jacketHex: 0x1e3a5f,
+  pantsHex: 0x1e293b,
+  accentHex: 0xe2e8f0,
+  shoeHex: 0x3f2e21,
+  umbrellaHex: 0x0f766e,
+  hairStyle: 'parted',
+};
+
+export const HOSTILE_NPC_APPEARANCE: CharacterAppearance = {
+  skinHex: 0xd9a886,
+  hairHex: 0x0f172a,
+  shirtHex: 0x1f2937,
+  jacketHex: 0x111827,
+  pantsHex: 0x111827,
+  accentHex: 0xdc2626,
+  shoeHex: 0x0f172a,
+  umbrellaHex: 0x334155,
+  hairStyle: 'short',
+};
+
+const HAIR_STYLES: ReadonlyArray<HairStyle> = ['short', 'parted', 'bob', 'bun'];
+
+/**
+ * Deterministically derives a hair style from an NPC's personaId (zero Math.random).
+ */
+export function deriveNpcHairStyle(personaId: string): HairStyle {
+  let h = 2166136261;
+  for (let i = 0; i < personaId.length; i += 1) {
+    h ^= personaId.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return HAIR_STYLES[h % HAIR_STYLES.length] ?? 'short';
+}
+
+function desaturateIfDead(hex: number, isDead: boolean): number {
+  if (!isDead) return hex;
+  const r = (hex >> 16) & 0xff;
+  const g = (hex >> 8) & 0xff;
+  const b = hex & 0xff;
+  const lum = Math.round((r * 0.3 + g * 0.59 + b * 0.11) * 0.65);
+  return (lum << 16) | (lum << 8) | lum;
+}
+
+/**
+ * Draws a tapered 2D segment (quad) between (x0, y0) and (x1, y1) with radii r0 and r1.
+ */
+function drawTaperedSegment(
+  g: Graphics,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  r0: number,
+  r1: number,
+  color: number,
+): void {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.001) {
+    g.circle(x0, y0, Math.max(r0, r1)).fill(color);
+    return;
+  }
+  const nx = -dy / len;
+  const ny = dx / len;
+  g.poly([
+    x0 + nx * r0,
+    y0 + ny * r0,
+    x1 + nx * r1,
+    y1 + ny * r1,
+    x1 - nx * r1,
+    y1 - ny * r1,
+    x0 - nx * r0,
+    y0 - ny * r0,
+  ]).fill(color);
+}
+
+function drawLeg(
+  g: Graphics,
+  limb: Limb2Seg,
+  pantsHex: number,
+  shoeHex: number,
+  isBack: boolean,
+  bodyScreenX: number,
+): void {
+  const shadeMul = isBack ? 0.8 : 1.0;
+  const thighColor = shadeHex(pantsHex, shadeMul * 0.98);
+  const shinColor = shadeHex(pantsHex, shadeMul * 0.86);
+  const shoeColor = shadeHex(shoeHex, isBack ? 0.82 : 1.0);
+
+  // Thigh
+  drawTaperedSegment(
+    g,
+    limb.origin.sx,
+    limb.origin.sy,
+    limb.mid.sx,
+    limb.mid.sy,
+    2.25,
+    1.85,
+    thighColor,
+  );
+  // Knee joint
+  g.circle(limb.mid.sx, limb.mid.sy, 1.85).fill(thighColor);
+  // Shin
+  drawTaperedSegment(
+    g,
+    limb.mid.sx,
+    limb.mid.sy,
+    limb.end.sx,
+    limb.end.sy,
+    1.8,
+    1.45,
+    shinColor,
+  );
+
+  // Directional shoe with subtle sole rim
+  const toeX = limb.end.sx + bodyScreenX * 1.15;
+  const toeY = limb.end.sy + 0.7;
+  g.ellipse(toeX, toeY + 0.55, 2.65, 1.35).fill(0x0f172a);
+  g.ellipse(toeX, toeY, 2.5, 1.25).fill(shoeColor);
+}
+
+function drawArm(
+  g: Graphics,
+  limb: Limb2Seg,
+  sleeveHex: number,
+  skinHex: number,
+  isBack: boolean,
+): void {
+  const shadeMul = isBack ? 0.82 : 1.0;
+  const upperColor = shadeHex(sleeveHex, shadeMul * 1.02);
+  const foreColor = shadeHex(sleeveHex, shadeMul * 0.9);
+  const handColor = shadeHex(skinHex, isBack ? 0.86 : 1.0);
+
+  // Shoulder cap
+  g.circle(limb.origin.sx, limb.origin.sy, 1.9).fill(upperColor);
+  // Upper arm
+  drawTaperedSegment(
+    g,
+    limb.origin.sx,
+    limb.origin.sy,
+    limb.mid.sx,
+    limb.mid.sy,
+    1.85,
+    1.55,
+    upperColor,
+  );
+  // Elbow
+  g.circle(limb.mid.sx, limb.mid.sy, 1.5).fill(foreColor);
+  // Forearm
+  drawTaperedSegment(
+    g,
+    limb.mid.sx,
+    limb.mid.sy,
+    limb.end.sx,
+    limb.end.sy,
+    1.5,
+    1.25,
+    foreColor,
+  );
+  // Hand
+  g.circle(limb.end.sx, limb.end.sy, 1.55).fill(handColor);
+}
+
+function drawTorso(
+  g: Graphics,
+  pose: CharacterPose,
+  shirtHex: number,
+  jacketHex: number | undefined,
+  accentHex: number,
+): void {
+  const top = pose.chest;
+  const bot = pose.pelvis;
+  const topW = pose.torsoHalfW;
+  const botW = pose.torsoHalfW * 0.84;
+
+  const baseColor = jacketHex ?? shirtHex;
+  const sunlitColor = shadeHex(baseColor, 1.08);
+  const shadedColor = shadeHex(baseColor, 0.8);
+
+  // Volumetric trapezoid torso (slightly leaned from pelvis to chest)
+  const shoulderY = top.sy - 3.6;
+  const hipY = bot.sy + 1.2;
+
+  // Main torso body
+  g.poly([
+    top.sx - topW,
+    shoulderY,
+    top.sx + topW,
+    shoulderY,
+    bot.sx + botW,
+    hipY,
+    bot.sx - botW,
+    hipY,
+  ]).fill(sunlitColor);
+
+  // Right-side (shadow-side) directional shading half
+  g.poly([
+    top.sx + topW * 0.08,
+    shoulderY,
+    top.sx + topW,
+    shoulderY,
+    bot.sx + botW,
+    hipY,
+    bot.sx + botW * 0.05,
+    hipY,
+  ]).fill(shadedColor);
+
+  // Rounded shoulders cap
+  g.ellipse(top.sx, shoulderY + 0.5, topW + 0.4, 2.1).fill(shadeHex(baseColor, 1.05));
+
+  // Collar / V-neck inner shirt reveal when facing toward camera
+  if (pose.bodyFacingCam > -0.15) {
+    const frontShift = pose.bodyScreenX * (topW * 0.28);
+    const vW = Math.max(1.5, topW * 0.42);
+    g.poly([
+      top.sx + frontShift - vW,
+      shoulderY - 0.3,
+      top.sx + frontShift + vW,
+      shoulderY - 0.3,
+      top.sx + frontShift,
+      shoulderY + 5.2,
+    ]).fill(accentHex);
+
+    // Subtle jacket lapel seam if jacket is worn
+    if (jacketHex !== undefined) {
+      g.moveTo(top.sx + frontShift, shoulderY + 5.0)
+        .lineTo(bot.sx + frontShift * 0.7, hipY - 1.5)
+        .stroke({ color: shadeHex(jacketHex, 0.62), width: 0.9, alpha: 0.7 });
+    }
+  } else {
+    // Back collar trim
+    g.ellipse(top.sx, shoulderY, topW * 0.48, 1.2).fill(shadeHex(accentHex, 0.85));
+  }
+
+  // Belt & subtle metallic buckle
+  const beltY = hipY - 1.4;
+  g.poly([
+    bot.sx - botW,
+    beltY - 0.9,
+    bot.sx + botW,
+    beltY - 0.9,
+    bot.sx + botW,
+    beltY + 0.9,
+    bot.sx - botW,
+    beltY + 0.9,
+  ]).fill(0x1e293b);
+
+  if (pose.bodyFacingCam > -0.1) {
+    const buckleX = bot.sx + pose.bodyScreenX * (botW * 0.32);
+    g.rect(buckleX - 1.1, beltY - 0.8, 2.2, 1.6).fill(0xcbd5e1);
+  }
+}
+
+function drawHead(
+  g: Graphics,
+  pose: CharacterPose,
+  skinHex: number,
+  hairHex: number,
+  hairStyle: HairStyle,
+): void {
+  const neckColor = shadeHex(skinHex, 0.86);
+  const skinShadow = shadeHex(skinHex, 0.88);
+  const hairHighlight = shadeHex(hairHex, 1.18);
+  const hairDark = shadeHex(hairHex, 0.76);
+
+  // Neck cylinder
+  drawTaperedSegment(
+    g,
+    pose.neck.sx,
+    pose.neck.sy + 1.2,
+    pose.headCenter.sx,
+    pose.headCenter.sy + 2.8,
+    1.75,
+    1.6,
+    neckColor,
+  );
+
+  // Back hair volume (for bob/bun or when looking away)
+  if (hairStyle === 'bob') {
+    g.ellipse(pose.hairBack.sx, pose.hairBack.sy + 1.6, 5.4, 4.4).fill(hairDark);
+  } else if (hairStyle === 'bun') {
+    g.circle(pose.hairBack.sx, pose.hairBack.sy - 0.6, 2.5).fill(hairDark);
+  }
+
+  // Head sphere
+  const hx = pose.headCenter.sx;
+  const hy = pose.headCenter.sy;
+  g.circle(hx, hy, 5.05).fill(skinHex);
+
+  // Subtle volumetric shadow crescent on right side of head
+  g.ellipse(hx + 1.9, hy + 0.8, 2.8, 4.1).fill({ color: skinShadow, alpha: 0.45 });
+
+  // Eyes & subtle brow when head lookAngle faces camera (smooth fade, no abrupt pop)
+  if (pose.faceFacingCam >= 0.08) {
+    const eyeAlpha = Math.min(1, (pose.faceFacingCam - 0.08) / 0.32);
+    const lEye = pose.leftEye;
+    const rEye = pose.rightEye;
+    // Eyes
+    g.circle(lEye.sx, lEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
+    g.circle(rEye.sx, rEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
+    // Subtle eyebrows
+    g.moveTo(lEye.sx - 1.0, lEye.sy - 1.35)
+      .lineTo(lEye.sx + 0.9, lEye.sy - 1.45)
+      .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
+    g.moveTo(rEye.sx - 0.9, rEye.sy - 1.45)
+      .lineTo(rEye.sx + 1.0, rEye.sy - 1.35)
+      .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
+  }
+
+  // Hair crown & directional cap
+  if (pose.faceFacingCam < 0.05) {
+    // Facing away from camera: full back hair coverage
+    g.circle(hx, hy - 0.4, 5.25).fill(hairHex);
+    g.ellipse(pose.hairCrown.sx - 0.6, pose.hairCrown.sy, 3.6, 1.9).fill({
+      color: hairHighlight,
+      alpha: 0.45,
+    });
+  } else {
+    // Top hair cap + sideburns/fringe oriented by lookAngle
+    g.ellipse(pose.hairCrown.sx, pose.hairCrown.sy + 0.4, 5.25, 3.1).fill(hairHex);
+    if (hairStyle === 'parted' || hairStyle === 'bob') {
+      g.ellipse(pose.hairFringe.sx, pose.hairFringe.sy + 0.6, 3.2, 1.5).fill(hairHex);
+    }
+    // Sunlit hair highlight
+    g.ellipse(pose.hairCrown.sx - 1.2, pose.hairCrown.sy - 0.6, 2.6, 1.2).fill({
+      color: hairHighlight,
+      alpha: 0.42,
+    });
+  }
+}
+
+function drawShoppingBag(g: Graphics, pose: CharacterPose): void {
+  const bx = pose.bagAnchor.sx;
+  const by = pose.bagAnchor.sy;
+  // Handle arc
+  g.arc(bx, by + 0.6, 1.9, Math.PI, 0).stroke({ color: 0x78350f, width: 1.0 });
+  // Kraft bag body + shaded side fold
+  g.roundRect(bx - 2.7, by + 0.6, 5.4, 6.4, 1.0)
+    .fill(0xd97706)
+    .stroke({ color: 0x78350f, width: 0.85 });
+  g.rect(bx + 1.0, by + 1.0, 1.4, 5.6).fill({ color: 0xb45309, alpha: 0.65 });
+}
+
+function drawUmbrella(g: Graphics, pose: CharacterPose, umbrellaHex: number): void {
+  const h = pose.umbrellaHandle;
+  const top = pose.umbrellaTop;
+  const canopyColor = umbrellaHex;
+  const canopyDark = shadeHex(umbrellaHex, 0.72);
+  const canopyLight = shadeHex(umbrellaHex, 1.2);
+
+  // Angled shaft from hand to canopy
+  g.moveTo(h.sx, h.sy)
+    .lineTo(top.sx, top.sy + 2.0)
+    .stroke({ color: 0x334155, width: 1.4 });
+
+  // Darker underside rim of canopy
+  g.ellipse(top.sx, top.sy + 2.6, 12.2, 5.0).fill(canopyDark);
+
+  // Main 3D dome canopy
+  g.ellipse(top.sx, top.sy + 1.1, 12.2, 5.2)
+    .fill(canopyColor)
+    .stroke({ color: canopyDark, width: 0.9 });
+
+  // Sunlit top-left dome highlight
+  g.ellipse(top.sx - 3.2, top.sy - 0.4, 6.2, 2.4).fill({
+    color: canopyLight,
+    alpha: 0.45,
+  });
+
+  // Radial canopy ribs
+  for (const ribX of [-8.4, -3.2, 3.2, 8.4]) {
+    g.moveTo(top.sx, top.sy - 1.2)
+      .lineTo(top.sx + ribX, top.sy + 4.4)
+      .stroke({ color: canopyDark, width: 0.75, alpha: 0.65 });
+  }
+
+  // Metallic ferrule tip
+  g.moveTo(top.sx, top.sy - 1.2)
+    .lineTo(top.sx, top.sy - 3.2)
+    .stroke({ color: 0xcbd5e1, width: 1.2 });
+}
+
+function drawSpeechBubble(g: Graphics, pose: CharacterPose): void {
+  if (pose.speechMode === 'talking') {
+    const y = -58 + pose.seatDrop * 0.6;
+    g.roundRect(-7, y, 14, 9, 4)
+      .fill(0x38bdf8)
+      .stroke({ color: 0x0f172a, width: 1.2 });
+    g.circle(-3, y + 4.5, 1.1).fill(0xffffff);
+    g.circle(0, y + 4.5, 1.1).fill(0xffffff);
+    g.circle(3, y + 4.5, 1.1).fill(0xffffff);
+  } else if (pose.speechMode === 'plaza_social') {
+    const y = -54 + pose.seatDrop * 0.6 + pose.socialFloatY;
+    g.roundRect(-6, y, 12, 7.5, 3.5)
+      .fill({ color: 0xfef3c7, alpha: 0.88 })
+      .stroke({ color: 0x92400e, width: 1 });
+    g.circle(-2.2, y + 3.8, 0.95).fill(0x92400e);
+    g.circle(2.2, y + 3.8, 0.95).fill(0x92400e);
+  }
+}
+
+/**
+ * Draws a full 360° articulated, shaded human character into a PixiJS Graphics object.
+ */
+export function drawArticulatedCharacter(
+  g: Graphics,
+  appearance: CharacterAppearance,
+  pose: CharacterPose,
+  options: ArticulatedCharacterOptions,
+): void {
+  g.clear();
+
+  const skinHex = desaturateIfDead(appearance.skinHex, pose.isDead);
+  const hairHex = desaturateIfDead(appearance.hairHex, pose.isDead);
+  const shirtHex = desaturateIfDead(appearance.shirtHex, pose.isDead);
+  const jacketHex =
+    appearance.jacketHex !== undefined
+      ? desaturateIfDead(appearance.jacketHex, pose.isDead)
+      : undefined;
+  const pantsHex = desaturateIfDead(appearance.pantsHex, pose.isDead);
+  const accentHex = desaturateIfDead(appearance.accentHex, pose.isDead);
+  const shoeHex = desaturateIfDead(appearance.shoeHex ?? 0x1e293b, pose.isDead);
+  const umbrellaHex = desaturateIfDead(appearance.umbrellaHex ?? appearance.accentHex, pose.isDead);
+  const hairStyle: HairStyle = appearance.hairStyle ?? 'short';
+
+  // Tight feet contact AO ellipse (never double-shadows with M3 shadowLayer)
+  const aoAlpha = options.castShadowActive ? 0.16 : 0.26;
+  const aoX = pose.isSeated ? pose.bodyScreenX * 2.2 : 0;
+  g.ellipse(aoX, 0.8, 6.4, 2.7).fill({ color: 0x020617, alpha: aoAlpha });
+
+  const torsoDepth = (pose.pelvis.depth + pose.chest.depth) * 0.5;
+  const sleeveHex = jacketHex ?? shirtHex;
+
+  for (let i = 0; i < pose.drawOrder.length; i += 1) {
+    const part = pose.drawOrder[i]!;
+    switch (part) {
+      case 'leg_left':
+        drawLeg(g, pose.legLeft, pantsHex, shoeHex, pose.legLeft.depth < torsoDepth, pose.bodyScreenX);
+        break;
+      case 'leg_right':
+        drawLeg(
+          g,
+          pose.legRight,
+          pantsHex,
+          shoeHex,
+          pose.legRight.depth < torsoDepth,
+          pose.bodyScreenX,
+        );
+        break;
+      case 'arm_left':
+        drawArm(g, pose.armLeft, sleeveHex, skinHex, pose.armLeft.depth < torsoDepth);
+        break;
+      case 'arm_right':
+        drawArm(g, pose.armRight, sleeveHex, skinHex, pose.armRight.depth < torsoDepth);
+        break;
+      case 'torso':
+        drawTorso(g, pose, shirtHex, jacketHex, accentHex);
+        break;
+      case 'head':
+        drawHead(g, pose, skinHex, hairHex, hairStyle);
+        break;
+      case 'bag':
+        drawShoppingBag(g, pose);
+        break;
+      case 'umbrella':
+        drawUmbrella(g, pose, umbrellaHex);
+        break;
+    }
+  }
+
+  if (pose.speechMode !== 'none') {
+    drawSpeechBubble(g, pose);
+  }
+}
+
+/**
+ * Dirty-flagged character updater: skips Graphics.clear() & redraw when quantized pose key is unchanged.
+ * Returns true if redrawn, false on cache hit.
+ */
+export function updateArticulatedCharacter(
+  state: ArticulatedCharacterState,
+  appearance: CharacterAppearance,
+  input: CharacterPoseInput,
+  options: ArticulatedCharacterOptions,
+): boolean {
+  const poseKey = computeCharacterPoseKey(input);
+  if (poseKey === state.lastPoseKey) {
+    return false;
+  }
+  state.lastPoseKey = poseKey;
+  const pose = computeCharacterPose(input);
+  drawArticulatedCharacter(state.graphics, appearance, pose, options);
+  return true;
+}

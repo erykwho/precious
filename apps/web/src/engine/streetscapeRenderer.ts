@@ -4,13 +4,14 @@ import {
   GroundDecal,
   GroundDecalKind,
   ParkedVehicle,
-  ParkedVehicleKind,
   StreetProp,
   StreetPropKind,
   WeatherKind,
 } from '@precious/core';
 import type { BakedPropMaterials } from '../assets/proceduralMaterials';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld } from './isoMath';
+import { cardinalFacingToHeading } from './vehicleMath';
+import { renderVehicle3D } from './vehicleRenderer';
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled streetscape variant: ${String(value)}`);
@@ -1231,8 +1232,8 @@ export function createStreetPropVisual(
 }
 
 /**
- * Builds a Y-sorted isometric PixiJS Graphics visual for any ParkedVehicleKind,
- * matching the player car visual language in IsometricRenderer.
+ * Builds a Y-sorted 3D-projected isometric PixiJS Graphics visual for any ParkedVehicleKind,
+ * sharing the exact 360° chassis, wheel, and tinted-glass renderer with the player car.
  */
 export function createParkedVehicleVisual(vehicle: ParkedVehicle): Graphics {
   const g = new Graphics();
@@ -1240,198 +1241,19 @@ export function createParkedVehicleVisual(vehicle: ParkedVehicle): Graphics {
   g.position.set(pos.x, pos.y);
   g.zIndex = (vehicle.tx + vehicle.ty) * 10 + 6.2;
 
-  // Isometric cardinal basis vectors
-  let ax = 1;
-  let ay = 0.5;
-  let px = -0.55;
-  let py = 0.55;
-  if (vehicle.facing === 'W') {
-    ax = -1;
-    ay = -0.5;
-    px = 0.55;
-    py = -0.55;
-  } else if (vehicle.facing === 'N') {
-    ax = 1;
-    ay = -0.5;
-    px = 0.55;
-    py = 0.55;
-  } else if (vehicle.facing === 'S') {
-    ax = -1;
-    ay = 0.5;
-    px = -0.55;
-    py = -0.55;
-  }
-
-  const pt = (along: number, side: number, z = 0): [number, number] => [
-    ax * along + px * side,
-    ay * along + py * side - z,
-  ];
-
-  const kind: ParkedVehicleKind = vehicle.kind;
-  const topColor = shadeHex(vehicle.color, 1.12);
-  const sideLeft = shadeHex(vehicle.color, 0.82);
-  const sideRight = shadeHex(vehicle.color, 0.68);
-  const roofColor = shadeHex(vehicle.color, 1.22);
-
-  let halfL = 16;
-  let halfW = 8.5;
-  let bodyH = 9;
-  let cabinH = 16;
-  if (kind === 'pickup') {
-    halfL = 17.5;
-    halfW = 9;
-    bodyH = 10;
-    cabinH = 17.5;
-  } else if (kind === 'van') {
-    halfL = 17.5;
-    halfW = 9.2;
-    bodyH = 11;
-    cabinH = 19.5;
-  } else if (kind === 'delivery_truck') {
-    halfL = 19;
-    halfW = 9.5;
-    bodyH = 10;
-    cabinH = 22.5;
-  }
-
-  // 1. Ground contact shadow
-  const sh0 = pt(halfL + 2, -halfW - 2, -1);
-  const sh1 = pt(halfL + 2, halfW + 2, -1);
-  const sh2 = pt(-halfL - 2, halfW + 2, -1);
-  const sh3 = pt(-halfL - 2, -halfW - 2, -1);
-  g.poly([...sh0, ...sh1, ...sh2, ...sh3]).fill({ color: 0x020617, alpha: 0.38 });
-
-  // 2. Wheels on camera-facing side
-  for (const wAlong of [-halfL * 0.58, halfL * 0.58]) {
-    const wc = pt(wAlong, halfW + 0.5, 2.5);
-    g.circle(wc[0], wc[1], 3.4).fill(0x0f172a);
-    g.circle(wc[0], wc[1], 1.5).fill(0x94a3b8);
-  }
-
-  // 3. Lower chassis box
-  const fl0 = pt(halfL, -halfW, 2);
-  const fr0 = pt(halfL, halfW, 2);
-  const br0 = pt(-halfL, halfW, 2);
-
-  const fl1 = pt(halfL, -halfW, bodyH);
-  const fr1 = pt(halfL, halfW, bodyH);
-  const br1 = pt(-halfL, halfW, bodyH);
-  const bl1 = pt(-halfL, -halfW, bodyH);
-
-  g.poly([...fl1, ...fr1, ...br1, ...bl1]).fill(topColor);
-  g.poly([...fr1, ...br1, ...br0, ...fr0]).fill(sideLeft);
-  g.poly([...fl1, ...fr1, ...fr0, ...fl0]).fill(sideRight);
-
-  // 4. Upper cabin / cargo body per vehicle kind
-  switch (kind) {
-    case 'sedan':
-    case 'taxi': {
-      const cfl = pt(halfL * 0.38, -halfW * 0.82, cabinH);
-      const cfr = pt(halfL * 0.38, halfW * 0.82, cabinH);
-      const cbr = pt(-halfL * 0.45, halfW * 0.82, cabinH);
-      const cbl = pt(-halfL * 0.45, -halfW * 0.82, cabinH);
-      const bfl = pt(halfL * 0.55, -halfW * 0.88, bodyH);
-      const bfr = pt(halfL * 0.55, halfW * 0.88, bodyH);
-      const bbr = pt(-halfL * 0.62, halfW * 0.88, bodyH);
-
-      g.poly([...cfl, ...cfr, ...cbr, ...cbl]).fill(roofColor);
-      g.poly([...cfl, ...cfr, ...bfr, ...bfl]).fill(0x1e293b); // Windshield
-      g.poly([...cfr, ...cbr, ...bbr, ...bfr]).fill(0x0f172a); // Side windows
-
-      if (kind === 'taxi') {
-        // Taxi roof sign & checkered accent
-        const sign = pt(0, 0, cabinH + 2.2);
-        g.roundRect(sign[0] - 4, sign[1] - 2.2, 8, 4.4, 1).fill(0xfef08a);
-        const s0 = pt(-halfL * 0.5, halfW, bodyH * 0.55);
-        const s1 = pt(halfL * 0.5, halfW, bodyH * 0.55);
-        g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0x0f172a, width: 1.8 });
-      }
-      break;
-    }
-
-    case 'pickup': {
-      // Forward cab
-      const cfl = pt(halfL * 0.42, -halfW * 0.84, cabinH);
-      const cfr = pt(halfL * 0.42, halfW * 0.84, cabinH);
-      const cbr = pt(-halfL * 0.08, halfW * 0.84, cabinH);
-      const cbl = pt(-halfL * 0.08, -halfW * 0.84, cabinH);
-      const bfl = pt(halfL * 0.56, -halfW * 0.88, bodyH);
-      const bfr = pt(halfL * 0.56, halfW * 0.88, bodyH);
-      const bbr = pt(-halfL * 0.1, halfW * 0.88, bodyH);
-
-      g.poly([...cfl, ...cfr, ...cbr, ...cbl]).fill(roofColor);
-      g.poly([...cfl, ...cfr, ...bfr, ...bfl]).fill(0x1e293b);
-      g.poly([...cfr, ...cbr, ...bbr, ...bfr]).fill(0x0f172a);
-
-      // Dark recessed rear cargo bed
-      const bed0 = pt(-halfL * 0.16, -halfW * 0.78, bodyH - 1);
-      const bed1 = pt(-halfL * 0.16, halfW * 0.78, bodyH - 1);
-      const bed2 = pt(-halfL * 0.9, halfW * 0.78, bodyH - 1);
-      const bed3 = pt(-halfL * 0.9, -halfW * 0.78, bodyH - 1);
-      g.poly([...bed0, ...bed1, ...bed2, ...bed3]).fill(0x1e293b);
-      break;
-    }
-
-    case 'van': {
-      const cfl = pt(halfL * 0.65, -halfW * 0.88, cabinH);
-      const cfr = pt(halfL * 0.65, halfW * 0.88, cabinH);
-      const cbr = pt(-halfL * 0.88, halfW * 0.88, cabinH);
-      const cbl = pt(-halfL * 0.88, -halfW * 0.88, cabinH);
-      const bfl = pt(halfL * 0.82, -halfW * 0.92, bodyH);
-      const bfr = pt(halfL * 0.82, halfW * 0.92, bodyH);
-      const bbr = pt(-halfL * 0.92, halfW * 0.92, bodyH);
-
-      g.poly([...cfl, ...cfr, ...cbr, ...cbl]).fill(roofColor);
-      g.poly([...cfl, ...cfr, ...bfr, ...bfl]).fill(0x1e293b);
-      g.poly([...cfr, ...cbr, ...bbr, ...bfr]).fill(sideLeft);
-      // Tinted side window strip
-      const w0 = pt(halfL * 0.55, halfW * 0.91, cabinH - 2.5);
-      const w1 = pt(-halfL * 0.45, halfW * 0.91, cabinH - 2.5);
-      const w2 = pt(-halfL * 0.45, halfW * 0.91, bodyH + 1.5);
-      const w3 = pt(halfL * 0.55, halfW * 0.91, bodyH + 1.5);
-      g.poly([...w0, ...w1, ...w2, ...w3]).fill(0x0f172a);
-      break;
-    }
-
-    case 'delivery_truck': {
-      // Tall white/silver box container in rear
-      const kfl = pt(halfL * 0.25, -halfW * 0.96, cabinH);
-      const kfr = pt(halfL * 0.25, halfW * 0.96, cabinH);
-      const kbr = pt(-halfL * 0.96, halfW * 0.96, cabinH);
-      const kbl = pt(-halfL * 0.96, -halfW * 0.96, cabinH);
-      const kbfr = pt(halfL * 0.25, halfW * 0.96, bodyH - 1);
-      const kbbr = pt(-halfL * 0.96, halfW * 0.96, bodyH - 1);
-      const kbfl = pt(halfL * 0.25, -halfW * 0.96, bodyH - 1);
-
-      g.poly([...kfl, ...kfr, ...kbr, ...kbl]).fill(0xf1f5f9);
-      g.poly([...kfr, ...kbr, ...kbbr, ...kbfr]).fill(0xcbd5e1);
-      g.poly([...kfl, ...kfr, ...kbfr, ...kbfl]).fill(0xe2e8f0);
-
-      // Forward truck cab
-      const cabH = 17.5;
-      const cfl = pt(halfL * 0.85, -halfW * 0.84, cabH);
-      const cfr = pt(halfL * 0.85, halfW * 0.84, cabH);
-      const cbr = pt(halfL * 0.3, halfW * 0.84, cabH);
-      const cbl = pt(halfL * 0.3, -halfW * 0.84, cabH);
-      const bfl = pt(halfL * 0.95, -halfW * 0.88, bodyH);
-      const bfr = pt(halfL * 0.95, halfW * 0.88, bodyH);
-      g.poly([...cfl, ...cfr, ...cbr, ...cbl]).fill(roofColor);
-      g.poly([...cfl, ...cfr, ...bfr, ...bfl]).fill(0x1e293b);
-      break;
-    }
-
-    default:
-      assertNever(kind);
-  }
-
-  // 5. Headlights & taillights
-  const hl1 = pt(halfL, -halfW * 0.55, bodyH * 0.6);
-  const hl2 = pt(halfL, halfW * 0.55, bodyH * 0.6);
-  g.circle(hl1[0], hl1[1], 1.5).fill(0xe2e8f0);
-  g.circle(hl2[0], hl2[1], 1.5).fill(0xe2e8f0);
-
-  const tl1 = pt(-halfL, halfW * 0.55, bodyH * 0.6);
-  g.circle(tl1[0], tl1[1], 1.5).fill(0xdc2626);
+  renderVehicle3D(g, {
+    kind: vehicle.kind,
+    heading: cardinalFacingToHeading(vehicle.facing),
+    baseColor: vehicle.color,
+    steeringAngle: 0,
+    wheelSpinPhase: 0,
+    pitch: 0,
+    roll: 0,
+    idleJitterZ: 0,
+    headlightsOn: false,
+    brakeLightsOn: false,
+    reverseLightsOn: false,
+  });
 
   return g;
 }
