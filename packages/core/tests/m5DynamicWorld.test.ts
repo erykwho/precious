@@ -95,6 +95,55 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
       expect(snap.player.posture).toBe('standing');
       expect(Array.isArray(snap.worldFeedbackEvents)).toBe(true);
     });
+
+    it('sanitizes malformed saved.activeAppliances values safely without throwing', () => {
+      const mixed = GameEngine.deserialize(
+        createLegacySave({
+          activeAppliances: [
+            null,
+            123,
+            '',
+            '  ',
+            'furniture:tv:4,8',
+            'furniture:tv:4,8',
+          ] as unknown as string[],
+        }),
+        { enableRandomEvents: false },
+      );
+      expect(mixed.getSnapshot().activeAppliances).toEqual(['furniture:tv:4,8']);
+
+      const fromString = GameEngine.deserialize(
+        createLegacySave({
+          activeAppliances: 'not-an-array' as unknown as string[],
+        }),
+        { enableRandomEvents: false },
+      );
+      expect(fromString.getSnapshot().activeAppliances).toEqual([]);
+
+      const fromNumber = GameEngine.deserialize(
+        createLegacySave({
+          activeAppliances: 12345 as unknown as string[],
+        }),
+        { enableRandomEvents: false },
+      );
+      expect(fromNumber.getSnapshot().activeAppliances).toEqual([]);
+
+      const fromObject = GameEngine.deserialize(
+        createLegacySave({
+          activeAppliances: {} as unknown as string[],
+        }),
+        { enableRandomEvents: false },
+      );
+      expect(fromObject.getSnapshot().activeAppliances).toEqual([]);
+
+      const fromNull = GameEngine.deserialize(
+        createLegacySave({
+          activeAppliances: null as unknown as string[],
+        }),
+        { enableRandomEvents: false },
+      );
+      expect(fromNull.getSnapshot().activeAppliances).toEqual([]);
+    });
   });
 
   describe('Feature #20: Vehicle Horn & Auto/Manual Headlights', () => {
@@ -359,6 +408,84 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
         }
       }
       expect(rested).toBe(true);
+    });
+
+    it('immediately resets posture to standing on direct-line setTargetTile while lying or seated', () => {
+      const base = new GameEngine({ seed: 'm5-posture-direct-line', enableRandomEvents: false });
+      const saved = base.serialize();
+
+      const findAdjacentClearTile = (
+        engine: GameEngine,
+        px: number,
+        py: number,
+      ): { tx: number; ty: number } | null => {
+        const dirs = [
+          { dx: 1, dy: 0 },
+          { dx: -1, dy: 0 },
+          { dx: 0, dy: 1 },
+          { dx: 0, dy: -1 },
+        ];
+        for (const { dx, dy } of dirs) {
+          const nx = px + dx;
+          const ny = py + dy;
+          if (engine.world.isWalkable(nx, ny) && engine.world.canStepBetween(px, py, nx, ny)) {
+            return { tx: nx, ty: ny };
+          }
+        }
+        return null;
+      };
+
+      // 1) Lying on bed -> direct-line setTargetTile immediately restores 'standing'
+      let testedLying = false;
+      for (let ty = 4; ty <= 8 && !testedLying; ty += 1) {
+        for (let tx = 4; tx <= 8 && !testedLying; tx += 1) {
+          const cand = GameEngine.deserialize(
+            { ...saved, tileX: tx, tileY: ty, playerX: tx, playerY: ty, inCar: false },
+            { enableRandomEvents: false },
+          );
+          const snap = cand.getSnapshot();
+          if (snap.player.tileX !== tx || snap.player.tileY !== ty) continue;
+          const bedOpt = snap.nearbyInteractions.find((o) => o.kind === 'bed_rest');
+          const neighbor = findAdjacentClearTile(cand, tx, ty);
+          if (bedOpt && neighbor) {
+            expect(cand.executeWorldInteraction(bedOpt.id)).toBe(true);
+            expect(cand.getSnapshot().player.posture).toBe('lying');
+            expect(cand.setTargetTile(neighbor.tx, neighbor.ty)).toBe(true);
+            expect(cand.getSnapshot().player.posture).toBe('standing');
+            testedLying = true;
+          }
+        }
+      }
+      expect(testedLying).toBe(true);
+
+      // 2) Seated on sofa/chair/bench -> direct-line setTargetTile immediately restores 'standing'
+      let testedSeated = false;
+      for (let ty = 4; ty <= 8 && !testedSeated; ty += 1) {
+        for (let tx = 4; tx <= 8 && !testedSeated; tx += 1) {
+          const cand = GameEngine.deserialize(
+            { ...saved, tileX: tx, tileY: ty, playerX: tx, playerY: ty, inCar: false },
+            { enableRandomEvents: false },
+          );
+          const snap = cand.getSnapshot();
+          if (snap.player.tileX !== tx || snap.player.tileY !== ty) continue;
+          const seatOpt = snap.nearbyInteractions.find(
+            (o) =>
+              !o.disabled &&
+              (o.kind === 'bench_rest' ||
+                (o.kind === 'appliance_use' &&
+                  (o.id.startsWith('appliance:sofa:') || o.id.startsWith('appliance:chair:')))),
+          );
+          const neighbor = findAdjacentClearTile(cand, tx, ty);
+          if (seatOpt && neighbor) {
+            expect(cand.executeWorldInteraction(seatOpt.id)).toBe(true);
+            expect(cand.getSnapshot().player.posture).toBe('seated');
+            expect(cand.setTargetTile(neighbor.tx, neighbor.ty)).toBe(true);
+            expect(cand.getSnapshot().player.posture).toBe('standing');
+            testedSeated = true;
+          }
+        }
+      }
+      expect(testedSeated).toBe(true);
     });
   });
 });

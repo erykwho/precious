@@ -509,7 +509,13 @@ export class GameEngine {
       inCar &&
       typeof saved.carHeadlightsOn === 'boolean' &&
       saved.carHeadlightsOn !== autoHeadlights;
-    engine.activeAppliances = new Set(saved.activeAppliances ?? []);
+    engine.activeAppliances = new Set(
+      Array.isArray(saved.activeAppliances)
+        ? saved.activeAppliances
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+        : [],
+    );
     engine.worldFeedbackEvents = [];
     engine.nextFeedbackId = 1;
     engine.dialogueContext = null;
@@ -1179,6 +1185,7 @@ export class GameEngine {
 
     // Direct 360-degree straight line if completely unobstructed!
     if (hasClearWalkableLine(canStep, isWalkable, this.player.x, this.player.y, tx, ty)) {
+      this.player.posture = 'standing';
       this.player.insidePoiId = null;
       this.player.activeAction = null;
       this.player.pendingPoiId = null;
