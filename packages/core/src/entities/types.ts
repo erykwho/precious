@@ -100,6 +100,39 @@ export interface InventorySnapshot {
   maxItems: number;
 }
 
+export type GaitState = 'idle' | 'walk' | 'jog' | 'sprint' | 'turn' | 'seated';
+
+export interface LocomotionState {
+  vx: number;
+  vy: number;
+  speed: number;
+  /** Continuous 360° body heading in radians (0 = +x SE, PI/2 = +y SW, -PI/2 = -y NE) */
+  facingAngle: number;
+  /** Body yaw rate in rad/s */
+  angularVelocity: number;
+  /** Continuous head look angle in radians, clamped ±65° from facingAngle */
+  lookAngle: number;
+  gait: GaitState;
+  /** Continuous walk/run cycle phase in [0, 2*PI) */
+  stridePhase: number;
+  /** Forward/backward torso lean in [-1, 1] */
+  bodyLean: number;
+}
+
+export type VehicleSurface = 'road' | 'sidewalk' | 'grass' | 'park';
+export type VehicleControlMode = 'autopilot' | 'manual';
+
+export interface VehicleControlInput {
+  /** Forward accelerator in [0, 1] */
+  throttle: number;
+  /** Brake / reverse pedal in [0, 1] (engages reverse when speed <= 0.15) */
+  brake: number;
+  /** Steering wheel input in [-1, 1] (-1 = left / CCW, +1 = right / CW) */
+  steer: number;
+  /** Handbrake for sharp drift / rapid stop */
+  handbrake: boolean;
+}
+
 export interface PlayerState {
   /** Continuous tile coordinates for smooth isometric interpolation */
   x: number;
@@ -111,6 +144,16 @@ export interface PlayerState {
   facingX: number;
   facingY: number;
   facingDir: FacingDirection;
+  // M1 Multi-DOF locomotion fields
+  vx: number;
+  vy: number;
+  speed: number;
+  facingAngle: number;
+  angularVelocity: number;
+  lookAngle: number;
+  gait: GaitState;
+  stridePhase: number;
+  bodyLean: number;
   /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
   /** Non-null when inside a commercial building without interior view (work/market) */
@@ -132,6 +175,21 @@ export interface CarState {
   tileY: number;
   facingDir: FacingDirection;
   inCar: boolean;
+  // M1 Multi-DOF vehicle physics fields
+  heading: number;
+  steeringAngle: number;
+  speed: number;
+  lateralVelocity: number;
+  angularVelocity: number;
+  vx: number;
+  vy: number;
+  pitch: number;
+  roll: number;
+  brakeLightsOn: boolean;
+  reverseLightsOn: boolean;
+  wheelSpinPhase: number;
+  surface: VehicleSurface;
+  controlMode: VehicleControlMode;
 }
 
 export interface VisibilitySnapshot {

@@ -3,16 +3,21 @@ import type { WorldInteractionOption } from '@precious/core';
 export interface ContextActionBarProps {
   interactions: ReadonlyArray<WorldInteractionOption>;
   onExecute: (interactionId: string) => void;
+  drivingOffset?: boolean;
 }
 
-export function ContextActionBar({ interactions, onExecute }: ContextActionBarProps) {
+export function ContextActionBar({
+  interactions,
+  onExecute,
+  drivingOffset = false,
+}: ContextActionBarProps) {
   if (interactions.length === 0) {
     return null;
   }
 
   return (
     <div
-      className="context-action-bar"
+      className={`context-action-bar ${drivingOffset ? 'driving-offset' : ''}`}
       role="toolbar"
       aria-label="Ações próximas"
       onPointerDown={(e) => e.stopPropagation()}

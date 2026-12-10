@@ -1,0 +1,159 @@
+import type { CarState, VehicleControlInput } from '@precious/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+export interface DrivingControlsProps {
+  car: CarState;
+  carFuel: number;
+  onControlsChange: (input: Partial<VehicleControlInput>) => void;
+}
+
+type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
+
+/**
+ * Mobile-first multi-touch driving controls (>= 48px targets, safe-area aware).
+ * Leaves the canvas unobstructed so single-tap Tap-to-Drive autopilot still works.
+ */
+export function DrivingControls({ car, carFuel, onControlsChange }: DrivingControlsProps) {
+  const activePointersRef = useRef<Map<number, ControlButtonKey>>(new Map());
+  const [pressedSet, setPressedSet] = useState<ReadonlySet<ControlButtonKey>>(() => new Set());
+  const onControlsChangeRef = useRef(onControlsChange);
+  onControlsChangeRef.current = onControlsChange;
+
+  const syncControls = useCallback(() => {
+    const active = new Set<ControlButtonKey>(activePointersRef.current.values());
+    setPressedSet(active);
+
+    const left = active.has('left');
+    const right = active.has('right');
+    const steer = (right ? 1 : 0) - (left ? 1 : 0);
+    const throttle = active.has('gas') ? 1 : 0;
+    const brake = active.has('brake') ? 1 : 0;
+    const handbrake = active.has('handbrake');
+
+    onControlsChangeRef.current({ throttle, brake, steer, handbrake });
+  }, []);
+
+  useEffect(() => {
+    const pointers = activePointersRef.current;
+    return () => {
+      pointers.clear();
+      onControlsChangeRef.current({ throttle: 0, brake: 0, steer: 0, handbrake: false });
+    };
+  }, []);
+
+  const handlePointerDown = useCallback(
+    (key: ControlButtonKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failure on synthetic events
+      }
+      activePointersRef.current.set(e.pointerId, key);
+      syncControls();
+    },
+    [syncControls],
+  );
+
+  const handlePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (activePointersRef.current.delete(e.pointerId)) {
+        syncControls();
+      }
+    },
+    [syncControls],
+  );
+
+  const speedKmh = Math.round(Math.abs(car.speed) * 6.5);
+  const gearLabel =
+    car.speed < -0.15 || car.reverseLightsOn
+      ? 'R'
+      : car.speed > 0.15
+        ? 'D'
+        : pressedSet.has('handbrake')
+          ? 'P'
+          : 'N';
+  const outOfFuel = carFuel <= 0;
+
+  return (
+    <div
+      className="driving-controls"
+      role="group"
+      aria-label="Controles de direção"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="driving-steer-group">
+        <button
+          type="button"
+          className={`driving-btn driving-steer-btn ${pressedSet.has('left') ? 'active' : ''}`}
+          aria-label="Virar à esquerda"
+          onPointerDown={handlePointerDown('left')}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          onLostPointerCapture={handlePointerEnd}
+        >
+          ◀
+        </button>
+        <button
+          type="button"
+          className={`driving-btn driving-steer-btn ${pressedSet.has('right') ? 'active' : ''}`}
+          aria-label="Virar à direita"
+          onPointerDown={handlePointerDown('right')}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          onLostPointerCapture={handlePointerEnd}
+        >
+          ▶
+        </button>
+      </div>
+
+      <div className="driving-pedal-group">
+        <div className="driving-speed-pill" aria-live="off">
+          <span className={`driving-gear gear-${gearLabel.toLowerCase()}`}>{gearLabel}</span>
+          <span className="driving-kmh">{speedKmh} km/h</span>
+        </div>
+        <div className="driving-pedal-row">
+          <button
+            type="button"
+            className={`driving-btn driving-handbrake-btn ${pressedSet.has('handbrake') ? 'active' : ''}`}
+            aria-label="Freio de mão"
+            title="Freio de mão (Espaço)"
+            onPointerDown={handlePointerDown('handbrake')}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+          >
+            P
+          </button>
+          <button
+            type="button"
+            className={`driving-btn driving-brake-btn ${pressedSet.has('brake') ? 'active' : ''}`}
+            aria-label="Freio / Ré"
+            title="Freio / Marcha Ré (S / ↓)"
+            onPointerDown={handlePointerDown('brake')}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+          >
+            ▼
+          </button>
+          <button
+            type="button"
+            className={`driving-btn driving-gas-btn ${pressedSet.has('gas') ? 'active' : ''} ${outOfFuel ? 'disabled' : ''}`}
+            aria-label="Acelerar"
+            title="Acelerar (W / ↑)"
+            disabled={outOfFuel}
+            onPointerDown={handlePointerDown('gas')}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+          >
+            ▲
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -21,6 +21,7 @@ import {
   MinimapMarker,
   Needs,
   PlayerState,
+  VehicleControlInput,
   WorldInteractionOption,
 } from '../entities/types.js';
 import {
@@ -58,7 +59,32 @@ import {
   hasClearWalkableLine,
   smoothPath,
 } from '../pathfinding/astar.js';
-import { CAR_DRIVE_TILES_PER_REAL_SECOND, findCarPath } from '../pathfinding/carNav.js';
+import { findCarPath } from '../pathfinding/carNav.js';
+import { isVehicleBlockedTile, resolvePersonWorldCollision } from '../physics/collision.js';
+import {
+  LOW_ENERGY_SPRINT_THRESHOLD,
+  PLAYER_ACCEL,
+  PLAYER_DECEL,
+  PLAYER_JOG_SPEED,
+  PLAYER_MAX_TURN_RATE,
+  PLAYER_SPRINT_SPEED,
+  computeWaypointDesiredVelocity,
+  createLocomotionState,
+  facingVectorToAngle,
+  getGaitEnergyMultiplier,
+  stepPersonLocomotion,
+  wrapAngle,
+} from '../physics/locomotion.js';
+import {
+  VEHICLE_AUTOPILOT_CRUISE_SPEED,
+  computeAutopilotInput,
+  createDefaultCarState,
+  createNeutralVehicleInput,
+  sanitizeVehicleInput,
+  stepVehiclePhysics,
+  tileKindToVehicleSurface,
+  wrapVehicleAngle,
+} from '../physics/vehiclePhysics.js';
 import { hashCoords, hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import {
@@ -74,7 +100,7 @@ import {
   stepWeather,
 } from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
-import { FIXED_CITIES, getCityAtTile } from '../world/fixedWorld.js';
+import { FIXED_CITIES, getCityAtTile, isInsideFixedWorld } from '../world/fixedWorld.js';
 import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
 import {
   Chunk,
@@ -186,6 +212,9 @@ export class GameEngine {
   private summary: LifeSummary | null;
   private logs: LogEntry[];
   private nextLogId: number;
+  private vehicleInput: VehicleControlInput;
+  private playerMoveInput: { dx: number; dy: number; sprint: boolean };
+  private lastVisibilityFacingAngle: number;
 
   constructor(options: CreateEngineOptions) {
     this.world = new WorldMap(options.seed);
@@ -205,6 +234,7 @@ export class GameEngine {
       ? { tx: 6, ty: 12 }
       : this.world.findNearestSafeRoadTile(6, 12);
 
+    const initialLoc = createLocomotionState(-Math.PI / 2);
     this.player = {
       x: initialSpawn.tx,
       y: initialSpawn.ty,
@@ -213,6 +243,7 @@ export class GameEngine {
       facingX: 0,
       facingY: -1,
       facingDir: 'NE',
+      ...initialLoc,
       currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -229,14 +260,13 @@ export class GameEngine {
       },
       stepsTaken: 0,
     };
-    this.car = {
-      x: initialCar.tx,
-      y: initialCar.ty,
-      tileX: initialCar.tx,
-      tileY: initialCar.ty,
-      facingDir: 'SE',
-      inCar: false,
-    };
+    this.car = createDefaultCarState(
+      initialCar.tx,
+      initialCar.ty,
+      0,
+      false,
+      tileKindToVehicleSurface(this.world.getTile(initialCar.tx, initialCar.ty)),
+    );
     this.visibleTiles = new Set<string>();
     this.exploredTiles = new Set<string>();
     this.openDoors = new Set<string>();
@@ -263,6 +293,9 @@ export class GameEngine {
     this.summary = null;
     this.logs = [];
     this.nextLogId = 1;
+    this.vehicleInput = createNeutralVehicleInput();
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.lastVisibilityFacingAngle = -Math.PI / 2;
 
     this.recomputeVisibility();
     this.npcManager.syncNearbyResidents(
@@ -372,14 +405,59 @@ export class GameEngine {
 
     const building = engine.world.getBuildingAt(playerTx, playerTy);
 
+    const playerFacingAngle =
+      typeof saved.playerFacingAngle === 'number' && Number.isFinite(saved.playerFacingAngle)
+        ? wrapAngle(saved.playerFacingAngle)
+        : facingVectorToAngle(fx / fLen, fy / fLen);
+    const normFx = Math.cos(playerFacingAngle);
+    const normFy = Math.sin(playerFacingAngle);
+
+    const useSavedPlayerSubTile =
+      !rescuedPosition &&
+      !inCar &&
+      typeof saved.playerX === 'number' &&
+      Number.isFinite(saved.playerX) &&
+      typeof saved.playerY === 'number' &&
+      Number.isFinite(saved.playerY) &&
+      Math.round(saved.playerX) === playerTx &&
+      Math.round(saved.playerY) === playerTy;
+
+    const carHeading =
+      typeof saved.carHeading === 'number' && Number.isFinite(saved.carHeading)
+        ? wrapVehicleAngle(saved.carHeading)
+        : 0;
+
+    const useSavedCarSubTile =
+      carValid &&
+      typeof saved.carX === 'number' &&
+      Number.isFinite(saved.carX) &&
+      typeof saved.carY === 'number' &&
+      Number.isFinite(saved.carY) &&
+      Math.round(saved.carX) === safeCar.tx &&
+      Math.round(saved.carY) === safeCar.ty;
+
+    const carX = useSavedCarSubTile ? saved.carX! : safeCar.tx;
+    const carY = useSavedCarSubTile ? saved.carY! : safeCar.ty;
+    const playerX = inCar ? carX : useSavedPlayerSubTile ? saved.playerX! : playerTx;
+    const playerY = inCar ? carY : useSavedPlayerSubTile ? saved.playerY! : playerTy;
+
+    const restoredLoc = createLocomotionState(inCar ? carHeading : playerFacingAngle);
+    if (inCar) {
+      restoredLoc.gait = 'seated';
+    }
+
     engine.player = {
-      x: playerTx,
-      y: playerTy,
+      x: playerX,
+      y: playerY,
       tileX: playerTx,
       tileY: playerTy,
-      facingX: fx / fLen,
-      facingY: fy / fLen,
-      facingDir: vectorToFacingDirection(fx, fy),
+      facingX: inCar ? Math.cos(carHeading) : normFx,
+      facingY: inCar ? Math.sin(carHeading) : normFy,
+      facingDir: vectorToFacingDirection(
+        inCar ? Math.cos(carHeading) : normFx,
+        inCar ? Math.sin(carHeading) : normFy,
+      ),
+      ...restoredLoc,
       currentBuildingId: building?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -396,14 +474,18 @@ export class GameEngine {
       },
       stepsTaken: Math.max(0, saved.stepsTaken),
     };
-    engine.car = {
-      x: safeCar.tx,
-      y: safeCar.ty,
-      tileX: safeCar.tx,
-      tileY: safeCar.ty,
-      facingDir: 'SE',
+    engine.car = createDefaultCarState(
+      carX,
+      carY,
+      carHeading,
       inCar,
-    };
+      tileKindToVehicleSurface(engine.world.getTile(safeCar.tx, safeCar.ty)),
+    );
+    engine.car.tileX = safeCar.tx;
+    engine.car.tileY = safeCar.ty;
+    engine.vehicleInput = createNeutralVehicleInput();
+    engine.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    engine.lastVisibilityFacingAngle = engine.player.facingAngle;
     engine.activeEvent = null;
     engine.eventRollCounter = saved.eventRollCounter ?? 0;
     engine.nextEventCheckMinute =
@@ -436,6 +518,9 @@ export class GameEngine {
       elapsedMinutes: this.clock.elapsedMinutes,
       tileX: this.player.tileX,
       tileY: this.player.tileY,
+      playerX: this.player.x,
+      playerY: this.player.y,
+      playerFacingAngle: this.player.facingAngle,
       facingX: this.player.facingX,
       facingY: this.player.facingY,
       needs: { ...this.player.needs },
@@ -456,6 +541,9 @@ export class GameEngine {
       fridgeStock: this.fridgeStock.map((s) => ({ ...s })),
       carTileX: this.car.tileX,
       carTileY: this.car.tileY,
+      carX: this.car.x,
+      carY: this.car.y,
+      carHeading: this.car.heading,
       inCar: this.car.inCar,
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
@@ -568,13 +656,84 @@ export class GameEngine {
 
   public setFacing(dx: number, dy: number): void {
     const len = Math.hypot(dx, dy);
-    if (len < 0.001) {
+    if (!Number.isFinite(len) || len < 0.001) {
       return;
     }
     this.player.facingX = dx / len;
     this.player.facingY = dy / len;
+    const angle = Math.atan2(this.player.facingY, this.player.facingX);
+    this.player.facingAngle = angle;
+    this.player.lookAngle = angle;
     this.player.facingDir = vectorToFacingDirection(this.player.facingX, this.player.facingY);
+    this.lastVisibilityFacingAngle = angle;
     this.recomputeVisibility();
+  }
+
+  /**
+   * Direct manual vehicle control input (throttle, brake/reverse, steer, handbrake).
+   * Switches the car to 'manual' control mode while any control is active.
+   */
+  public setVehicleControls(input: Partial<VehicleControlInput>): void {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      this.vehicleInput = createNeutralVehicleInput();
+      return;
+    }
+    this.vehicleInput = sanitizeVehicleInput({ ...this.vehicleInput, ...input });
+
+    if (
+      this.car.inCar &&
+      (this.vehicleInput.throttle > 0.01 ||
+        this.vehicleInput.brake > 0.01 ||
+        Math.abs(this.vehicleInput.steer) > 0.01 ||
+        this.vehicleInput.handbrake)
+    ) {
+      this.car.controlMode = 'manual';
+      this.player.path = [];
+      this.player.activeAction = null;
+      this.activeMenu = null;
+      this.activeShopKind = null;
+      this.activeNotice = null;
+      this.ensureSafePlayerPosition();
+    }
+  }
+
+  /**
+   * Direct continuous movement vector for the player on foot (e.g. analog pad or WASD).
+   */
+  public setPlayerMoveVector(dx: number, dy: number, sprint = false): void {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+      return;
+    }
+    const safeDx = Number.isFinite(dx) ? dx : 0;
+    const safeDy = Number.isFinite(dy) ? dy : 0;
+    const len = Math.hypot(safeDx, safeDy);
+
+    if (len < 0.05) {
+      this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+      return;
+    }
+
+    const scale = len > 1 ? 1 / len : 1;
+    this.playerMoveInput = {
+      dx: safeDx * scale,
+      dy: safeDy * scale,
+      sprint: Boolean(sprint),
+    };
+
+    if (!this.car.inCar) {
+      this.ensureSafePlayerPosition();
+      this.player.path = [];
+      this.player.insidePoiId = null;
+      this.player.activeAction = null;
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.pendingNpcId = null;
+      this.player.pendingBoardCar = false;
+      this.activeMenu = null;
+      this.activeShopKind = null;
+      this.activeNotice = null;
+    }
   }
 
   private getBlockedRoadTileKeys(): Set<string> {
@@ -637,11 +796,26 @@ export class GameEngine {
     this.player.pendingNpcId = null;
     this.player.pendingBoardCar = false;
     this.player.path = [];
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.vehicleInput = createNeutralVehicleInput();
     this.car.inCar = true;
+    this.car.controlMode = 'autopilot';
     this.player.x = this.car.x;
     this.player.y = this.car.y;
     this.player.tileX = this.car.tileX;
     this.player.tileY = this.car.tileY;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.player.angularVelocity = 0;
+    this.player.gait = 'seated';
+    this.player.bodyLean = 0;
+    this.player.facingAngle = this.car.heading;
+    this.player.lookAngle = this.car.heading;
+    this.player.facingX = Math.cos(this.car.heading);
+    this.player.facingY = Math.sin(this.car.heading);
+    this.player.facingDir = this.car.facingDir;
+    this.lastVisibilityFacingAngle = this.player.facingAngle;
     this.recomputeVisibility();
     this.pushLog('Você entrou no carro. Toque em qualquer rua ou destino para dirigir!');
   }
@@ -652,7 +826,27 @@ export class GameEngine {
     }
 
     this.player.path = [];
+    this.vehicleInput = createNeutralVehicleInput();
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     this.car.inCar = false;
+    this.car.controlMode = 'autopilot';
+    this.car.speed = 0;
+    this.car.vx = 0;
+    this.car.vy = 0;
+    this.car.lateralVelocity = 0;
+    this.car.angularVelocity = 0;
+    this.car.steeringAngle = 0;
+    this.car.pitch = 0;
+    this.car.roll = 0;
+    this.car.brakeLightsOn = false;
+    this.car.reverseLightsOn = false;
+
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.player.angularVelocity = 0;
+    this.player.gait = 'idle';
+    this.player.bodyLean = 0;
 
     // Place player on nearest walkable sidewalk/road tile adjacent to the car
     const offsets: ReadonlyArray<[number, number]> = [
@@ -663,6 +857,7 @@ export class GameEngine {
       [-1, -1],
       [1, -1],
     ];
+    let placed = false;
     for (const [dx, dy] of offsets) {
       const tx = this.car.tileX + dx;
       const ty = this.car.tileY + dy;
@@ -671,8 +866,16 @@ export class GameEngine {
         this.player.y = ty;
         this.player.tileX = tx;
         this.player.tileY = ty;
+        placed = true;
         break;
       }
+    }
+    if (!placed) {
+      const safe = this.world.findNearestSafeOutdoorTile(this.car.tileX, this.car.tileY);
+      this.player.x = safe.tx;
+      this.player.y = safe.ty;
+      this.player.tileX = safe.tx;
+      this.player.tileY = safe.ty;
     }
 
     this.recomputeVisibility();
@@ -686,16 +889,27 @@ export class GameEngine {
 
   private ensureSafePlayerPosition(): boolean {
     if (this.car.inCar) {
-      if (!this.world.isSafeRoadTile(this.car.tileX, this.car.tileY)) {
+      const carInvalid =
+        !isInsideFixedWorld(this.car.tileX, this.car.tileY) ||
+        isVehicleBlockedTile(this.world, this.car.tileX, this.car.tileY);
+      if (carInvalid) {
         const rescuedCar = this.world.findNearestSafeRoadTile(this.car.tileX, this.car.tileY);
         this.car.x = rescuedCar.tx;
         this.car.y = rescuedCar.ty;
         this.car.tileX = rescuedCar.tx;
         this.car.tileY = rescuedCar.ty;
+        this.car.speed = 0;
+        this.car.vx = 0;
+        this.car.vy = 0;
+        this.car.lateralVelocity = 0;
+        this.car.angularVelocity = 0;
         this.player.x = rescuedCar.tx;
         this.player.y = rescuedCar.ty;
         this.player.tileX = rescuedCar.tx;
         this.player.tileY = rescuedCar.ty;
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.player.speed = 0;
         this.player.currentBuildingId = null;
         this.player.path = [];
         this.recomputeVisibility();
@@ -711,6 +925,11 @@ export class GameEngine {
       this.player.y = rescued.ty;
       this.player.tileX = rescued.tx;
       this.player.tileY = rescued.ty;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.speed = 0;
+      this.player.angularVelocity = 0;
+      this.player.gait = 'idle';
       this.player.currentBuildingId = this.world.getBuildingAt(rescued.tx, rescued.ty)?.id ?? null;
       this.player.path = [];
       this.recomputeVisibility();
@@ -734,11 +953,14 @@ export class GameEngine {
     this.activeMenu = null;
     this.activeShopKind = null;
     this.activeNotice = null;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     this.player.pendingNpcId = null;
     this.player.pendingBoardCar = false;
 
     // When driving, use collision-avoiding road navigation (stays on wide roads & avoids NPCs)
     if (this.car.inCar) {
+      this.car.controlMode = 'autopilot';
+      this.vehicleInput = createNeutralVehicleInput();
       if (this.carFuel <= 0) {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
         return false;
@@ -883,9 +1105,12 @@ export class GameEngine {
     this.activeMenu = null;
     this.activeShopKind = null;
     this.activeNotice = null;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     this.player.pendingBoardCar = false;
 
     if (this.car.inCar) {
+      this.car.controlMode = 'autopilot';
+      this.vehicleInput = createNeutralVehicleInput();
       if (this.carFuel <= 0) {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
         return false;
@@ -1286,7 +1511,7 @@ export class GameEngine {
 
     if (this.player.activeAction) {
       this.advanceActiveAction(deltaGameMinutes);
-    } else if (this.player.path.length > 0) {
+    } else {
       this.advanceMovement(effectiveDt);
     }
 
@@ -1295,6 +1520,16 @@ export class GameEngine {
       effectiveDt,
       this.clock.hour + this.clock.minute / 60,
       this.weather,
+      {
+        playerX: this.player.x,
+        playerY: this.player.y,
+        playerInCar: this.car.inCar,
+        carX: this.car.x,
+        carY: this.car.y,
+        carVx: this.car.vx,
+        carVy: this.car.vy,
+        carSpeed: this.car.speed,
+      },
     );
 
     this.applyNeedChanges(deltaHours);
@@ -1358,6 +1593,11 @@ export class GameEngine {
       this.player.pendingPoiId = null;
       this.player.pendingFurnitureId = null;
       this.player.activeAction = null;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.speed = 0;
+      this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+      this.vehicleInput = createNeutralVehicleInput();
       this.activeEvent = createHostileStrangerEvent(npcTile, this.player.needs);
       this.pushLog('Um desconhecido armado surgiu no seu caminho!');
     }
@@ -1672,17 +1912,47 @@ export class GameEngine {
   }
 
   private advanceMovement(effectiveDt: number): void {
-    const moveSpeed = this.car.inCar ? CAR_DRIVE_TILES_PER_REAL_SECOND : WALK_TILES_PER_REAL_SECOND;
-    let remainingMove = effectiveDt * moveSpeed;
-    let tileChanged = false;
+    if (this.car.inCar) {
+      this.advanceVehicleMovement(effectiveDt);
+    } else {
+      this.advanceOnFootMovement(effectiveDt);
+    }
+  }
 
-    while (remainingMove > 0 && this.player.path.length > 0) {
-      const nextTile = this.player.path[0]!;
+  private advanceVehicleMovement(effectiveDt: number): void {
+    const isActive =
+      this.player.path.length > 0 ||
+      this.car.controlMode === 'manual' ||
+      Math.abs(this.car.speed) > 0.01 ||
+      Math.abs(this.car.lateralVelocity) > 0.01 ||
+      Math.abs(this.car.angularVelocity) > 0.01 ||
+      Math.abs(this.car.pitch) > 0.005 ||
+      Math.abs(this.car.roll) > 0.005 ||
+      Math.abs(this.car.steeringAngle) > 0.005;
 
-      // Dynamic collision avoidance while driving: if an NPC stepped into nextTile, reroute around them
-      if (this.car.inCar) {
+    if (!isActive) {
+      return;
+    }
+
+    const prevTileX = this.car.tileX;
+    const prevTileY = this.car.tileY;
+    const hadFuel = this.carFuel > 0;
+
+    let controlInput = createNeutralVehicleInput();
+    if (this.car.controlMode === 'autopilot') {
+      if (this.player.path.length > 0) {
+        // Dynamic road obstacle reroute on next 3 waypoints
         const blocked = this.getBlockedRoadTileKeys();
-        if (blocked.has(tileKey(nextTile.tx, nextTile.ty))) {
+        const lookCount = Math.min(3, this.player.path.length);
+        let pathBlocked = false;
+        for (let i = 0; i < lookCount; i += 1) {
+          const wp = this.player.path[i]!;
+          if (blocked.has(tileKey(wp.tx, wp.ty))) {
+            pathBlocked = true;
+            break;
+          }
+        }
+        if (pathBlocked) {
           const finalGoal = this.player.path[this.player.path.length - 1]!;
           const reroute = findCarPath(
             (x, y) => this.world.getTile(x, y),
@@ -1691,90 +1961,217 @@ export class GameEngine {
             finalGoal,
           );
           this.player.path = reroute;
-          break;
         }
       }
 
-      const dx = nextTile.tx - this.player.x;
-      const dy = nextTile.ty - this.player.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist > 0.001) {
-        this.player.facingX = dx / dist;
-        this.player.facingY = dy / dist;
-        this.player.facingDir = vectorToFacingDirection(dx, dy);
-        if (this.car.inCar) {
-          this.car.facingDir = this.player.facingDir;
-        }
+      if (this.player.path.length > 0) {
+        const auto = computeAutopilotInput(this.car, this.player.path, this.world);
+        controlInput = auto.input;
+      } else if (Math.abs(this.car.speed) > 0.05) {
+        controlInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
       }
+    } else {
+      controlInput = this.vehicleInput;
+    }
 
-      const prevTileX = this.player.tileX;
-      const prevTileY = this.player.tileY;
+    const stepRes = stepVehiclePhysics(this.car, effectiveDt, {
+      world: this.world,
+      weather: this.weather,
+      hasFuel: this.carFuel > 0,
+      input: controlInput,
+      maxForwardSpeedOverride:
+        this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
+    });
 
-      if (dist <= remainingMove) {
-        this.player.x = nextTile.tx;
-        this.player.y = nextTile.ty;
-        this.player.path.shift();
-        remainingMove -= dist;
-      } else {
-        this.player.x += (dx / dist) * remainingMove;
-        this.player.y += (dy / dist) * remainingMove;
-        remainingMove = 0;
-      }
+    // Sync player position & facing to car
+    this.player.x = this.car.x;
+    this.player.y = this.car.y;
+    this.player.tileX = this.car.tileX;
+    this.player.tileY = this.car.tileY;
+    this.player.vx = this.car.vx;
+    this.player.vy = this.car.vy;
+    this.player.speed = Math.abs(this.car.speed);
+    this.player.facingAngle = this.car.heading;
+    this.player.lookAngle = this.car.heading;
+    this.player.angularVelocity = this.car.angularVelocity;
+    this.player.facingX = Math.cos(this.car.heading);
+    this.player.facingY = Math.sin(this.car.heading);
+    this.player.facingDir = this.car.facingDir;
+    this.player.gait = 'seated';
 
-      const nextDiscreteX = Math.round(this.player.x);
-      const nextDiscreteY = Math.round(this.player.y);
-
-      if (nextDiscreteX !== prevTileX || nextDiscreteY !== prevTileY) {
-        // Auto-open closed doors when stepping across them on foot
-        if (!this.car.inCar) {
-          const checkAndOpenDoor = (fx: number, fy: number, tx: number, ty: number) => {
-            if (this.world.getEdgeBetween(fx, fy, tx, ty) === 'door_closed') {
-              const doorKey = this.world.setEdgeBetween(fx, fy, tx, ty, 'door_open');
-              if (doorKey) {
-                this.openDoors.add(doorKey);
-              }
-            }
-          };
-          if (Math.abs(nextDiscreteX - prevTileX) + Math.abs(nextDiscreteY - prevTileY) === 1) {
-            checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, nextDiscreteY);
-          } else {
-            checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, prevTileY);
-            checkAndOpenDoor(prevTileX, prevTileY, prevTileX, nextDiscreteY);
-          }
-        }
-
-        this.player.tileX = nextDiscreteX;
-        this.player.tileY = nextDiscreteY;
-        this.player.stepsTaken += 1;
-        tileChanged = true;
-
-        if (this.car.inCar) {
-          this.carFuel = Math.max(0, Math.round((this.carFuel - CAR_FUEL_PER_TILE) * 100) / 100);
-          if (this.carFuel <= 0) {
-            this.car.x = this.player.x;
-            this.car.y = this.player.y;
-            this.car.tileX = this.player.tileX;
-            this.car.tileY = this.player.tileY;
-            this.player.path = [];
-            this.pushLog(
-              'O combustível acabou! Abasteça no Posto Sol ou use o galão de emergência.',
-            );
-            break;
-          }
-        }
-      }
-
-      if (this.car.inCar) {
-        this.car.x = this.player.x;
-        this.car.y = this.player.y;
-        this.car.tileX = this.player.tileX;
-        this.car.tileY = this.player.tileY;
+    // Continuous fuel deduction
+    if (stepRes.distanceTraveled > 0 && this.carFuel > 0) {
+      this.carFuel = Math.max(
+        0,
+        Math.round((this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE) * 100) / 100,
+      );
+      if (hadFuel && this.carFuel <= 0) {
+        this.player.path = [];
+        this.pushLog(
+          'O combustível acabou! Abasteça no Posto Sol ou use o galão de emergência.',
+        );
       }
     }
 
+    const tileChanged = this.car.tileX !== prevTileX || this.car.tileY !== prevTileY;
     if (tileChanged) {
+      this.player.stepsTaken += 1;
+    }
+
+    const angleChanged =
+      Math.abs(wrapAngle(this.player.facingAngle - this.lastVisibilityFacingAngle)) > 0.14;
+    if (tileChanged || angleChanged) {
+      this.lastVisibilityFacingAngle = this.player.facingAngle;
       this.recomputeVisibility();
+    }
+    if (tileChanged) {
+      this.npcManager.syncNearbyResidents(
+        this.world,
+        this.player.tileX,
+        this.player.tileY,
+        this.clock.hour + this.clock.minute / 60,
+      );
+    }
+  }
+
+  private advanceOnFootMovement(effectiveDt: number): void {
+    const manualMag = Math.hypot(this.playerMoveInput.dx, this.playerMoveInput.dy);
+    const hasManualInput = manualMag >= 0.05;
+    const hasPath = this.player.path.length > 0;
+
+    if (
+      !hasManualInput &&
+      !hasPath &&
+      this.player.speed === 0 &&
+      Math.abs(this.player.angularVelocity) < 0.01 &&
+      Math.abs(this.player.bodyLean) < 0.005 &&
+      this.player.stridePhase === 0 &&
+      this.player.gait === 'idle'
+    ) {
+      return;
+    }
+
+    const prevTileX = this.player.tileX;
+    const prevTileY = this.player.tileY;
+    let doorOpened = false;
+
+    let desiredVx = 0;
+    let desiredVy = 0;
+    let isSprinting = false;
+
+    if (hasManualInput) {
+      isSprinting =
+        this.playerMoveInput.sprint && this.player.needs.energy > LOW_ENERGY_SPRINT_THRESHOLD;
+      const maxSpeed = isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_JOG_SPEED;
+      desiredVx = this.playerMoveInput.dx * maxSpeed;
+      desiredVy = this.playerMoveInput.dy * maxSpeed;
+    }
+
+    const currentLoc = {
+      vx: this.player.vx,
+      vy: this.player.vy,
+      speed: this.player.speed,
+      facingAngle: this.player.facingAngle,
+      angularVelocity: this.player.angularVelocity,
+      lookAngle: this.player.lookAngle,
+      gait: this.player.gait,
+      stridePhase: this.player.stridePhase,
+      bodyLean: this.player.bodyLean,
+    };
+
+    const res = stepPersonLocomotion(
+      {
+        x: this.player.x,
+        y: this.player.y,
+        state: currentLoc,
+        desiredVx,
+        desiredVy,
+        accel: PLAYER_ACCEL,
+        decel: PLAYER_DECEL,
+        maxTurnRate: PLAYER_MAX_TURN_RATE,
+        isSprinting,
+        getDesiredVelocity:
+          !hasManualInput && hasPath
+            ? (cx, cy, cSpeed, h) =>
+                computeWaypointDesiredVelocity(
+                  cx,
+                  cy,
+                  this.player.path,
+                  PLAYER_JOG_SPEED,
+                  PLAYER_DECEL,
+                  cSpeed,
+                  h,
+                )
+            : undefined,
+        resolveCollision: (nx, ny, vx, vy) =>
+          resolvePersonWorldCollision(this.world, nx, ny, vx, vy, {
+            onAutoOpenDoor: (eKey) => {
+              if (this.world.getEdgeByKey(eKey) === 'door_closed') {
+                this.world.setEdgeByKey(eKey, 'door_open');
+                this.openDoors.add(eKey);
+                doorOpened = true;
+              }
+            },
+          }),
+      },
+      effectiveDt,
+    );
+
+    this.player.x = res.x;
+    this.player.y = res.y;
+    this.player.vx = res.state.vx;
+    this.player.vy = res.state.vy;
+    this.player.speed = res.state.speed;
+    this.player.facingAngle = res.state.facingAngle;
+    this.player.angularVelocity = res.state.angularVelocity;
+    this.player.lookAngle = res.state.lookAngle;
+    this.player.gait = res.state.gait;
+    this.player.stridePhase = res.state.stridePhase;
+    this.player.bodyLean = res.state.bodyLean;
+    this.player.facingX = Math.cos(res.state.facingAngle);
+    this.player.facingY = Math.sin(res.state.facingAngle);
+    this.player.facingDir = vectorToFacingDirection(this.player.facingX, this.player.facingY);
+
+    if (res.arrived && this.player.path.length > 0) {
+      this.player.path.shift();
+    }
+
+    const nextDiscreteX = Math.round(this.player.x);
+    const nextDiscreteY = Math.round(this.player.y);
+    let tileChanged = false;
+
+    if (nextDiscreteX !== prevTileX || nextDiscreteY !== prevTileY) {
+      // Belt-and-suspenders door auto-open on discrete tile crossing
+      const checkAndOpenDoor = (fx: number, fy: number, tx: number, ty: number) => {
+        if (this.world.getEdgeBetween(fx, fy, tx, ty) === 'door_closed') {
+          const doorKey = this.world.setEdgeBetween(fx, fy, tx, ty, 'door_open');
+          if (doorKey) {
+            this.openDoors.add(doorKey);
+            doorOpened = true;
+          }
+        }
+      };
+      if (Math.abs(nextDiscreteX - prevTileX) + Math.abs(nextDiscreteY - prevTileY) === 1) {
+        checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, nextDiscreteY);
+      } else {
+        checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, prevTileY);
+        checkAndOpenDoor(prevTileX, prevTileY, prevTileX, nextDiscreteY);
+      }
+
+      this.player.tileX = nextDiscreteX;
+      this.player.tileY = nextDiscreteY;
+      this.player.stepsTaken += 1;
+      tileChanged = true;
+    }
+
+    const angleChanged =
+      Math.abs(wrapAngle(this.player.facingAngle - this.lastVisibilityFacingAngle)) > 0.12;
+    if (tileChanged || doorOpened || angleChanged) {
+      this.lastVisibilityFacingAngle = this.player.facingAngle;
+      this.recomputeVisibility();
+    }
+
+    if (tileChanged) {
       this.npcManager.syncNearbyResidents(
         this.world,
         this.player.tileX,
@@ -1821,15 +2218,14 @@ export class GameEngine {
 
   private applyNeedChanges(deltaHours: number): void {
     const needs = this.player.needs;
-    const isWalking = this.player.path.length > 0 && !this.car.inCar;
+    const energyMult = this.car.inCar ? 0 : getGaitEnergyMultiplier(this.player.gait);
     const isResting =
       this.player.activeAction?.kind === 'home' || this.player.activeAction?.kind === 'bed';
 
     needs.hunger = clampNeed(needs.hunger - BASE_HUNGER_DECAY_PER_HOUR * deltaHours);
 
     if (!isResting) {
-      const energyRate =
-        BASE_ENERGY_DECAY_PER_HOUR + (isWalking ? WALKING_ENERGY_EXTRA_PER_HOUR : 0);
+      const energyRate = BASE_ENERGY_DECAY_PER_HOUR + WALKING_ENERGY_EXTRA_PER_HOUR * energyMult;
       needs.energy = clampNeed(needs.energy - energyRate * deltaHours);
     }
 
@@ -1874,6 +2270,14 @@ export class GameEngine {
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
     this.player.activeAction = null;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.car.vx = 0;
+    this.car.vy = 0;
+    this.car.speed = 0;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.vehicleInput = createNeutralVehicleInput();
     this.summary = {
       seed: this.world.seed,
       daysLived: this.clock.day,

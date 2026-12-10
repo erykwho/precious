@@ -80,24 +80,32 @@ export function findCarPath(
     return [];
   }
 
+  const resolvedStart =
+    getTile(start.tx, start.ty) === 'road'
+      ? start
+      : findNearestRoadTile(getTile, blockedTiles, start.tx, start.ty, 6);
+  if (!resolvedStart) {
+    return [];
+  }
+
   const resolvedGoal = findNearestRoadTile(getTile, blockedTiles, goal.tx, goal.ty, 6);
   if (!resolvedGoal) {
     return [];
   }
-  if (resolvedGoal.tx === start.tx && resolvedGoal.ty === start.ty) {
+  if (resolvedGoal.tx === resolvedStart.tx && resolvedGoal.ty === resolvedStart.ty) {
     return [];
   }
 
   const open: CarNode[] = [
     {
-      tx: start.tx,
-      ty: start.ty,
+      tx: resolvedStart.tx,
+      ty: resolvedStart.ty,
       g: 0,
-      f: manhattan(start.tx, start.ty, resolvedGoal.tx, resolvedGoal.ty),
+      f: manhattan(resolvedStart.tx, resolvedStart.ty, resolvedGoal.tx, resolvedGoal.ty),
       parent: null,
     },
   ];
-  const gScore = new Map<string, number>([[tileKey(start.tx, start.ty), 0]]);
+  const gScore = new Map<string, number>([[tileKey(resolvedStart.tx, resolvedStart.ty), 0]]);
   const closed = new Set<string>();
   let expanded = 0;
 
