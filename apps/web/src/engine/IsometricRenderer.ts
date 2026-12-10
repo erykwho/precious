@@ -5,6 +5,7 @@ import {
   Sprite,
   Text,
   TextStyle,
+  Texture,
 } from 'pixi.js';
 import {
   BuildingFootprint,
@@ -18,6 +19,7 @@ import {
   PoiKind,
   RoomKind,
   TileKind,
+  WORLD_SIZE_TILES,
   WeatherKind,
   chunkKey,
   edgeKey,
@@ -28,11 +30,34 @@ import {
 } from '@precious/core';
 import {
   drawGroundEdgeTransitions,
+  hash01,
   hash2d,
   type WallEdgeMode,
   type WallMaterialKind,
 } from '../assets/proceduralMaterials';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
+import {
+  OUTDOOR_OPEN_SKY,
+  OUTDOOR_WET_PAVED,
+  computeAmbientGrade,
+  computeCastShadowParams,
+  computeOutdoorTileFlags,
+  type AmbientGrade,
+} from './lightingMath';
+import {
+  AtmosphereSystem,
+  LightSpritePool,
+  extractBuildingShadowCasters,
+  extractInteriorAoEdges,
+  extractParkedVehicleCasters,
+  extractPropShadowCasters,
+  renderDynamicShadows,
+  renderInteriorWallAo,
+  type BuildingShadowCaster,
+  type InteriorAoEdge,
+  type ParkedVehicleShadowCaster,
+  type PropShadowCaster,
+} from './lightingSystem';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
 import {
   BUILDING_ARCHETYPE_THEME,
@@ -70,83 +95,6 @@ const TINT_VISIBLE_DIM_NIGHT = 0x6b7c93;
 const TINT_SEARCHED = 0xa8b8cc;
 const TINT_EXPLORED = 0x5c6d85;
 const TINT_UNSEEN = 0x0b1120;
-
-interface TimeOfDayLighting {
-  nightFactor: number;
-  goldenFactor: number;
-  goldenColor: number;
-  nightAlpha: number;
-  goldenAlpha: number;
-  emissiveStrength: number;
-}
-
-function lerpNum(a: number, b: number, t: number): number {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
-}
-
-function computeTimeOfDayLighting(hour: number, weather: WeatherKind): TimeOfDayLighting {
-  let nightFactor = 0;
-  let goldenFactor = 0;
-  let goldenColor = 0xf59e0b;
-
-  if (hour < 5.0 || hour >= 21.0) {
-    nightFactor = 1.0;
-    goldenFactor = 0.0;
-  } else if (hour < 5.5) {
-    const t = (hour - 5.0) / 0.5;
-    nightFactor = lerpNum(1.0, 0.65, t);
-    goldenFactor = lerpNum(0.0, 0.4, t);
-    goldenColor = 0xf59e0b;
-  } else if (hour < 6.5) {
-    const t = (hour - 5.5) / 1.0;
-    nightFactor = lerpNum(0.65, 0.12, t);
-    goldenFactor = lerpNum(0.4, 1.0, t);
-    goldenColor = 0xf59e0b;
-  } else if (hour < 7.5) {
-    const t = (hour - 6.5) / 1.0;
-    nightFactor = lerpNum(0.12, 0.0, t);
-    goldenFactor = lerpNum(1.0, 0.0, t);
-    goldenColor = 0xf59e0b;
-  } else if (hour < 17.5) {
-    nightFactor = 0.0;
-    goldenFactor = 0.0;
-  } else if (hour < 18.5) {
-    const t = (hour - 17.5) / 1.0;
-    nightFactor = lerpNum(0.0, 0.18, t);
-    goldenFactor = lerpNum(0.0, 1.0, t);
-    goldenColor = 0xea580c;
-  } else if (hour < 19.5) {
-    const t = (hour - 18.5) / 1.0;
-    nightFactor = lerpNum(0.18, 0.68, t);
-    goldenFactor = lerpNum(1.0, 0.35, t);
-    goldenColor = 0xea580c;
-  } else {
-    const t = (hour - 19.5) / 1.5;
-    nightFactor = lerpNum(0.68, 1.0, t);
-    goldenFactor = lerpNum(0.35, 0.0, t);
-    goldenColor = 0xea580c;
-  }
-
-  let timeEmissive = 0;
-  if (hour >= 19.75 || hour < 5.5) {
-    timeEmissive = 1.0;
-  } else if (hour >= 17.75 && hour < 19.75) {
-    timeEmissive = (hour - 17.75) / 2.0;
-  } else if (hour >= 5.5 && hour < 7.25) {
-    timeEmissive = 1.0 - (hour - 5.5) / 1.75;
-  }
-
-  const weatherEmissive = weather === 'storm' ? 0.45 : weather === 'rain' ? 0.22 : 0;
-
-  return {
-    nightFactor,
-    goldenFactor,
-    goldenColor,
-    nightAlpha: nightFactor * 0.38,
-    goldenAlpha: goldenFactor * (hour < 12 ? 0.14 : 0.16),
-    emissiveStrength: Math.max(timeEmissive, weatherEmissive),
-  };
-}
 
 const FACADE_TINT: Record<BuildingPalette, number> = {
   terracotta: 0xffffff,
@@ -257,6 +205,15 @@ interface PuddleAnchor {
   variant: number;
 }
 
+interface DynamicRainPuddle {
+  x: number;
+  y: number;
+  phase: number;
+  variant: number;
+  minIntensity: number;
+  scale: number;
+}
+
 interface DynamicEdgeRef {
   tx: number;
   ty: number;
@@ -280,6 +237,8 @@ interface BuildingRoofRef {
 }
 
 interface StreetLightAnchor {
+  tx: number;
+  ty: number;
   x: number;
   y: number;
   headX: number;
@@ -303,6 +262,8 @@ interface WindowLightAnchor {
 }
 
 interface SignLightAnchor {
+  groundTx: number;
+  groundTy: number;
   x: number;
   y: number;
   rx: number;
@@ -338,6 +299,13 @@ interface BuiltChunk {
   signLights: SignLightAnchor[];
   waterProps: AnimatedWaterProp[];
   puddles: PuddleAnchor[];
+  rainPuddles: DynamicRainPuddle[];
+  outdoorTileMask: Uint8Array;
+  buildingShadowCasters: BuildingShadowCaster[];
+  propShadowCasters: PropShadowCaster[];
+  parkedVehicleCasters: ParkedVehicleShadowCaster[];
+  interiorAoEdges: InteriorAoEdge[];
+  hasBuilding(buildingId: string): boolean;
 }
 
 function findBuildingForTile(
@@ -428,13 +396,18 @@ export class IsometricRenderer {
   private readonly groundLayer = new Container();
   private readonly decalLayer = new Container();
   private readonly waterDecalLayer = new Graphics();
+  private readonly wetReflectionPool = new LightSpritePool(96, false);
+  private readonly shadowLayer = new Graphics();
+  private readonly interiorAoLayer = new Graphics();
   private readonly rugLayer = new Container();
   private readonly pathLayer = new Graphics();
   private readonly highlightLayer = new Graphics();
   private readonly depthLayer = new Container();
   private readonly roofLayer = new Container();
-  private readonly nightOverlay = new Graphics();
-  private readonly lightingLayer = new Graphics();
+  private readonly ambientGradeSprite = new Sprite(Texture.WHITE);
+  private readonly lightPool = new LightSpritePool(160, true);
+  private readonly vignetteSprite = new Sprite(Texture.WHITE);
+  private readonly atmosphere = new AtmosphereSystem();
   private readonly weatherLayer = new Graphics();
   private readonly rainDrops: RainDropSeed[] = [];
   private weatherTime = 0;
@@ -568,17 +541,30 @@ export class IsometricRenderer {
     this.worldContainer.addChild(this.groundLayer);
     this.worldContainer.addChild(this.decalLayer);
     this.worldContainer.addChild(this.waterDecalLayer);
+    this.worldContainer.addChild(this.wetReflectionPool.container);
+    this.worldContainer.addChild(this.shadowLayer);
+    this.worldContainer.addChild(this.interiorAoLayer);
     this.worldContainer.addChild(this.rugLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.highlightLayer);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
 
-    this.lightingLayer.blendMode = 'add';
+    this.atmosphere.init(this.atlas.materials.lighting);
+    this.worldContainer.addChild(this.atmosphere.cloudShadowLayer);
+
+    this.ambientGradeSprite.blendMode = 'multiply';
+    this.ambientGradeSprite.anchor.set(0, 0);
+    this.ambientGradeSprite.visible = false;
+
+    this.vignetteSprite.texture = this.atlas.getLight('vignette_radial');
+    this.vignetteSprite.anchor.set(0, 0);
 
     this.app.stage.addChild(this.worldContainer);
-    this.app.stage.addChild(this.nightOverlay);
-    this.app.stage.addChild(this.lightingLayer);
+    this.app.stage.addChild(this.ambientGradeSprite);
+    this.app.stage.addChild(this.lightPool.container);
+    this.app.stage.addChild(this.vignetteSprite);
+    this.app.stage.addChild(this.atmosphere.mistLayer);
     this.app.stage.addChild(this.weatherLayer);
 
     this.bindInputEvents(this.app.canvas);
@@ -589,6 +575,9 @@ export class IsometricRenderer {
     this.destroyed = true;
     if (this.initialized) {
       this.clearAllChunks();
+      this.lightPool.clearReferences();
+      this.wetReflectionPool.clearReferences();
+      this.atmosphere.clearReferences();
       this.unbindInputEvents(this.app.canvas);
       this.app.destroy(true, { children: true });
       this.initialized = false;
@@ -633,17 +622,51 @@ export class IsometricRenderer {
       this.followPlayer = true;
     }
 
+    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
+    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
+    const weatherIntensity = snapshot.weather?.intensity ?? 0;
+    const ambientGrade = computeAmbientGrade(hour, weatherKind, weatherIntensity);
+    const shadowParams = computeCastShadowParams(hour, weatherKind, weatherIntensity);
+
     this.syncChunks(visibleChunks);
     this.updateCamera(snapshot, dtSeconds);
-    this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
-    this.renderAnimatedWater(snapshot, dtSeconds);
+    this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds, ambientGrade);
+    this.renderWeather(snapshot, dtSeconds);
+    this.renderAnimatedWater(snapshot, dtSeconds, ambientGrade);
     this.renderPath(snapshot);
     this.renderProximityHighlight(snapshot);
     this.renderActors(snapshot);
+    renderDynamicShadows(
+      this.shadowLayer,
+      shadowParams,
+      snapshot,
+      this.builtChunks.values(),
+      this.getViewBounds(280),
+    );
+    renderInteriorWallAo(
+      this.interiorAoLayer,
+      snapshot,
+      this.builtChunks.values(),
+      this.visibleTilesSet,
+      this.exploredTilesSet,
+      this.litRoomsSet,
+    );
     this.updateHoldSteering(dtSeconds);
-    this.renderDayNightOverlay(snapshot);
-    this.renderWorldLighting(snapshot);
-    this.renderWeather(snapshot, dtSeconds);
+    this.renderDayNightOverlay(ambientGrade);
+    this.renderWorldLighting(snapshot, hour, weatherKind, ambientGrade);
+    this.atmosphere.update(
+      dtSeconds,
+      snapshot.status === 'alive',
+      snapshot.speed,
+      hour,
+      ambientGrade.nightFactor,
+      weatherKind,
+      weatherIntensity,
+      snapshot.visibility.currentBuildingId !== null,
+      this.getViewBounds(240),
+      this.app.screen.width,
+      this.app.screen.height,
+    );
   }
 
   private static refillSet(target: Set<string>, source?: ReadonlyArray<string>): void {
@@ -864,8 +887,10 @@ export class IsometricRenderer {
     this.decalLayer.addChild(decalGraphics);
 
     const puddles: PuddleAnchor[] = [];
+    const staticPuddleTiles = new Set<string>();
     for (const d of decals) {
       if (d.kind === 'puddle') {
+        staticPuddleTiles.add(tileKey(d.tx, d.ty));
         const pPos = tileToWorld(d.tx, d.ty);
         puddles.push({
           x: pPos.x,
@@ -873,6 +898,55 @@ export class IsometricRenderer {
           phase: (hash2d(d.tx, d.ty, 919) % 628) / 100,
           variant: d.variant ?? 0,
         });
+      }
+    }
+
+    // 1c. Compact outdoor open-sky & wet-paved bitmask + deterministic dynamic rain puddles
+    const outdoorTileMask = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+    const rainPuddles: DynamicRainPuddle[] = [];
+    for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
+        const tx = originTx + lx;
+        const ty = originTy + ly;
+        const idx = ly * CHUNK_SIZE + lx;
+        const kind = chunk.tiles[idx] ?? 'grass';
+        const hasRoom = chunk.rooms[tileKey(tx, ty)] !== undefined;
+        let inBuildingBbox = false;
+        let inGasCanopy = false;
+        for (let bi = 0; bi < chunk.buildings.length; bi += 1) {
+          const b = chunk.buildings[bi]!;
+          if (tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy) {
+            inBuildingBbox = true;
+            break;
+          }
+          if (
+            b.kind === 'gas_station' &&
+            b.exterior?.hasCanopy &&
+            tx >= b.minTx &&
+            tx <= b.maxTx &&
+            ty > b.maxTy &&
+            ty <= b.maxTy + 2
+          ) {
+            inGasCanopy = true;
+          }
+        }
+        const flags = computeOutdoorTileFlags(kind, hasRoom, inBuildingBbox, inGasCanopy);
+        outdoorTileMask[idx] = flags;
+
+        if ((flags & OUTDOOR_WET_PAVED) !== 0 && !staticPuddleTiles.has(tileKey(tx, ty))) {
+          const threshold = kind === 'road' ? 0.11 : 0.06;
+          if (hash01(tx, ty, 0x5055444c) < threshold) {
+            const pPos = tileToWorld(tx, ty);
+            rainPuddles.push({
+              x: pPos.x,
+              y: pPos.y,
+              phase: (hash2d(tx, ty, 0x5055444f) % 628) / 100,
+              variant: hash2d(tx, ty, 0x50554450) & 3,
+              minIntensity: hash01(tx, ty, 0x5055444d) * 0.55,
+              scale: 0.78 + hash01(tx, ty, 0x5055444e) * 0.45,
+            });
+          }
+        }
       }
     }
 
@@ -1067,11 +1141,12 @@ export class IsometricRenderer {
       depthItems.push(groundDetails);
 
       if (!isResidentialBuildingKind(b.kind)) {
-        const frontCenter = tileToWorld(
-          (b.minTx + b.maxTx) / 2,
-          b.kind === 'gas_station' ? b.maxTy + 1.55 : b.maxTy + 0.45,
-        );
+        const signTx = (b.minTx + b.maxTx) / 2;
+        const signTy = b.kind === 'gas_station' ? b.maxTy + 1.55 : b.maxTy + 0.45;
+        const frontCenter = tileToWorld(signTx, signTy);
         signLights.push({
+          groundTx: Math.round(signTx),
+          groundTy: Math.round(signTy + 0.7),
           x: frontCenter.x,
           y: frontCenter.y - 46,
           rx: 32,
@@ -1103,6 +1178,8 @@ export class IsometricRenderer {
         const pos = tileToWorld(prop.tx, prop.ty);
         const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
         streetLights.push({
+          tx: prop.tx,
+          ty: prop.ty,
           x: pos.x,
           y: pos.y,
           headX: pos.x + armDir * 9,
@@ -1112,6 +1189,8 @@ export class IsometricRenderer {
       } else if (prop.kind === 'lantern_post') {
         const pos = tileToWorld(prop.tx, prop.ty);
         streetLights.push({
+          tx: prop.tx,
+          ty: prop.ty,
           x: pos.x,
           y: pos.y,
           headX: pos.x,
@@ -1127,6 +1206,11 @@ export class IsometricRenderer {
       this.depthLayer.addChild(item);
       depthItems.push(item);
     }
+
+    const buildingShadowCasters = extractBuildingShadowCasters(chunk.buildings, chunk.rooms);
+    const propShadowCasters = extractPropShadowCasters(chunk.streetProps, chunk.buildings);
+    const parkedVehicleCasters = extractParkedVehicleCasters(chunk.parkedVehicles);
+    const interiorAoEdges = extractInteriorAoEdges(edges, chunk.rooms);
 
     return {
       chunk,
@@ -1147,6 +1231,15 @@ export class IsometricRenderer {
       signLights,
       waterProps,
       puddles,
+      rainPuddles,
+      outdoorTileMask,
+      buildingShadowCasters,
+      propShadowCasters,
+      parkedVehicleCasters,
+      interiorAoEdges,
+      hasBuilding(buildingId: string): boolean {
+        return roofByBuildingId.has(buildingId);
+      },
     };
   }
 
@@ -1171,7 +1264,11 @@ export class IsometricRenderer {
     return atlas.getWall(material, mode, s);
   }
 
-  private updateHouseVisibilityAndCutaway(snapshot: GameSnapshot, dtSeconds: number): void {
+  private updateHouseVisibilityAndCutaway(
+    snapshot: GameSnapshot,
+    dtSeconds: number,
+    ambientGrade: AmbientGrade,
+  ): void {
     const activeBuildingId = snapshot.visibility.currentBuildingId;
     const lerpRate = Math.min(1, dtSeconds * 8);
 
@@ -1192,9 +1289,7 @@ export class IsometricRenderer {
     const searchedSet = this.searchedContainersSet;
 
     const playerDepth = snapshot.player.x + snapshot.player.y;
-    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
-    const lighting = computeTimeOfDayLighting(hour, snapshot.weather?.kind ?? 'clear');
-    const dimTint = lighting.nightFactor > 0.25 ? TINT_VISIBLE_DIM_NIGHT : TINT_VISIBLE_DIM;
+    const dimTint = ambientGrade.nightFactor > 0.25 ? TINT_VISIBLE_DIM_NIGHT : TINT_VISIBLE_DIM;
     const viewBounds = this.getViewBounds(220);
 
     for (const built of this.builtChunks.values()) {
@@ -1380,24 +1475,43 @@ export class IsometricRenderer {
     }
   }
 
-  private renderAnimatedWater(snapshot: GameSnapshot, dtSeconds: number): void {
+  private getOutdoorTileFlags(tx: number, ty: number): number {
+    const cx = Math.floor(tx / CHUNK_SIZE);
+    const cy = Math.floor(ty / CHUNK_SIZE);
+    const built = this.builtChunks.get(chunkKey(cx, cy));
+    if (!built) {
+      return 0;
+    }
+    const lx = tx - cx * CHUNK_SIZE;
+    const ly = ty - cy * CHUNK_SIZE;
+    if (lx < 0 || lx >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_SIZE) {
+      return 0;
+    }
+    return built.outdoorTileMask[ly * CHUNK_SIZE + lx] ?? 0;
+  }
+
+  private renderAnimatedWater(
+    snapshot: GameSnapshot,
+    dtSeconds: number,
+    ambientGrade: AmbientGrade,
+  ): void {
     // INV-SIM-01: water animation advances strictly when simulation is running & player is alive
     if (snapshot.speed > 0 && snapshot.status === 'alive') {
       this.waterTime += dtSeconds * Math.min(snapshot.speed, 2);
     }
 
-    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
-    const lighting = computeTimeOfDayLighting(hour, weatherKind);
+    const weatherIntensity = snapshot.weather?.intensity ?? 0;
     const palette = computeWaterPalette(
-      lighting.nightFactor,
-      lighting.goldenFactor,
-      lighting.goldenColor,
+      ambientGrade.nightFactor,
+      ambientGrade.goldenFactor,
+      ambientGrade.goldenColor,
       weatherKind,
     );
 
     const viewBounds = this.getViewBounds(96);
     this.waterDecalLayer.clear();
+    const wetness = ambientGrade.wetness;
 
     for (const built of this.builtChunks.values()) {
       if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
@@ -1426,6 +1540,37 @@ export class IsometricRenderer {
         );
       }
 
+      // Dynamic reflective rain puddles on outdoor roads & sidewalks
+      if (wetness > 0.01) {
+        for (let i = 0; i < built.rainPuddles.length; i += 1) {
+          const rp = built.rainPuddles[i]!;
+          if (
+            rp.x < viewBounds.minX ||
+            rp.x > viewBounds.maxX ||
+            rp.y < viewBounds.minY ||
+            rp.y > viewBounds.maxY
+          ) {
+            continue;
+          }
+          const puddleAlpha =
+            Math.max(0, Math.min(1, (wetness - rp.minIntensity) / (1 - rp.minIntensity))) * 0.85;
+          if (puddleAlpha > 0.02) {
+            drawAnimatedPuddleOverlay(
+              this.waterDecalLayer,
+              rp.x,
+              rp.y,
+              rp.phase,
+              rp.variant,
+              this.waterTime,
+              palette,
+              weatherKind,
+              puddleAlpha,
+              rp.scale,
+            );
+          }
+        }
+      }
+
       for (let i = 0; i < built.waterProps.length; i += 1) {
         const wp = built.waterProps[i]!;
         if (
@@ -1439,33 +1584,55 @@ export class IsometricRenderer {
         renderAnimatedWaterPropOverlay(wp, this.waterTime, palette, weatherKind);
       }
     }
+
+    // World-space outdoor open-sky rain splash ripples (never on roofs or building interiors!)
+    if (weatherKind === 'rain' || weatherKind === 'storm') {
+      const isStorm = weatherKind === 'storm';
+      const c0 = worldToTileFloat(viewBounds.minX, viewBounds.minY);
+      const c1 = worldToTileFloat(viewBounds.maxX, viewBounds.minY);
+      const c2 = worldToTileFloat(viewBounds.maxX, viewBounds.maxY);
+      const c3 = worldToTileFloat(viewBounds.minX, viewBounds.maxY);
+      const minTx = Math.max(0, Math.floor(Math.min(c0.x, c1.x, c2.x, c3.x)));
+      const maxTx = Math.min(WORLD_SIZE_TILES - 1, Math.ceil(Math.max(c0.x, c1.x, c2.x, c3.x)));
+      const minTy = Math.max(0, Math.floor(Math.min(c0.y, c1.y, c2.y, c3.y)));
+      const maxTy = Math.min(WORLD_SIZE_TILES - 1, Math.ceil(Math.max(c0.y, c1.y, c2.y, c3.y)));
+
+      const minMx = Math.floor(minTx / 2);
+      const maxMx = Math.floor(maxTx / 2);
+      const minMy = Math.floor(minTy / 2);
+      const maxMy = Math.floor(maxTy / 2);
+      const rate = isStorm ? 2.15 : 1.45;
+      const densityGate = 0.25 + 0.55 * weatherIntensity;
+      const baseAlpha = (isStorm ? 0.36 : 0.26) * (0.65 + 0.35 * weatherIntensity);
+
+      for (let my = minMy; my <= maxMy; my += 1) {
+        for (let mx = minMx; mx <= maxMx; mx += 1) {
+          const raw = this.weatherTime * rate + hash01(mx, my, 0x53504c31);
+          const cycle = Math.floor(raw);
+          const t = raw - cycle;
+          if (hash01(mx, my, cycle * 31 + 7) > densityGate) {
+            continue;
+          }
+          const stx = mx * 2 + hash01(mx, my, cycle * 97 + 13) * 2;
+          const sty = my * 2 + hash01(mx, my, cycle * 131 + 19) * 2;
+          if ((this.getOutdoorTileFlags(Math.floor(stx), Math.floor(sty)) & OUTDOOR_OPEN_SKY) === 0) {
+            continue;
+          }
+          const sp = tileToWorld(stx, sty);
+          const rx = 1.6 + t * 5.2;
+          const ry = rx * 0.48;
+          this.waterDecalLayer.ellipse(sp.x, sp.y, rx, ry).stroke({
+            color: 0xe0f2fe,
+            width: 0.9,
+            alpha: (1 - t) * baseAlpha,
+          });
+        }
+      }
+    }
   }
 
   private renderProximityHighlight(snapshot: GameSnapshot): void {
     this.highlightLayer.clear();
-
-    // Subtle warm radial glow around visible lamps in lit rooms (reuses pre-allocated Sets)
-    if (snapshot.visibility.currentBuildingId && snapshot.litRooms && snapshot.litRooms.length > 0) {
-      const litSet = this.litRoomsSet;
-      const visSet = this.visibleTilesSet;
-      for (const built of this.builtChunks.values()) {
-        for (const item of built.furniture) {
-          if (
-            item.prop.kind === 'lamp' &&
-            item.prop.buildingId === snapshot.visibility.currentBuildingId
-          ) {
-            const tKey = tileKey(item.prop.tx, item.prop.ty);
-            const rKind = built.chunk.rooms[tKey];
-            if (rKind && visSet.has(tKey) && litSet.has(roomKey(item.prop.buildingId, rKind))) {
-              const p = tileToWorld(item.prop.tx, item.prop.ty);
-              this.highlightLayer
-                .ellipse(p.x, p.y - 6, 22, 11)
-                .fill({ color: 0xfde047, alpha: 0.22 });
-            }
-          }
-        }
-      }
-    }
 
     if (snapshot.status !== 'alive' || !snapshot.nearbyInteractions || snapshot.nearbyInteractions.length === 0) {
       return;
@@ -1798,70 +1965,75 @@ export class IsometricRenderer {
     const camOffY = Math.round(viewH / 2 - this.camY * this.zoom);
     this.worldContainer.scale.set(this.zoom);
     this.worldContainer.position.set(camOffX, camOffY);
-    this.lightingLayer.scale.set(this.zoom);
-    this.lightingLayer.position.set(camOffX, camOffY);
+    this.lightPool.container.scale.set(this.zoom);
+    this.lightPool.container.position.set(camOffX, camOffY);
   }
 
-  private renderDayNightOverlay(snapshot: GameSnapshot): void {
-    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
-    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
-    const lighting = computeTimeOfDayLighting(hour, weatherKind);
+  private renderDayNightOverlay(ambientGrade: AmbientGrade): void {
     const w = this.app.screen.width;
     const h = this.app.screen.height;
 
-    this.nightOverlay.clear();
-
-    // 1. Deep night navy veil
-    if (lighting.nightAlpha > 0.004) {
-      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x081026, alpha: lighting.nightAlpha });
+    if (ambientGrade.multiplyTint === 0xffffff) {
+      this.ambientGradeSprite.visible = false;
+    } else {
+      this.ambientGradeSprite.visible = true;
+      this.ambientGradeSprite.width = w;
+      this.ambientGradeSprite.height = h;
+      this.ambientGradeSprite.tint = ambientGrade.multiplyTint;
+      this.ambientGradeSprite.alpha = 1;
     }
 
-    // 2. Golden-hour dawn/dusk warm tint
-    if (lighting.goldenAlpha > 0.004) {
-      this.nightOverlay
-        .rect(0, 0, w, h)
-        .fill({ color: lighting.goldenColor, alpha: lighting.goldenAlpha });
-    }
-
-    // 3. Weather atmospheric veil
-    if (weatherKind === 'overcast') {
-      const overcastAlpha = 0.11 * (1 - lighting.nightFactor * 0.45);
-      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x64748b, alpha: overcastAlpha });
-    } else if (weatherKind === 'rain') {
-      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x1e3a5f, alpha: 0.13 });
-    } else if (weatherKind === 'storm') {
-      this.nightOverlay.rect(0, 0, w, h).fill({ color: 0x0f172a, alpha: 0.2 });
-    }
+    this.vignetteSprite.width = w;
+    this.vignetteSprite.height = h;
+    this.vignetteSprite.alpha = ambientGrade.vignetteAlpha;
   }
 
-  private renderWorldLighting(snapshot: GameSnapshot): void {
-    const g = this.lightingLayer;
-    g.clear();
-
-    const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
-    const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
-    const lighting = computeTimeOfDayLighting(hour, weatherKind);
-    const activeBuildingId = snapshot.visibility.currentBuildingId;
-    const hasLitRooms = (snapshot.litRooms?.length ?? 0) > 0;
-    const e = lighting.emissiveStrength;
-
-    if (e <= 0.02 && (!activeBuildingId || !hasLitRooms)) {
+  private renderWorldLighting(
+    snapshot: GameSnapshot,
+    hour: number,
+    weatherKind: WeatherKind,
+    ambientGrade: AmbientGrade,
+  ): void {
+    const atlas = this.atlas;
+    if (!atlas) {
       return;
     }
 
+    this.lightPool.beginFrame();
+    this.wetReflectionPool.beginFrame();
+
+    const activeBuildingId = snapshot.visibility.currentBuildingId;
+    const hasLitRooms = (snapshot.litRooms?.length ?? 0) > 0;
+    const e = ambientGrade.emissiveStrength;
+    const wetness = ambientGrade.wetness;
+    const weatherIntensity = snapshot.weather?.intensity ?? 0;
+    const wetStrength =
+      (weatherKind === 'rain' || weatherKind === 'storm') && wetness > 0.01
+        ? wetness * (0.45 + 0.55 * weatherIntensity)
+        : 0;
+
+    if (e <= 0.02 && (!activeBuildingId || !hasLitRooms) && !snapshot.car.inCar) {
+      this.lightPool.endFrame();
+      this.wetReflectionPool.endFrame();
+      return;
+    }
+
+    const tex = atlas.materials.lighting;
+    const paneG = this.lightPool.windowPaneGraphics;
     const closedCurtainsSet = this.closedCurtainsSet;
     const litRoomsSet = this.litRoomsSet;
     const visibleSet =
       activeBuildingId !== null && hasLitRooms ? this.visibleTilesSet : null;
     const viewBounds = this.getViewBounds(240);
 
-    // 1. Streetlamps & lantern_posts (frustum culled)
+    // 1. Streetlamps & lantern_posts (frustum culled, soft volumetric + ground pool + wet reflection)
     if (e > 0.02) {
       for (const built of this.builtChunks.values()) {
         if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
           continue;
         }
-        for (const sl of built.streetLights) {
+        for (let i = 0; i < built.streetLights.length; i += 1) {
+          const sl = built.streetLights[i]!;
           if (
             sl.x < viewBounds.minX ||
             sl.x > viewBounds.maxX ||
@@ -1871,25 +2043,84 @@ export class IsometricRenderer {
             continue;
           }
           if (sl.kind === 'streetlamp') {
-            g.ellipse(sl.x, sl.y, 58, 29).fill({ color: 0xf59e0b, alpha: 0.1 * e });
-            g.ellipse(sl.x, sl.y, 30, 15).fill({ color: 0xfde68a, alpha: 0.16 * e });
-            g.circle(sl.headX, sl.headY, 12).fill({ color: 0xfef08a, alpha: 0.34 * e });
-            g.circle(sl.headX, sl.headY, 4.5).fill({ color: 0xffffff, alpha: 0.55 * e });
+            // Soft 2:1 isometric ground pool
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 152, 76, 0xf59e0b, 0.28 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 76, 38, 0xfde68a, 0.24 * e);
+            // Soft downward volumetric light cone
+            this.lightPool.emit(
+              tex.light_cone_down,
+              sl.headX,
+              sl.headY,
+              74,
+              Math.max(40, sl.y - sl.headY + 12),
+              0xfef08a,
+              0.20 * e,
+              0.5,
+              0.04,
+            );
+            // Soft bulb halo
+            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 34, 34, 0xfffbeb, 0.56 * e);
+            if (
+              wetStrength > 0.02 &&
+              (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
+            ) {
+              const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.1 + sl.tx * 0.7 + sl.ty);
+              this.wetReflectionPool.emit(
+                tex.light_wet_reflection,
+                sl.x,
+                sl.y + 4,
+                42,
+                104,
+                0xf59e0b,
+                0.34 * wetStrength * e * shimmer,
+                0.5,
+                0.08,
+              );
+            }
           } else {
-            g.ellipse(sl.x, sl.y, 44, 22).fill({ color: 0xfb923c, alpha: 0.11 * e });
-            g.ellipse(sl.x, sl.y, 22, 11).fill({ color: 0xfef3c7, alpha: 0.16 * e });
-            g.circle(sl.headX, sl.headY, 10).fill({ color: 0xfef3c7, alpha: 0.36 * e });
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 114, 57, 0xfb923c, 0.26 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 58, 29, 0xfef3c7, 0.22 * e);
+            this.lightPool.emit(
+              tex.light_cone_down,
+              sl.headX,
+              sl.headY,
+              52,
+              Math.max(30, sl.y - sl.headY + 10),
+              0xfef3c7,
+              0.17 * e,
+              0.5,
+              0.04,
+            );
+            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 26, 26, 0xfef3c7, 0.50 * e);
+            if (
+              wetStrength > 0.02 &&
+              (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
+            ) {
+              const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.9 + sl.tx + sl.ty * 0.6);
+              this.wetReflectionPool.emit(
+                tex.light_wet_reflection,
+                sl.x,
+                sl.y + 4,
+                32,
+                82,
+                0xfb923c,
+                0.28 * wetStrength * e * shimmer,
+                0.5,
+                0.08,
+              );
+            }
           }
         }
       }
 
-      // 2. Exterior lit building windows (frustum culled)
+      // 2. Exterior lit building windows (crisp pane quad + soft window spill + wet reflection)
       const isLateNight = hour >= 23 || hour < 5;
       for (const built of this.builtChunks.values()) {
         if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
           continue;
         }
-        for (const wl of built.windowLights) {
+        for (let i = 0; i < built.windowLights.length; i += 1) {
+          const wl = built.windowLights[i]!;
           if (activeBuildingId !== null && wl.buildingId === activeBuildingId) {
             continue;
           }
@@ -1913,21 +2144,58 @@ export class IsometricRenderer {
             continue;
           }
           if (closedCurtainsSet.has(wl.eKey)) {
-            g.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.1 * e });
+            paneG.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.14 * e });
           } else {
-            g.poly(wl.panePoly).fill({ color: 0xfef08a, alpha: 0.42 * e });
-            g.ellipse(wl.spillX, wl.spillY, 22, 11).fill({ color: 0xf59e0b, alpha: 0.11 * e });
+            paneG.poly(wl.panePoly).fill({ color: 0xfef08a, alpha: 0.46 * e });
+            this.lightPool.emit(
+              tex.light_window_spill,
+              wl.spillX,
+              wl.spillY,
+              72,
+              36,
+              0xfbbf24,
+              0.26 * e,
+            );
+            const paneCx = (wl.panePoly[0]! + wl.panePoly[4]!) * 0.5;
+            const paneCy = (wl.panePoly[1]! + wl.panePoly[5]!) * 0.5;
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              paneCx,
+              paneCy,
+              28,
+              22,
+              0xfef08a,
+              0.22 * e,
+            );
+            if (
+              wetStrength > 0.02 &&
+              (this.getOutdoorTileFlags(wl.tx, wl.ty) & OUTDOOR_WET_PAVED) !== 0
+            ) {
+              const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.0 + wl.lateNightHash);
+              this.wetReflectionPool.emit(
+                tex.light_wet_reflection,
+                wl.spillX,
+                wl.spillY + 3,
+                28,
+                64,
+                0xfde68a,
+                0.22 * wetStrength * e * shimmer,
+                0.5,
+                0.08,
+              );
+            }
           }
         }
       }
 
-      // 3. Commercial fascia sign subtle night glow (frustum culled)
+      // 3. Commercial fascia sign soft night glow + wet reflection
       if (e > 0.05) {
         for (const built of this.builtChunks.values()) {
           if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
             continue;
           }
-          for (const sg of built.signLights) {
+          for (let i = 0; i < built.signLights.length; i += 1) {
+            const sg = built.signLights[i]!;
             if (activeBuildingId === sg.buildingId) {
               continue;
             }
@@ -1939,7 +2207,32 @@ export class IsometricRenderer {
             ) {
               continue;
             }
-            g.ellipse(sg.x, sg.y, sg.rx, sg.ry).fill({ color: sg.color, alpha: 0.14 * e });
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              sg.x,
+              sg.y,
+              sg.rx * 2.8,
+              sg.ry * 2.8,
+              sg.color,
+              0.24 * e,
+            );
+            if (
+              wetStrength > 0.02 &&
+              (this.getOutdoorTileFlags(sg.groundTx, sg.groundTy) & OUTDOOR_WET_PAVED) !== 0
+            ) {
+              const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.7 + sg.groundTx);
+              this.wetReflectionPool.emit(
+                tex.light_wet_reflection,
+                sg.x,
+                sg.y + 46,
+                40,
+                78,
+                sg.color,
+                0.26 * wetStrength * e * shimmer,
+                0.5,
+                0.08,
+              );
+            }
           }
         }
       }
@@ -1947,9 +2240,13 @@ export class IsometricRenderer {
 
     // 4. Switchable interior room lamps & ceiling glow when inside a building
     if (activeBuildingId !== null && hasLitRooms && visibleSet) {
-      const indoorBoost = 0.65 + 0.55 * lighting.nightFactor;
+      const indoorBoost = 0.65 + 0.55 * ambientGrade.nightFactor;
       for (const built of this.builtChunks.values()) {
-        for (const item of built.furniture) {
+        if (!built.hasBuilding(activeBuildingId)) {
+          continue;
+        }
+        for (let i = 0; i < built.furniture.length; i += 1) {
+          const item = built.furniture[i]!;
           if (item.prop.kind !== 'lamp' || item.prop.buildingId !== activeBuildingId) {
             continue;
           }
@@ -1957,8 +2254,24 @@ export class IsometricRenderer {
           const rKind = built.chunk.rooms[tKey];
           if (rKind && visibleSet.has(tKey) && litRoomsSet.has(roomKey(activeBuildingId, rKind))) {
             const p = tileToWorld(item.prop.tx, item.prop.ty);
-            g.ellipse(p.x, p.y - 6, 54, 27).fill({ color: 0xf59e0b, alpha: 0.13 * indoorBoost });
-            g.ellipse(p.x, p.y - 6, 26, 13).fill({ color: 0xfef08a, alpha: 0.2 * indoorBoost });
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              p.x,
+              p.y - 6,
+              136,
+              68,
+              0xf59e0b,
+              0.22 * indoorBoost,
+            );
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              p.x,
+              p.y - 6,
+              54,
+              27,
+              0xfef3c7,
+              0.30 * indoorBoost,
+            );
           }
         }
         for (const [tKey, entry] of built.interiorFloors.entries()) {
@@ -1966,18 +2279,24 @@ export class IsometricRenderer {
             continue;
           }
           if (litRoomsSet.has(roomKey(activeBuildingId, entry.roomKind))) {
-            g.ellipse(entry.sprite.x, entry.sprite.y, 28, 14).fill({
-              color: 0xfde68a,
-              alpha: 0.09 * indoorBoost,
-            });
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              entry.sprite.x,
+              entry.sprite.y,
+              74,
+              37,
+              0xfde68a,
+              0.11 * indoorBoost,
+            );
           }
         }
       }
     }
 
-    // 5. Car headlights & taillights
+    // 5. Car volumetric headlights, taillights, brake/reverse glows & wet reflections
     const car = snapshot.car;
-    if ((car.inCar || e > 0.15) && e > 0.05) {
+    const carHeadlightStrength = car.inCar ? Math.max(0.22, e) : e > 0.15 ? e : 0;
+    if (carHeadlightStrength > 0.04 || car.brakeLightsOn || car.reverseLightsOn) {
       const carPos = tileToWorld(car.x, car.y);
       const cosH = Math.cos(car.heading);
       const sinH = Math.sin(car.heading);
@@ -1985,6 +2304,7 @@ export class IsometricRenderer {
       const alongY = (cosH + sinH) * 0.5;
       const perpX = (-sinH - cosH) * 0.65;
       const perpY = (-sinH + cosH) * 0.325;
+      const beamAngle = Math.atan2(alongY, alongX);
       const L = 20;
       const W = 10;
 
@@ -1993,32 +2313,113 @@ export class IsometricRenderer {
         carPos.y + l * alongY + wOff * perpY - z,
       ];
 
-      // Outer headlight cone
-      const o0 = cPt(L, W * 0.7, 5);
-      const o1 = cPt(L, -W * 0.7, 5);
-      const o2 = cPt(L + 64, -W * 2.4, 0);
-      const o3 = cPt(L + 64, W * 2.4, 0);
-      g.poly([...o0, ...o1, ...o2, ...o3]).fill({ color: 0xfef08a, alpha: 0.16 * e });
+      if (carHeadlightStrength > 0.04) {
+        const hl1 = cPt(L + 1, W * 0.55, 5.5);
+        const hl2 = cPt(L + 1, -W * 0.55, 5.5);
 
-      // Inner bright headlight cone
-      const i0 = cPt(L, W * 0.45, 5);
-      const i1 = cPt(L, -W * 0.45, 5);
-      const i2 = cPt(L + 42, -W * 1.4, 1);
-      const i3 = cPt(L + 42, W * 1.4, 1);
-      g.poly([...i0, ...i1, ...i2, ...i3]).fill({ color: 0xfef9c3, alpha: 0.22 * e });
+        this.lightPool.emit(
+          tex.light_headlight_beam,
+          hl1[0],
+          hl1[1],
+          118,
+          56,
+          0xfef9c3,
+          0.42 * carHeadlightStrength,
+          0.04,
+          0.5,
+          beamAngle,
+        );
+        this.lightPool.emit(
+          tex.light_headlight_beam,
+          hl2[0],
+          hl2[1],
+          118,
+          56,
+          0xfef9c3,
+          0.42 * carHeadlightStrength,
+          0.04,
+          0.5,
+          beamAngle,
+        );
+        this.lightPool.emit(
+          tex.light_radial_soft,
+          hl1[0],
+          hl1[1],
+          20,
+          20,
+          0xfffbeb,
+          0.46 * carHeadlightStrength,
+        );
+        this.lightPool.emit(
+          tex.light_radial_soft,
+          hl2[0],
+          hl2[1],
+          20,
+          20,
+          0xfffbeb,
+          0.46 * carHeadlightStrength,
+        );
 
-      // Twin bulb halos
-      const hl1 = cPt(L + 1, W * 0.55, 5.5);
-      const hl2 = cPt(L + 1, -W * 0.55, 5.5);
-      g.circle(hl1[0], hl1[1], 6).fill({ color: 0xfef9c3, alpha: 0.35 * e });
-      g.circle(hl2[0], hl2[1], 6).fill({ color: 0xfef9c3, alpha: 0.35 * e });
+        if (
+          wetStrength > 0.02 &&
+          (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
+            0
+        ) {
+          const frontRoad = cPt(L + 22, 0, 0);
+          this.wetReflectionPool.emit(
+            tex.light_wet_reflection,
+            frontRoad[0],
+            frontRoad[1],
+            44,
+            72,
+            0xfef08a,
+            0.30 * wetStrength * carHeadlightStrength,
+            0.5,
+            0.12,
+          );
+        }
+      }
 
-      // Subtle red taillight glow
-      const tl1 = cPt(-L - 1, W * 0.55, 5.5);
-      const tl2 = cPt(-L - 1, -W * 0.55, 5.5);
-      g.circle(tl1[0], tl1[1], 5).fill({ color: 0xef4444, alpha: 0.18 * e });
-      g.circle(tl2[0], tl2[1], 5).fill({ color: 0xef4444, alpha: 0.18 * e });
+      const tailStrength = Math.max(carHeadlightStrength, car.brakeLightsOn ? 0.9 : 0);
+      if (tailStrength > 0.04) {
+        const tl1 = cPt(-L - 1, W * 0.55, 5.5);
+        const tl2 = cPt(-L - 1, -W * 0.55, 5.5);
+        const tailColor = car.brakeLightsOn ? 0xff1f4b : 0xef4444;
+        const tailSize = car.brakeLightsOn ? 28 : 18;
+        const tailAlpha = car.brakeLightsOn ? 0.46 : 0.24 * tailStrength;
+        this.lightPool.emit(tex.light_radial_soft, tl1[0], tl1[1], tailSize, tailSize, tailColor, tailAlpha);
+        this.lightPool.emit(tex.light_radial_soft, tl2[0], tl2[1], tailSize, tailSize, tailColor, tailAlpha);
+
+        if (
+          wetStrength > 0.02 &&
+          (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
+            0
+        ) {
+          const rearRoad = cPt(-L - 10, 0, 0);
+          this.wetReflectionPool.emit(
+            tex.light_wet_reflection,
+            rearRoad[0],
+            rearRoad[1],
+            34,
+            58,
+            tailColor,
+            (car.brakeLightsOn ? 0.34 : 0.20) * wetStrength * tailStrength,
+            0.5,
+            0.12,
+          );
+        }
+      }
+
+      if (car.reverseLightsOn) {
+        const rl1 = cPt(-L - 1, W * 0.26, 5.5);
+        const rl2 = cPt(-L - 1, -W * 0.26, 5.5);
+        this.lightPool.emit(tex.light_radial_soft, rl1[0], rl1[1], 18, 18, 0xf8fafc, 0.38);
+        this.lightPool.emit(tex.light_radial_soft, rl2[0], rl2[1], 18, 18, 0xf8fafc, 0.38);
+      }
     }
+
+    this.lightPool.endFrame();
+    this.wetReflectionPool.endFrame();
   }
 
   private renderWeather(snapshot: GameSnapshot, dtSeconds: number): void {
@@ -2030,7 +2431,8 @@ export class IsometricRenderer {
       return;
     }
 
-    if (snapshot.speed > 0) {
+    // INV-SIM-01: rain animation pauses cleanly when speed === 0 or player is dead
+    if (snapshot.speed > 0 && snapshot.status === 'alive') {
       this.weatherTime += dtSeconds * Math.min(snapshot.speed, 2);
     }
 
@@ -2059,21 +2461,6 @@ export class IsometricRenderer {
       width: isStorm ? 1.3 : 1.05,
       alpha: (isStorm ? 0.42 : 0.32) * indoorDim,
     });
-
-    // Subtle ground splash rings (24 pooled)
-    for (let i = 0; i < 24; i += 1) {
-      const d = this.rainDrops[i * 5]!;
-      const t = (d.splashPhase + this.weatherTime * (isStorm ? 2.4 : 1.7)) % 1;
-      const sx = d.u0 * w;
-      const sy = d.v0 * h;
-      const rx = 2.2 + t * 5.2;
-      const ry = rx * 0.48;
-      g.ellipse(sx, sy, rx, ry).stroke({
-        color: 0xe0f2fe,
-        width: 1,
-        alpha: (1 - t) * 0.28 * indoorDim,
-      });
-    }
 
     // Subtle deterministic storm sheet-lightning flash
     if (isStorm) {
@@ -2243,7 +2630,6 @@ export class IsometricRenderer {
     const g = this.carGraphics;
     g.clear();
 
-    const isNight = snapshot.clock.hour < 6 || snapshot.clock.hour >= 19;
     // Continuous 360-degree isometric projection basis from car.heading
     const cosH = Math.cos(car.heading);
     const sinH = Math.sin(car.heading);
@@ -2317,17 +2703,9 @@ export class IsometricRenderer {
     // Roof panel
     g.poly([...ct0, ...ct1, ...ct2, ...ct3]).fill(0x60a5fa);
 
-    // Headlights (bright glow at night or while driving)
+    // Headlights (soft volumetric beams are rendered in lightPool; keep crisp chassis lenses)
     const hl1 = pt(L + 0.5, W * 0.55, 6);
     const hl2 = pt(L + 0.5, -W * 0.55, 6);
-    if (car.inCar || isNight) {
-      const beam1 = pt(L + 26, W * 1.4, 1);
-      const beam2 = pt(L + 26, -W * 1.4, 1);
-      g.poly([...hl1, ...beam1, ...beam2, ...hl2]).fill({
-        color: 0xfef08a,
-        alpha: isNight ? 0.24 : 0.1,
-      });
-    }
     g.circle(hl1[0], hl1[1], 2.2).fill(0xfef9c3);
     g.circle(hl2[0], hl2[1], 2.2).fill(0xfef9c3);
 

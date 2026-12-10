@@ -42,11 +42,24 @@ export interface BakedPropMaterials {
   fire_hydrant: Texture;
 }
 
+export type LightingTextureId =
+  | 'light_radial_soft'
+  | 'light_cone_down'
+  | 'light_headlight_beam'
+  | 'light_window_spill'
+  | 'light_wet_reflection'
+  | 'vignette_radial'
+  | 'cloud_shadow_soft'
+  | 'mist_band_soft';
+
+export type BakedLightingTextures = Record<LightingTextureId, Texture>;
+
 export interface ProceduralMaterialAtlas {
   ground: BakedGroundTextures;
   walls: BakedWallTextures;
   flatRoofs: BakedFlatRoofTextures;
   props: BakedPropMaterials;
+  lighting: BakedLightingTextures;
 }
 
 // ---------------------------------------------------------------------------
@@ -1897,11 +1910,245 @@ export function bakePropMaterialSet(): BakedPropMaterials {
   };
 }
 
+// ---------------------------------------------------------------------------
+// M3 Pre-Baked Soft Radial, Volumetric Light & Atmosphere Textures
+// ---------------------------------------------------------------------------
+
+function bakeLightRadialSoft(): Texture {
+  const surface = createBakingCanvas(128, 128);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.14, 'rgba(255,255,255,0.72)');
+  grad.addColorStop(0.34, 'rgba(255,255,255,0.34)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.10)');
+  grad.addColorStop(0.84, 'rgba(255,255,255,0.025)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeLightConeDown(): Texture {
+  const surface = createBakingCanvas(96, 128);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const img = ctx.createImageData(96, 128);
+  const data = img.data;
+  for (let py = 0; py < 128; py += 1) {
+    const v = py / 127; // 0 at lamp apex -> 1 at ground
+    const halfWidth = 4.5 + v * 41.0;
+    const verticalFalloff = Math.pow(1 - v, 1.45) * smoothstep(Math.min(1, v * 12));
+    for (let px = 0; px < 96; px += 1) {
+      const dx = Math.abs(px - 47.5) / halfWidth;
+      if (dx >= 1) continue;
+      const radialFeather = Math.pow(1 - dx * dx, 1.8);
+      const alpha = Math.min(1, verticalFalloff * radialFeather * 0.75);
+      const idx = (py * 96 + px) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeLightHeadlightBeam(): Texture {
+  const surface = createBakingCanvas(192, 96);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const img = ctx.createImageData(192, 96);
+  const data = img.data;
+  for (let px = 0; px < 192; px += 1) {
+    const u = (px - 6) / 182;
+    if (u < 0 || u > 1) continue;
+    const halfWidth = 6.5 + u * 38.0;
+    const longFade = Math.pow(1 - u, 1.55) * smoothstep(Math.min(1, u * 16));
+    for (let py = 0; py < 96; py += 1) {
+      const dy = Math.abs(py - 47.5) / halfWidth;
+      if (dy >= 1) continue;
+      // Outer soft cone + brighter inner core beam
+      const outer = Math.pow(1 - dy * dy, 1.75) * 0.55;
+      const inner = Math.pow(Math.max(0, 1 - (dy * 1.65) * (dy * 1.65)), 2.0) * 0.5;
+      const alpha = Math.min(1, longFade * (outer + inner));
+      const idx = (py * 192 + px) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeLightWindowSpill(): Texture {
+  const surface = createBakingCanvas(128, 64);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  ctx.save();
+  ctx.translate(64, 32);
+  ctx.scale(1, 0.5);
+  const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 58);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.88)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.48)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.16)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle soft nested isometric pane highlight core
+  for (const [rx, ry, a] of [
+    [28, 14, 0.14],
+    [20, 10, 0.11],
+    [12, 6, 0.08],
+  ] as const) {
+    ctx.fillStyle = `rgba(255,255,255,${a})`;
+    ctx.beginPath();
+    ctx.ellipse(64, 32, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeLightWetReflection(): Texture {
+  const surface = createBakingCanvas(64, 128);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const img = ctx.createImageData(64, 128);
+  const data = img.data;
+  for (let py = 0; py < 128; py += 1) {
+    const v = py / 127;
+    const vertEnv = smoothstep(Math.min(1, v * 10)) * Math.pow(1 - v, 1.35);
+    const sigma = 6.5 + v * 9.5;
+    // Horizontal wet asphalt ripple modulation
+    const waveBand = 0.72 + 0.28 * Math.sin(py * 0.42 + v * 4.0);
+    for (let px = 0; px < 64; px += 1) {
+      const dx = (px - 31.5) / sigma;
+      const horiz = Math.exp(-dx * dx);
+      if (horiz < 0.01) continue;
+      const n = fbm2d(px * 0.14, py * 0.26, 4099);
+      const ripple = 0.65 + 0.35 * n;
+      const alpha = Math.min(1, vertEnv * horiz * waveBand * ripple * 0.85);
+      const idx = (py * 64 + px) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeVignetteRadial(): Texture {
+  const surface = createBakingCanvas(256, 256);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const grad = ctx.createRadialGradient(128, 128, 64, 128, 128, 178);
+  grad.addColorStop(0.0, 'rgba(4,8,20,0.0)');
+  grad.addColorStop(0.48, 'rgba(4,8,20,0.0)');
+  grad.addColorStop(0.74, 'rgba(4,8,20,0.28)');
+  grad.addColorStop(0.90, 'rgba(4,8,20,0.62)');
+  grad.addColorStop(1.0, 'rgba(4,8,20,0.92)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeCloudShadowSoft(): Texture {
+  const surface = createBakingCanvas(256, 128);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const img = ctx.createImageData(256, 128);
+  const data = img.data;
+  for (let py = 0; py < 128; py += 1) {
+    const dy = (py - 63.5) / 60;
+    for (let px = 0; px < 256; px += 1) {
+      const dx = (px - 127.5) / 120;
+      const r2 = dx * dx + dy * dy;
+      if (r2 >= 1) continue;
+      const env = smoothstep(1 - r2);
+      const n = fbm2d((px / 256) * 3.4, (py / 128) * 2.2, 6101);
+      const cloud = smoothstep(Math.max(0, Math.min(1, (n - 0.28) / 0.55)));
+      const alpha = env * (0.35 + 0.65 * cloud) * 0.85;
+      const idx = (py * 256 + px) * 4;
+      data[idx] = 12;
+      data[idx + 1] = 20;
+      data[idx + 2] = 38;
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeMistBandSoft(): Texture {
+  const surface = createBakingCanvas(256, 96);
+  if (!surface) return Texture.WHITE;
+  const { canvas, ctx } = surface;
+
+  const img = ctx.createImageData(256, 96);
+  const data = img.data;
+  for (let py = 0; py < 96; py += 1) {
+    const dy = (py - 47.5) / 46;
+    const envY = smoothstep(Math.max(0, 1 - dy * dy));
+    for (let px = 0; px < 256; px += 1) {
+      const dx = (px - 127.5) / 125;
+      const envX = smoothstep(Math.max(0, 1 - dx * dx));
+      const n = fbm2d((px / 256) * 2.8, (py / 96) * 4.5, 7307);
+      const alpha = envX * envY * (0.45 + 0.55 * n) * 0.82;
+      const idx = (py * 256 + px) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return canvasToLinearTexture(canvas);
+}
+
+export function bakeLightingMaterialSet(): BakedLightingTextures {
+  return {
+    light_radial_soft: bakeLightRadialSoft(),
+    light_cone_down: bakeLightConeDown(),
+    light_headlight_beam: bakeLightHeadlightBeam(),
+    light_window_spill: bakeLightWindowSpill(),
+    light_wet_reflection: bakeLightWetReflection(),
+    vignette_radial: bakeVignetteRadial(),
+    cloud_shadow_soft: bakeCloudShadowSoft(),
+    mist_band_soft: bakeMistBandSoft(),
+  };
+}
+
 export function bakeProceduralMaterialAtlas(): ProceduralMaterialAtlas {
   return {
     ground: bakeGroundMaterialSet(),
     walls: bakeWallMaterialTextures(),
     flatRoofs: bakeFlatRoofTextures(),
     props: bakePropMaterialSet(),
+    lighting: bakeLightingMaterialSet(),
   };
 }

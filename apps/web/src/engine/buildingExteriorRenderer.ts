@@ -562,8 +562,10 @@ export function createBuildingGroundDetails(building: BuildingFootprint): Graphi
 
 /**
  * Bakes static ground contact occlusion + directional SE drop shadows for all buildings
+ * Bakes permanent 4-sided 2-tier soft contact AO bands around every building base
  * in a chunk into ONE Graphics object (zero per-frame allocations).
  * Respects L/U/T interior room silhouettes when `chunkRooms` is present.
+ * Wide directional drop shadows are rendered dynamically in `shadowLayer` per clock hour.
  */
 export function bakeBuildingShadows(
   buildings: ReadonlyArray<BuildingFootprint>,
@@ -589,6 +591,22 @@ export function bakeBuildingShadows(
       ty <= building.maxTy &&
       (!hasInteriorRooms || chunkRooms[tileKey(tx, ty)] !== undefined);
 
+    const drawQuad = (
+      px: number,
+      py: number,
+      u0: number,
+      v0: number,
+      u1: number,
+      v1: number,
+      alpha: number,
+    ): void => {
+      const p0 = isoLocal(px, py, u0, v0, 0);
+      const p1 = isoLocal(px, py, u1, v0, 0);
+      const p2 = isoLocal(px, py, u1, v1, 0);
+      const p3 = isoLocal(px, py, u0, v1, 0);
+      g.poly([...p0, ...p1, ...p2, ...p3]).fill({ color: 0x020617, alpha });
+    };
+
     for (let ty = building.minTy; ty <= building.maxTy; ty += 1) {
       for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
         if (!isOccupied(tx, ty)) {
@@ -597,41 +615,39 @@ export function bakeBuildingShadows(
         const pos = tileToWorld(tx, ty);
         const eastOpen = !isOccupied(tx + 1, ty);
         const southOpen = !isOccupied(tx, ty + 1);
+        const westOpen = !isOccupied(tx - 1, ty);
+        const northOpen = !isOccupied(tx, ty - 1);
 
+        // 2-tier soft contact AO on all 4 open exterior sides
         if (eastOpen) {
-          const d0 = isoLocal(pos.x, pos.y, 0.5, -0.42, 0);
-          const d1 = isoLocal(pos.x, pos.y, 0.9, -0.42, 0);
-          const d2 = isoLocal(pos.x, pos.y, 0.9, 0.56, 0);
-          const d3 = isoLocal(pos.x, pos.y, 0.5, 0.56, 0);
-          g.poly([...d0, ...d1, ...d2, ...d3]).fill({ color: 0x020617, alpha: 0.13 });
-
-          const c0 = isoLocal(pos.x, pos.y, 0.5, -0.5, 0);
-          const c1 = isoLocal(pos.x, pos.y, 0.62, -0.5, 0);
-          const c2 = isoLocal(pos.x, pos.y, 0.62, 0.52, 0);
-          const c3 = isoLocal(pos.x, pos.y, 0.5, 0.52, 0);
-          g.poly([...c0, ...c1, ...c2, ...c3]).fill({ color: 0x020617, alpha: 0.22 });
+          drawQuad(pos.x, pos.y, 0.5, -0.5, 0.68, 0.5, 0.08);
+          drawQuad(pos.x, pos.y, 0.5, -0.5, 0.58, 0.5, 0.18);
         }
-
         if (southOpen) {
-          const d0 = isoLocal(pos.x, pos.y, -0.42, 0.5, 0);
-          const d1 = isoLocal(pos.x, pos.y, 0.56, 0.5, 0);
-          const d2 = isoLocal(pos.x, pos.y, 0.56, 0.86, 0);
-          const d3 = isoLocal(pos.x, pos.y, -0.42, 0.86, 0);
-          g.poly([...d0, ...d1, ...d2, ...d3]).fill({ color: 0x020617, alpha: 0.13 });
-
-          const c0 = isoLocal(pos.x, pos.y, -0.5, 0.5, 0);
-          const c1 = isoLocal(pos.x, pos.y, 0.52, 0.5, 0);
-          const c2 = isoLocal(pos.x, pos.y, 0.52, 0.62, 0);
-          const c3 = isoLocal(pos.x, pos.y, -0.5, 0.62, 0);
-          g.poly([...c0, ...c1, ...c2, ...c3]).fill({ color: 0x020617, alpha: 0.22 });
+          drawQuad(pos.x, pos.y, -0.5, 0.5, 0.5, 0.68, 0.08);
+          drawQuad(pos.x, pos.y, -0.5, 0.5, 0.5, 0.58, 0.18);
+        }
+        if (westOpen) {
+          drawQuad(pos.x, pos.y, -0.68, -0.5, -0.5, 0.5, 0.06);
+          drawQuad(pos.x, pos.y, -0.58, -0.5, -0.5, 0.5, 0.14);
+        }
+        if (northOpen) {
+          drawQuad(pos.x, pos.y, -0.5, -0.68, 0.5, -0.5, 0.06);
+          drawQuad(pos.x, pos.y, -0.5, -0.58, 0.5, -0.5, 0.14);
         }
 
+        // Soft outer corner contact fills where two exterior faces meet
         if (eastOpen && southOpen) {
-          const k0 = isoLocal(pos.x, pos.y, 0.5, 0.5, 0);
-          const k1 = isoLocal(pos.x, pos.y, 0.84, 0.5, 0);
-          const k2 = isoLocal(pos.x, pos.y, 0.84, 0.82, 0);
-          const k3 = isoLocal(pos.x, pos.y, 0.5, 0.82, 0);
-          g.poly([...k0, ...k1, ...k2, ...k3]).fill({ color: 0x020617, alpha: 0.11 });
+          drawQuad(pos.x, pos.y, 0.5, 0.5, 0.64, 0.64, 0.1);
+        }
+        if (westOpen && southOpen) {
+          drawQuad(pos.x, pos.y, -0.64, 0.5, -0.5, 0.64, 0.08);
+        }
+        if (eastOpen && northOpen) {
+          drawQuad(pos.x, pos.y, 0.5, -0.64, 0.64, -0.5, 0.08);
+        }
+        if (westOpen && northOpen) {
+          drawQuad(pos.x, pos.y, -0.64, -0.64, -0.5, -0.5, 0.06);
         }
       }
     }
