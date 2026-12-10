@@ -20,7 +20,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-ARCH-04: Compatibilidade Mobile-First, PWA e Portabilidade PC/Steam
 - Todo fluxo jogável (mover, interagir, controlar câmera, pausar/acelerar tempo, iniciar nova vida) deve ser operável 100% por toque em telas mobile.
-- Por padrão, tocar ou **segurar e arrastar** na tela movimenta o personagem (câmera acompanha o jogador); existe um botão dedicado para alternar para o **Modo Navegação de Mapa** (arrastar move a câmera livremente sem mover o personagem). Pinch-to-zoom funciona em ambos os modos.
+- Por padrão, tocar ou **segurar e arrastar** na tela movimenta o personagem livremente em **coordenadas contínuas sub-tile (360°)** até o ponto exato tocado (com suavização de rota ao redor de obstáculos e sinais visuais sutis); existe um botão dedicado para alternar para o **Modo Navegação de Mapa** (arrastar move a câmera livremente sem mover o personagem). Pinch-to-zoom funciona em ambos os modos.
 - Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios.
 - O cliente web (`apps/web`) é distribuído como **PWA instalável** (`manifest.webmanifest` + Service Worker com cache offline dos assets estáticos), mantendo a jogabilidade offline no celular.
 
@@ -136,3 +136,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 27 | Carro do personagem (`car` em `GameSnapshot`), direção rápida (`9.5` tiles/s), pathfinding de estrada com evasão de colisão (`findCarPath`), renderização isométrica e botão 🚗 no HUD. |
 | 2026-12-10 | PR 28 | Renderização rica das 30 casas (cores de fachada/telhado, silhuetas L/U/T e 5 estilos de jardim), Mapa Completo das 3 Cidades (`WorldMapModal`) e Changelog `v1.0.0`. |
 | 2026-12-10 | PR 29 | Aceleração automática de `20x` no tempo durante o trabalho (`INV-SIM-02`), retornando a `1x` quando qualquer necessidade entra em estado crítico (`<= 25%`). |
+| 2026-12-10 | PR 30 | Navegação livre contínua sub-tile em 360° (`hasClearWalkableLine` + `smoothPath` no core, `worldToTileFloat` no renderer) e sinais visuais de navegação sutis (`INV-ARCH-04`). |

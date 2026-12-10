@@ -21,7 +21,7 @@ import {
   tileKey,
 } from '@precious/core';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
-import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTile } from './isoMath';
+import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
 
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 2.4;
@@ -777,27 +777,35 @@ export class IsometricRenderer {
       return;
     }
 
-    for (let i = 0; i < path.length; i += 1) {
-      const node = path[i]!;
-      const pos = tileToWorld(node.tx, node.ty);
-      const isLast = i === path.length - 1;
-      if (isLast) {
-        this.pathLayer
-          .poly([
-            pos.x,
-            pos.y - HALF_TILE_H * 0.65,
-            pos.x + HALF_TILE_W * 0.65,
-            pos.y,
-            pos.x,
-            pos.y + HALF_TILE_H * 0.65,
-            pos.x - HALF_TILE_W * 0.65,
-            pos.y,
-          ])
-          .stroke({ color: 0x38bdf8, width: 2, alpha: 0.9 });
-      } else {
-        this.pathLayer.circle(pos.x, pos.y, 3.5).fill({ color: 0x38bdf8, alpha: 0.65 });
-      }
+    const goal = path[path.length - 1]!;
+    const distToGoal = Math.hypot(goal.tx - snapshot.player.x, goal.ty - snapshot.player.y);
+    if (distToGoal < 0.12) {
+      return;
     }
+
+    // Smoothly fade out as the player approaches the exact target spot
+    const fade = Math.min(1, distToGoal / 0.45);
+    const goalPos = tileToWorld(goal.tx, goal.ty);
+
+    // Subtle soft road guide line only when driving the car
+    if (snapshot.car.inCar && path.length > 0) {
+      const startPos = tileToWorld(snapshot.player.x, snapshot.player.y);
+      this.pathLayer.moveTo(startPos.x, startPos.y);
+      for (const node of path) {
+        const p = tileToWorld(node.tx, node.ty);
+        this.pathLayer.lineTo(p.x, p.y);
+      }
+      this.pathLayer.stroke({ color: 0xe2e8f0, width: 1.5, alpha: 0.18 * fade });
+    }
+
+    // Subtle translucent ground ripple at the exact clicked sub-tile position
+    const pulse = 1 + Math.sin(this.animTime * 4.5) * 0.12;
+    this.pathLayer
+      .ellipse(goalPos.x, goalPos.y, 7 * pulse, 3.5 * pulse)
+      .stroke({ color: 0xf8fafc, width: 1.25, alpha: 0.34 * fade });
+    this.pathLayer
+      .ellipse(goalPos.x, goalPos.y, 2.4, 1.2)
+      .fill({ color: 0xf8fafc, alpha: 0.45 * fade });
   }
 
   private renderActors(snapshot: GameSnapshot, dtSeconds: number): void {
@@ -1003,7 +1011,8 @@ export class IsometricRenderer {
     const sy = clientY - rect.top;
     const wx = (sx - this.worldContainer.position.x) / this.zoom;
     const wy = (sy - this.worldContainer.position.y) / this.zoom;
-    return worldToTile(wx, wy);
+    const exact = worldToTileFloat(wx, wy);
+    return { tx: exact.x, ty: exact.y };
   }
 
   private emitSteerFromClient(clientX: number, clientY: number): void {
@@ -1013,8 +1022,7 @@ export class IsometricRenderer {
     }
     if (
       this.lastSteerTile &&
-      this.lastSteerTile.tx === tile.tx &&
-      this.lastSteerTile.ty === tile.ty
+      Math.hypot(tile.tx - this.lastSteerTile.tx, tile.ty - this.lastSteerTile.ty) < 0.2
     ) {
       return;
     }

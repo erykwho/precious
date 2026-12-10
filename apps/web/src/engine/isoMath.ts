@@ -21,13 +21,24 @@ export function tileToWorld(tx: number, ty: number): Point2D {
 }
 
 /**
- * Inverse projection from world-space pixels back to the exact diamond tile coordinate.
+ * Inverse projection from world-space pixels back to exact continuous sub-tile coordinates.
  */
-export function worldToTile(wx: number, wy: number): TileCoord {
+export function worldToTileFloat(wx: number, wy: number): Point2D {
   const u = wx / HALF_TILE_W;
   const v = wy / HALF_TILE_H;
   return {
-    tx: Math.round((u + v) / 2),
-    ty: Math.round((v - u) / 2),
+    x: (u + v) / 2,
+    y: (v - u) / 2,
+  };
+}
+
+/**
+ * Inverse projection from world-space pixels back to the nearest integer tile coordinate.
+ */
+export function worldToTile(wx: number, wy: number): TileCoord {
+  const exact = worldToTileFloat(wx, wy);
+  return {
+    tx: Math.round(exact.x),
+    ty: Math.round(exact.y),
   };
 }
