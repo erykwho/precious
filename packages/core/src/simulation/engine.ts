@@ -1969,7 +1969,7 @@ export class GameEngine {
         const auto = computeAutopilotInput(this.car, this.player.path, this.world);
         controlInput = auto.input;
       } else if (Math.abs(this.car.speed) > 0.05) {
-        controlInput = { throttle: 0, brake: 0.7, steer: 0, handbrake: false };
+        controlInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
       }
     } else {
       controlInput = this.vehicleInput;

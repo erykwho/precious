@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   GameEngine,
+  VEHICLE_MAX_FORWARD_SPEED,
   WeatherState,
   WorldMap,
+  computeAutopilotInput,
   createDefaultCarState,
   findCarPath,
   getVehicleTraction,
@@ -399,5 +401,155 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     expect(Number.isFinite(after.player.needs.energy)).toBe(true);
     expect(Number.isFinite(after.player.needs.hunger)).toBe(true);
     expect(after.player.needs).toEqual(before.player.needs);
+  });
+
+  it('accelerates cleanly forward on open grass during autopilot U-turns (throttle=0.55) and manual partial throttle in storms while capping off-road top speed', () => {
+    const world = new WorldMap('veh-offroad-forward');
+
+    // 1. Open-grass autopilot U-turn (target behind car, unblocked ahead) in clear and storm weather
+    for (const weather of [DRY_CLEAR, STORM_WEATHER]) {
+      const car = createDefaultCarState(89, 10, -Math.PI / 2, true, 'grass');
+      car.controlMode = 'autopilot';
+      const path = findCarPath(
+        (tx, ty) => world.getTile(tx, ty),
+        new Set<string>(),
+        { tx: 89, ty: 10 },
+        { tx: 40, ty: 18 },
+      );
+      expect(path.length).toBeGreaterThan(5);
+
+      const startX = car.x;
+      const startY = car.y;
+      const startHeading = car.heading;
+      let maxObservedSpeed = 0;
+
+      for (let i = 0; i < 180; i += 1) {
+        const auto = computeAutopilotInput(car, path, world);
+        stepVehiclePhysics(car, 1 / 60, {
+          world,
+          weather,
+          hasFuel: true,
+          input: auto.input,
+        });
+        if (car.speed > maxObservedSpeed) {
+          maxObservedSpeed = car.speed;
+        }
+      }
+
+      const disp = Math.hypot(car.x - startX, car.y - startY);
+      expect(maxObservedSpeed).toBeGreaterThan(0.5);
+      expect(disp).toBeGreaterThan(0.5);
+      expect(car.heading).not.toBe(startHeading);
+    }
+
+    // 2. Manual partial throttle (0.7 and 0.8) on grass x storm accelerates cleanly from rest
+    // Find an open grass strip with at least 6 clear grass tiles heading east (+X)
+    let grassStart: { tx: number; ty: number } | null = null;
+    outerGrass: for (let y = 2; y < 94; y += 1) {
+      for (let x = 2; x < 88; x += 1) {
+        let clear = true;
+        for (let k = 0; k < 6; k += 1) {
+          if (world.getTile(x + k, y) !== 'grass' || isVehicleBlockedTile(world, x + k, y)) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) {
+          grassStart = { tx: x, ty: y };
+          break outerGrass;
+        }
+      }
+    }
+    expect(grassStart).not.toBeNull();
+
+    for (const throttleLevel of [0.7, 0.8]) {
+      const car = createDefaultCarState(grassStart!.tx, grassStart!.ty, 0, true, 'grass');
+      car.controlMode = 'manual';
+      const startX = car.x;
+      const startY = car.y;
+
+      for (let i = 0; i < 60; i += 1) {
+        stepVehiclePhysics(car, 1 / 60, {
+          world,
+          weather: STORM_WEATHER,
+          hasFuel: true,
+          input: { throttle: throttleLevel, brake: 0, steer: 0, handbrake: false },
+        });
+      }
+
+      const disp = Math.hypot(car.x - startX, car.y - startY);
+      expect(car.speed).toBeGreaterThan(0.5);
+      expect(disp).toBeGreaterThan(0.5);
+    }
+
+    // 3. Off-road full-throttle top speed remains capped by traction.maxSpeedMult
+    const grassTraction = getVehicleTraction('grass', DRY_CLEAR);
+    const maxGrassSpeed = VEHICLE_MAX_FORWARD_SPEED * grassTraction.maxSpeedMult;
+    const fastGrassCar = createDefaultCarState(grassStart!.tx, grassStart!.ty, 0, true, 'grass');
+    for (let i = 0; i < 60; i += 1) {
+      stepVehiclePhysics(fastGrassCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+      });
+    }
+    expect(fastGrassCar.speed).toBeGreaterThan(2);
+    expect(fastGrassCar.speed).toBeLessThanOrEqual(maxGrassSpeed + 1e-6);
+  });
+
+  it('brakes cleanly to zero without runaway reverse during autopilot idle-stop from low forward or reverse speed', () => {
+    // 1. Low forward speed in (0.05, 0.15] -> autopilot idle-stop must reach 0 and never go negative
+    const fwdEngine = new GameEngine({ seed: 'veh-idle-stop-fwd', enableRandomEvents: false });
+    expect(fwdEngine.enterCar()).toBe(true);
+    fwdEngine.setVehicleControls({ throttle: 0.25, brake: 0, steer: 0, handbrake: false });
+    for (let i = 0; i < 30; i += 1) {
+      fwdEngine.step(1 / 60);
+      const s = fwdEngine.getSnapshot().car.speed;
+      if (s > 0.08 && s <= 0.15) {
+        break;
+      }
+    }
+    const lowFwdSnap = fwdEngine.getSnapshot().car;
+    expect(lowFwdSnap.speed).toBeGreaterThan(0.05);
+    expect(lowFwdSnap.speed).toBeLessThanOrEqual(0.15);
+
+    // Tapping current tile switches to autopilot with an empty path
+    expect(fwdEngine.setTargetTile(lowFwdSnap.tileX, lowFwdSnap.tileY)).toBe(false);
+    expect(fwdEngine.getSnapshot().car.controlMode).toBe('autopilot');
+
+    for (let i = 0; i < 60; i += 1) {
+      fwdEngine.step(1 / 30);
+      expect(fwdEngine.getSnapshot().car.speed).toBeGreaterThanOrEqual(0);
+    }
+    const stoppedFwd = fwdEngine.getSnapshot().car;
+    expect(stoppedFwd.speed).toBe(0);
+    expect(stoppedFwd.reverseLightsOn).toBe(false);
+
+    // 2. Reverse speed <= -1.0 -> autopilot idle-stop must decelerate cleanly to 0 without runaway reverse
+    const revEngine = new GameEngine({ seed: 'veh-idle-stop-rev', enableRandomEvents: false });
+    expect(revEngine.enterCar()).toBe(true);
+    revEngine.setVehicleControls({ throttle: 0, brake: 1, steer: 0, handbrake: false });
+    for (let i = 0; i < 20; i += 1) {
+      revEngine.step(0.05);
+    }
+    const revSnap = revEngine.getSnapshot().car;
+    expect(revSnap.speed).toBeLessThan(-1.0);
+
+    // Tapping current tile switches to autopilot with an empty path
+    expect(revEngine.setTargetTile(revSnap.tileX, revSnap.tileY)).toBe(false);
+    expect(revEngine.getSnapshot().car.controlMode).toBe('autopilot');
+
+    let prevSpeed = revSnap.speed;
+    for (let i = 0; i < 60; i += 1) {
+      revEngine.step(1 / 30);
+      const curSpeed = revEngine.getSnapshot().car.speed;
+      // Speed must monotonically approach 0 from below (never accelerate further in reverse)
+      expect(curSpeed).toBeGreaterThanOrEqual(prevSpeed - 1e-6);
+      prevSpeed = curSpeed;
+    }
+    const stoppedRev = revEngine.getSnapshot().car;
+    expect(stoppedRev.speed).toBe(0);
+    expect(stoppedRev.reverseLightsOn).toBe(false);
   });
 });

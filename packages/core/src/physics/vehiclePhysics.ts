@@ -319,10 +319,12 @@ export function stepVehiclePhysics(
       car.brakeLightsOn = input.brake > 0.05 || input.handbrake;
     }
 
-    // Rolling + aerodynamic drag (reduced rolling resistance under active reverse torque so off-road reverse never stalls)
+    // Rolling + aerodynamic drag (reduced rolling resistance under active drive torque so off-road forward/reverse never stalls)
     if (car.speed !== 0) {
-      const activelyReversing = wantsReverse && ctx.hasFuel && car.speed <= 0;
-      const rollingDragFactor = activelyReversing ? VEHICLE_ACTIVE_ROLLING_DRAG_FACTOR : 1.0;
+      const activelyDriven =
+        ctx.hasFuel &&
+        ((wantsReverse && car.speed <= 0) || (effectiveThrottle > 0.05 && car.speed >= 0));
+      const rollingDragFactor = activelyDriven ? VEHICLE_ACTIVE_ROLLING_DRAG_FACTOR : 1.0;
       const dragDecel =
         (VEHICLE_COAST_DRAG * traction.rollingDragMult * rollingDragFactor +
           VEHICLE_AERO_DRAG * car.speed * car.speed) *
@@ -422,7 +424,14 @@ export function computeAutopilotInput(
   // Prune passed intermediate waypoints
   while (path.length > 1) {
     const wp = path[0]!;
-    if (Math.hypot(wp.tx - car.x, wp.ty - car.y) < 1.35) {
+    const distCurr = Math.hypot(wp.tx - car.x, wp.ty - car.y);
+    if (distCurr < 1.35) {
+      path.shift();
+      continue;
+    }
+    const nextWp = path[1]!;
+    const distNext = Math.hypot(nextWp.tx - car.x, nextWp.ty - car.y);
+    if (distNext < distCurr && distNext < 2.5) {
       path.shift();
     } else {
       break;
