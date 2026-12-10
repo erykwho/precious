@@ -18,14 +18,14 @@ describe('INV-BIZ-07: Portable inventory (money & realistic foods)', () => {
   it('buys food at the market into inventory, respects money and capacity limits, and consumes to restore hunger', () => {
     const engine = new GameEngine({ seed: 'inv-market', enableRandomEvents: false });
     const saved = engine.serialize();
-    saved.tileX = 11;
-    saved.tileY = 2; // adjacent to starter market (11, 3)
+    saved.tileX = 18;
+    saved.tileY = 8; // front door of starter market building (x=16..19, y=4..7)
     saved.needs.hunger = 30;
     saved.needs.money = 100;
     const shopper = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
     // Open market
-    expect(shopper.setTargetTile(11, 3)).toBe(true);
+    expect(shopper.setTargetTile(17, 5)).toBe(true);
     expect(shopper.getSnapshot().activeMenu?.kind).toBe('market');
 
     // Buy chips & banana
@@ -53,11 +53,11 @@ describe('INV-BIZ-07: Portable inventory (money & realistic foods)', () => {
   it('persists inventory items and fridge stock across serialize/deserialize', () => {
     const engine = new GameEngine({ seed: 'inv-persist', enableRandomEvents: false });
     const saved = engine.serialize();
-    saved.tileX = 5;
-    saved.tileY = 2; // adjacent to fridge (6, 2)
+    saved.tileX = 7;
+    saved.tileY = 4; // adjacent to fridge (8, 4)
     const home = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    home.setTargetTile(6, 2);
+    home.setTargetTile(8, 4);
     expect(home.takeFromFridge('banana')).toBe(true);
 
     const roundTripped = GameEngine.deserialize(home.serialize(), { enableRandomEvents: false });

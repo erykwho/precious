@@ -3,6 +3,7 @@ import { stampPlayerHome } from './houseBlueprint.js';
 import {
   HOUSE_BLUEPRINTS,
   HOUSE_PALETTES,
+  stampCommercialBuilding,
   stampNeighborHouse,
 } from './houseCatalog.js';
 import {
@@ -12,7 +13,6 @@ import {
   EdgeKind,
   FurnitureProp,
   Poi,
-  PoiKind,
   RoomKind,
   TileEdges,
   TileKind,
@@ -24,13 +24,18 @@ import {
   tileToLocalCoord,
 } from './types.js';
 
-const BLOCK_STRIDE = 8;
+const BLOCK_STRIDE = CHUNK_SIZE; // 24x24 large city blocks (1 block per chunk)
 
-const POI_NAMES: Record<PoiKind, string[]> = {
-  home: ['Casa', 'Kitnet', 'Sobrado', 'Apartamento'],
-  work: ['Escritório', 'Oficina', 'Café Central', 'Estúdio'],
-  market: ['Mercado', 'Padaria', 'Quitanda', 'Empório'],
-};
+const MARKET_NAMES = ['Mercado da Esquina', 'Empório Central', 'Padaria & Mercado', 'Quitanda'];
+
+const BLOCK_SLOTS: ReadonlyArray<[number, number]> = [
+  [4, 4],
+  [10, 4],
+  [16, 4],
+  [4, 16],
+  [10, 16],
+  [16, 16],
+];
 
 function positiveMod(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -40,10 +45,16 @@ function generateBaseTile(tx: number, ty: number, rng: () => number): TileKind {
   const mx = positiveMod(tx, BLOCK_STRIDE);
   const my = positiveMod(ty, BLOCK_STRIDE);
 
-  if (mx === 0 || my === 0) {
+  // Wide 2-lane road along north & west edges of each block
+  if (mx <= 1 || my <= 1) {
     return 'road';
   }
-  if (mx === 1 || my === 1 || mx === BLOCK_STRIDE - 1 || my === BLOCK_STRIDE - 1) {
+  // Wide 2-tile sidewalk framing the entire block
+  if (mx <= 3 || my <= 3 || mx >= BLOCK_STRIDE - 2 || my >= BLOCK_STRIDE - 2) {
+    return 'sidewalk';
+  }
+  // Internal pedestrian promenade for upper row of houses & front walkway for lower row
+  if (my === 9 || my === 10 || my === 21) {
     return 'sidewalk';
   }
   const roll = rng();
@@ -53,26 +64,8 @@ function generateBaseTile(tx: number, ty: number, rng: () => number): TileKind {
   return 'grass';
 }
 
-function makePoi(
-  kind: PoiKind,
-  tx: number,
-  ty: number,
-  rng: () => number,
-  forcedName?: string,
-): Poi {
-  const names = POI_NAMES[kind];
-  const name = forcedName ?? names[Math.floor(rng() * names.length)] ?? names[0]!;
-  return {
-    id: `${kind}:${tx},${ty}`,
-    kind,
-    name,
-    tx,
-    ty,
-  };
-}
-
 /**
- * Deterministically generates a single chunk for (seed, cx, cy) (INV-ARCH-02).
+ * Deterministically generates a single 24x24 large block chunk for (seed, cx, cy) (INV-ARCH-02).
  */
 export function generateChunk(seed: string, cx: number, cy: number): Chunk {
   const seedHash = hashSeed(seed);
@@ -97,27 +90,16 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
     }
   }
 
-  const placePoi = (lx: number, ly: number, kind: PoiKind, forcedName?: string) => {
-    const tx = originTx + lx;
-    const ty = originTy + ly;
-    tiles[ly * CHUNK_SIZE + lx] = 'building';
-    pois.push(makePoi(kind, tx, ty, rng, forcedName));
-  };
-
   if (cx === 0 && cy === 0) {
-    // Player's single real-sized 5x5 multi-room house (tiles x=2..6, y=2..6)
+    // Slot (4, 4): Player's single real-sized 5x5 multi-room house
     stampPlayerHome(tiles, edges, furniture, buildings, rooms);
 
-    // Single workplace and nearby corner market in adjacent blocks of chunk (0, 0)
-    placePoi(11, 3, 'market', 'Mercado da Esquina');
-    placePoi(3, 11, 'work', 'Seu Trabalho');
-
-    // Real-sized neighbor house in south-east block of starter chunk
+    // Slot (10, 4): Neighbor house next door
     stampNeighborHouse({
       originTx,
       originTy,
       blockLocalX: 10,
-      blockLocalY: 10,
+      blockLocalY: 4,
       blueprint: 'rect_5x4',
       palette: 'slate',
       tiles,
@@ -126,20 +108,72 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
       buildings,
       rooms,
     });
+
+    // Slot (16, 4): Corner Market (small multi-tile commercial building, no interior)
+    stampCommercialBuilding({
+      originTx,
+      originTy,
+      slotLocalX: 16,
+      slotLocalY: 4,
+      kind: 'market_building',
+      name: 'Mercado da Esquina',
+      tiles,
+      edges,
+      buildings,
+      pois,
+    });
+    tiles[8 * CHUNK_SIZE + 18] = 'sidewalk';
+
+    // Slot (4, 16): Single Workplace in the world (small multi-tile commercial building, no interior)
+    stampCommercialBuilding({
+      originTx,
+      originTy,
+      slotLocalX: 4,
+      slotLocalY: 16,
+      kind: 'work_building',
+      name: 'Seu Trabalho',
+      tiles,
+      edges,
+      buildings,
+      pois,
+    });
+    tiles[20 * CHUNK_SIZE + 6] = 'sidewalk';
+
+    // Slots (10, 16) & (16, 16): Two more neighbor houses sharing the same large block
+    stampNeighborHouse({
+      originTx,
+      originTy,
+      blockLocalX: 10,
+      blockLocalY: 16,
+      blueprint: 'standard_5x5',
+      palette: 'brick',
+      tiles,
+      edges,
+      furniture,
+      buildings,
+      rooms,
+    });
+
+    stampNeighborHouse({
+      originTx,
+      originTy,
+      blockLocalX: 16,
+      blockLocalY: 16,
+      blueprint: 'compact_4x4',
+      palette: 'terracotta',
+      tiles,
+      edges,
+      furniture,
+      buildings,
+      rooms,
+    });
   } else {
-    // Outer chunks: 4 city blocks (8x8 each, buildable 5x5 at local 2 or 10)
-    // Never spawn player_home or work POIs; mix neighbor houses, occasional market, and open parks
-    const blockOrigins: Array<[number, number]> = [
-      [2, 2],
-      [10, 2],
-      [2, 10],
-      [10, 10],
-    ];
+    // Outer large blocks: 6 lots per block, densely populated with neighbor houses + occasional market
     let marketPlacedInChunk = false;
 
-    for (const [bx, by] of blockOrigins) {
+    for (const [bx, by] of BLOCK_SLOTS) {
       const roll = rng();
-      if (roll < 0.55) {
+      if (roll < 0.78) {
         const blueprint =
           HOUSE_BLUEPRINTS[Math.floor(rng() * HOUSE_BLUEPRINTS.length)] ?? 'standard_5x5';
         const palette =
@@ -157,10 +191,26 @@ export function generateChunk(seed: string, cx: number, cy: number): Chunk {
           buildings,
           rooms,
         });
-      } else if (!marketPlacedInChunk && roll < 0.72) {
-        const offsetX = 1 + Math.floor(rng() * 3);
-        const offsetY = 1 + Math.floor(rng() * 3);
-        placePoi(bx + offsetX, by + offsetY, 'market');
+      } else if (!marketPlacedInChunk && roll < 0.88) {
+        const marketName =
+          MARKET_NAMES[Math.floor(rng() * MARKET_NAMES.length)] ?? 'Mercado';
+        stampCommercialBuilding({
+          originTx,
+          originTy,
+          slotLocalX: bx,
+          slotLocalY: by,
+          kind: 'market_building',
+          name: marketName,
+          tiles,
+          edges,
+          buildings,
+          pois,
+        });
+        const doorLy = by + 4;
+        const doorLx = bx + 2;
+        if (doorLy < CHUNK_SIZE && doorLx < CHUNK_SIZE) {
+          tiles[doorLy * CHUNK_SIZE + doorLx] = 'sidewalk';
+        }
         marketPlacedInChunk = true;
       }
     }
@@ -352,6 +402,15 @@ export class WorldMap {
     const tx = Number(match[2]);
     const ty = Number(match[3]);
     return this.getPoiAt(tx, ty);
+  }
+
+  public getBuildingByPoiId(poiId: string): BuildingFootprint | null {
+    const poi = this.getPoiById(poiId);
+    if (!poi) {
+      return null;
+    }
+    const chunk = this.getChunk(tileToChunkCoord(poi.tx), tileToChunkCoord(poi.ty));
+    return chunk.buildings.find((b) => b.poiId === poiId) ?? null;
   }
 
   public getChunksInRadius(centerTx: number, centerTy: number, radiusChunks = 1): Chunk[] {

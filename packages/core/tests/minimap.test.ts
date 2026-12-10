@@ -14,12 +14,12 @@ describe('Minimap snapshot', () => {
     const work = snap.minimap.markers.find((m) => m.kind === 'work');
 
     expect(home).toBeDefined();
-    expect(home!.tx).toBe(4);
-    expect(home!.ty).toBe(4);
+    expect(home!.tx).toBe(6);
+    expect(home!.ty).toBe(6);
 
     expect(work).toBeDefined();
-    expect(work!.tx).toBe(3);
-    expect(work!.ty).toBe(11);
+    expect(work!.tx).toBe(6);
+    expect(work!.ty).toBe(17);
   });
 
   it('tracks updated player position as the player walks', () => {

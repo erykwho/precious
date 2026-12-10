@@ -118,16 +118,17 @@ export class GameEngine {
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
-    // Start on the sidewalk right in front of the player's house front door (4, 7), facing north
+    // Start on the sidewalk right in front of the player's house front door (6, 9), facing north
     this.player = {
-      x: 4,
-      y: 7,
-      tileX: 4,
-      tileY: 7,
+      x: 6,
+      y: 9,
+      tileX: 6,
+      tileY: 9,
       facingX: 0,
       facingY: -1,
       facingDir: 'NE',
       currentBuildingId: null,
+      insidePoiId: null,
       path: [],
       pendingPoiId: null,
       pendingFurnitureId: null,
@@ -203,6 +204,7 @@ export class GameEngine {
       facingY: fy / fLen,
       facingDir: vectorToFacingDirection(fx, fy),
       currentBuildingId: building?.id ?? null,
+      insidePoiId: null,
       path: [],
       pendingPoiId: null,
       pendingFurnitureId: null,
@@ -360,6 +362,9 @@ export class GameEngine {
     }
 
     const building = this.world.getBuildingAt(tx, ty);
+    if (building && building.poiId) {
+      return this.triggerPoiAction(building.poiId);
+    }
     if (building && building.kind === 'neighbor_house') {
       const doorEdge = this.world.getEdgeBetween(
         building.doorTile.tx,
@@ -381,6 +386,7 @@ export class GameEngine {
           building.doorTile,
         );
         if (toDoor.length > 0) {
+          this.player.insidePoiId = null;
           this.player.activeAction = null;
           this.player.pendingPoiId = null;
           this.player.pendingFurnitureId = null;
@@ -412,6 +418,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
@@ -472,6 +479,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
@@ -487,6 +495,32 @@ export class GameEngine {
     const poi = this.world.getPoiById(poiId);
     if (!poi) {
       return false;
+    }
+
+    const commercialBuilding = this.world.getBuildingByPoiId(poi.id);
+    if (commercialBuilding) {
+      const door = commercialBuilding.doorTile;
+      if (this.player.tileX === door.tx && this.player.tileY === door.ty) {
+        this.player.path = [];
+        this.player.pendingPoiId = null;
+        this.player.pendingFurnitureId = null;
+        return this.startPoiAction(poi);
+      }
+
+      const toDoor = findPath(
+        (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+        { tx: this.player.tileX, ty: this.player.tileY },
+        door,
+      );
+      if (toDoor.length === 0) {
+        return false;
+      }
+      this.player.insidePoiId = null;
+      this.player.activeAction = null;
+      this.player.path = toDoor;
+      this.player.pendingPoiId = poi.id;
+      this.player.pendingFurnitureId = null;
+      return true;
     }
 
     const { alreadyAdjacent, path } = findPathToAdjacent(
@@ -507,6 +541,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.path = path;
     this.player.pendingPoiId = poi.id;
@@ -544,6 +579,7 @@ export class GameEngine {
       return false;
     }
 
+    this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.path = path;
     this.player.pendingPoiId = null;
@@ -555,6 +591,7 @@ export class GameEngine {
     if (this.status === 'dead' || this.activeEvent !== null) {
       return;
     }
+    this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
@@ -659,8 +696,8 @@ export class GameEngine {
     if (!this.enableRandomEvents || this.activeEvent !== null) {
       return;
     }
-    // Never ambush the player inside their own home
-    if (this.player.currentBuildingId !== null) {
+    // Never ambush the player inside their own home or a commercial building (work/market)
+    if (this.player.currentBuildingId !== null || this.player.insidePoiId !== null) {
       return;
     }
     if (this.clock.elapsedMinutes < this.nextEventCheckMinute) {
@@ -686,6 +723,9 @@ export class GameEngine {
   }
 
   public closeFoodMenu(): void {
+    if (this.activeMenu?.kind === 'market') {
+      this.player.insidePoiId = null;
+    }
     this.activeMenu = null;
   }
 
@@ -781,13 +821,15 @@ export class GameEngine {
 
   private startPoiAction(poi: Poi): boolean {
     if (poi.kind === 'market') {
+      this.player.insidePoiId = poi.id;
       this.activeMenu = { kind: 'market', title: poi.name };
       this.pushLog(`Entrou em ${poi.name}. Escolha o que comprar.`);
       return true;
     } else if (poi.kind === 'home') {
       this.pushLog(`Descansando em ${poi.name}...`);
     } else if (poi.kind === 'work') {
-      this.pushLog(`Iniciou turno em ${poi.name}...`);
+      this.player.insidePoiId = poi.id;
+      this.pushLog(`Entrou em ${poi.name} para trabalhar...`);
     }
 
     const duration = ACTION_DURATION_MINUTES[poi.kind];
@@ -863,6 +905,7 @@ export class GameEngine {
         this.pushLog('Lanche em casa concluído.');
       }
       this.player.activeAction = null;
+      this.player.insidePoiId = null;
     }
   }
 

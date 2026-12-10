@@ -61,8 +61,10 @@ export interface PlayerState {
   facingX: number;
   facingY: number;
   facingDir: FacingDirection;
-  /** Non-null when standing inside a multi-tile building */
+  /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
+  /** Non-null when inside a commercial building without interior view (work/market) */
+  insidePoiId: string | null;
   path: TileCoord[];
   pendingPoiId: string | null;
   pendingFurnitureId: string | null;
