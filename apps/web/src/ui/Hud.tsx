@@ -200,7 +200,8 @@ export function Hud({
             <span>
               {(player.activeAction.kind === 'home' || player.activeAction.kind === 'bed') &&
                 'Descansando em '}
-              {player.activeAction.kind === 'work' && 'Trabalhando em '}
+              {player.activeAction.kind === 'work' &&
+                (snapshot.workTimeAccelerated ? '⏩ 20x · Trabalhando em ' : 'Trabalhando em ')}
               {player.activeAction.kind === 'market' && 'Comendo em '}
               {player.activeAction.kind === 'fridge' && 'Lanchando em '}
               <strong>{player.activeAction.poiName}</strong>

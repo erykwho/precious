@@ -134,6 +134,40 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     expect(snap.player.stepsTaken).toBeGreaterThan(0);
   });
 
+  it('accelerates time by 20x while working and slows back to 1x when in critical state', () => {
+    const engine = new GameEngine({ seed: 'work-20x', enableRandomEvents: false });
+    const saved = engine.serialize();
+    saved.tileX = 64;
+    saved.tileY = 16; // directly at Porto Sol work door
+    saved.needs.health = 90;
+    saved.needs.energy = 90;
+    saved.needs.hunger = 90;
+    const healthyWorker = GameEngine.deserialize(saved, { enableRandomEvents: false });
+
+    expect(healthyWorker.setTargetTile(64, 13)).toBe(true);
+    expect(healthyWorker.getSnapshot().workTimeAccelerated).toBe(true);
+
+    const beforeMin = healthyWorker.getSnapshot().clock.elapsedMinutes;
+    healthyWorker.step(0.25); // 0.25s * 20x * 0.4 min/s = 2.0 game minutes
+    const afterHealthyMin = healthyWorker.getSnapshot().clock.elapsedMinutes;
+    expect(afterHealthyMin - beforeMin).toBeCloseTo(2.0, 5);
+
+    // Now test critical state (energy <= 25) -> acceleration drops back to 1x
+    const critSaved = healthyWorker.serialize();
+    critSaved.tileX = 64;
+    critSaved.tileY = 16;
+    critSaved.needs.energy = 20; // critical (<= 25)
+    const criticalWorker = GameEngine.deserialize(critSaved, { enableRandomEvents: false });
+
+    expect(criticalWorker.setTargetTile(64, 13)).toBe(true);
+    expect(criticalWorker.getSnapshot().workTimeAccelerated).toBe(false);
+
+    const critBefore = criticalWorker.getSnapshot().clock.elapsedMinutes;
+    criticalWorker.step(0.25); // 0.25s * 1x * 0.4 min/s = 0.1 game minutes
+    const critAfter = criticalWorker.getSnapshot().clock.elapsedMinutes;
+    expect(critAfter - critBefore).toBeCloseTo(0.1, 5);
+  });
+
   it('prevents market purchase when money is below item price and enters/exits market building', () => {
     const engine = new GameEngine({ seed: 'broke-market', enableRandomEvents: false });
     const saved = engine.serialize();

@@ -70,6 +70,8 @@ export const WALK_TILES_PER_REAL_SECOND = 4.2;
 
 export const MARKET_MEAL_COST = 15;
 export const WORK_SHIFT_PAY = 35;
+export const CRITICAL_NEED_THRESHOLD = 25;
+export const WORK_TIME_MULTIPLIER = 20;
 
 const ACTION_DURATION_MINUTES: Record<ActionKind, number> = {
   home: 180,
@@ -345,6 +347,7 @@ export class GameEngine {
       seed: this.world.seed,
       status: this.status,
       speed: this.speed,
+      workTimeAccelerated: this.getWorkTimeMultiplier() > 1,
       clock: { ...this.clock },
       player: {
         ...this.player,
@@ -980,6 +983,22 @@ export class GameEngine {
     return true;
   }
 
+  private isPlayerCritical(): boolean {
+    const { health, energy, hunger } = this.player.needs;
+    return (
+      health <= CRITICAL_NEED_THRESHOLD ||
+      energy <= CRITICAL_NEED_THRESHOLD ||
+      hunger <= CRITICAL_NEED_THRESHOLD
+    );
+  }
+
+  private getWorkTimeMultiplier(): number {
+    if (this.player.activeAction?.kind === 'work' && !this.isPlayerCritical()) {
+      return WORK_TIME_MULTIPLIER;
+    }
+    return 1;
+  }
+
   /**
    * Advances simulation by dtSeconds (INV-SIM-01).
    */
@@ -996,7 +1015,8 @@ export class GameEngine {
 
     const clampedDt = Math.min(dtSeconds, MAX_STEP_DT_SECONDS);
     const effectiveDt = clampedDt * this.speed;
-    const deltaGameMinutes = effectiveDt * GAME_MINUTES_PER_REAL_SECOND;
+    const workMultiplier = this.getWorkTimeMultiplier();
+    const deltaGameMinutes = effectiveDt * workMultiplier * GAME_MINUTES_PER_REAL_SECOND;
     const deltaHours = deltaGameMinutes / 60;
 
     this.clock = advanceClock(this.clock, deltaGameMinutes);

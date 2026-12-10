@@ -35,6 +35,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-SIM-02: Calendário e Envelhecimento
 - 1 dia de jogo (`1440` minutos de jogo) corresponde exatamente a **1 hora real (`3600` segundos)** na velocidade normal `1x` (`0.4` minutos de jogo por segundo real).
+- **Aceleração no Trabalho:** enquanto o personagem está trabalhando (`activeAction.kind === 'work'`) e `speed > 0`, o tempo passa **`20x` mais rápido** (`WORK_TIME_MULTIPLIER = 20`). Se qualquer atributo (`health`, `energy` ou `hunger`) entrar em **estado crítico (`<= 25`)**, a aceleração é desativada automaticamente, retornando à velocidade normal (`1x * speed`).
 - O jogador inicia cada vida como jovem adulto (18 anos, Dia 1, 08:00) e envelhece progressivamente conforme os dias passam.
 
 ---
@@ -134,3 +135,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 26 | Mapa fixo de `96×96` com 3 cidades (Vila Aurora, Porto Sol, Serra Verde), ruas sinuosas de 4 tiles de largura, quarteirões irregulares e 30 layouts distintos de casas (`INV-BIZ-09`). |
 | 2026-12-10 | PR 27 | Carro do personagem (`car` em `GameSnapshot`), direção rápida (`9.5` tiles/s), pathfinding de estrada com evasão de colisão (`findCarPath`), renderização isométrica e botão 🚗 no HUD. |
 | 2026-12-10 | PR 28 | Renderização rica das 30 casas (cores de fachada/telhado, silhuetas L/U/T e 5 estilos de jardim), Mapa Completo das 3 Cidades (`WorldMapModal`) e Changelog `v1.0.0`. |
+| 2026-12-10 | PR 29 | Aceleração automática de `20x` no tempo durante o trabalho (`INV-SIM-02`), retornando a `1x` quando qualquer necessidade entra em estado crítico (`<= 25%`). |

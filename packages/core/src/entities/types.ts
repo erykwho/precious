@@ -121,6 +121,7 @@ export interface GameSnapshot {
   seed: string;
   status: LifeStatus;
   speed: GameSpeed;
+  workTimeAccelerated: boolean;
   clock: GameClock;
   player: PlayerState;
   car: CarState;
