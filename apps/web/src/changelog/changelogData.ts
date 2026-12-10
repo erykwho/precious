@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.1.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.1.0',
+    date: '10/12/2026',
+    title: 'Cidades Detalhadas: Ruas, Parques, Mobiliário Urbano e Carros Estacionados',
+    highlights: [
+      'Marcações viárias nas 3 cidades: faixas tracejadas, faixas de pedestres (zebra), linhas de parada, meios-fios e vagas de estacionamento.',
+      'Mobiliário urbano completo nas calçadas: postes de luz, hidrantes, caixas de correio, lixeiras, caçambas, bancos, pontos de ônibus, placas de trânsito, postes de energia, floreiras, bicicletários e balizadores.',
+      'Parques e praças com identidade própria e sem sobreposição de casas: Praça Aurora (fonte e coreto), Mirante do Porto (calçadão, fonte e lanternas) e Parque da Serra (lago, pavilhão, pinheiros e trilhas).',
+      'Cercas, muros, sebes, entradas de garagem e estacionamentos comerciais com veículos estacionados variados (sedans, vans, picapes, táxis e caminhões de entrega).',
+      'Microdetalhes urbanos determinísticos no chão: bueiros, grelhas de drenagem, rachaduras no asfalto, poças, folhas caídas, tufos de grama, caixas de utilidade e detritos.',
+    ],
+  },
   {
     version: '1.0.3',
     date: '10/12/2026',

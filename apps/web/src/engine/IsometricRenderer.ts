@@ -22,6 +22,11 @@ import {
 } from '@precious/core';
 import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
+import {
+  bakeChunkDecals,
+  createParkedVehicleVisual,
+  createStreetPropVisual,
+} from './streetscapeRenderer';
 
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 2.4;
@@ -152,6 +157,7 @@ interface BuildingRoofRef {
 interface BuiltChunk {
   chunk: Chunk;
   groundContainer: Container;
+  decalGraphics: Graphics;
   depthItems: Array<Container | Sprite | Graphics | Text>;
   roofs: BuildingRoofRef[];
   interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null }>;
@@ -220,6 +226,7 @@ export class IsometricRenderer {
   private readonly app = new Application();
   private readonly worldContainer = new Container();
   private readonly groundLayer = new Container();
+  private readonly decalLayer = new Container();
   private readonly pathLayer = new Graphics();
   private readonly depthLayer = new Container();
   private readonly roofLayer = new Container();
@@ -322,6 +329,7 @@ export class IsometricRenderer {
     this.depthLayer.addChild(this.npcContainer);
 
     this.worldContainer.addChild(this.groundLayer);
+    this.worldContainer.addChild(this.decalLayer);
     this.worldContainer.addChild(this.pathLayer);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
@@ -399,6 +407,8 @@ export class IsometricRenderer {
   private destroyBuiltChunk(built: BuiltChunk): void {
     this.groundLayer.removeChild(built.groundContainer);
     built.groundContainer.destroy({ children: true });
+    this.decalLayer.removeChild(built.decalGraphics);
+    built.decalGraphics.destroy();
     for (const item of built.depthItems) {
       this.depthLayer.removeChild(item);
       item.destroy({ children: true });
@@ -494,6 +504,11 @@ export class IsometricRenderer {
     }
 
     this.groundLayer.addChild(groundContainer);
+
+    // 1b. Static ground decals (road markings, crosswalks, curbs, parking, micro-details)
+    // Baked into a single Graphics per chunk for zero per-frame allocations.
+    const decalGraphics = bakeChunkDecals(chunk.decals ?? []);
+    this.decalLayer.addChild(decalGraphics);
 
     // 2. Edge walls, doors, and windows (multi-building aware)
     for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
@@ -640,9 +655,24 @@ export class IsometricRenderer {
       roofs.push({ buildingId: b.id, container: roofContainer, alpha: 1 });
     }
 
+    // 5. Street props, perimeter fences/hedges, and park landmarks (Y-sorted in depthLayer)
+    for (const prop of chunk.streetProps ?? []) {
+      const item = createStreetPropVisual(prop);
+      this.depthLayer.addChild(item);
+      depthItems.push(item);
+    }
+
+    // 6. Ambient parked vehicles (Y-sorted in depthLayer)
+    for (const vehicle of chunk.parkedVehicles ?? []) {
+      const item = createParkedVehicleVisual(vehicle);
+      this.depthLayer.addChild(item);
+      depthItems.push(item);
+    }
+
     return {
       chunk,
       groundContainer,
+      decalGraphics,
       depthItems,
       roofs,
       interiorFloors,

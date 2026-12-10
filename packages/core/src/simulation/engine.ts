@@ -419,8 +419,8 @@ export class GameEngine {
     this.recomputeVisibility();
   }
 
-  private getBlockedNpcTileKeys(): Set<string> {
-    const blocked = new Set<string>();
+  private getBlockedRoadTileKeys(): Set<string> {
+    const blocked = new Set<string>(this.world.getParkedVehicleTileKeys());
     for (const npc of this.npcManager.getSnapshots()) {
       blocked.add(tileKey(npc.tileX, npc.tileY));
     }
@@ -542,7 +542,7 @@ export class GameEngine {
     if (this.car.inCar) {
       const carPath = findCarPath(
         (x, y) => this.world.getTile(x, y),
-        this.getBlockedNpcTileKeys(),
+        this.getBlockedRoadTileKeys(),
         { tx: this.car.tileX, ty: this.car.tileY },
         { tx: tileX, ty: tileY },
       );
@@ -684,7 +684,7 @@ export class GameEngine {
     if (this.car.inCar) {
       const carPath = findCarPath(
         (x, y) => this.world.getTile(x, y),
-        this.getBlockedNpcTileKeys(),
+        this.getBlockedRoadTileKeys(),
         { tx: this.car.tileX, ty: this.car.tileY },
         { tx: tileX, ty: tileY },
       );
@@ -1339,7 +1339,7 @@ export class GameEngine {
 
       // Dynamic collision avoidance while driving: if an NPC stepped into nextTile, reroute around them
       if (this.car.inCar) {
-        const blocked = this.getBlockedNpcTileKeys();
+        const blocked = this.getBlockedRoadTileKeys();
         if (blocked.has(tileKey(nextTile.tx, nextTile.ty))) {
           const finalGoal = this.player.path[this.player.path.length - 1]!;
           const reroute = findCarPath(

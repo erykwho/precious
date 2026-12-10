@@ -6,14 +6,18 @@ import {
   stampCommercialBuilding,
   stampHouseLayoutOnGrid,
 } from './houseCatalog.js';
+import { COMMERCIAL_PARKING_LOTS, generateStreetscape } from './streetscape.js';
 import {
   BuildingFootprint,
   CHUNK_SIZE,
   Chunk,
   CityRegion,
   FurnitureProp,
+  GroundDecal,
+  ParkedVehicle,
   Poi,
   RoomKind,
+  StreetProp,
   TileEdges,
   TileKind,
   WORLD_CHUNKS,
@@ -71,6 +75,11 @@ export interface FixedWorldData {
   rooms: Record<string, RoomKind>;
   cities: ReadonlyArray<CityRegion>;
   chunks: Map<string, Chunk>;
+  streetProps: StreetProp[];
+  decals: GroundDecal[];
+  parkedVehicles: ParkedVehicle[];
+  blockingPropTiles: ReadonlySet<string>;
+  parkedVehicleTiles: ReadonlySet<string>;
 }
 
 interface Point2D {
@@ -181,7 +190,7 @@ function canPlaceHouse(
       }
       const kind = tiles[idx];
       if (ty >= minTy && ty <= minTy + height - 1 && tx >= minTx && tx <= minTx + width - 1) {
-        if (kind === 'road' || kind === 'building') {
+        if (kind === 'road' || kind === 'building' || kind === 'park') {
           return false;
         }
       }
@@ -405,6 +414,25 @@ export function getFixedWorld(): FixedWorldData {
   markOccupied(occupiedMask, 55, 63, 60, 69);
   tiles[68 * WORLD_SIZE_TILES + 58] = 'sidewalk';
 
+  // 4b. Stamp paved commercial parking lots & aprons before residential houses
+  for (const lot of COMMERCIAL_PARKING_LOTS) {
+    for (let ty = lot.minTy; ty <= lot.maxTy; ty += 1) {
+      for (let tx = lot.minTx; tx <= lot.maxTx; tx += 1) {
+        const idx = ty * WORLD_SIZE_TILES + tx;
+        if (tiles[idx] === 'grass') {
+          tiles[idx] = 'sidewalk';
+        }
+      }
+    }
+    for (const apron of lot.apronTiles) {
+      const idx = apron.ty * WORLD_SIZE_TILES + apron.tx;
+      if (tiles[idx] === 'grass') {
+        tiles[idx] = 'sidewalk';
+      }
+    }
+    markOccupied(occupiedMask, lot.minTx, lot.minTy, lot.maxTx, lot.maxTy);
+  }
+
   // 5. Place fixed, diverse neighbor houses using ALL 30 house layouts across the 3 cities!
   let layoutCursor = 0;
 
@@ -464,6 +492,21 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
+  // 5b. Generate deterministic streetscape (road markings, parks, props, fences, parked vehicles, micro-details)
+  const { streetProps, decals, parkedVehicles } = generateStreetscape({
+    tiles,
+    buildings,
+    pois,
+    rooms,
+    cities: FIXED_CITIES,
+  });
+  const blockingPropTiles = new Set<string>(
+    streetProps.filter((p) => p.blocksMovement).map((p) => tileKey(p.tx, p.ty)),
+  );
+  const parkedVehicleTiles = new Set<string>(
+    parkedVehicles.map((v) => tileKey(v.tx, v.ty)),
+  );
+
   // 6. Slice the 96x96 fixed world into 4x4 = 16 chunks of 24x24 for fast chunked rendering
   const chunks = new Map<string, Chunk>();
   for (let cy = 0; cy < WORLD_CHUNKS; cy += 1) {
@@ -499,6 +542,15 @@ export function getFixedWorld(): FixedWorldData {
       const chunkBuildings = buildings.filter(
         (b) => tileToChunkCoord(b.minTx) === cx && tileToChunkCoord(b.minTy) === cy,
       );
+      const chunkStreetProps = streetProps.filter(
+        (p) => tileToChunkCoord(p.tx) === cx && tileToChunkCoord(p.ty) === cy,
+      );
+      const chunkDecals = decals.filter(
+        (d) => tileToChunkCoord(d.tx) === cx && tileToChunkCoord(d.ty) === cy,
+      );
+      const chunkParkedVehicles = parkedVehicles.filter(
+        (v) => tileToChunkCoord(v.tx) === cx && tileToChunkCoord(v.ty) === cy,
+      );
 
       chunks.set(chunkKey(cx, cy), {
         cx,
@@ -509,6 +561,9 @@ export function getFixedWorld(): FixedWorldData {
         furniture: chunkFurniture,
         buildings: chunkBuildings,
         rooms: chunkRooms,
+        streetProps: chunkStreetProps,
+        decals: chunkDecals,
+        parkedVehicles: chunkParkedVehicles,
       });
     }
   }
@@ -524,6 +579,11 @@ export function getFixedWorld(): FixedWorldData {
     rooms,
     cities: FIXED_CITIES,
     chunks,
+    streetProps,
+    decals,
+    parkedVehicles,
+    blockingPropTiles,
+    parkedVehicleTiles,
   };
 
   return cachedFixedWorld;
@@ -539,6 +599,9 @@ export function createOutOfBoundsChunk(cx: number, cy: number): Chunk {
     furniture: [],
     buildings: [],
     rooms: {},
+    streetProps: [],
+    decals: [],
+    parkedVehicles: [],
   };
 }
 
@@ -565,6 +628,12 @@ export function cloneFixedChunk(cx: number, cy: number): Chunk {
       style: b.style ? { ...b.style } : undefined,
     })),
     rooms: { ...base.rooms },
+    streetProps: base.streetProps.map((p) => ({
+      ...p,
+      metadata: p.metadata ? { ...p.metadata } : undefined,
+    })),
+    decals: base.decals.map((d) => ({ ...d })),
+    parkedVehicles: base.parkedVehicles.map((v) => ({ ...v })),
   };
 }
 
