@@ -28,6 +28,7 @@ export function App() {
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
+  const [mapNavMode, setMapNavMode] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
 
@@ -44,6 +45,8 @@ export function App() {
     engineRef.current = fresh;
     recordedDeathSeedRef.current = null;
     setInventoryOpen(false);
+    setMapNavMode(false);
+    rendererRef.current?.setMapNavigationMode(false);
     const snap = fresh.getSnapshot();
     setSnapshot(snap);
     rendererRef.current?.recenterOnPlayer();
@@ -67,6 +70,15 @@ export function App() {
         }
         engine.setTargetTile(tx, ty);
         setSnapshot(engine.getSnapshot());
+      },
+      onTileSteer: (tx, ty) => {
+        const engine = engineRef.current;
+        if (!engine) {
+          return;
+        }
+        if (engine.steerTowardTile(tx, ty)) {
+          setSnapshot(engine.getSnapshot());
+        }
       },
     });
     rendererRef.current = renderer;
@@ -270,6 +282,20 @@ export function App() {
     setSnapshot(engine.getSnapshot());
   }, []);
 
+  const handleToggleMapNavMode = useCallback(() => {
+    setMapNavMode((prev) => {
+      const next = !prev;
+      rendererRef.current?.setMapNavigationMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleRecenter = useCallback(() => {
+    setMapNavMode(false);
+    rendererRef.current?.setMapNavigationMode(false);
+    rendererRef.current?.recenterOnPlayer();
+  }, []);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -290,7 +316,32 @@ export function App() {
         />
       )}
 
+      {mapNavMode && (
+        <button
+          type="button"
+          className="map-mode-banner"
+          onClick={handleRecenter}
+          aria-label="Sair do modo de navegação pelo mapa e voltar ao personagem"
+        >
+          🗺 Modo Mapa · Voltar ao personagem
+        </button>
+      )}
+
       <div className="camera-controls">
+        <button
+          type="button"
+          className={`icon-btn ${mapNavMode ? 'active' : ''}`}
+          aria-label={
+            mapNavMode
+              ? 'Desativar modo de navegação pelo mapa'
+              : 'Ativar modo de navegação pelo mapa'
+          }
+          aria-pressed={mapNavMode}
+          title={mapNavMode ? 'Voltar a mover o personagem' : 'Navegar pelo mapa'}
+          onClick={handleToggleMapNavMode}
+        >
+          🗺
+        </button>
         <button
           type="button"
           className="icon-btn"
@@ -311,7 +362,7 @@ export function App() {
           type="button"
           className="icon-btn"
           aria-label="Centralizar no personagem"
-          onClick={() => rendererRef.current?.recenterOnPlayer()}
+          onClick={handleRecenter}
         >
           ◎
         </button>

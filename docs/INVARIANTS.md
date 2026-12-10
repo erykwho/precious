@@ -20,6 +20,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-ARCH-04: Compatibilidade Mobile-First, PWA e Portabilidade PC/Steam
 - Todo fluxo jogável (mover, interagir, controlar câmera, pausar/acelerar tempo, iniciar nova vida) deve ser operável 100% por toque em telas mobile.
+- Por padrão, tocar ou **segurar e arrastar** na tela movimenta o personagem (câmera acompanha o jogador); existe um botão dedicado para alternar para o **Modo Navegação de Mapa** (arrastar move a câmera livremente sem mover o personagem). Pinch-to-zoom funciona em ambos os modos.
 - Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios.
 - O cliente web (`apps/web`) é distribuído como **PWA instalável** (`manifest.webmanifest` + Service Worker com cache offline dos assets estáticos), mantendo a jogabilidade offline no celular.
 
@@ -110,3 +111,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 14 | Upgrade visual para sprites 2× HiDPI semi-realistas (`linear`, texturas procedurais de reboco/madeira/telhas/asfalto, sombras suaves e figura humana completa em 4 direções). |
 | 2026-12-10 | PR 16 | Redução da velocidade do tempo para `1 dia = 1 hora real` (`0.4 min/s`, `INV-SIM-02`) e HUD com indicadores circulares laterais exibidos apenas em atenção (`<=50%`) ou crítico (`<=25%`). |
 | 2026-12-10 | PR 19 | Inventário portátil (`INV-BIZ-07`) com dinheiro e alimentos realistas (banana, maçã, barra de cereal, salgadinho, sanduíche) adquiríveis no Mercado e na Geladeira. |
+| 2026-12-10 | PR 20 | Controle touch-first atualizado (`INV-ARCH-04`): segurar e arrastar movimenta o personagem por padrão (`steerTowardTile`), com botão dedicado para alternar para o Modo Navegação de Mapa. |

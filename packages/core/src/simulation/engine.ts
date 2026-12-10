@@ -384,6 +384,66 @@ export class GameEngine {
     return true;
   }
 
+  /**
+   * Continuous hold-and-drag movement toward a world tile.
+   * Avoids accidentally triggering POIs, furniture menus, or locked-door log spam
+   * while dragging, and falls back to the nearest walkable tile along the ray if
+   * the pointer is currently over an unwalkable building or wall.
+   */
+  public steerTowardTile(tx: number, ty: number): boolean {
+    if (this.status === 'dead' || this.activeEvent !== null) {
+      return false;
+    }
+
+    this.activeMenu = null;
+
+    const startX = this.player.tileX;
+    const startY = this.player.tileY;
+    if (tx === startX && ty === startY) {
+      return false;
+    }
+
+    this.setFacing(tx - startX, ty - startY);
+
+    let destTx = tx;
+    let destTy = ty;
+
+    if (!this.world.isWalkable(destTx, destTy)) {
+      const steps = Math.max(Math.abs(tx - startX), Math.abs(ty - startY));
+      let found = false;
+      for (let i = steps - 1; i >= 1; i -= 1) {
+        const t = i / steps;
+        const candX = Math.round(startX + (tx - startX) * t);
+        const candY = Math.round(startY + (ty - startY) * t);
+        if ((candX !== startX || candY !== startY) && this.world.isWalkable(candX, candY)) {
+          destTx = candX;
+          destTy = candY;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return false;
+      }
+    }
+
+    const path = findPath(
+      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+      { tx: startX, ty: startY },
+      { tx: destTx, ty: destTy },
+    );
+
+    if (path.length === 0) {
+      return false;
+    }
+
+    this.player.activeAction = null;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.path = path;
+    return true;
+  }
+
   public triggerPoiAction(poiId: string): boolean {
     if (this.status === 'dead' || this.activeEvent !== null) {
       return false;

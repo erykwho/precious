@@ -203,6 +203,7 @@ function findBuildingForEdge(
 
 export interface IsometricRendererCallbacks {
   onTileTap: (tx: number, ty: number) => void;
+  onTileSteer?: (tx: number, ty: number) => void;
 }
 
 export class IsometricRenderer {
@@ -234,6 +235,7 @@ export class IsometricRenderer {
   private camY = 0;
   private zoom = 1.25;
   private followPlayer = true;
+  private mapNavigationMode = false;
   private animTime = 0;
   private walkAnimTime = 0;
   private lastSeed = '';
@@ -244,6 +246,10 @@ export class IsometricRenderer {
   private dragMoved = false;
   private lastPanPoint: { x: number; y: number } | null = null;
   private lastPinchDist: number | null = null;
+  private isSteering = false;
+  private holdClientPos: { x: number; y: number } | null = null;
+  private holdElapsed = 0;
+  private lastSteerTile: { tx: number; ty: number } | null = null;
 
   constructor(callbacks: IsometricRendererCallbacks) {
     this.callbacks = callbacks;
@@ -330,6 +336,17 @@ export class IsometricRenderer {
     this.followPlayer = true;
   }
 
+  public setMapNavigationMode(enabled: boolean): void {
+    this.mapNavigationMode = enabled;
+    this.isSteering = false;
+    this.holdClientPos = null;
+    this.holdElapsed = 0;
+    this.lastSteerTile = null;
+    if (!enabled) {
+      this.followPlayer = true;
+    }
+  }
+
   public render(snapshot: GameSnapshot, visibleChunks: Chunk[], dtSeconds: number): void {
     if (!this.initialized || this.destroyed || !this.atlas) {
       return;
@@ -348,6 +365,7 @@ export class IsometricRenderer {
     this.renderPath(snapshot);
     this.renderActors(snapshot, dtSeconds);
     this.updateCamera(snapshot);
+    this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(snapshot);
   }
 
@@ -802,6 +820,55 @@ export class IsometricRenderer {
 
   // --- Pointer / Touch Input ---
 
+  private clientToTile(clientX: number, clientY: number): { tx: number; ty: number } | null {
+    if (!this.containerEl) {
+      return null;
+    }
+    const rect = this.app.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const wx = (sx - this.worldContainer.position.x) / this.zoom;
+    const wy = (sy - this.worldContainer.position.y) / this.zoom;
+    return worldToTile(wx, wy);
+  }
+
+  private emitSteerFromClient(clientX: number, clientY: number): void {
+    const tile = this.clientToTile(clientX, clientY);
+    if (!tile) {
+      return;
+    }
+    if (
+      this.lastSteerTile &&
+      this.lastSteerTile.tx === tile.tx &&
+      this.lastSteerTile.ty === tile.ty
+    ) {
+      return;
+    }
+    this.lastSteerTile = tile;
+    if (this.callbacks.onTileSteer) {
+      this.callbacks.onTileSteer(tile.tx, tile.ty);
+    } else {
+      this.callbacks.onTileTap(tile.tx, tile.ty);
+    }
+  }
+
+  private updateHoldSteering(dtSeconds: number): void {
+    if (this.mapNavigationMode || this.activePointers.size !== 1 || !this.holdClientPos) {
+      return;
+    }
+
+    this.holdElapsed += dtSeconds;
+    if (!this.isSteering && this.holdElapsed >= 0.16) {
+      this.isSteering = true;
+      this.dragMoved = true;
+      this.followPlayer = true;
+    }
+
+    if (this.isSteering) {
+      this.emitSteerFromClient(this.holdClientPos.x, this.holdClientPos.y);
+    }
+  }
+
   private readonly handlePointerDown = (e: PointerEvent) => {
     this.app.canvas.setPointerCapture(e.pointerId);
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -809,10 +876,17 @@ export class IsometricRenderer {
     if (this.activePointers.size === 1) {
       this.dragStart = { x: e.clientX, y: e.clientY };
       this.lastPanPoint = { x: e.clientX, y: e.clientY };
+      this.holdClientPos = { x: e.clientX, y: e.clientY };
+      this.holdElapsed = 0;
       this.dragMoved = false;
+      this.isSteering = false;
+      this.lastSteerTile = null;
       this.lastPinchDist = null;
     } else if (this.activePointers.size === 2) {
       this.dragMoved = true;
+      this.isSteering = false;
+      this.holdClientPos = null;
+      this.lastSteerTile = null;
       this.lastPinchDist = this.computePinchDistance();
     }
   };
@@ -834,44 +908,59 @@ export class IsometricRenderer {
     }
 
     if (this.activePointers.size === 1 && this.dragStart && this.lastPanPoint) {
+      this.holdClientPos = { x: e.clientX, y: e.clientY };
       const totalDist = Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y);
-      if (totalDist > TAP_THRESHOLD_PX) {
-        this.dragMoved = true;
-        this.followPlayer = false;
+
+      if (this.mapNavigationMode) {
+        if (totalDist > TAP_THRESHOLD_PX) {
+          this.dragMoved = true;
+          this.followPlayer = false;
+        }
+        if (this.dragMoved) {
+          const dx = e.clientX - this.lastPanPoint.x;
+          const dy = e.clientY - this.lastPanPoint.y;
+          this.camX -= dx / this.zoom;
+          this.camY -= dy / this.zoom;
+        }
+      } else {
+        if (totalDist > TAP_THRESHOLD_PX) {
+          this.dragMoved = true;
+          this.isSteering = true;
+          this.followPlayer = true;
+        }
+        if (this.isSteering) {
+          this.emitSteerFromClient(e.clientX, e.clientY);
+        }
       }
 
-      if (this.dragMoved) {
-        const dx = e.clientX - this.lastPanPoint.x;
-        const dy = e.clientY - this.lastPanPoint.y;
-        this.camX -= dx / this.zoom;
-        this.camY -= dy / this.zoom;
-      }
       this.lastPanPoint = { x: e.clientX, y: e.clientY };
     }
   };
 
   private readonly handlePointerUp = (e: PointerEvent) => {
-    const wasSingleTap = this.activePointers.size === 1 && !this.dragMoved;
+    const wasSingleTap = this.activePointers.size === 1 && !this.dragMoved && !this.isSteering;
     this.activePointers.delete(e.pointerId);
 
-    if (wasSingleTap && this.containerEl) {
-      const rect = this.app.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const wx = (sx - this.worldContainer.position.x) / this.zoom;
-      const wy = (sy - this.worldContainer.position.y) / this.zoom;
-      const tile = worldToTile(wx, wy);
-      this.callbacks.onTileTap(tile.tx, tile.ty);
+    if (wasSingleTap && !this.mapNavigationMode) {
+      const tile = this.clientToTile(e.clientX, e.clientY);
+      if (tile) {
+        this.callbacks.onTileTap(tile.tx, tile.ty);
+      }
     }
 
     if (this.activePointers.size === 0) {
       this.dragStart = null;
       this.lastPanPoint = null;
+      this.holdClientPos = null;
+      this.holdElapsed = 0;
+      this.isSteering = false;
+      this.lastSteerTile = null;
       this.lastPinchDist = null;
       this.dragMoved = false;
     } else if (this.activePointers.size === 1) {
       const remaining = Array.from(this.activePointers.values())[0]!;
       this.lastPanPoint = { ...remaining };
+      this.holdClientPos = { ...remaining };
       this.lastPinchDist = null;
     }
   };
