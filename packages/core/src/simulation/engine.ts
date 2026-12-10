@@ -46,7 +46,12 @@ import {
   createDialogueSession,
 } from '../npcs/dialogue.js';
 import { NpcManager } from '../npcs/npcManager.js';
-import { findPath, findPathToAdjacent } from '../pathfinding/astar.js';
+import {
+  findPath,
+  findPathToAdjacent,
+  hasClearWalkableLine,
+  smoothPath,
+} from '../pathfinding/astar.js';
 import { CAR_DRIVE_TILES_PER_REAL_SECOND, findCarPath } from '../pathfinding/carNav.js';
 import { hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
@@ -526,6 +531,9 @@ export class GameEngine {
       return false;
     }
 
+    const tileX = Math.round(tx);
+    const tileY = Math.round(ty);
+
     this.activeMenu = null;
     this.player.pendingNpcId = null;
     this.player.pendingBoardCar = false;
@@ -536,7 +544,7 @@ export class GameEngine {
         (x, y) => this.world.getTile(x, y),
         this.getBlockedNpcTileKeys(),
         { tx: this.car.tileX, ty: this.car.tileY },
-        { tx, ty },
+        { tx: tileX, ty: tileY },
       );
       if (carPath.length === 0) {
         return false;
@@ -548,32 +556,27 @@ export class GameEngine {
       return true;
     }
 
-    // Turn toward tapped tile even if stationary
-    if (tx !== this.player.tileX || ty !== this.player.tileY) {
-      this.setFacing(tx - this.player.tileX, ty - this.player.tileY);
+    // Turn toward tapped point even if stationary
+    if (Math.hypot(tx - this.player.x, ty - this.player.y) > 0.01) {
+      this.setFacing(tx - this.player.x, ty - this.player.y);
     }
 
     // Tapping directly on the parked car boards it
-    if (
-      Math.abs(tx - this.car.tileX) <= 1 &&
-      Math.abs(ty - this.car.tileY) <= 1 &&
-      tx === this.car.tileX &&
-      ty === this.car.tileY
-    ) {
+    if (tileX === this.car.tileX && tileY === this.car.tileY) {
       return this.enterCar();
     }
 
-    const npc = this.npcManager.getVisibleNpcAtTile(tx, ty);
+    const npc = this.npcManager.getVisibleNpcAtTile(tileX, tileY);
     if (npc) {
       return this.interactWithNpc(npc.id);
     }
 
-    const poi = this.world.getPoiAt(tx, ty);
+    const poi = this.world.getPoiAt(tileX, tileY);
     if (poi) {
       return this.triggerPoiAction(poi.id);
     }
 
-    const building = this.world.getBuildingAt(tx, ty);
+    const building = this.world.getBuildingAt(tileX, tileY);
     if (building && building.poiId) {
       return this.triggerPoiAction(building.poiId);
     }
@@ -611,43 +614,69 @@ export class GameEngine {
       }
     }
 
-    const furniture = this.world.getFurnitureAt(tx, ty);
+    const furniture = this.world.getFurnitureAt(tileX, tileY);
     if (furniture && furniture.interactive) {
       return this.triggerFurnitureAction(furniture.id);
     }
 
-    if (!this.world.isWalkable(tx, ty)) {
+    if (!this.world.isWalkable(tileX, tileY)) {
       return false;
     }
 
-    const path = findPath(
-      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+    if (Math.hypot(tx - this.player.x, ty - this.player.y) < 0.04) {
+      return false;
+    }
+
+    const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+      this.world.canStepBetween(fx, fy, nx, ny);
+    const isWalkable = (x: number, y: number) => this.world.isWalkable(x, y);
+
+    // Direct 360-degree straight line if completely unobstructed!
+    if (hasClearWalkableLine(canStep, isWalkable, this.player.x, this.player.y, tx, ty)) {
+      this.player.insidePoiId = null;
+      this.player.activeAction = null;
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.path = [{ tx, ty }];
+      return true;
+    }
+
+    const rawPath = findPath(
+      canStep,
       { tx: this.player.tileX, ty: this.player.tileY },
-      { tx, ty },
+      { tx: tileX, ty: tileY },
     );
 
-    if (path.length === 0) {
+    if (rawPath.length === 0) {
       return false;
     }
+
+    const smoothed = smoothPath(canStep, isWalkable, this.player.x, this.player.y, rawPath, {
+      tx,
+      ty,
+    });
 
     this.player.insidePoiId = null;
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
-    this.player.path = path;
+    this.player.path = smoothed;
     return true;
   }
 
   /**
-   * Continuous hold-and-drag movement toward a world tile.
+   * Continuous hold-and-drag movement toward an exact world point.
    * Avoids accidentally triggering POIs, furniture menus, or locked-door log spam
-   * while dragging, and falls back to the nearest walkable tile along the ray if
+   * while dragging, and falls back to the nearest walkable point along the ray if
    * the pointer is currently over an unwalkable building or wall.
    */
   public steerTowardTile(tx: number, ty: number): boolean {
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
+
+    const tileX = Math.round(tx);
+    const tileY = Math.round(ty);
 
     this.activeMenu = null;
     this.player.pendingBoardCar = false;
@@ -657,7 +686,7 @@ export class GameEngine {
         (x, y) => this.world.getTile(x, y),
         this.getBlockedNpcTileKeys(),
         { tx: this.car.tileX, ty: this.car.tileY },
-        { tx, ty },
+        { tx: tileX, ty: tileY },
       );
       if (carPath.length === 0) {
         return false;
@@ -670,27 +699,37 @@ export class GameEngine {
       return true;
     }
 
-    const startX = this.player.tileX;
-    const startY = this.player.tileY;
-    if (tx === startX && ty === startY) {
+    const startX = this.player.x;
+    const startY = this.player.y;
+    if (Math.hypot(tx - startX, ty - startY) < 0.08) {
       return false;
     }
 
     this.setFacing(tx - startX, ty - startY);
 
-    let destTx = tx;
-    let destTy = ty;
+    const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+      this.world.canStepBetween(fx, fy, nx, ny);
+    const isWalkable = (x: number, y: number) => this.world.isWalkable(x, y);
 
-    if (!this.world.isWalkable(destTx, destTy)) {
-      const steps = Math.max(Math.abs(tx - startX), Math.abs(ty - startY));
+    let destX = tx;
+    let destY = ty;
+    let destTileX = tileX;
+    let destTileY = tileY;
+
+    if (!isWalkable(destTileX, destTileY)) {
+      const steps = Math.max(4, Math.ceil(Math.hypot(tx - startX, ty - startY) * 2));
       let found = false;
       for (let i = steps - 1; i >= 1; i -= 1) {
         const t = i / steps;
-        const candX = Math.round(startX + (tx - startX) * t);
-        const candY = Math.round(startY + (ty - startY) * t);
-        if ((candX !== startX || candY !== startY) && this.world.isWalkable(candX, candY)) {
-          destTx = candX;
-          destTy = candY;
+        const candX = startX + (tx - startX) * t;
+        const candY = startY + (ty - startY) * t;
+        const cTileX = Math.round(candX);
+        const cTileY = Math.round(candY);
+        if (Math.hypot(candX - startX, candY - startY) > 0.1 && isWalkable(cTileX, cTileY)) {
+          destX = candX;
+          destY = candY;
+          destTileX = cTileX;
+          destTileY = cTileY;
           found = true;
           break;
         }
@@ -700,13 +739,22 @@ export class GameEngine {
       }
     }
 
-    const path = findPath(
-      (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
-      { tx: startX, ty: startY },
-      { tx: destTx, ty: destTy },
+    if (hasClearWalkableLine(canStep, isWalkable, startX, startY, destX, destY)) {
+      this.player.insidePoiId = null;
+      this.player.activeAction = null;
+      this.player.pendingPoiId = null;
+      this.player.pendingFurnitureId = null;
+      this.player.path = [{ tx: destX, ty: destY }];
+      return true;
+    }
+
+    const rawPath = findPath(
+      canStep,
+      { tx: this.player.tileX, ty: this.player.tileY },
+      { tx: destTileX, ty: destTileY },
     );
 
-    if (path.length === 0) {
+    if (rawPath.length === 0) {
       return false;
     }
 
@@ -714,7 +762,10 @@ export class GameEngine {
     this.player.activeAction = null;
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
-    this.player.path = path;
+    this.player.path = smoothPath(canStep, isWalkable, startX, startY, rawPath, {
+      tx: destX,
+      ty: destY,
+    });
     return true;
   }
 
@@ -1315,42 +1366,46 @@ export class GameEngine {
         }
       }
 
-      // Auto-open closed doors when stepping across them on foot
-      if (!this.car.inCar) {
-        const crossingEdge = this.world.getEdgeBetween(
-          this.player.tileX,
-          this.player.tileY,
-          nextTile.tx,
-          nextTile.ty,
-        );
-        if (crossingEdge === 'door_closed') {
-          const doorKey = this.world.setEdgeBetween(
-            this.player.tileX,
-            this.player.tileY,
-            nextTile.tx,
-            nextTile.ty,
-            'door_open',
-          );
-          if (doorKey) {
-            this.openDoors.add(doorKey);
-          }
-          tileChanged = true;
-        }
-      }
+      const prevTileX = this.player.tileX;
+      const prevTileY = this.player.tileY;
 
       if (dist <= remainingMove) {
         this.player.x = nextTile.tx;
         this.player.y = nextTile.ty;
-        this.player.tileX = nextTile.tx;
-        this.player.tileY = nextTile.ty;
         this.player.path.shift();
-        this.player.stepsTaken += 1;
         remainingMove -= dist;
-        tileChanged = true;
       } else {
         this.player.x += (dx / dist) * remainingMove;
         this.player.y += (dy / dist) * remainingMove;
         remainingMove = 0;
+      }
+
+      const nextDiscreteX = Math.round(this.player.x);
+      const nextDiscreteY = Math.round(this.player.y);
+
+      if (nextDiscreteX !== prevTileX || nextDiscreteY !== prevTileY) {
+        // Auto-open closed doors when stepping across them on foot
+        if (!this.car.inCar) {
+          const checkAndOpenDoor = (fx: number, fy: number, tx: number, ty: number) => {
+            if (this.world.getEdgeBetween(fx, fy, tx, ty) === 'door_closed') {
+              const doorKey = this.world.setEdgeBetween(fx, fy, tx, ty, 'door_open');
+              if (doorKey) {
+                this.openDoors.add(doorKey);
+              }
+            }
+          };
+          if (Math.abs(nextDiscreteX - prevTileX) + Math.abs(nextDiscreteY - prevTileY) === 1) {
+            checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, nextDiscreteY);
+          } else {
+            checkAndOpenDoor(prevTileX, prevTileY, nextDiscreteX, prevTileY);
+            checkAndOpenDoor(prevTileX, prevTileY, prevTileX, nextDiscreteY);
+          }
+        }
+
+        this.player.tileX = nextDiscreteX;
+        this.player.tileY = nextDiscreteY;
+        this.player.stepsTaken += 1;
+        tileChanged = true;
       }
 
       if (this.car.inCar) {

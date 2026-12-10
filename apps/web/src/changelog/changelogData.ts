@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.2',
+    date: '10/12/2026',
+    title: 'Navegação Livre Sub-Tile e Sinais Sutis',
+    highlights: [
+      'Movimentação livre e contínua em 360°: o personagem vai exatamente para o ponto onde você clicou ou arrastou, sem ficar preso ao centro de cada quadrado.',
+      'Desvio suave de paredes e obstáculos com suavização de rota (string-pulling) até o ponto exato do toque.',
+      'Indicadores de navegação mais sutis e discretos no chão, desaparecendo suavemente ao chegar no destino.',
+    ],
+  },
   {
     version: '1.0.1',
     date: '10/12/2026',
