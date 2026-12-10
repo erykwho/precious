@@ -145,15 +145,22 @@ export class GameEngine {
     this.speed = 1;
     this.clock = createClock(0);
     // Start on the sidewalk right in front of the player's house front door (6, 9), facing north
+    const initialSpawn = this.world.isTileEscapable(6, 9)
+      ? { tx: 6, ty: 9 }
+      : this.world.findNearestSafeOutdoorTile(6, 9);
+    const initialCar = this.world.isSafeRoadTile(6, 12)
+      ? { tx: 6, ty: 12 }
+      : this.world.findNearestSafeRoadTile(6, 12);
+
     this.player = {
-      x: 6,
-      y: 9,
-      tileX: 6,
-      tileY: 9,
+      x: initialSpawn.tx,
+      y: initialSpawn.ty,
+      tileX: initialSpawn.tx,
+      tileY: initialSpawn.ty,
       facingX: 0,
       facingY: -1,
       facingDir: 'NE',
-      currentBuildingId: null,
+      currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
       pendingPoiId: null,
@@ -170,10 +177,10 @@ export class GameEngine {
       stepsTaken: 0,
     };
     this.car = {
-      x: 6,
-      y: 12,
-      tileX: 6,
-      tileY: 12,
+      x: initialCar.tx,
+      y: initialCar.ty,
+      tileX: initialCar.tx,
+      tileY: initialCar.ty,
       facingDir: 'SE',
       inCar: false,
     };
@@ -238,13 +245,44 @@ export class GameEngine {
       : createStarterFridgeStock();
     engine.activeMenu = null;
 
-    const building = engine.world.getBuildingAt(saved.tileX, saved.tileY);
+    const rawCarTx = saved.carTileX ?? 6;
+    const rawCarTy = saved.carTileY ?? 12;
+    const carValid = engine.world.isSafeRoadTile(rawCarTx, rawCarTy);
+    const safeCar = carValid
+      ? { tx: rawCarTx, ty: rawCarTy }
+      : engine.world.findNearestSafeRoadTile(rawCarTx, rawCarTy);
+
+    const inCar = Boolean(saved.inCar);
+    let playerTx = saved.tileX;
+    let playerTy = saved.tileY;
+    let rescuedPosition = false;
+
+    if (inCar) {
+      const playerSyncedToValidCar =
+        carValid &&
+        Number.isInteger(saved.tileX) &&
+        Number.isInteger(saved.tileY) &&
+        saved.tileX === safeCar.tx &&
+        saved.tileY === safeCar.ty;
+      playerTx = safeCar.tx;
+      playerTy = safeCar.ty;
+      if (!playerSyncedToValidCar) {
+        rescuedPosition = true;
+      }
+    } else if (!engine.world.isTileEscapable(saved.tileX, saved.tileY)) {
+      const rescued = engine.world.findNearestSafeOutdoorTile(saved.tileX, saved.tileY);
+      playerTx = rescued.tx;
+      playerTy = rescued.ty;
+      rescuedPosition = true;
+    }
+
+    const building = engine.world.getBuildingAt(playerTx, playerTy);
 
     engine.player = {
-      x: saved.tileX,
-      y: saved.tileY,
-      tileX: saved.tileX,
-      tileY: saved.tileY,
+      x: playerTx,
+      y: playerTy,
+      tileX: playerTx,
+      tileY: playerTy,
       facingX: fx / fLen,
       facingY: fy / fLen,
       facingDir: vectorToFacingDirection(fx, fy),
@@ -264,15 +302,13 @@ export class GameEngine {
       },
       stepsTaken: Math.max(0, saved.stepsTaken),
     };
-    const carTx = saved.carTileX ?? 6;
-    const carTy = saved.carTileY ?? 12;
     engine.car = {
-      x: carTx,
-      y: carTy,
-      tileX: carTx,
-      tileY: carTy,
+      x: safeCar.tx,
+      y: safeCar.ty,
+      tileX: safeCar.tx,
+      tileY: safeCar.ty,
       facingDir: 'SE',
-      inCar: Boolean(saved.inCar),
+      inCar,
     };
     engine.activeEvent = null;
     engine.eventRollCounter = saved.eventRollCounter ?? 0;
@@ -282,6 +318,10 @@ export class GameEngine {
     engine.logs = saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }));
     engine.nextLogId =
       engine.logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+
+    if (rescuedPosition) {
+      engine.pushLog('Posição ajustada para um ponto seguro.');
+    }
 
     engine.recomputeVisibility();
     engine.npcManager.syncNearbyResidents(
@@ -526,10 +566,49 @@ export class GameEngine {
     return this.car.inCar ? this.exitCar() : this.enterCar();
   }
 
+  private ensureSafePlayerPosition(): boolean {
+    if (this.car.inCar) {
+      if (!this.world.isSafeRoadTile(this.car.tileX, this.car.tileY)) {
+        const rescuedCar = this.world.findNearestSafeRoadTile(this.car.tileX, this.car.tileY);
+        this.car.x = rescuedCar.tx;
+        this.car.y = rescuedCar.ty;
+        this.car.tileX = rescuedCar.tx;
+        this.car.tileY = rescuedCar.ty;
+        this.player.x = rescuedCar.tx;
+        this.player.y = rescuedCar.ty;
+        this.player.tileX = rescuedCar.tx;
+        this.player.tileY = rescuedCar.ty;
+        this.player.currentBuildingId = null;
+        this.player.path = [];
+        this.recomputeVisibility();
+        this.pushLog('Posição ajustada para um ponto seguro.');
+        return true;
+      }
+      return false;
+    }
+
+    if (!this.world.isTileEscapable(this.player.tileX, this.player.tileY)) {
+      const rescued = this.world.findNearestSafeOutdoorTile(this.player.tileX, this.player.tileY);
+      this.player.x = rescued.tx;
+      this.player.y = rescued.ty;
+      this.player.tileX = rescued.tx;
+      this.player.tileY = rescued.ty;
+      this.player.currentBuildingId = this.world.getBuildingAt(rescued.tx, rescued.ty)?.id ?? null;
+      this.player.path = [];
+      this.recomputeVisibility();
+      this.pushLog('Posição ajustada para um ponto seguro.');
+      return true;
+    }
+
+    return false;
+  }
+
   public setTargetTile(tx: number, ty: number): boolean {
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
+
+    this.ensureSafePlayerPosition();
 
     const tileX = Math.round(tx);
     const tileY = Math.round(ty);
@@ -671,6 +750,8 @@ export class GameEngine {
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
+
+    this.ensureSafePlayerPosition();
 
     const tileX = Math.round(tx);
     const tileY = Math.round(ty);

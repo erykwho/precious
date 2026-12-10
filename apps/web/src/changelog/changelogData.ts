@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.1',
+    date: '10/12/2026',
+    title: 'Correção de Navegação e Resgate Automático de Posição',
+    highlights: [
+      'Corrigido o bug que impedia o personagem de se mover quando um save antigo carregava fora dos limites do mapa ou sobre novos prédios, móveis sólidos, mobiliário urbano ou veículos estacionados.',
+      'Validação determinística no carregamento de saves e no spawn inicial: posições inválidas ou presas (inclusive em casas vizinhas trancadas) são automaticamente ajustadas para o ponto externo caminhável mais próximo, mantendo intactos saves válidos dentro de casa ou de estabelecimentos entráveis.',
+      'Validação e resgate automático da posição do carro para a rua livre mais próxima em saves com coordenadas inválidas.',
+      'Proteção de auto-resgate em tempo de execução ao tocar ou arrastar para andar/dirigir, garantindo que o personagem nunca fique travado silenciosamente.',
+    ],
+  },
   {
     version: '1.3.0',
     date: '10/12/2026',
