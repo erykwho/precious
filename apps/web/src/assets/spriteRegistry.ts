@@ -1,5 +1,11 @@
-import { Assets, Texture } from 'pixi.js';
+import { Assets, Rectangle, Texture } from 'pixi.js';
 import type { BuildingPalette, FacingDirection, FurnitureKind, TileKind } from '@precious/core';
+
+export const PLAYER_WALK_FRAMES = 8;
+const PLAYER_SHEET_URL = '/assets/sprites-v2/player_walk_sheet.png';
+const PLAYER_CELL_W = 96;
+const PLAYER_CELL_H = 128;
+const SHEET_DIRECTION_ROWS: ReadonlyArray<FacingDirection> = ['NE', 'SE', 'SW', 'NW'];
 
 export type SpriteId =
   | 'floor_grass'
@@ -70,6 +76,8 @@ export interface SpriteAtlas {
   getRoof(palette: BuildingPalette): Texture;
   getFurniture(kind: FurnitureKind): Texture;
   getPlayer(dir: FacingDirection): Texture;
+  /** frameIndex: 0 = idle, 1..8 = 8-frame walk cycle */
+  getPlayerFrame(dir: FacingDirection, frameIndex: number): Texture;
 }
 
 const FLOOR_MAP: Record<TileKind, SpriteId> = {
@@ -116,13 +124,40 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
   const entries = Object.entries(SPRITE_FILES) as Array<[SpriteId, string]>;
   const textures = new Map<SpriteId, Texture>();
 
-  await Promise.all(
-    entries.map(async ([id, url]) => {
+  const [walkSheet] = await Promise.all([
+    Assets.load<Texture>(PLAYER_SHEET_URL),
+    ...entries.map(async ([id, url]) => {
       const tex = await Assets.load<Texture>(url);
       tex.source.scaleMode = 'linear';
       textures.set(id, tex);
     }),
-  );
+  ]);
+
+  walkSheet.source.scaleMode = 'linear';
+  const playerFrames: Record<FacingDirection, Texture[]> = {
+    NE: [],
+    SE: [],
+    SW: [],
+    NW: [],
+  };
+
+  SHEET_DIRECTION_ROWS.forEach((dir, rowIdx) => {
+    const frames: Texture[] = [];
+    for (let col = 0; col <= PLAYER_WALK_FRAMES; col += 1) {
+      frames.push(
+        new Texture({
+          source: walkSheet.source,
+          frame: new Rectangle(
+            col * PLAYER_CELL_W,
+            rowIdx * PLAYER_CELL_H,
+            PLAYER_CELL_W,
+            PLAYER_CELL_H,
+          ),
+        }),
+      );
+    }
+    playerFrames[dir] = frames;
+  });
 
   cachedAtlas = {
     get(id: SpriteId): Texture {
@@ -139,6 +174,11 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
     },
     getPlayer(dir: FacingDirection): Texture {
       return textures.get(PLAYER_DIR_MAP[dir]) ?? Texture.WHITE;
+    },
+    getPlayerFrame(dir: FacingDirection, frameIndex: number): Texture {
+      const list = playerFrames[dir];
+      const clamped = Math.max(0, Math.min(list.length - 1, frameIndex));
+      return list[clamped] ?? textures.get(PLAYER_DIR_MAP[dir]) ?? Texture.WHITE;
     },
   };
 

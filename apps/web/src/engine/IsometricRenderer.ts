@@ -19,7 +19,7 @@ import {
   chunkKey,
   tileKey,
 } from '@precious/core';
-import { SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
+import { PLAYER_WALK_FRAMES, SpriteAtlas, loadSpriteAtlas } from '../assets/spriteRegistry';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTile } from './isoMath';
 
 const MIN_ZOOM = 0.6;
@@ -235,6 +235,7 @@ export class IsometricRenderer {
   private zoom = 1.25;
   private followPlayer = true;
   private animTime = 0;
+  private walkAnimTime = 0;
   private lastSeed = '';
 
   // Pointer & touch gesture tracking
@@ -345,7 +346,7 @@ export class IsometricRenderer {
     this.syncChunks(visibleChunks);
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
     this.renderPath(snapshot);
-    this.renderActors(snapshot);
+    this.renderActors(snapshot, dtSeconds);
     this.updateCamera(snapshot);
     this.renderDayNightOverlay(snapshot);
   }
@@ -708,17 +709,24 @@ export class IsometricRenderer {
     }
   }
 
-  private renderActors(snapshot: GameSnapshot): void {
+  private renderActors(snapshot: GameSnapshot, dtSeconds: number): void {
     const atlas = this.atlas!;
     const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
     const isMoving = snapshot.player.path.length > 0 && snapshot.speed > 0;
-    const bob = isMoving ? Math.abs(Math.sin(this.animTime * 11)) * 3.5 : 0;
 
-    this.playerSprite.texture = atlas.getPlayer(snapshot.player.facingDir);
+    let frameIdx = 0;
+    if (isMoving) {
+      this.walkAnimTime += dtSeconds * snapshot.speed;
+      frameIdx = 1 + (Math.floor(this.walkAnimTime * 11) % PLAYER_WALK_FRAMES);
+    } else {
+      this.walkAnimTime = 0;
+    }
+
+    this.playerSprite.texture = atlas.getPlayerFrame(snapshot.player.facingDir, frameIdx);
     this.playerSprite.width = 48;
     this.playerSprite.height = 64;
     this.playerSprite.tint = snapshot.status === 'dead' ? 0x64748b : 0xffffff;
-    this.playerContainer.position.set(pos.x, pos.y - bob);
+    this.playerContainer.position.set(pos.x, pos.y);
     this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
 
     this.playerOverlay.clear();
