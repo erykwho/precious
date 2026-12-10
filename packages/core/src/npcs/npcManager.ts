@@ -23,6 +23,7 @@ const MAX_ACTIVE_NPCS = 18;
 const ROAM_RADIUS_TILES = 14;
 const ACTIVITY_SEARCH_RADIUS_TILES = 32;
 const ACTIVITY_PATH_MAX_EXPANDED = 800;
+const HOME_PATH_MAX_EXPANDED = 3000;
 
 const SHOP_BUILDING_KINDS = new Set<BuildingKind>([
   'market_building',
@@ -255,7 +256,7 @@ export class NpcManager {
             (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
             { tx: npc.tileX, ty: npc.tileY },
             npc.homeDoorTile,
-            ACTIVITY_PATH_MAX_EXPANDED,
+            HOME_PATH_MAX_EXPANDED,
           );
           if (pathHome.length > 0) {
             npc.path = pathHome;
@@ -268,6 +269,7 @@ export class NpcManager {
           } else {
             npc.path = [];
             npc.pendingDest = null;
+            npc.activity = 'idle';
             npc.idleRemainingSec = isStorm ? 0.25 : 0.75;
           }
         } else if (npc.path.length === 0) {
@@ -324,6 +326,7 @@ export class NpcManager {
       }
 
       npc.decisionCounter += 1;
+      npc.activity = 'idle';
       npc.seatFacing = undefined;
       npc.activityTarget = undefined;
 
@@ -336,7 +339,7 @@ export class NpcManager {
             (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
             { tx: npc.tileX, ty: npc.tileY },
             npc.homeDoorTile,
-            ACTIVITY_PATH_MAX_EXPANDED,
+            HOME_PATH_MAX_EXPANDED,
           );
           if (pathHome.length > 0) {
             npc.path = pathHome;
@@ -347,7 +350,14 @@ export class NpcManager {
               goingHome: true,
             };
           } else {
-            npc.idleRemainingSec = 4;
+            // Safety net: if home is genuinely unreachable even with full budget, shelter cleanly
+            npc.x = npc.homeDoorTile.tx;
+            npc.y = npc.homeDoorTile.ty;
+            npc.tileX = npc.homeDoorTile.tx;
+            npc.tileY = npc.homeDoorTile.ty;
+            npc.path = [];
+            npc.pendingDest = null;
+            npc.activity = 'at_home';
           }
         }
         continue;
@@ -467,7 +477,10 @@ export class NpcManager {
       if (prop.kind !== 'bench' || prop.cityId !== npc.homeCityId) {
         continue;
       }
-      if (Math.hypot(prop.tx - npc.tileX, prop.ty - npc.tileY) > ACTIVITY_SEARCH_RADIUS_TILES) {
+      if (
+        Math.hypot(prop.tx - npc.homeDoorTile.tx, prop.ty - npc.homeDoorTile.ty) >
+        ACTIVITY_SEARCH_RADIUS_TILES
+      ) {
         continue;
       }
 
@@ -542,7 +555,10 @@ export class NpcManager {
       if (tx === npc.tileX && ty === npc.tileY) {
         continue;
       }
-      if (Math.hypot(tx - npc.tileX, ty - npc.tileY) > ACTIVITY_SEARCH_RADIUS_TILES) {
+      if (
+        Math.hypot(tx - npc.homeDoorTile.tx, ty - npc.homeDoorTile.ty) >
+        ACTIVITY_SEARCH_RADIUS_TILES
+      ) {
         continue;
       }
       if (!world.isWalkable(tx, ty) || world.isInteriorTile(tx, ty)) {
@@ -577,7 +593,8 @@ export class NpcManager {
       (p) =>
         PLAZA_LANDMARK_KINDS.has(p.kind) &&
         p.cityId === npc.homeCityId &&
-        Math.hypot(p.tx - npc.tileX, p.ty - npc.tileY) <= ACTIVITY_SEARCH_RADIUS_TILES,
+        Math.hypot(p.tx - npc.homeDoorTile.tx, p.ty - npc.homeDoorTile.ty) <=
+          ACTIVITY_SEARCH_RADIUS_TILES,
     );
 
     if (landmarks.length === 0) {

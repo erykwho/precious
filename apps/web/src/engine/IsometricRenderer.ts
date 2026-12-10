@@ -1454,11 +1454,11 @@ export class IsometricRenderer {
 
     // Rain / storm umbrella for outdoor NPCs
     if ((weatherKind === 'rain' || weatherKind === 'storm') && npc.activity !== 'at_home') {
-      const uDrop = seatDrop + bob;
-      g.moveTo(6.2, -17 - uDrop)
-        .lineTo(2, -46 + seatDrop - bob)
+      const yOffset = seatDrop - bob;
+      g.moveTo(6.2, -17 + yOffset)
+        .lineTo(2, -46 + yOffset)
         .stroke({ color: 0x334155, width: 1.3 });
-      g.ellipse(1.5, -45.5 + seatDrop - bob, 11.5, 4.8)
+      g.ellipse(1.5, -45.5 + yOffset, 11.5, 4.8)
         .fill(accentHex)
         .stroke({ color: shadeHex(accentHex, 0.7), width: 1 });
     }

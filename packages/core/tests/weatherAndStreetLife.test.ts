@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   GameEngine,
+  NpcManager,
   SavedLifeState,
   WEATHER_KINDS,
   WeatherKind,
   WeatherState,
+  WorldMap,
   createInitialWeather,
   isPrecipitating,
   sanitizeWeatherState,
@@ -116,6 +118,38 @@ describe('INV-BIZ-11: Deterministic Weather System & Persistence', () => {
     expect(malformedA).toEqual(malformedB);
     expect(WEATHER_KINDS).toContain(malformedA.kind);
     expect(malformedA.nextChangeMinute).toBeGreaterThan(120);
+  });
+
+  it('deterministically re-anchors weather after huge elapsed-time jumps without thrashing', () => {
+    const initial = createInitialWeather('jump-seed-1', 0);
+
+    for (const jumpMinute of [100_000, 1_000_000]) {
+      const jumpedA = stepWeather('jump-seed-1', initial, jumpMinute);
+      const jumpedB = stepWeather('jump-seed-1', initial, jumpMinute);
+
+      expect(jumpedA).toEqual(jumpedB);
+      expect(WEATHER_KINDS).toContain(jumpedA.kind);
+      expect(jumpedA.intensity).toBeGreaterThanOrEqual(0);
+      expect(jumpedA.intensity).toBeLessThanOrEqual(1);
+      expect(jumpedA.nextChangeMinute).toBeGreaterThan(jumpMinute);
+
+      // Subsequent ticks before nextChangeMinute must NOT thrash
+      const nextTick = stepWeather('jump-seed-1', jumpedA, jumpMinute + 1);
+      expect(nextTick).toEqual(jumpedA);
+
+      // Sanitize with stale nextChangeMinute also guarantees nextChangeMinute > elapsedMinutes
+      const sanitized = sanitizeWeatherState(
+        { kind: 'rain', intensity: 0.7, nextChangeMinute: 0 },
+        'sanitize-seed',
+        jumpMinute,
+      );
+      expect(sanitized.nextChangeMinute).toBeGreaterThan(jumpMinute);
+      expect(stepWeather('sanitize-seed', sanitized, jumpMinute + 1)).toEqual(sanitized);
+    }
+
+    // Non-finite elapsedMinutes returns current unchanged
+    expect(stepWeather('jump-seed-1', initial, Number.NaN)).toEqual(initial);
+    expect(stepWeather('jump-seed-1', initial, Number.POSITIVE_INFINITY)).toEqual(initial);
   });
 });
 
@@ -268,5 +302,64 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
       talkEngine.step(0.25);
     }
     expect(talkEngine.getSnapshot().npcs.find((n) => n.id === target!.id)).toBeUndefined();
+  });
+
+  it('never leaves an NPC in sitting without seatFacing or stale activity without activityTarget in Serra Verde', () => {
+    const world = new WorldMap('probe-m5-city-seed-1');
+    const manager = new NpcManager('probe-m5-city-seed-1');
+    manager.syncNearbyResidents(world, 48, 72, 10.0);
+
+    const clearWeather: WeatherState = {
+      kind: 'clear',
+      intensity: 0,
+      nextChangeMinute: 100_000,
+    };
+
+    let sawSitting = false;
+    // 240s daytime simulation (1200 ticks at dt=0.2s)
+    for (let tick = 0; tick < 1200; tick += 1) {
+      manager.step(world, 0.2, 10.0, clearWeather);
+      for (const npc of manager.getSnapshots()) {
+        if (npc.activity === 'sitting') {
+          sawSitting = true;
+          expect(npc.seatFacing).toBeDefined();
+          expect(['N', 'S', 'E', 'W']).toContain(npc.seatFacing);
+          expect(npc.activityTarget).toBeDefined();
+        } else if (npc.activity === 'visiting_shop' || npc.activity === 'plaza_social') {
+          expect(npc.activityTarget).toBeDefined();
+        }
+      }
+    }
+
+    expect(sawSitting).toBe(true);
+  });
+
+  it('shelters 100% of dispersed Serra Verde NPCs to at_home during a storm', () => {
+    const world = new WorldMap('probe-m5-allcity-storm');
+    const manager = new NpcManager('probe-m5-allcity-storm');
+    manager.syncNearbyResidents(world, 48, 72, 10.0);
+
+    const clearWeather: WeatherState = {
+      kind: 'clear',
+      intensity: 0,
+      nextChangeMinute: 100_000,
+    };
+    const stormWeather: WeatherState = {
+      kind: 'storm',
+      intensity: 0.95,
+      nextChangeMinute: 100_000,
+    };
+
+    // 120s clear daytime dispersion (600 ticks at dt=0.2s)
+    for (let tick = 0; tick < 600; tick += 1) {
+      manager.step(world, 0.2, 10.0, clearWeather);
+    }
+    expect(manager.getSnapshots().length).toBeGreaterThan(0);
+
+    // 200s storm sheltering (1000 ticks at dt=0.2s)
+    for (let tick = 0; tick < 1000; tick += 1) {
+      manager.step(world, 0.2, 10.5, stormWeather);
+    }
+    expect(manager.getSnapshots().length).toBe(0);
   });
 });

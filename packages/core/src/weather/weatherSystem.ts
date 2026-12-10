@@ -155,6 +155,24 @@ export function stepWeather(
     steps += 1;
   }
 
+  if (state.nextChangeMinute <= elapsedMinutes) {
+    const rng = createPrng(
+      hashCoords(
+        seedHash ^ WEATHER_SEED_SALT,
+        Math.floor(elapsedMinutes),
+        WEATHER_KIND_INDEX[state.kind],
+      ),
+    );
+    const nextKind = pickWeightedNextKind(state.kind, rng);
+    const intensity = rollIntensity(nextKind, rng);
+    const duration = rollDurationMinutes(rng);
+    state = {
+      kind: nextKind,
+      intensity,
+      nextChangeMinute: elapsedMinutes + duration,
+    };
+  }
+
   return state;
 }
 
