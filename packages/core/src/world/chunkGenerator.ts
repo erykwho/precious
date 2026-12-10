@@ -9,16 +9,26 @@ import {
   ParkedVehicle,
   Poi,
   StreetProp,
+  TileCoord,
   TileEdges,
   TileKind,
+  WORLD_SIZE_TILES,
   chunkKey,
   isEdgeBlockingMovement,
   isFurnitureBlockingMovement,
+  isInteriorFloorTile,
   isWalkableTileKind,
   tileKey,
   tileToChunkCoord,
   tileToLocalCoord,
 } from './types.js';
+
+const CARDINAL_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
 
 /**
  * Returns a fresh copy of the fixed 3-city world chunk for (cx, cy).
@@ -266,6 +276,183 @@ export class WorldMap {
     }
     const edge = this.getEdgeBetween(fromTx, fromTy, toTx, toTy);
     return !isEdgeBlockingMovement(edge);
+  }
+
+  public isTileEscapable(tx: number, ty: number): boolean {
+    if (!Number.isInteger(tx) || !Number.isInteger(ty)) {
+      return false;
+    }
+    if (!isInsideFixedWorld(tx, ty) || !this.isWalkable(tx, ty)) {
+      return false;
+    }
+
+    let hasStepNeighbor = false;
+    for (const [dx, dy] of CARDINAL_OFFSETS) {
+      if (this.canStepBetween(tx, ty, tx + dx, ty + dy)) {
+        hasStepNeighbor = true;
+        break;
+      }
+    }
+    if (!hasStepNeighbor) {
+      return false;
+    }
+
+    const startsInside = this.isInteriorTile(tx, ty) || isInteriorFloorTile(this.getTile(tx, ty));
+    const maxNodes = startsInside ? 256 : 16;
+    const minOutdoorReachable = 4;
+
+    const visited = new Set<string>([tileKey(tx, ty)]);
+    const queue: Array<[number, number]> = [[tx, ty]];
+    let head = 0;
+
+    while (head < queue.length && visited.size < maxNodes) {
+      const current = queue[head];
+      head += 1;
+      if (!current) {
+        break;
+      }
+      const [cx, cy] = current;
+
+      for (const [dx, dy] of CARDINAL_OFFSETS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const nKey = tileKey(nx, ny);
+        if (visited.has(nKey)) {
+          continue;
+        }
+        if (!this.canStepBetween(cx, cy, nx, ny)) {
+          continue;
+        }
+        visited.add(nKey);
+        if (startsInside) {
+          if (!this.isInteriorTile(nx, ny) && !isInteriorFloorTile(this.getTile(nx, ny))) {
+            return true;
+          }
+        } else if (visited.size >= minOutdoorReachable) {
+          return true;
+        }
+        if (visited.size >= maxNodes) {
+          break;
+        }
+        queue.push([nx, ny]);
+      }
+    }
+
+    return startsInside ? false : visited.size >= minOutdoorReachable;
+  }
+
+  public findNearestSafeOutdoorTile(
+    tx: number,
+    ty: number,
+    fallback: TileCoord = { tx: 6, ty: 9 },
+  ): TileCoord {
+    const hasFiniteCoords = Number.isFinite(tx) && Number.isFinite(ty);
+    const startX = hasFiniteCoords
+      ? Math.max(0, Math.min(WORLD_SIZE_TILES - 1, Math.round(tx)))
+      : fallback.tx;
+    const startY = hasFiniteCoords
+      ? Math.max(0, Math.min(WORLD_SIZE_TILES - 1, Math.round(ty)))
+      : fallback.ty;
+
+    const isSafeOutdoor = (x: number, y: number): boolean =>
+      isInsideFixedWorld(x, y) &&
+      !this.isInteriorTile(x, y) &&
+      !isInteriorFloorTile(this.getTile(x, y)) &&
+      this.isTileEscapable(x, y);
+
+    if (isSafeOutdoor(startX, startY)) {
+      return { tx: startX, ty: startY };
+    }
+
+    const maxRadius = 48;
+    for (let r = 1; r <= maxRadius; r += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const nx = startX + dx;
+        const topY = startY - r;
+        if (isSafeOutdoor(nx, topY)) {
+          return { tx: nx, ty: topY };
+        }
+        const botY = startY + r;
+        if (isSafeOutdoor(nx, botY)) {
+          return { tx: nx, ty: botY };
+        }
+      }
+      for (let dy = -r + 1; dy <= r - 1; dy += 1) {
+        const ny = startY + dy;
+        const leftX = startX - r;
+        if (isSafeOutdoor(leftX, ny)) {
+          return { tx: leftX, ty: ny };
+        }
+        const rightX = startX + r;
+        if (isSafeOutdoor(rightX, ny)) {
+          return { tx: rightX, ty: ny };
+        }
+      }
+    }
+
+    if (isSafeOutdoor(fallback.tx, fallback.ty)) {
+      return { tx: fallback.tx, ty: fallback.ty };
+    }
+    return { tx: 6, ty: 9 };
+  }
+
+  public isSafeRoadTile(tx: number, ty: number): boolean {
+    return (
+      Number.isInteger(tx) &&
+      Number.isInteger(ty) &&
+      isInsideFixedWorld(tx, ty) &&
+      this.getTile(tx, ty) === 'road' &&
+      this.isWalkable(tx, ty)
+    );
+  }
+
+  public findNearestSafeRoadTile(
+    tx: number,
+    ty: number,
+    fallback: TileCoord = { tx: 6, ty: 12 },
+  ): TileCoord {
+    const hasFiniteCoords = Number.isFinite(tx) && Number.isFinite(ty);
+    const startX = hasFiniteCoords
+      ? Math.max(0, Math.min(WORLD_SIZE_TILES - 1, Math.round(tx)))
+      : fallback.tx;
+    const startY = hasFiniteCoords
+      ? Math.max(0, Math.min(WORLD_SIZE_TILES - 1, Math.round(ty)))
+      : fallback.ty;
+
+    if (this.isSafeRoadTile(startX, startY)) {
+      return { tx: startX, ty: startY };
+    }
+
+    const maxRadius = 48;
+    for (let r = 1; r <= maxRadius; r += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const nx = startX + dx;
+        const topY = startY - r;
+        if (this.isSafeRoadTile(nx, topY)) {
+          return { tx: nx, ty: topY };
+        }
+        const botY = startY + r;
+        if (this.isSafeRoadTile(nx, botY)) {
+          return { tx: nx, ty: botY };
+        }
+      }
+      for (let dy = -r + 1; dy <= r - 1; dy += 1) {
+        const ny = startY + dy;
+        const leftX = startX - r;
+        if (this.isSafeRoadTile(leftX, ny)) {
+          return { tx: leftX, ty: ny };
+        }
+        const rightX = startX + r;
+        if (this.isSafeRoadTile(rightX, ny)) {
+          return { tx: rightX, ty: ny };
+        }
+      }
+    }
+
+    if (this.isSafeRoadTile(fallback.tx, fallback.ty)) {
+      return { tx: fallback.tx, ty: fallback.ty };
+    }
+    return { tx: 6, ty: 12 };
   }
 
   public getPoiAt(tx: number, ty: number): Poi | null {
