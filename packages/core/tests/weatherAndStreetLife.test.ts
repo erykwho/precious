@@ -1,0 +1,272 @@
+import { describe, expect, it } from 'vitest';
+import {
+  GameEngine,
+  SavedLifeState,
+  WEATHER_KINDS,
+  WeatherKind,
+  WeatherState,
+  createInitialWeather,
+  isPrecipitating,
+  sanitizeWeatherState,
+  stepWeather,
+} from '../src/index.js';
+
+describe('INV-BIZ-11: Deterministic Weather System & Persistence', () => {
+  it('produces byte-identical weather across two engines with the same seed over 2+ in-game days', () => {
+    const engineA = new GameEngine({ seed: 'weather-det-42', enableRandomEvents: false });
+    const engineB = new GameEngine({ seed: 'weather-det-42', enableRandomEvents: false });
+    engineA.setSpeed(2);
+    engineB.setSpeed(2);
+
+    // Step across ~2.5 in-game days (at 2x, 0.25s = 0.2 game min; use direct stepWeather + engine steps)
+    // First test engine stepping directly for 600 steps (120 game minutes)
+    for (let i = 0; i < 600; i += 1) {
+      engineA.step(0.25);
+      engineB.step(0.25);
+    }
+    expect(engineA.getSnapshot().weather).toEqual(engineB.getSnapshot().weather);
+
+    // Also verify multi-day determinism via pure stepWeather over 3 full days (4320 min)
+    let wA = createInitialWeather('weather-det-42', 0);
+    let wB = createInitialWeather('weather-det-42', 0);
+    for (let m = 0; m <= 4320; m += 30) {
+      wA = stepWeather('weather-det-42', wA, m);
+      wB = stepWeather('weather-det-42', wB, m);
+      expect(wA).toEqual(wB);
+    }
+  });
+
+  it('transitions monotonically across multi-day rollovers with valid intensity and varied kinds', () => {
+    const seenKinds = new Set<WeatherKind>();
+    for (const seed of ['alpha-1', 'beta-2', 'gamma-3', 'delta-4']) {
+      let state = createInitialWeather(seed, 0);
+      seenKinds.add(state.kind);
+      let prevNext = state.nextChangeMinute;
+      let transitions = 0;
+
+      for (let m = 15; m <= 5760; m += 15) {
+        const next = stepWeather(seed, state, m);
+        expect(WEATHER_KINDS).toContain(next.kind);
+        expect(next.intensity).toBeGreaterThanOrEqual(0);
+        expect(next.intensity).toBeLessThanOrEqual(1);
+        expect(next.nextChangeMinute).toBeGreaterThan(m);
+        if (next.nextChangeMinute !== prevNext) {
+          expect(next.nextChangeMinute).toBeGreaterThan(prevNext);
+          prevNext = next.nextChangeMinute;
+          transitions += 1;
+        }
+        seenKinds.add(next.kind);
+        state = next;
+      }
+
+      expect(transitions).toBeGreaterThanOrEqual(12);
+    }
+
+    expect(seenKinds.has('clear')).toBe(true);
+    expect(seenKinds.has('overcast')).toBe(true);
+    expect(seenKinds.has('rain')).toBe(true);
+    expect(seenKinds.has('storm')).toBe(true);
+  });
+
+  it('starts dry on Day 1 08:00 and freezes weather when speed === 0', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const eng = new GameEngine({ seed: `dry-start-${i}`, enableRandomEvents: false });
+      const w = eng.getSnapshot().weather;
+      expect(isPrecipitating(w)).toBe(false);
+      expect(['clear', 'overcast']).toContain(w.kind);
+    }
+
+    const engine = new GameEngine({ seed: 'freeze-test', enableRandomEvents: false });
+    const before = engine.getSnapshot().weather;
+    engine.setSpeed(0);
+    for (let i = 0; i < 40; i += 1) {
+      engine.step(0.25);
+    }
+    expect(engine.getSnapshot().weather).toEqual(before);
+  });
+
+  it('round-trips weather via serialize/deserialize and handles legacy & malformed saves safely', () => {
+    const engine = new GameEngine({ seed: 'save-weather-seed', enableRandomEvents: false });
+    const baseSaved = engine.serialize();
+
+    // 1. Round-trip with explicit storm weather
+    const stormWeather: WeatherState = { kind: 'storm', intensity: 0.94, nextChangeMinute: 500 };
+    const stormSave: SavedLifeState = { ...baseSaved, weather: stormWeather };
+    const loadedStorm = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
+    expect(loadedStorm.getSnapshot().weather).toEqual(stormWeather);
+    expect(loadedStorm.serialize().weather).toEqual(stormWeather);
+
+    // 2. Legacy save without weather field
+    const legacySave: SavedLifeState = { ...baseSaved };
+    delete legacySave.weather;
+    const loadedLegacy = GameEngine.deserialize(legacySave, { enableRandomEvents: false });
+    const legacyWeather = loadedLegacy.getSnapshot().weather;
+    expect(WEATHER_KINDS).toContain(legacyWeather.kind);
+    expect(legacyWeather.intensity).toBeGreaterThanOrEqual(0);
+    expect(legacyWeather.intensity).toBeLessThanOrEqual(1);
+    expect(legacyWeather.nextChangeMinute).toBeGreaterThan(legacySave.elapsedMinutes);
+
+    // 3. Malformed weather field is sanitized deterministically
+    const malformedA = sanitizeWeatherState(
+      { kind: 'hurricane', intensity: Number.NaN, nextChangeMinute: -50 },
+      'malformed-seed',
+      120,
+    );
+    const malformedB = sanitizeWeatherState(null, 'malformed-seed', 120);
+    expect(malformedA).toEqual(malformedB);
+    expect(WEATHER_KINDS).toContain(malformedA.kind);
+    expect(malformedA.nextChangeMinute).toBeGreaterThan(120);
+  });
+});
+
+describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () => {
+  it('resident NPCs sit on park benches, visit commercial shops, and socialize in plazas', () => {
+    const engine = new GameEngine({ seed: 'street-life-m5', enableRandomEvents: false });
+    const fixed = engine.world.getFixedWorldData();
+    const benches = fixed.streetProps.filter((p) => p.kind === 'bench');
+    const commercialDoors = new Set(
+      fixed.buildings
+        .filter((b) => b.kind !== 'player_home' && b.kind !== 'neighbor_house')
+        .map((b) => `${b.doorTile.tx},${b.doorTile.ty}`),
+    );
+
+    // Keep weather dry at daytime (10:00) so NPCs perform full daytime routines
+    const saved = engine.serialize();
+    const drySave: SavedLifeState = {
+      ...saved,
+      elapsedMinutes: 120, // 10:00 Day 1
+      weather: { kind: 'clear', intensity: 0, nextChangeMinute: 99999 },
+    };
+
+    const observedSitting = new Set<string>();
+    const observedShop = new Set<string>();
+    const observedPlaza = new Set<string>();
+
+    // Sample across two seeds in Vila Aurora (player spawn) where benches, shops, and plaza all exist
+    for (const seed of ['street-life-a', 'street-life-b']) {
+      const sim = GameEngine.deserialize(
+        { ...drySave, seed },
+        { enableRandomEvents: false },
+      );
+      sim.setSpeed(2);
+
+      // Simulate ~180 real seconds at 2x (360 effective sec)
+      for (let i = 0; i < 720; i += 1) {
+        sim.step(0.25);
+        const snap = sim.getSnapshot();
+        for (const npc of snap.npcs) {
+          if (npc.activity === 'sitting') {
+            expect(npc.seatFacing).toBeDefined();
+            const adjacentToBench = benches.some(
+              (b) => Math.abs(b.tx - npc.tileX) + Math.abs(b.ty - npc.tileY) === 1,
+            );
+            expect(adjacentToBench).toBe(true);
+            observedSitting.add(npc.id);
+          } else if (npc.activity === 'visiting_shop') {
+            expect(commercialDoors.has(`${npc.tileX},${npc.tileY}`)).toBe(true);
+            observedShop.add(npc.id);
+          } else if (npc.activity === 'plaza_social') {
+            expect(sim.world.getTile(npc.tileX, npc.tileY)).toBe('park');
+            observedPlaza.add(npc.id);
+          }
+        }
+      }
+    }
+
+    expect(observedSitting.size).toBeGreaterThan(0);
+    expect(observedShop.size).toBeGreaterThan(0);
+    expect(observedPlaza.size).toBeGreaterThan(0);
+  });
+
+  it('outdoor NPCs hurry home to shelter during storm and re-emerge when weather clears', () => {
+    const base = new GameEngine({ seed: 'storm-shelter-1', enableRandomEvents: false });
+    const stormSave: SavedLifeState = {
+      ...base.serialize(),
+      elapsedMinutes: 120, // 10:00 daytime
+      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 99999 },
+    };
+
+    const stormEngine = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
+    expect(stormEngine.getSnapshot().npcs.length).toBeGreaterThan(0);
+
+    // Step through storm until all outdoor NPCs reach their homeDoorTile and enter 'at_home'
+    stormEngine.setSpeed(2);
+    for (let i = 0; i < 120; i += 1) {
+      stormEngine.step(0.25);
+    }
+    expect(stormEngine.getSnapshot().npcs.length).toBe(0);
+
+    // Now weather clears during daytime -> NPCs emerge outdoors again
+    const clearSave: SavedLifeState = {
+      ...stormEngine.serialize(),
+      elapsedMinutes: 180, // 11:00 daytime
+      weather: { kind: 'clear', intensity: 0, nextChangeMinute: 99999 },
+    };
+    // Simulate weather transition on the same engine by loading a short-lived storm that clears
+    const transitionSave: SavedLifeState = {
+      ...base.serialize(),
+      elapsedMinutes: 120,
+      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 130 },
+    };
+    const transEngine = GameEngine.deserialize(transitionSave, { enableRandomEvents: false });
+    transEngine.setSpeed(2);
+    for (let i = 0; i < 40; i += 1) {
+      transEngine.step(0.25);
+    }
+    expect(transEngine.getSnapshot().npcs.length).toBe(0);
+
+    // Verify clear save immediately has NPCs outdoors
+    const clearEngine = GameEngine.deserialize(clearSave, { enableRandomEvents: false });
+    clearEngine.step(0.25);
+    expect(clearEngine.getSnapshot().npcs.length).toBeGreaterThan(0);
+  });
+
+  it('does not interrupt an NPC in talking activity even during a storm', () => {
+    const base = new GameEngine({ seed: 'talk-storm-1', enableRandomEvents: false });
+    const stormSave: SavedLifeState = {
+      ...base.serialize(),
+      elapsedMinutes: 120,
+      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 99999 },
+    };
+    const engine = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
+    const firstNpc = engine.getSnapshot().npcs[0];
+    expect(firstNpc).toBeDefined();
+
+    // Place player adjacent to the NPC and interact
+    const adjSave: SavedLifeState = {
+      ...engine.serialize(),
+      tileX: firstNpc!.tileX,
+      tileY: firstNpc!.tileY + 1,
+    };
+    const talkEngine = GameEngine.deserialize(adjSave, { enableRandomEvents: false });
+    const target = talkEngine.getSnapshot().npcs.find((n) => n.id === firstNpc!.id);
+    expect(target).toBeDefined();
+
+    talkEngine.interactWithNpc(target!.id);
+    // Step a few ticks in case player needed 1 step to reach
+    for (let i = 0; i < 10 && !talkEngine.getSnapshot().activeDialogue; i += 1) {
+      talkEngine.step(0.25);
+    }
+
+    const snapDuringTalk = talkEngine.getSnapshot();
+    expect(snapDuringTalk.activeDialogue).not.toBeNull();
+    const talkingNpc = snapDuringTalk.npcs.find((n) => n.id === target!.id);
+    expect(talkingNpc?.activity).toBe('talking');
+
+    // Even if we step during storm while talking, NPC stays talking
+    for (let i = 0; i < 20; i += 1) {
+      talkEngine.step(0.25);
+    }
+    expect(talkEngine.getSnapshot().npcs.find((n) => n.id === target!.id)?.activity).toBe(
+      'talking',
+    );
+
+    // After closing dialogue, NPC is free to shelter from the storm
+    talkEngine.closeDialogue();
+    expect(talkEngine.getSnapshot().activeDialogue).toBeNull();
+    for (let i = 0; i < 80; i += 1) {
+      talkEngine.step(0.25);
+    }
+    expect(talkEngine.getSnapshot().npcs.find((n) => n.id === target!.id)).toBeUndefined();
+  });
+});

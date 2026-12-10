@@ -137,7 +137,7 @@ export const BUILDING_ARCHETYPE_THEME: Record<BuildingKind, BuildingArchetypeThe
   },
 };
 
-function wallPoint(
+export function wallPoint(
   side: 'north' | 'west',
   along: number,
   out: number,
@@ -147,6 +147,40 @@ function wallPoint(
     return isoLocal(0, 0, along, -0.5 + out, z);
   }
   return isoLocal(0, 0, -0.5 + out, along, z);
+}
+
+/**
+ * Returns the world-space 4-vertex polygon (8 numbers) for an exterior window pane
+ * and the ground spill center right outside it.
+ */
+export function getWindowLightWorldPos(
+  side: 'north' | 'west',
+  tx: number,
+  ty: number,
+): { panePoly: number[]; spillX: number; spillY: number } {
+  const pos = tileToWorld(tx, ty);
+  const p0 = wallPoint(side, -0.28, 0.035, 14);
+  const p1 = wallPoint(side, 0.28, 0.035, 14);
+  const p2 = wallPoint(side, 0.28, 0.035, 32);
+  const p3 = wallPoint(side, -0.28, 0.035, 32);
+  const spill =
+    side === 'north'
+      ? isoLocal(pos.x, pos.y, 0, 0.25, 0)
+      : isoLocal(pos.x, pos.y, 0.25, 0, 0);
+  return {
+    panePoly: [
+      pos.x + p0[0],
+      pos.y + p0[1],
+      pos.x + p1[0],
+      pos.y + p1[1],
+      pos.x + p2[0],
+      pos.y + p2[1],
+      pos.x + p3[0],
+      pos.y + p3[1],
+    ],
+    spillX: spill[0],
+    spillY: spill[1],
+  };
 }
 
 function drawWallQuad(
@@ -471,6 +505,86 @@ export function createBuildingGroundDetails(building: BuildingFootprint): Graphi
     .stroke({ color: 0x334155, width: 0.9 });
   const dial = isoLocal(swPos.x, swPos.y, -0.35, -0.45, 14.5);
   g.circle(dial[0], dial[1], 1.6).fill(0xe2e8f0);
+
+  return g;
+}
+
+/**
+ * Bakes static ground contact occlusion + directional SE drop shadows for all buildings
+ * in a chunk into ONE Graphics object (zero per-frame allocations).
+ * Respects L/U/T interior room silhouettes when `chunkRooms` is present.
+ */
+export function bakeBuildingShadows(
+  buildings: ReadonlyArray<BuildingFootprint>,
+  chunkRooms: Record<string, RoomKind>,
+): Graphics {
+  const g = new Graphics();
+
+  for (const building of buildings) {
+    let hasInteriorRooms = false;
+    for (let ty = building.minTy; ty <= building.maxTy && !hasInteriorRooms; ty += 1) {
+      for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
+        if (chunkRooms[tileKey(tx, ty)] !== undefined) {
+          hasInteriorRooms = true;
+          break;
+        }
+      }
+    }
+
+    const isOccupied = (tx: number, ty: number): boolean =>
+      tx >= building.minTx &&
+      tx <= building.maxTx &&
+      ty >= building.minTy &&
+      ty <= building.maxTy &&
+      (!hasInteriorRooms || chunkRooms[tileKey(tx, ty)] !== undefined);
+
+    for (let ty = building.minTy; ty <= building.maxTy; ty += 1) {
+      for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
+        if (!isOccupied(tx, ty)) {
+          continue;
+        }
+        const pos = tileToWorld(tx, ty);
+        const eastOpen = !isOccupied(tx + 1, ty);
+        const southOpen = !isOccupied(tx, ty + 1);
+
+        if (eastOpen) {
+          const d0 = isoLocal(pos.x, pos.y, 0.5, -0.42, 0);
+          const d1 = isoLocal(pos.x, pos.y, 0.9, -0.42, 0);
+          const d2 = isoLocal(pos.x, pos.y, 0.9, 0.56, 0);
+          const d3 = isoLocal(pos.x, pos.y, 0.5, 0.56, 0);
+          g.poly([...d0, ...d1, ...d2, ...d3]).fill({ color: 0x020617, alpha: 0.13 });
+
+          const c0 = isoLocal(pos.x, pos.y, 0.5, -0.5, 0);
+          const c1 = isoLocal(pos.x, pos.y, 0.62, -0.5, 0);
+          const c2 = isoLocal(pos.x, pos.y, 0.62, 0.52, 0);
+          const c3 = isoLocal(pos.x, pos.y, 0.5, 0.52, 0);
+          g.poly([...c0, ...c1, ...c2, ...c3]).fill({ color: 0x020617, alpha: 0.22 });
+        }
+
+        if (southOpen) {
+          const d0 = isoLocal(pos.x, pos.y, -0.42, 0.5, 0);
+          const d1 = isoLocal(pos.x, pos.y, 0.56, 0.5, 0);
+          const d2 = isoLocal(pos.x, pos.y, 0.56, 0.86, 0);
+          const d3 = isoLocal(pos.x, pos.y, -0.42, 0.86, 0);
+          g.poly([...d0, ...d1, ...d2, ...d3]).fill({ color: 0x020617, alpha: 0.13 });
+
+          const c0 = isoLocal(pos.x, pos.y, -0.5, 0.5, 0);
+          const c1 = isoLocal(pos.x, pos.y, 0.52, 0.5, 0);
+          const c2 = isoLocal(pos.x, pos.y, 0.52, 0.62, 0);
+          const c3 = isoLocal(pos.x, pos.y, -0.5, 0.62, 0);
+          g.poly([...c0, ...c1, ...c2, ...c3]).fill({ color: 0x020617, alpha: 0.22 });
+        }
+
+        if (eastOpen && southOpen) {
+          const k0 = isoLocal(pos.x, pos.y, 0.5, 0.5, 0);
+          const k1 = isoLocal(pos.x, pos.y, 0.84, 0.5, 0);
+          const k2 = isoLocal(pos.x, pos.y, 0.84, 0.82, 0);
+          const k3 = isoLocal(pos.x, pos.y, 0.5, 0.82, 0);
+          g.poly([...k0, ...k1, ...k2, ...k3]).fill({ color: 0x020617, alpha: 0.11 });
+        }
+      }
+    }
+  }
 
   return g;
 }

@@ -4,6 +4,7 @@ import { InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
 import { FacingDirection } from '../vision/visibility.js';
+import { WeatherState } from '../weather/weatherSystem.js';
 import { CityId, EdgeSide, PoiKind, TileCoord } from '../world/types.js';
 
 export interface Needs {
@@ -195,4 +196,6 @@ export interface GameSnapshot {
   nearbyInteractions: WorldInteractionOption[];
   activeShopKind: ShopKind | null;
   activeNotice: ActiveNotice | null;
+  // M5 Weather
+  weather: WeatherState;
 }

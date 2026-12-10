@@ -67,6 +67,12 @@ import {
   computeVisibleTiles,
   vectorToFacingDirection,
 } from '../vision/visibility.js';
+import {
+  WeatherState,
+  createInitialWeather,
+  sanitizeWeatherState,
+  stepWeather,
+} from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
 import { FIXED_CITIES, getCityAtTile } from '../world/fixedWorld.js';
 import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
@@ -151,6 +157,7 @@ export class GameEngine {
   private status: LifeStatus;
   private speed: GameSpeed;
   private clock: GameClock;
+  private weather: WeatherState;
   private player: PlayerState;
   private car: CarState;
   private visibleTiles: Set<string>;
@@ -189,6 +196,7 @@ export class GameEngine {
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
+    this.weather = createInitialWeather(options.seed, this.clock.elapsedMinutes);
     // Start on the sidewalk right in front of the player's house front door (6, 9), facing north
     const initialSpawn = this.world.isTileEscapable(6, 9)
       ? { tx: 6, ty: 9 }
@@ -278,6 +286,7 @@ export class GameEngine {
     engine.status = saved.status;
     engine.speed = saved.speed;
     engine.clock = createClock(saved.elapsedMinutes);
+    engine.weather = sanitizeWeatherState(saved.weather, saved.seed, engine.clock.elapsedMinutes);
 
     const fx = saved.facingX ?? 0;
     const fy = saved.facingY ?? -1;
@@ -448,6 +457,7 @@ export class GameEngine {
       carTileX: this.car.tileX,
       carTileY: this.car.tileY,
       inCar: this.car.inCar,
+      weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
@@ -544,6 +554,7 @@ export class GameEngine {
       activeNotice: this.activeNotice
         ? { title: this.activeNotice.title, lines: [...this.activeNotice.lines] }
         : null,
+      weather: { ...this.weather },
     };
   }
 
@@ -1271,6 +1282,7 @@ export class GameEngine {
     const deltaHours = deltaGameMinutes / 60;
 
     this.clock = advanceClock(this.clock, deltaGameMinutes);
+    this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
 
     if (this.player.activeAction) {
       this.advanceActiveAction(deltaGameMinutes);
@@ -1278,7 +1290,12 @@ export class GameEngine {
       this.advanceMovement(effectiveDt);
     }
 
-    this.npcManager.step(this.world, effectiveDt, this.clock.hour + this.clock.minute / 60);
+    this.npcManager.step(
+      this.world,
+      effectiveDt,
+      this.clock.hour + this.clock.minute / 60,
+      this.weather,
+    );
 
     this.applyNeedChanges(deltaHours);
     this.checkPermadeath();
