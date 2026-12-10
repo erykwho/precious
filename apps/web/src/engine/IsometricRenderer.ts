@@ -7,6 +7,8 @@ import {
   TextStyle,
 } from 'pixi.js';
 import {
+  BuildingFootprint,
+  BuildingPalette,
   CHUNK_SIZE,
   Chunk,
   EdgeKind,
@@ -27,6 +29,12 @@ const TAP_THRESHOLD_PX = 12;
 const TINT_VISIBLE = 0xffffff;
 const TINT_EXPLORED = 0x5c6d85;
 const TINT_UNSEEN = 0x0b1120;
+
+const FACADE_TINT: Record<BuildingPalette, number> = {
+  terracotta: 0xffffff,
+  slate: 0xdbeafe,
+  brick: 0xfed7aa,
+};
 
 const POI_STYLE: Record<
   PoiKind,
@@ -122,6 +130,8 @@ interface DynamicEdgeRef {
   ty: number;
   side: 'north' | 'west';
   sprite: Sprite;
+  buildingId: string | null;
+  facadeTint: number;
   isExteriorFront: boolean;
   isExteriorBack: boolean;
 }
@@ -132,14 +142,63 @@ interface DynamicFurnitureRef {
   label: Text | null;
 }
 
+interface BuildingRoofRef {
+  buildingId: string;
+  container: Container;
+  alpha: number;
+}
+
 interface BuiltChunk {
   chunk: Chunk;
   groundContainer: Container;
   depthItems: Array<Container | Sprite | Graphics | Text>;
-  roofContainer: Container | null;
-  interiorFloors: Map<string, Sprite>;
+  roofs: BuildingRoofRef[];
+  interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null }>;
   edges: DynamicEdgeRef[];
   furniture: DynamicFurnitureRef[];
+}
+
+function findBuildingForTile(
+  buildings: ReadonlyArray<BuildingFootprint>,
+  tx: number,
+  ty: number,
+): BuildingFootprint | null {
+  return (
+    buildings.find((b) => tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy) ?? null
+  );
+}
+
+function findBuildingForEdge(
+  buildings: ReadonlyArray<BuildingFootprint>,
+  tx: number,
+  ty: number,
+  side: 'north' | 'west',
+): { building: BuildingFootprint | null; isExteriorFront: boolean; isExteriorBack: boolean } {
+  for (const b of buildings) {
+    if (side === 'north' && tx >= b.minTx && tx <= b.maxTx) {
+      if (ty === b.maxTy + 1) {
+        return { building: b, isExteriorFront: true, isExteriorBack: false };
+      }
+      if (ty === b.minTy) {
+        return { building: b, isExteriorFront: false, isExteriorBack: true };
+      }
+      if (ty > b.minTy && ty <= b.maxTy) {
+        return { building: b, isExteriorFront: false, isExteriorBack: false };
+      }
+    }
+    if (side === 'west' && ty >= b.minTy && ty <= b.maxTy) {
+      if (tx === b.maxTx + 1) {
+        return { building: b, isExteriorFront: true, isExteriorBack: false };
+      }
+      if (tx === b.minTx) {
+        return { building: b, isExteriorFront: false, isExteriorBack: true };
+      }
+      if (tx > b.minTx && tx <= b.maxTx) {
+        return { building: b, isExteriorFront: false, isExteriorBack: false };
+      }
+    }
+  }
+  return { building: null, isExteriorFront: false, isExteriorBack: false };
 }
 
 export interface IsometricRendererCallbacks {
@@ -177,7 +236,6 @@ export class IsometricRenderer {
   private followPlayer = true;
   private animTime = 0;
   private lastSeed = '';
-  private roofAlpha = 1;
 
   // Pointer & touch gesture tracking
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -301,9 +359,9 @@ export class IsometricRenderer {
       this.depthLayer.removeChild(item);
       item.destroy({ children: true });
     }
-    if (built.roofContainer) {
-      this.roofLayer.removeChild(built.roofContainer);
-      built.roofContainer.destroy({ children: true });
+    for (const roof of built.roofs) {
+      this.roofLayer.removeChild(roof.container);
+      roof.container.destroy({ children: true });
     }
   }
 
@@ -331,9 +389,10 @@ export class IsometricRenderer {
     const atlas = this.atlas!;
     const groundContainer = new Container();
     const depthItems: Array<Container | Sprite | Graphics | Text> = [];
-    const interiorFloors = new Map<string, Sprite>();
+    const interiorFloors = new Map<string, { sprite: Sprite; buildingId: string | null }>();
     const edges: DynamicEdgeRef[] = [];
     const furniture: DynamicFurnitureRef[] = [];
+    const roofs: BuildingRoofRef[] = [];
 
     const poiMap = new Map<string, Poi>();
     for (const poi of chunk.pois) {
@@ -358,10 +417,14 @@ export class IsometricRenderer {
         groundContainer.addChild(floorSprite);
 
         if (chunk.rooms[tKey] !== undefined) {
-          interiorFloors.set(tKey, floorSprite);
+          const ownerBuilding = findBuildingForTile(chunk.buildings, tx, ty);
+          interiorFloors.set(tKey, {
+            sprite: floorSprite,
+            buildingId: ownerBuilding?.id ?? null,
+          });
         }
 
-        // External 1-tile buildings (Work, Market, decorative)
+        // External 1-tile buildings (Work, Market)
         if (kind === 'building') {
           const itemContainer = new Container();
           itemContainer.zIndex = (tx + ty) * 10 + 5;
@@ -386,8 +449,7 @@ export class IsometricRenderer {
 
     this.groundLayer.addChild(groundContainer);
 
-    // 2. Edge walls, doors, and windows
-    const homeBuilding = chunk.buildings[0] ?? null;
+    // 2. Edge walls, doors, and windows (multi-building aware)
     for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
       const [sx, sy] = tKey.split(',');
       const tx = Number(sx);
@@ -399,25 +461,26 @@ export class IsometricRenderer {
         if (edgeKind === 'none') {
           continue;
         }
+        const match = findBuildingForEdge(chunk.buildings, tx, ty, side);
+        const facadeTint = match.building ? FACADE_TINT[match.building.palette] : TINT_VISIBLE;
+
         const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
         sprite.anchor.set(0.5, 80 / 96);
         sprite.position.set(pos.x, pos.y);
-        // Sits cleanly between (tx, ty) and its north/west neighbor
         sprite.zIndex = (tx + ty) * 10 - 2;
         this.depthLayer.addChild(sprite);
         depthItems.push(sprite);
 
-        const isExteriorFront =
-          homeBuilding !== null &&
-          ((side === 'north' && ty === homeBuilding.maxTy + 1) ||
-            (side === 'west' && tx === homeBuilding.maxTx + 1));
-
-        const isExteriorBack =
-          homeBuilding !== null &&
-          ((side === 'north' && ty === homeBuilding.minTy) ||
-            (side === 'west' && tx === homeBuilding.minTx));
-
-        edges.push({ tx, ty, side, sprite, isExteriorFront, isExteriorBack });
+        edges.push({
+          tx,
+          ty,
+          side,
+          sprite,
+          buildingId: match.building?.id ?? null,
+          facadeTint,
+          isExteriorFront: match.isExteriorFront,
+          isExteriorBack: match.isExteriorBack,
+        });
       }
     }
 
@@ -444,34 +507,39 @@ export class IsometricRenderer {
       furniture.push({ prop, sprite, label });
     }
 
-    // 4. Roof layer for multi-tile buildings
-    let roofContainer: Container | null = null;
-    if (chunk.buildings.length > 0) {
-      roofContainer = new Container();
-      for (const b of chunk.buildings) {
-        for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
-          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-            const pos = tileToWorld(tx, ty);
-            const roofTile = new Sprite(atlas.get('roof_terracotta'));
-            roofTile.anchor.set(0.5, 32 / 48);
-            roofTile.position.set(pos.x, pos.y - 44);
-            roofContainer.addChild(roofTile);
-          }
+    // 4. Independent roof containers per building (supports per-building fade & palettes)
+    for (const b of chunk.buildings) {
+      const roofContainer = new Container();
+      const roofTexture = atlas.getRoof(b.palette);
+
+      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          const pos = tileToWorld(tx, ty);
+          const roofTile = new Sprite(roofTexture);
+          roofTile.anchor.set(0.5, 32 / 48);
+          roofTile.position.set(pos.x, pos.y - 44);
+          roofContainer.addChild(roofTile);
         }
+      }
+
+      // Highlight only the player's own home with a roof badge
+      if (b.kind === 'player_home') {
         const centerPos = tileToWorld((b.minTx + b.maxTx) / 2, (b.minTy + b.maxTy) / 2);
         const roofLabel = new Text({ text: b.name.toUpperCase(), style: LABEL_TEXT_STYLE });
         roofLabel.anchor.set(0.5, 0.5);
         roofLabel.position.set(centerPos.x, centerPos.y - 54);
         roofContainer.addChild(roofLabel);
       }
+
       this.roofLayer.addChild(roofContainer);
+      roofs.push({ buildingId: b.id, container: roofContainer, alpha: 1 });
     }
 
     return {
       chunk,
       groundContainer,
       depthItems,
-      roofContainer,
+      roofs,
       interiorFloors,
       edges,
       furniture,
@@ -487,7 +555,7 @@ export class IsometricRenderer {
     if (kind === 'door_open') {
       return atlas.get(`door_open_${s}`);
     }
-    if (kind === 'door_closed') {
+    if (kind === 'door_closed' || kind === 'door_locked') {
       return atlas.get(`door_closed_${s}`);
     }
     if (kind === 'window') {
@@ -497,54 +565,62 @@ export class IsometricRenderer {
   }
 
   private updateHouseVisibilityAndCutaway(snapshot: GameSnapshot, dtSeconds: number): void {
-    const isIndoors = snapshot.visibility.currentBuildingId !== null;
-    const targetRoofAlpha = isIndoors ? 0 : 1;
+    const activeBuildingId = snapshot.visibility.currentBuildingId;
     const lerpRate = Math.min(1, dtSeconds * 8);
-    this.roofAlpha += (targetRoofAlpha - this.roofAlpha) * lerpRate;
-    this.roofLayer.alpha = this.roofAlpha;
-    this.roofLayer.visible = this.roofAlpha > 0.02;
 
     const visibleSet = new Set(snapshot.visibility.visibleTiles);
     const exploredSet = new Set(snapshot.visibility.exploredTiles);
     const playerDepth = snapshot.player.x + snapshot.player.y;
 
     for (const built of this.builtChunks.values()) {
-      // 1. Update interior floors with 3-state PZ Fog-of-War
-      for (const [tKey, sprite] of built.interiorFloors.entries()) {
-        if (visibleSet.has(tKey)) {
-          sprite.tint = TINT_VISIBLE;
+      // 1. Per-building roof fade
+      for (const roof of built.roofs) {
+        const targetAlpha = activeBuildingId === roof.buildingId ? 0 : 1;
+        roof.alpha += (targetAlpha - roof.alpha) * lerpRate;
+        roof.container.alpha = roof.alpha;
+        roof.container.visible = roof.alpha > 0.02;
+      }
+
+      // 2. Interior floors: 3-state PZ Fog-of-War inside active building; hidden under roofs elsewhere
+      for (const [tKey, entry] of built.interiorFloors.entries()) {
+        const insideThisBuilding =
+          activeBuildingId !== null && entry.buildingId === activeBuildingId;
+        if (!insideThisBuilding) {
+          entry.sprite.tint = TINT_UNSEEN;
+        } else if (visibleSet.has(tKey)) {
+          entry.sprite.tint = TINT_VISIBLE;
         } else if (exploredSet.has(tKey)) {
-          sprite.tint = TINT_EXPLORED;
+          entry.sprite.tint = TINT_EXPLORED;
         } else {
-          sprite.tint = TINT_UNSEEN;
+          entry.sprite.tint = TINT_UNSEEN;
         }
       }
 
-      // 2. Update edges (live door open/close state + cutaway + fog tint)
+      // 3. Edges: live door state, per-building cutaway, and facade palette tint
       for (const ref of built.edges) {
         const currentEdge =
           built.chunk.edges[tileKey(ref.tx, ref.ty)]?.[ref.side] ?? 'none';
+        const insideThisBuilding =
+          activeBuildingId !== null && ref.buildingId === activeBuildingId;
         const edgeDepth = ref.tx + ref.ty;
 
-        // Cutaway front exterior walls when indoors, or interior walls right in front of the player
         const isInteriorFrontWall =
-          isIndoors &&
+          insideThisBuilding &&
           !ref.isExteriorBack &&
           !ref.isExteriorFront &&
           edgeDepth > playerDepth &&
           Math.abs(ref.tx - snapshot.player.tileX) <= 2 &&
           Math.abs(ref.ty - snapshot.player.tileY) <= 2;
 
-        const shouldCutaway = (isIndoors && ref.isExteriorFront) || isInteriorFrontWall;
+        const shouldCutaway = (insideThisBuilding && ref.isExteriorFront) || isInteriorFrontWall;
         ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway);
 
-        if (!isIndoors) {
-          // Outdoors: exterior walls visible, interior walls hidden beneath roof
+        if (!insideThisBuilding) {
+          // Closed/neighbor building: render only exterior facade walls (mobile GPU optimization)
           ref.sprite.visible = ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.tint = TINT_VISIBLE;
+          ref.sprite.tint = ref.facadeTint;
           ref.sprite.alpha = 1;
         } else {
-          // Indoors: show walls bordering visible or explored tiles
           const neighborKey =
             ref.side === 'north'
               ? tileKey(ref.tx, ref.ty - 1)
@@ -555,25 +631,27 @@ export class IsometricRenderer {
           const isExp = exploredSet.has(ownKey) || exploredSet.has(neighborKey);
 
           ref.sprite.visible = isVis || isExp || ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.tint = isVis ? TINT_VISIBLE : isExp ? TINT_EXPLORED : TINT_UNSEEN;
+          ref.sprite.tint = isVis ? ref.facadeTint : isExp ? TINT_EXPLORED : TINT_UNSEEN;
           ref.sprite.alpha = shouldCutaway ? 0.72 : 1;
         }
       }
 
-      // 3. Update furniture visibility (matches PZ fog-of-war)
+      // 4. Furniture props: visible only inside the active building & respecting PZ fog-of-war
       for (const item of built.furniture) {
-        const tKey = tileKey(item.prop.tx, item.prop.ty);
-        const isVis = visibleSet.has(tKey);
-        const isExp = exploredSet.has(tKey);
-
-        if (!isIndoors && !isVis) {
+        const insideThisBuilding =
+          activeBuildingId !== null && item.prop.buildingId === activeBuildingId;
+        if (!insideThisBuilding) {
           item.sprite.visible = false;
           if (item.label) item.label.visible = false;
-        } else if (isVis) {
+          continue;
+        }
+
+        const tKey = tileKey(item.prop.tx, item.prop.ty);
+        if (visibleSet.has(tKey)) {
           item.sprite.visible = true;
           item.sprite.tint = TINT_VISIBLE;
           if (item.label) item.label.visible = true;
-        } else if (isExp) {
+        } else if (exploredSet.has(tKey)) {
           item.sprite.visible = true;
           item.sprite.tint = TINT_EXPLORED;
           if (item.label) item.label.visible = false;

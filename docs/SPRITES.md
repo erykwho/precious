@@ -10,7 +10,7 @@ Para substituir qualquer sprite por arte desenhada à mão (ex: no **Aseprite**)
 | :--- | :--- | :---: | :---: | :---: |
 | **Pisos** | `floor_grass`, `floor_park`, `floor_sidewalk`, `floor_road`, `floor_wood`, `floor_tile` | `64 × 32` | `(0.5, 0.5)` | `(32, 16)` |
 | **Paredes / Portas / Janelas** | `wall_n/w`, `wall_cut_n/w`, `window_n/w`, `door_closed_n/w`, `door_open_n/w` | `64 × 96` | `(0.5, 0.8333)` | `(32, 80)` |
-| **Telhado** | `roof_terracotta` | `64 × 48` | `(0.5, 0.6667)` | `(32, 32)` |
+| **Telhado** | `roof_terracotta`, `roof_slate`, `roof_brick` | `64 × 48` | `(0.5, 0.6667)` | `(32, 32)` |
 | **Móveis** | `prop_bed`, `prop_fridge`, `prop_sofa`, `prop_table`, `prop_shower` | `64 × 64` | `(0.5, 0.75)` | `(32, 48)` |
 | **Personagens** | `player_ne/se/sw/nw`, `npc_hostile` | `48 × 64` | `(0.5, 0.875)` | `(24, 56)` |
 
