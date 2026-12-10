@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '1.0.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.0',
+    date: '10/12/2026',
+    title: 'Mundo Fixo com 3 Cidades, Carro Dirigível e 30 Casas',
+    highlights: [
+      'Mapa fixo com 3 cidades distintas: Vila Aurora, Porto Sol e Serra Verde.',
+      'Estradas largas (4 tiles, cabendo 2 carros com folga) com curvas sinuosas e quarteirões irregulares.',
+      '30 layouts arquitetônicos de casas com 10 cores de fachada, 6 telhados, janelas, portas e jardins variados.',
+      'Carro próprio dirigível com navegação rápida e evasão de colisão nas ruas.',
+      'Mapa completo das 3 cidades (toque no Mini Mapa para abrir) mostrando jogador, carro, casa e trabalho.',
+    ],
+  },
   {
     version: '0.9.0',
     date: '10/12/2026',

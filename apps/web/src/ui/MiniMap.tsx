@@ -2,6 +2,7 @@ import { MinimapSnapshot } from '@precious/core';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
+  onOpenWorldMap?: () => void;
 }
 
 const SIZE = 104;
@@ -39,7 +40,7 @@ function projectDeltaToMinimap(dx: number, dy: number): {
   };
 }
 
-export function MiniMap({ minimap }: MiniMapProps) {
+export function MiniMap({ minimap, onOpenWorldMap }: MiniMapProps) {
   // Player facing direction projected to minimap screen orientation
   const fIsoX = minimap.facingX - minimap.facingY;
   const fIsoY = minimap.facingX + minimap.facingY;
@@ -48,7 +49,13 @@ export function MiniMap({ minimap }: MiniMapProps) {
   const dirY = CENTER + (fIsoY / fLen) * 9;
 
   return (
-    <div className="minimap-card" role="region" aria-label="Mini mapa">
+    <button
+      type="button"
+      className="minimap-card"
+      onClick={onOpenWorldMap}
+      aria-label="Abrir mapa completo das 3 cidades"
+      title="Toque para abrir o mapa das 3 cidades"
+    >
       <svg
         className="minimap-svg"
         width={SIZE}
@@ -138,6 +145,6 @@ export function MiniMap({ minimap }: MiniMapProps) {
           Trab.
         </span>
       </div>
-    </div>
+    </button>
   );
 }
