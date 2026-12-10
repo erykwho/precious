@@ -122,3 +122,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 21 | Adicionado Mini Mapa no HUD (`minimap` no `GameSnapshot`) exibindo o jogador, sua Casa e seu Trabalho alinhados à orientação isométrica. |
 | 2026-12-10 | PR 22 | Reformulação do mapa para quarteirões maiores (`24×24`, 6 lotes por quarteirão, ruas/calçadas largas de 2 tiles) e prédios comerciais multi-tile para Trabalho e Mercado sem visualização interna (`insidePoiId`). |
 | 2026-12-10 | PR 23 | 100 personas de NPC (`INV-BIZ-08`), casas próprias, rotina realista andando devagar pela cidade e dicionário extenso de conversas com múltiplas opções de resposta no `@precious/core`. |
+| 2026-12-10 | PR 24 | Renderização de NPCs residentes com visuais diversos e animação de caminhada no `IsometricRenderer`, toque para conversar e modal interativo `DialogueModal` no `apps/web`. |

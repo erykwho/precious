@@ -5,6 +5,7 @@ import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { DeathModal } from './ui/DeathModal';
+import { DialogueModal } from './ui/DialogueModal';
 import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
@@ -77,6 +78,15 @@ export function App() {
           return;
         }
         if (engine.steerTowardTile(tx, ty)) {
+          setSnapshot(engine.getSnapshot());
+        }
+      },
+      onNpcTap: (npcId) => {
+        const engine = engineRef.current;
+        if (!engine) {
+          return;
+        }
+        if (engine.interactWithNpc(npcId)) {
           setSnapshot(engine.getSnapshot());
         }
       },
@@ -296,6 +306,24 @@ export function App() {
     rendererRef.current?.recenterOnPlayer();
   }, []);
 
+  const handleSelectDialogueOption = useCallback((optionId: string) => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.selectDialogueOption(optionId);
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
+  const handleCloseDialogue = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.closeDialogue();
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -372,16 +400,27 @@ export function App() {
         <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
       )}
 
-      {snapshot?.status === 'alive' && !snapshot.activeEvent && snapshot.activeMenu && (
-        <FoodShopModal
-          menu={snapshot.activeMenu}
-          inventory={snapshot.inventory}
-          fridgeStock={snapshot.fridgeStock}
-          onBuy={handleBuyFood}
-          onTakeFromFridge={handleTakeFromFridge}
-          onClose={handleCloseFoodMenu}
+      {snapshot?.status === 'alive' && !snapshot.activeEvent && snapshot.activeDialogue && (
+        <DialogueModal
+          dialogue={snapshot.activeDialogue}
+          onSelectOption={handleSelectDialogueOption}
+          onClose={handleCloseDialogue}
         />
       )}
+
+      {snapshot?.status === 'alive' &&
+        !snapshot.activeEvent &&
+        !snapshot.activeDialogue &&
+        snapshot.activeMenu && (
+          <FoodShopModal
+            menu={snapshot.activeMenu}
+            inventory={snapshot.inventory}
+            fridgeStock={snapshot.fridgeStock}
+            onBuy={handleBuyFood}
+            onTakeFromFridge={handleTakeFromFridge}
+            onClose={handleCloseFoodMenu}
+          />
+        )}
 
       {inventoryOpen && snapshot?.status === 'alive' && (
         <InventoryModal

@@ -14,6 +14,7 @@ import {
   EdgeKind,
   FurnitureProp,
   GameSnapshot,
+  NpcSnapshot,
   Poi,
   PoiKind,
   chunkKey,
@@ -201,9 +202,17 @@ function findBuildingForEdge(
   return { building: null, isExteriorFront: false, isExteriorBack: false };
 }
 
+interface ResidentNpcVisual {
+  container: Container;
+  body: Graphics;
+  label: Text;
+  walkPhase: number;
+}
+
 export interface IsometricRendererCallbacks {
   onTileTap: (tx: number, ty: number) => void;
   onTileSteer?: (tx: number, ty: number) => void;
+  onNpcTap?: (npcId: string) => void;
 }
 
 export class IsometricRenderer {
@@ -222,6 +231,9 @@ export class IsometricRenderer {
   private readonly npcContainer = new Container();
   private readonly npcSprite = new Sprite();
   private readonly npcOverlay = new Graphics();
+
+  private readonly residentVisuals = new Map<string, ResidentNpcVisual>();
+  private lastNpcs: NpcSnapshot[] = [];
 
   private readonly builtChunks = new Map<string, BuiltChunk>();
   private readonly callbacks: IsometricRendererCallbacks;
@@ -787,6 +799,104 @@ export class IsometricRenderer {
     } else {
       this.npcContainer.visible = false;
     }
+
+    this.renderResidentNpcs(snapshot, dtSeconds);
+  }
+
+  private renderResidentNpcs(snapshot: GameSnapshot, dtSeconds: number): void {
+    this.lastNpcs = snapshot.npcs;
+    const activeIds = new Set<string>();
+
+    for (const npc of snapshot.npcs) {
+      activeIds.add(npc.id);
+      let visual = this.residentVisuals.get(npc.id);
+
+      if (!visual) {
+        const container = new Container();
+        const body = new Graphics();
+        const firstName = npc.name.split(' ')[0] ?? npc.name;
+        const label = new Text({ text: firstName, style: PROP_LABEL_STYLE });
+        label.anchor.set(0.5, 1);
+        label.position.set(0, -45);
+        container.addChild(body, label);
+        this.depthLayer.addChild(container);
+        visual = { container, body, label, walkPhase: 0 };
+        this.residentVisuals.set(npc.id, visual);
+      }
+
+      if (npc.isMoving && snapshot.speed > 0) {
+        visual.walkPhase += dtSeconds * snapshot.speed * 7.5;
+      } else {
+        visual.walkPhase = 0;
+      }
+
+      this.drawResidentNpcBody(visual.body, npc, visual.walkPhase);
+
+      const pos = tileToWorld(npc.x, npc.y);
+      visual.container.position.set(pos.x, pos.y);
+      visual.container.zIndex = (npc.x + npc.y) * 10 + 6;
+      visual.container.visible = true;
+    }
+
+    for (const [id, visual] of this.residentVisuals.entries()) {
+      if (!activeIds.has(id)) {
+        this.depthLayer.removeChild(visual.container);
+        visual.container.destroy({ children: true });
+        this.residentVisuals.delete(id);
+      }
+    }
+  }
+
+  private drawResidentNpcBody(g: Graphics, npc: NpcSnapshot, walkPhase: number): void {
+    g.clear();
+    const { skinHex, hairHex, shirtHex, pantsHex, accentHex } = npc.appearance;
+    const stride = npc.isMoving ? Math.sin(walkPhase) : 0;
+    const bob = npc.isMoving ? Math.abs(Math.sin(walkPhase)) * 1.4 : 0;
+    const faceOffsetX = npc.facingDir === 'NE' || npc.facingDir === 'SE' ? 1.2 : -1.2;
+
+    // Ground shadow
+    g.ellipse(0, 1, 10, 4.5).fill({ color: 0x020617, alpha: 0.34 });
+
+    // Legs (articulated stride)
+    const leftLegY = -stride * 2.5;
+    const rightLegY = stride * 2.5;
+    g.roundRect(-4.5, -15 + leftLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
+    g.roundRect(0.9, -15 + rightLegY - bob, 3.6, 13, 1.5).fill(pantsHex);
+    // Shoes
+    g.ellipse(-2.7, -1.5 + leftLegY - bob, 2.6, 1.4).fill(0x1e293b);
+    g.ellipse(2.7, -1.5 + rightLegY - bob, 2.6, 1.4).fill(0x1e293b);
+
+    // Back arm
+    const armSwing = -stride * 3.0;
+    g.roundRect(-7.8, -28 + armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
+    g.circle(-6.3, -16.5 + armSwing - bob, 1.6).fill(skinHex);
+
+    // Torso / shirt + collar accent
+    g.roundRect(-5.5, -30 - bob, 11, 16, 3).fill(shirtHex);
+    g.roundRect(-3.2, -30 - bob, 6.4, 3.2, 1.2).fill(accentHex);
+
+    // Front arm
+    g.roundRect(4.8, -28 - armSwing - bob, 3.0, 11, 1.4).fill(shirtHex);
+    g.circle(6.3, -16.5 - armSwing - bob, 1.6).fill(skinHex);
+
+    // Head & hair
+    g.circle(0, -35.5 - bob, 5.2).fill(skinHex);
+    g.ellipse(faceOffsetX * -0.4, -38.5 - bob, 5.3, 3.2).fill(hairHex);
+    // Eyes (only when facing south/front)
+    if (npc.facingDir === 'SE' || npc.facingDir === 'SW') {
+      g.circle(faceOffsetX - 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
+      g.circle(faceOffsetX + 1.4, -35.2 - bob, 0.8).fill(0x0f172a);
+    }
+
+    // Subtle talking speech indicator when conversing
+    if (npc.activity === 'talking') {
+      g.roundRect(-7, -58, 14, 9, 4)
+        .fill(0x38bdf8)
+        .stroke({ color: 0x0f172a, width: 1.2 });
+      g.circle(-3, -53.5, 1.1).fill(0xffffff);
+      g.circle(0, -53.5, 1.1).fill(0xffffff);
+      g.circle(3, -53.5, 1.1).fill(0xffffff);
+    }
   }
 
   private updateCamera(snapshot: GameSnapshot): void {
@@ -944,14 +1054,47 @@ export class IsometricRenderer {
     }
   };
 
+  private findTappedNpc(clientX: number, clientY: number): NpcSnapshot | null {
+    if (!this.containerEl || this.lastNpcs.length === 0) {
+      return null;
+    }
+    const rect = this.app.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const wx = (sx - this.worldContainer.position.x) / this.zoom;
+    const wy = (sy - this.worldContainer.position.y) / this.zoom;
+
+    let closest: NpcSnapshot | null = null;
+    let bestDist = Infinity;
+
+    for (const npc of this.lastNpcs) {
+      const pos = tileToWorld(npc.x, npc.y);
+      const dx = Math.abs(wx - pos.x);
+      if (dx <= 22 && wy >= pos.y - 54 && wy <= pos.y + 12) {
+        const d = Math.hypot(wx - pos.x, wy - (pos.y - 22));
+        if (d < bestDist) {
+          bestDist = d;
+          closest = npc;
+        }
+      }
+    }
+
+    return closest;
+  }
+
   private readonly handlePointerUp = (e: PointerEvent) => {
     const wasSingleTap = this.activePointers.size === 1 && !this.dragMoved && !this.isSteering;
     this.activePointers.delete(e.pointerId);
 
     if (wasSingleTap && !this.mapNavigationMode) {
-      const tile = this.clientToTile(e.clientX, e.clientY);
-      if (tile) {
-        this.callbacks.onTileTap(tile.tx, tile.ty);
+      const tappedNpc = this.findTappedNpc(e.clientX, e.clientY);
+      if (tappedNpc && this.callbacks.onNpcTap) {
+        this.callbacks.onNpcTap(tappedNpc.id);
+      } else {
+        const tile = this.clientToTile(e.clientX, e.clientY);
+        if (tile) {
+          this.callbacks.onTileTap(tile.tx, tile.ty);
+        }
       }
     }
 
