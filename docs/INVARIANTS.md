@@ -91,6 +91,12 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - O jogador pode consumir qualquer alimento do inventário a qualquer momento (exceto morto ou durante evento aleatório ativo), restaurando `hunger` (e `energy` quando aplicável), sempre clamped em `[0, 100]`.
 - Tanto `inventoryItems` quanto `fridgeStock` são persistidos em `SavedLifeState`.
 
+### INV-BIZ-08: NPCs Residentes, 100 Personas, Rotinas e Diálogo Interativo
+- O núcleo define exatamente **100 personas únicas** (`NPC_PERSONAS` em `packages/core/src/npcs/personas.ts`) distribuídas em 10 perfis de personalidade (`extrovertido`, `reservado`, `filosofo`, `estressado`, `bem_humorado`, `desconfiado`, `sonhador`, `pragmatico`, `nostalgico`, `curioso`), cada uma com nome, idade, profissão, hobby e paleta visual própria.
+- Cada casa vizinha (`neighbor_house`) nos chunks próximos recebe deterministicamente um residente próprio (`homeBuildingId`, `homeDoorTile`).
+- Os NPCs caminham **devagar** pela cidade (`1.05` tiles/s em 1x), fazem pausas naturais (`idle`) nas calçadas/parques durante o dia (`06:30`–`22:00`) e retornam para suas casas à noite (`at_home`).
+- O jogador pode tocar em qualquer NPC visível para caminhar até ele e iniciar uma conversa (`activeDialogue`), escolhendo entre diferentes opções de resposta (`selectDialogueOption`) alimentadas por um dicionário extenso (`DIALOGUE_DICTIONARY`) personalizado pelo perfil, horário do dia e dados da persona. Enquanto conversa, o relógio e decaimento ficam pausados e o NPC permanece parado olhando para o jogador.
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -115,3 +121,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 20 | Controle touch-first atualizado (`INV-ARCH-04`): segurar e arrastar movimenta o personagem por padrão (`steerTowardTile`), com botão dedicado para alternar para o Modo Navegação de Mapa. |
 | 2026-12-10 | PR 21 | Adicionado Mini Mapa no HUD (`minimap` no `GameSnapshot`) exibindo o jogador, sua Casa e seu Trabalho alinhados à orientação isométrica. |
 | 2026-12-10 | PR 22 | Reformulação do mapa para quarteirões maiores (`24×24`, 6 lotes por quarteirão, ruas/calçadas largas de 2 tiles) e prédios comerciais multi-tile para Trabalho e Mercado sem visualização interna (`insidePoiId`). |
+| 2026-12-10 | PR 23 | 100 personas de NPC (`INV-BIZ-08`), casas próprias, rotina realista andando devagar pela cidade e dicionário extenso de conversas com múltiplas opções de resposta no `@precious/core`. |
