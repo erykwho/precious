@@ -11,10 +11,14 @@ export interface SavedLifeState {
   elapsedMinutes: number;
   tileX: number;
   tileY: number;
+  facingX?: number;
+  facingY?: number;
   needs: Needs;
   stepsTaken: number;
   eventRollCounter?: number;
   nextEventCheckMinute?: number;
+  exploredTiles?: string[];
+  openDoors?: string[];
   summary: LifeSummary | null;
   logs: LogEntry[];
 }

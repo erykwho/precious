@@ -26,6 +26,8 @@ const TILE_COLORS: Record<TileKind, { fill: number; stroke: number }> = {
   sidewalk: { fill: 0x94a3b8, stroke: 0x7c8ca1 },
   road: { fill: 0x334155, stroke: 0x273244 },
   building: { fill: 0x475569, stroke: 0x334155 },
+  floor_wood: { fill: 0x9c6b43, stroke: 0x7c5332 },
+  floor_tile: { fill: 0xd8dee9, stroke: 0xbac4d4 },
 };
 
 const POI_STYLE: Record<

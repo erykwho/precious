@@ -16,18 +16,24 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
     expect(a).toEqual(b);
   });
 
-  it('generates starter POIs in chunk (0, 0) and never duplicates home or work in outer chunks', () => {
-    let homeCount = 0;
+  it('generates the single player home building and single work POI only in chunk (0, 0)', () => {
+    let homeBuildingCount = 0;
     let workCount = 0;
+    let homePoiCount = 0;
 
     for (let cy = -2; cy <= 2; cy += 1) {
       for (let cx = -2; cx <= 2; cx += 1) {
         const chunk = generateChunk('unique-home-work-seed', cx, cy);
-        for (const poi of chunk.pois) {
-          if (poi.kind === 'home') {
-            homeCount += 1;
+        for (const b of chunk.buildings) {
+          if (b.id === 'player_home') {
+            homeBuildingCount += 1;
             expect(cx).toBe(0);
             expect(cy).toBe(0);
+          }
+        }
+        for (const poi of chunk.pois) {
+          if (poi.kind === 'home') {
+            homePoiCount += 1;
           } else if (poi.kind === 'work') {
             workCount += 1;
             expect(cx).toBe(0);
@@ -37,7 +43,8 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
       }
     }
 
-    expect(homeCount).toBe(1);
+    expect(homeBuildingCount).toBe(1);
+    expect(homePoiCount).toBe(0);
     expect(workCount).toBe(1);
   });
 });
@@ -45,7 +52,7 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
 describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
   it('freezes clock, movement, and needs when speed is 0 (paused)', () => {
     const engine = new GameEngine({ seed: 'pause-test' });
-    engine.setTargetTile(1, 4);
+    engine.setTargetTile(4, 9);
     engine.setSpeed(0);
 
     const before = engine.getSnapshot();
@@ -110,11 +117,11 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     const engine = new GameEngine({ seed: 'broke-market', enableRandomEvents: false });
     const saved = engine.serialize();
     saved.needs.money = MARKET_MEAL_COST - 1;
-    saved.tileX = 5;
-    saved.tileY = 2; // adjacent to starter market (5, 3)
+    saved.tileX = 11;
+    saved.tileY = 2; // adjacent to starter market (11, 3)
     const broke = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    const started = broke.setTargetTile(5, 3);
+    const started = broke.setTargetTile(11, 3);
     expect(started).toBe(false);
     expect(broke.getNeeds().money).toBe(MARKET_MEAL_COST - 1);
   });
@@ -126,10 +133,10 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     saved.needs.hunger = 99;
     saved.needs.health = 99;
     saved.tileX = 3;
-    saved.tileY = 2; // adjacent to starter home (3, 3)
+    saved.tileY = 2; // adjacent to bed (2, 2) inside bedroom
     const rested = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    rested.setTargetTile(3, 3);
+    rested.setTargetTile(2, 2);
     for (let i = 0; i < 150; i += 1) {
       rested.step(0.2);
     }

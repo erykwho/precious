@@ -73,6 +73,15 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - `bribe` (Entregar dinheiro): **100% de sobrevivência garantida** (entrega até `$15`, ou todo o saldo se menor).
   - `flee` (Fugir) e `fight` (Enfrentar): podem resultar em morte imediata (`causeOfDeath: 'npc_attack'`).
 
+### INV-BIZ-06: Edificações em Tamanho Real e Visibilidade (Estilo Project Zomboid)
+- A **Casa do Jogador (`player_home`)** é uma edificação multi-tile caminhável (`5×5` tiles em `(2..6, 2..6)` no chunk `(0, 0)`) dividida em 4 cômodos (Quarto, Banheiro, Cozinha, Sala) com paredes baseadas em **arestas** (`north` / `west`), portas, janelas e móveis interativos (`bed` para descansar, `fridge` para lanchar).
+- Paredes (`wall`) e janelas (`window`) bloqueiam movimentação; portas fechadas (`door_closed`) abrem automaticamente ao serem atravessadas pelo jogador e persistem no save (`openDoors`).
+- O campo de visão é calculado de forma pura e determinística em `packages/core/src/vision/`:
+  - **Cone direcional** (`~120°` na direção `facing` do personagem) + **aura de percepção próxima** (`1.65` tiles em 360°).
+  - Paredes e portas fechadas bloqueiam linha de visão; portas abertas e janelas próximas permitem visão.
+  - Tiles internos possuem 3 estados de visibilidade: `visible` (visível agora), `explored` (memória escurecida persistida no save) e `unseen` (oculto).
+- Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de sua casa (`currentBuildingId !== null`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -86,3 +95,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-09 | PR 6 | Transformação de `apps/web` em PWA instalável offline (`vite-plugin-pwa`, ícones, service worker, botão Instalar no HUD) e correção do output directory no `vercel.json`. |
 | 2026-12-09 | PR 7 | Sistema de eventos aleatórios determinísticos (`INV-BIZ-05`) e primeiro evento letal `hostile_stranger` com NPC visível no mapa e `DeathCause: 'npc_attack'`. |
 | 2026-12-10 | PR 8 | Garantia de apenas 1 Casa e 1 Trabalho em todo o mundo (`INV-BIZ-03`), redução da probabilidade do evento perigoso para `0.2%/hora` e `100%` de sobrevivência ao entregar dinheiro (`INV-BIZ-05`). |
+| 2026-12-10 | PR 9 | Casa em tamanho real (`5×5`, 4 cômodos, paredes em arestas, portas, janelas, Cama e Geladeira) e motor de visibilidade estilo Project Zomboid (`INV-BIZ-06`). |
