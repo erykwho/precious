@@ -5,6 +5,7 @@ import {
   selectFloorVariant,
   type BakedFloorKind,
   type FlatRoofVariant,
+  type LightingTextureId,
   type ProceduralMaterialAtlas,
   type WallEdgeMode,
   type WallMaterialKind,
@@ -85,6 +86,7 @@ export interface SpriteAtlas {
   getFloor(kind: TileKind, tx?: number, ty?: number): Texture;
   getWall(material: WallMaterialKind, mode: WallEdgeMode, side: 'n' | 'w'): Texture;
   getFlatRoof(variant: FlatRoofVariant): Texture;
+  getLight(id: LightingTextureId): Texture;
   getRoof(palette: BuildingPalette): Texture;
   /** Returns legacy PNG sprite texture for the 5 original props, or null for procedural M3 furniture */
   getFurniture(kind: FurnitureKind): Texture | null;
@@ -129,6 +131,10 @@ const PLAYER_DIR_MAP: Record<FacingDirection, SpriteId> = {
 };
 
 let cachedAtlas: SpriteAtlas | null = null;
+
+export function getProceduralMaterials(): ProceduralMaterialAtlas | null {
+  return cachedAtlas?.materials ?? null;
+}
 
 /**
  * Loads all 2x HiDPI semi-realistic isometric sprites with linear filtering
@@ -194,6 +200,9 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
     },
     getFlatRoof(variant: FlatRoofVariant): Texture {
       return materials.flatRoofs[variant] ?? Texture.WHITE;
+    },
+    getLight(id: LightingTextureId): Texture {
+      return materials.lighting[id] ?? Texture.WHITE;
     },
     getRoof(palette: BuildingPalette): Texture {
       return textures.get(ROOF_MAP[palette]) ?? Texture.WHITE;

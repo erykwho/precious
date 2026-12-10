@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.8.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.8.0',
+    date: '10/12/2026',
+    title: 'Iluminação Realista, Sombras Dinâmicas Sol/Lua, Reflexos em Asfalto Molhado e Atmosfera',
+    highlights: [
+      'Nova gradação de cor cinematográfica em modo multiply contínua ao longo das 24 horas (amanhecer âmbar-rosado, meio-dia nítido, golden hour dourado/alaranjado e noite azul-índigo com alto contraste e piso de legibilidade em tempestades) acompanhada de vinheta radial sutil.',
+      'Texturas de luz suave e volumétrica pré-assadas na inicialização com pool zero-alocação de sprites aditivos para postes de rua, lanternas, janelas acesas, letreiros comerciais, luminárias internas e fachos volumétricos de faróis/freio/ré do carro.',
+      'Sombras direcionais dinâmicas de sol e lua (longas ao amanhecer/golden hour, curtas ao meio-dia e suaves sob luar à noite, atenuadas em nublado/chuva) para edificações, árvores, postes, veículos e personagens ao ar livre, além de oclusão de contato 4-lados nas bases e junções parede-piso em interiores respeitando o Fog-of-War.',
+      'Atmosfera viva em chuva e amanhecer: reflexos especulares em asfalto/calçadas molhadas, respingos de chuva ancorados estritamente em tiles externos a céu aberto (nunca sobre telhados ou interiores), poças reflexivas dinâmicas, sombras de nuvens à deriva durante o dia e névoa suave ao amanhecer e em temporais.',
+    ],
+  },
   {
     version: '1.7.0',
     date: '10/12/2026',

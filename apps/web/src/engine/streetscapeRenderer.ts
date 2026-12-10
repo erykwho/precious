@@ -548,27 +548,38 @@ export function drawAnimatedPuddleOverlay(
   waterTime: number,
   palette: WaterPalette,
   weatherKind: WeatherKind,
+  alphaScale = 1,
+  radiusScale = 1,
 ): void {
+  if (alphaScale <= 0.01) {
+    return;
+  }
   const t = waterTime + phase;
-  const shift = Math.sin(t * 1.15) * 1.2;
-  const shimmerAlpha = (0.24 + 0.14 * Math.sin(t * 1.8 + variant)) * (palette.reflectionAlpha / 0.42);
+  const shift = Math.sin(t * 1.15) * 1.2 * radiusScale;
+  const shimmerAlpha =
+    (0.24 + 0.14 * Math.sin(t * 1.8 + variant)) * (palette.reflectionAlpha / 0.42) * alphaScale;
 
   // Sky-tinted reflection crescent
-  g.ellipse(x - 2 + shift * 0.4, y + 0.6, 8.2, 3.6).fill({
+  g.ellipse(x - 2 * radiusScale + shift * 0.4, y + 0.6, 8.2 * radiusScale, 3.6 * radiusScale).fill({
     color: palette.waterTint,
-    alpha: palette.reflectionAlpha * 0.52,
+    alpha: palette.reflectionAlpha * 0.52 * alphaScale,
   });
-  g.ellipse(x - 3.2 + shift, y - 0.1, 4.2, 1.5).fill({
+  g.ellipse(x - 3.2 * radiusScale + shift, y - 0.1, 4.2 * radiusScale, 1.5 * radiusScale).fill({
     color: palette.shimmerColor,
-    alpha: Math.max(0.06, shimmerAlpha),
+    alpha: Math.max(0.02, shimmerAlpha),
   });
 
   if (weatherKind === 'rain' || weatherKind === 'storm') {
     const rp = (t * 1.65) % 1;
-    g.ellipse(x + (variant % 2 === 0 ? -1.5 : 2.5), y + 0.5, 1.4 + rp * 5.6, 0.7 + rp * 2.6).stroke({
+    g.ellipse(
+      x + (variant % 2 === 0 ? -1.5 : 2.5) * radiusScale,
+      y + 0.5,
+      (1.4 + rp * 5.6) * radiusScale,
+      (0.7 + rp * 2.6) * radiusScale,
+    ).stroke({
       color: palette.foamColor,
       width: 0.85,
-      alpha: (1 - rp) * 0.46,
+      alpha: (1 - rp) * 0.46 * alphaScale,
     });
   }
 }
