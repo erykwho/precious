@@ -661,13 +661,20 @@ export function App() {
         snapshot.status === 'alive' &&
         !mapNavMode &&
         !anyModalOpen &&
-        snapshot.nearbyInteractions.length > 0 && (
-          <ContextActionBar
-            interactions={snapshot.nearbyInteractions}
-            onExecute={handleExecuteInteraction}
-            drivingOffset={snapshot.car.inCar}
-          />
-        )}
+        (() => {
+          const visibleInteractions = snapshot.car.inCar
+            ? snapshot.nearbyInteractions.filter(
+                (opt) => opt.kind !== 'car_headlights' && opt.kind !== 'car_horn',
+              )
+            : snapshot.nearbyInteractions;
+          return visibleInteractions.length > 0 ? (
+            <ContextActionBar
+              interactions={visibleInteractions}
+              onExecute={handleExecuteInteraction}
+              drivingOffset={snapshot.car.inCar}
+            />
+          ) : null;
+        })()}
 
       {settingsOpen && (
         <SettingsModal

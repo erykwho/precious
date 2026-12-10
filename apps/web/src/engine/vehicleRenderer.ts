@@ -41,7 +41,7 @@ export interface VehicleRenderOptions {
   reverseLightsOn?: boolean;
 }
 
-const PLAYER_CAR_COLOR = 0x2563eb;
+const PLAYER_CAR_COLOR = 0x1d4ed8;
 
 type Pt2 = [number, number];
 
@@ -381,11 +381,16 @@ function drawCabinGreenhouse(
     }
   }
 
-  // Sunlit metallic roof panel + clearcoat edge highlight
+  // Sunlit metallic roof panel + clearcoat edge highlight + longitudinal specular strip
   const roofColor = shadeHex(baseColor, computeFaceShade(basis, 0, 0, 1) * 1.05);
   g.poly([...ct0, ...ct1, ...ct2, ...ct3]).fill(roofColor);
   const [h0, h1, h2, h3] = insetQuad(ct0, ct1, ct2, ct3, 0.14, 0.14);
   g.poly([...h0, ...h1, ...h2, ...h3]).fill({ color: 0xffffff, alpha: 0.14 });
+  const rSpec0 = pt(spec.roofFrontL - 0.8, -cTopW * 0.56, zTop + 0.15);
+  const rSpec1 = pt(spec.roofRearL + 0.8, -cTopW * 0.56, zTop + 0.15);
+  g.moveTo(rSpec0[0], rSpec0[1])
+    .lineTo(rSpec1[0], rSpec1[1])
+    .stroke({ color: 0xf8fafc, width: 1.25, alpha: 0.34 });
 
   // Taxi roof sign
   if (spec.hasTaxiSign) {
@@ -417,11 +422,11 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
   const groundPt = (l: number, w: number): Pt2 =>
     projectLocal3D(basis, l, w, 0, 0, 0, spec.halfL, spec.halfW, 0);
 
-  // Pass 0: Soft chamfered ground contact shadow (grounded, does not lift with idle vibration)
-  const shL = spec.halfL + 2.4;
-  const shW = spec.halfW + 1.8;
-  const shC = 3.2;
-  const shadowPoly: Pt2[] = [
+  // Pass 0: Dual-pass grounded contact AO shadow (outer soft penumbra + deep tight underbody core)
+  const shL = spec.halfL + 3.0;
+  const shW = spec.halfW + 2.3;
+  const shC = 3.4;
+  const outerShadowPoly: Pt2[] = [
     groundPt(shL, shW - shC),
     groundPt(shL - shC, shW),
     groundPt(-shL + shC, shW),
@@ -431,7 +436,22 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
     groundPt(shL - shC, -shW),
     groundPt(shL, -shW + shC),
   ];
-  g.poly(shadowPoly.flat()).fill({ color: 0x020617, alpha: 0.38 });
+  g.poly(outerShadowPoly.flat()).fill({ color: 0x020617, alpha: 0.28 });
+
+  const inL = spec.halfL + 0.6;
+  const inW = spec.halfW + 0.3;
+  const inC = 2.4;
+  const innerShadowPoly: Pt2[] = [
+    groundPt(inL, inW - inC),
+    groundPt(inL - inC, inW),
+    groundPt(-inL + inC, inW),
+    groundPt(-inL, inW - inC),
+    groundPt(-inL, -inW + inC),
+    groundPt(-inL + inC, -inW),
+    groundPt(inL - inC, -inW),
+    groundPt(inL, -inW + inC),
+  ];
+  g.poly(innerShadowPoly.flat()).fill({ color: 0x020617, alpha: 0.52 });
 
   // Compute 4 wheel transforms (FL, FR, RL, RR)
   const wheels = computeWheelTransforms(basis, spec, steeringAngle, wheelSpinPhase, pitch, roll);
@@ -594,12 +614,17 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
   const deckColor = shadeHex(baseColor, computeFaceShade(basis, 0, 0, 1));
   g.poly([...t0, ...t1, ...t2, ...t3]).fill(deckColor);
 
-  // Subtle hood clearcoat reflection & crease lines
+  // Subtle hood clearcoat reflection & longitudinal metallic specular crease lines
   const hc0 = pt(L * 0.88, -W * 0.58, zBelt + 0.1);
   const hc1 = pt(spec.cabinFrontL + 0.4, -W * 0.52, zBelt + 0.1);
   const hc2 = pt(spec.cabinFrontL + 0.4, W * 0.52, zBelt + 0.1);
   const hc3 = pt(L * 0.88, W * 0.58, zBelt + 0.1);
-  g.poly([...hc0, ...hc1, ...hc2, ...hc3]).fill({ color: 0xffffff, alpha: 0.1 });
+  g.poly([...hc0, ...hc1, ...hc2, ...hc3]).fill({ color: 0xffffff, alpha: 0.13 });
+  const hs0 = pt(L * 0.86, -W * 0.44, zBelt + 0.18);
+  const hs1 = pt(spec.cabinFrontL + 0.5, -W * 0.4, zBelt + 0.18);
+  g.moveTo(hs0[0], hs0[1])
+    .lineTo(hs1[0], hs1[1])
+    .stroke({ color: 0xf8fafc, width: 1.15, alpha: 0.32 });
 
   // Pickup open ribbed cargo bed
   if (spec.hasCargoBed) {

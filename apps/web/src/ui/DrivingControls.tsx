@@ -41,13 +41,40 @@ export function DrivingControls({
     onControlsChangeRef.current({ throttle, brake, steer, handbrake });
   }, []);
 
+  const outOfFuel = carFuel <= 0;
+
   useEffect(() => {
     const pointers = activePointersRef.current;
+    const handleWindowBlur = () => {
+      if (pointers.size > 0) {
+        pointers.clear();
+        syncControls();
+      }
+    };
+    window.addEventListener('blur', handleWindowBlur);
     return () => {
+      window.removeEventListener('blur', handleWindowBlur);
       pointers.clear();
       onControlsChangeRef.current({ throttle: 0, brake: 0, steer: 0, handbrake: false });
     };
-  }, []);
+  }, [syncControls]);
+
+  useEffect(() => {
+    if (!outOfFuel) {
+      return;
+    }
+    const pointers = activePointersRef.current;
+    let removed = false;
+    for (const [pointerId, key] of pointers.entries()) {
+      if (key === 'gas') {
+        pointers.delete(pointerId);
+        removed = true;
+      }
+    }
+    if (removed) {
+      syncControls();
+    }
+  }, [outOfFuel, syncControls]);
 
   const handlePointerDown = useCallback(
     (key: ControlButtonKey) => (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -83,7 +110,6 @@ export function DrivingControls({
         : pressedSet.has('handbrake')
           ? 'P'
           : 'N';
-  const outOfFuel = carFuel <= 0;
 
   return (
     <div

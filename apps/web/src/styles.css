@@ -483,7 +483,7 @@ body,
 .context-action-bar {
   position: absolute;
   left: max(10px, env(safe-area-inset-left));
-  right: max(62px, calc(env(safe-area-inset-right) + 54px));
+  right: max(76px, calc(env(safe-area-inset-right) + 68px));
   bottom: max(100px, calc(env(safe-area-inset-bottom) + 92px));
   z-index: 23;
   display: flex;
@@ -710,6 +710,22 @@ body,
   backdrop-filter: blur(8px);
   box-shadow: 0 6px 16px rgba(2, 6, 23, 0.36);
   cursor: pointer;
+}
+
+@media (max-width: 540px) {
+  .context-action-bar {
+    justify-content: flex-start;
+  }
+
+  .context-action-scroll {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .context-pill {
+    padding: 0 11px;
+    font-size: 0.77rem;
+  }
 }
 
 .context-pill-primary {

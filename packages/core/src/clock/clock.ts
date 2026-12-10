@@ -17,7 +17,7 @@ export interface GameClock {
 }
 
 export function createClock(elapsedMinutes = 0): GameClock {
-  const safeMinutes = Math.max(0, elapsedMinutes);
+  const safeMinutes = Number.isFinite(elapsedMinutes) ? Math.max(0, elapsedMinutes) : 0;
   const absoluteMinutes = STARTING_MINUTE_OF_DAY + safeMinutes;
   const totalDaysElapsed = Math.floor(absoluteMinutes / MINUTES_PER_DAY);
   const minuteOfDay = Math.floor(absoluteMinutes % MINUTES_PER_DAY);
@@ -36,7 +36,7 @@ export function createClock(elapsedMinutes = 0): GameClock {
 }
 
 export function advanceClock(clock: GameClock, deltaGameMinutes: number): GameClock {
-  if (deltaGameMinutes <= 0) {
+  if (!Number.isFinite(deltaGameMinutes) || deltaGameMinutes <= 0) {
     return clock;
   }
   return createClock(clock.elapsedMinutes + deltaGameMinutes);

@@ -114,8 +114,8 @@ const TINT_VISIBLE_LIT = 0xfff4d2;
 const TINT_VISIBLE_DIM = 0xb8c7dc;
 const TINT_VISIBLE_DIM_NIGHT = 0x6b7c93;
 const TINT_SEARCHED = 0xa8b8cc;
-const TINT_EXPLORED = 0x5c6d85;
-const TINT_UNSEEN = 0x0b1120;
+const TINT_EXPLORED = 0x7e8fa6;
+const TINT_UNSEEN = 0x435066;
 
 const FACADE_TINT: Record<BuildingPalette, number> = {
   terracotta: 0xffffff,
@@ -563,7 +563,7 @@ export class IsometricRenderer {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    for (let i = 0; i < 180; i += 1) {
+    for (let i = 0; i < 340; i += 1) {
       this.rainDrops.push({
         u0: nextRand(),
         v0: nextRand(),
@@ -941,8 +941,9 @@ export class IsometricRenderer {
 
         const floorSprite = new Sprite(atlas.getFloor(kind, tx, ty));
         floorSprite.anchor.set(0.5, 0.5);
-        floorSprite.width = 64;
-        floorSprite.height = 32;
+        const isSeamlessOutdoor = kind === 'grass' || kind === 'park' || kind === 'road';
+        floorSprite.width = isSeamlessOutdoor ? 65.5 : 64;
+        floorSprite.height = isSeamlessOutdoor ? 33 : 32;
         floorSprite.position.set(pos.x, pos.y);
 
         const roomKind = chunk.rooms[tKey];
@@ -1004,6 +1005,44 @@ export class IsometricRenderer {
     const edgeBlendGraphics = new Graphics();
     drawGroundEdgeTransitions(edgeBlendGraphics, chunk, getNeighborTile);
     outdoorGroundContainer.addChild(edgeBlendGraphics);
+
+    // Deterministic multi-tile organic turf macro-patches to break grass/park repetition
+    const turfMacroGraphics = new Graphics();
+    for (let ly = 0; ly < CHUNK_SIZE; ly += 2) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx += 2) {
+        const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
+        if (kind !== 'grass' && kind !== 'park') {
+          continue;
+        }
+        const tx = originTx + lx;
+        const ty = originTy + ly;
+        const h = hash2d(tx, ty, 0x54555246);
+        if ((h & 3) !== 0) {
+          continue;
+        }
+        // Only place broad patches when surrounding 4 neighbors are also grass/park so they never bleed onto roads
+        const n1 = getNeighborTile(tx + 1, ty);
+        const n2 = getNeighborTile(tx - 1, ty);
+        const n3 = getNeighborTile(tx, ty + 1);
+        const n4 = getNeighborTile(tx, ty - 1);
+        if (
+          (n1 !== 'grass' && n1 !== 'park') ||
+          (n2 !== 'grass' && n2 !== 'park') ||
+          (n3 !== 'grass' && n3 !== 'park') ||
+          (n4 !== 'grass' && n4 !== 'park')
+        ) {
+          continue;
+        }
+        const pos = tileToWorld(tx, ty);
+        const rx = 34 + hash01(tx, ty, 0x52585446) * 32;
+        const ry = rx * 0.5;
+        const isSunlit = (h & 4) === 0;
+        turfMacroGraphics
+          .ellipse(pos.x, pos.y, rx, ry)
+          .fill({ color: isSunlit ? 0xa3e635 : 0x166534, alpha: isSunlit ? 0.065 : 0.075 });
+      }
+    }
+    outdoorGroundContainer.addChild(turfMacroGraphics);
 
     const buildingShadows = bakeBuildingShadows(chunk.buildings, chunk.rooms);
     outdoorGroundContainer.addChild(buildingShadows);
@@ -1605,9 +1644,21 @@ export class IsometricRenderer {
           const isVis = visibleSet.has(ownKey) || visibleSet.has(neighborKey);
           const isExp = exploredSet.has(ownKey) || exploredSet.has(neighborKey);
 
-          ref.sprite.visible = isVis || isExp || ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.tint = isVis ? effectiveTint : isExp ? TINT_EXPLORED : TINT_UNSEEN;
-          ref.sprite.alpha = shouldCutaway ? 0.72 : 1;
+          const isExterior = ref.isExteriorFront || ref.isExteriorBack;
+          ref.sprite.visible = isVis || isExp || isExterior;
+          if (shouldCutaway) {
+            ref.sprite.tint = shadeHex(ref.facadeTint, 0.78);
+            ref.sprite.alpha = 0.86;
+          } else if (isVis) {
+            ref.sprite.tint = effectiveTint;
+            ref.sprite.alpha = 1;
+          } else if (isExp || isExterior) {
+            ref.sprite.tint = TINT_EXPLORED;
+            ref.sprite.alpha = 1;
+          } else {
+            ref.sprite.tint = TINT_UNSEEN;
+            ref.sprite.alpha = 1;
+          }
         }
 
         if (ref.overlay) {
@@ -2232,23 +2283,23 @@ export class IsometricRenderer {
             continue;
           }
           if (sl.kind === 'streetlamp') {
-            // Soft 2:1 isometric ground pool
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 152, 76, 0xf59e0b, 0.28 * e);
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 76, 38, 0xfde68a, 0.24 * e);
+            // Wider warm 2:1 isometric ground pool spilling onto sidewalk and asphalt
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 210, 105, 0xf59e0b, 0.34 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 96, 48, 0xfde68a, 0.26 * e);
             // Soft downward volumetric light cone
             this.lightPool.emit(
               tex.light_cone_down,
               sl.headX,
               sl.headY,
-              74,
+              78,
               Math.max(40, sl.y - sl.headY + 12),
               0xfef08a,
               0.20 * e,
               0.5,
               0.04,
             );
-            // Soft bulb halo
-            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 34, 34, 0xfffbeb, 0.56 * e);
+            // Tighter bulb halo so nearby house roofs do not catch stray glow bleed
+            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 24, 24, 0xfffbeb, 0.48 * e);
             if (
               wetStrength > 0.02 &&
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
@@ -2267,8 +2318,8 @@ export class IsometricRenderer {
               );
             }
           } else {
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 114, 57, 0xfb923c, 0.26 * e);
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 58, 29, 0xfef3c7, 0.22 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 140, 70, 0xfb923c, 0.30 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 68, 34, 0xfef3c7, 0.24 * e);
             this.lightPool.emit(
               tex.light_cone_down,
               sl.headX,
@@ -2280,7 +2331,7 @@ export class IsometricRenderer {
               0.5,
               0.04,
             );
-            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 26, 26, 0xfef3c7, 0.50 * e);
+            this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 20, 20, 0xfef3c7, 0.44 * e);
             if (
               wetStrength > 0.02 &&
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
@@ -2357,15 +2408,16 @@ export class IsometricRenderer {
           if (closedCurtainsSet.has(wl.eKey)) {
             paneG.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.14 * e });
           } else {
-            paneG.poly(wl.panePoly).fill({ color: 0xfef08a, alpha: 0.46 * e });
+            const winTint = wl.isCommercial ? 0xffe4a3 : 0xffc86b;
+            paneG.poly(wl.panePoly).fill({ color: winTint, alpha: 0.48 * e });
             this.lightPool.emit(
               tex.light_window_spill,
               wl.spillX,
               wl.spillY,
-              72,
-              36,
-              0xfbbf24,
-              0.26 * e,
+              76,
+              38,
+              0xf59e0b,
+              0.27 * e,
             );
             const paneCx = (wl.panePoly[0]! + wl.panePoly[4]!) * 0.5;
             const paneCy = (wl.panePoly[1]! + wl.panePoly[5]!) * 0.5;
@@ -2373,10 +2425,10 @@ export class IsometricRenderer {
               tex.light_radial_soft,
               paneCx,
               paneCy,
-              28,
-              22,
-              0xfef08a,
-              0.22 * e,
+              26,
+              20,
+              winTint,
+              0.20 * e,
             );
             if (
               wetStrength > 0.02 &&
@@ -2422,10 +2474,10 @@ export class IsometricRenderer {
               tex.light_radial_soft,
               sg.x,
               sg.y,
-              sg.rx * 2.8,
-              sg.ry * 2.8,
+              sg.rx * 2.0,
+              sg.ry * 1.6,
               sg.color,
-              0.24 * e,
+              0.14 * e,
             );
             if (
               wetStrength > 0.02 &&
@@ -2752,6 +2804,55 @@ export class IsometricRenderer {
       }
     }
 
+    // Daytime & overcast wet-asphalt sky sheen glints on open road tiles during rain/storm
+    if (wetStrength > 0.05) {
+      const skySheenAlpha = 0.14 * wetStrength * (1 - ambientGrade.nightFactor * 0.55);
+      if (skySheenAlpha > 0.015) {
+        for (const built of this.builtChunks.values()) {
+          if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+            continue;
+          }
+          const originTx = built.chunk.cx * CHUNK_SIZE;
+          const originTy = built.chunk.cy * CHUNK_SIZE;
+          for (let ly = 0; ly < CHUNK_SIZE; ly += 2) {
+            for (let lx = 0; lx < CHUNK_SIZE; lx += 2) {
+              const kind = built.chunk.tiles[ly * CHUNK_SIZE + lx];
+              if (kind !== 'road') {
+                continue;
+              }
+              const tx = originTx + lx;
+              const ty = originTy + ly;
+              if (((tx * 3 + ty * 5) & 3) !== 0) {
+                continue;
+              }
+              if ((this.getOutdoorTileFlags(tx, ty) & OUTDOOR_WET_PAVED) === 0) {
+                continue;
+              }
+              const pos = tileToWorld(tx, ty);
+              if (
+                pos.x < viewBounds.minX ||
+                pos.x > viewBounds.maxX ||
+                pos.y < viewBounds.minY ||
+                pos.y > viewBounds.maxY
+              ) {
+                continue;
+              }
+              const shimmer = 0.82 + 0.18 * Math.sin(this.waterTime * 2.4 + tx * 0.9 + ty * 0.7);
+              this.wetReflectionPool.emit(
+                tex.light_radial_soft,
+                pos.x,
+                pos.y,
+                56,
+                26,
+                0x93c5fd,
+                skySheenAlpha * shimmer,
+              );
+            }
+          }
+        }
+      }
+    }
+
     this.lightPool.endFrame();
     this.wetReflectionPool.endFrame();
   }
@@ -2775,25 +2876,43 @@ export class IsometricRenderer {
     const isStorm = weatherKind === 'storm';
     const indoorDim = snapshot.visibility.currentBuildingId !== null ? 0.42 : 1.0;
 
-    // Pooled isometric rain streaks (1 batched stroke call)
-    const count = isStorm ? 180 : 105;
-    const fallRate = isStorm ? 1.45 : 0.95;
-    const windDx = isStorm ? -10.5 : -4.2;
-    const streakDy = isStorm ? 21 : 14;
-    const windDrift = isStorm ? 0.24 : 0.09;
+    // 2-layer pooled isometric rain streaks (distant fine mist layer + crisp foreground streaks)
+    const bgCount = isStorm ? 180 : 160;
+    const fgCount = isStorm ? 160 : 120;
+    const bgFallRate = isStorm ? 1.25 : 0.85;
+    const fgFallRate = isStorm ? 1.65 : 1.15;
+    const bgWindDx = isStorm ? -8.5 : -3.8;
+    const fgWindDx = isStorm ? -13.5 : -6.2;
+    const bgStreakDy = isStorm ? 20 : 16;
+    const fgStreakDy = isStorm ? 32 : 26;
+    const windDrift = isStorm ? 0.24 : 0.10;
 
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < bgCount; i += 1) {
       const d = this.rainDrops[i]!;
-      const phase = (d.v0 + this.weatherTime * d.speed * fallRate) % 1;
+      const phase = (d.v0 + this.weatherTime * d.speed * bgFallRate) % 1;
       const u = (((d.u0 - phase * windDrift) % 1) + 1) % 1;
       const x = u * (w + 40) - 20;
       const y = phase * (h + 40) - 20;
-      g.moveTo(x, y).lineTo(x + windDx * d.len, y + streakDy * d.len);
+      g.moveTo(x, y).lineTo(x + bgWindDx * d.len, y + bgStreakDy * d.len);
     }
     g.stroke({
-      color: isStorm ? 0xcbd5e1 : 0xbae6fd,
-      width: isStorm ? 1.3 : 1.05,
-      alpha: (isStorm ? 0.42 : 0.32) * indoorDim,
+      color: isStorm ? 0x94a3b8 : 0xbae6fd,
+      width: 0.85,
+      alpha: (isStorm ? 0.30 : 0.24) * indoorDim,
+    });
+
+    for (let i = bgCount; i < bgCount + fgCount; i += 1) {
+      const d = this.rainDrops[i]!;
+      const phase = (d.v0 + this.weatherTime * d.speed * fgFallRate) % 1;
+      const u = (((d.u0 - phase * (windDrift * 1.15)) % 1) + 1) % 1;
+      const x = u * (w + 48) - 24;
+      const y = phase * (h + 48) - 24;
+      g.moveTo(x, y).lineTo(x + fgWindDx * d.len, y + fgStreakDy * d.len);
+    }
+    g.stroke({
+      color: isStorm ? 0xe2e8f0 : 0xdbeafe,
+      width: isStorm ? 1.5 : 1.35,
+      alpha: (isStorm ? 0.56 : 0.48) * indoorDim,
     });
 
     // Subtle deterministic storm sheet-lightning flash

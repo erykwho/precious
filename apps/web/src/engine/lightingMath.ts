@@ -141,14 +141,14 @@ export function computeAmbientGrade(
   const DAWN_G = 0.70;
   const DAWN_B = 0.60;
 
-  // Golden hour warm gold -> burnt orange
+  // Golden hour warm gold -> burnt orange (cinematic, unmistakable at 18:00)
   const GOLD_R = 1.0;
-  const GOLD_G = 0.85;
-  const GOLD_B = 0.66;
+  const GOLD_G = 0.73;
+  const GOLD_B = 0.46;
 
-  const BURNT_R = 0.96;
-  const BURNT_G = 0.65;
-  const BURNT_B = 0.47;
+  const BURNT_R = 0.95;
+  const BURNT_G = 0.58;
+  const BURNT_B = 0.38;
 
   // Twilight cool violet bridge
   const TWILIGHT_R = 0.52;
@@ -249,10 +249,10 @@ export function computeAmbientGrade(
     vignetteAlpha += 0.04 * w;
   } else if (weatherKind === 'rain') {
     const w = 0.6 + 0.4 * intensity;
-    r *= lerp(1.0, 0.73, w);
-    g *= lerp(1.0, 0.80, w);
-    b *= lerp(1.0, 0.91, w);
-    vignetteAlpha += 0.06 * w;
+    r *= lerp(1.0, 0.64, w);
+    g *= lerp(1.0, 0.73, w);
+    b *= lerp(1.0, 0.86, w);
+    vignetteAlpha += 0.08 * w;
   } else if (weatherKind === 'storm') {
     const w = 0.7 + 0.3 * intensity;
     r *= lerp(1.0, 0.60, w);
@@ -334,18 +334,18 @@ export function computeCastShadowParams(
 
     const elev = 0.24 + 0.98 * Math.sin(Math.PI * t);
     const rawCot = 1 / Math.tan(elev);
-    const lengthScale = Math.min(1.65, Math.max(0.32, rawCot * 0.48));
+    const lengthScale = Math.min(2.1, Math.max(0.32, rawCot * 0.54));
 
     const riseFade = smoothRange(hour, 5.25, 6.25);
     const setFade = 1.0 - smoothRange(hour, 18.75, 19.75);
     const dayEnvelope = riseFade * setFade;
 
     const dawnGolden = 1.0 - smoothRange(hour, 6.2, 7.8);
-    const duskGolden = smoothRange(hour, 16.8, 18.2);
+    const duskGolden = smoothRange(hour, 16.8, 18.0);
     const goldenFactor = clamp01(Math.max(dawnGolden, duskGolden));
 
-    const color = lerpHexColor(0x0b1528, 0x1e1326, goldenFactor);
-    const baseAlpha = lerp(0.24, 0.29, goldenFactor) * dayEnvelope;
+    const color = lerpHexColor(0x0b1528, 0x261420, goldenFactor);
+    const baseAlpha = lerp(0.24, 0.36, goldenFactor) * dayEnvelope;
     const alpha = baseAlpha * weatherMul;
 
     const du = dirU * lengthScale * 0.85;
@@ -451,11 +451,20 @@ export function computeAtmosphericMist(
     rainColor = 0x64748b;
   }
 
+  let goldenMistAlpha = 0;
+  if (hour >= 17.15 && hour <= 18.85 && weatherKind !== 'storm') {
+    const gf = Math.sin(((hour - 17.15) / 1.7) * Math.PI);
+    goldenMistAlpha = gf * (weatherKind === 'clear' ? 0.085 : 0.055);
+  }
+
   const dawnColor = 0xfde6d8;
-  const totalRaw = Math.max(dawnAlpha, rainAlpha);
+  const goldenHazeColor = 0xfdba74;
+  const warmAlpha = Math.max(dawnAlpha, goldenMistAlpha);
+  const warmColor = goldenMistAlpha > dawnAlpha ? goldenHazeColor : dawnColor;
+  const totalRaw = Math.max(warmAlpha, rainAlpha);
   const blend =
-    dawnAlpha + rainAlpha > 0.0001 ? rainAlpha / (dawnAlpha + rainAlpha) : 0;
-  const color = lerpHexColor(dawnColor, rainColor, blend);
+    warmAlpha + rainAlpha > 0.0001 ? rainAlpha / (warmAlpha + rainAlpha) : 0;
+  const color = lerpHexColor(warmColor, rainColor, blend);
 
   const indoorScale = isIndoors ? 0.3 : 1.0;
   const alpha = Math.min(0.14, totalRaw * indoorScale);

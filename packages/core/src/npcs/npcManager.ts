@@ -806,7 +806,7 @@ export class NpcManager {
         accel: isEvadingCar ? 14 : NPC_ACCEL,
         decel: NPC_DECEL,
         maxTurnRate: NPC_MAX_TURN_RATE,
-        maxSubstep: 0.125,
+        maxSubstep: isEvadingCar ? 0.05 : 0.125,
         isSeated,
         desiredFacingAngle,
         lookTargetAngle,
