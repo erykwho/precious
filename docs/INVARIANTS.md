@@ -33,7 +33,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - Quando velocidade = `0`, o relógio do jogo, o movimento do personagem, o decaimento de necessidades e ações contínuas permanecem congelados.
 
 ### INV-SIM-02: Calendário e Envelhecimento
-- 1 minuto de jogo corresponde a uma fração determinística de tempo real configurada nas constantes da simulação.
+- 1 dia de jogo (`1440` minutos de jogo) corresponde exatamente a **1 hora real (`3600` segundos)** na velocidade normal `1x` (`0.4` minutos de jogo por segundo real).
 - O jogador inicia cada vida como jovem adulto (18 anos, Dia 1, 08:00) e envelhece progressivamente conforme os dias passam.
 
 ---
@@ -102,3 +102,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | PR 12 | Catálogo de 3 plantas de casas vizinhas (`compact_4x4`, `rect_5x4`, `standard_5x5`), 3 paletas e portas externas trancadas (`door_locked`) no `@precious/core`. |
 | 2026-12-10 | PR 13 | Renderização multi-edificação com telhados/fachadas variados (`roof_slate`, `roof_brick`), fade independente por prédio e ocultação mobile de interiores fechados. |
 | 2026-12-10 | PR 14 | Upgrade visual para sprites 2× HiDPI semi-realistas (`linear`, texturas procedurais de reboco/madeira/telhas/asfalto, sombras suaves e figura humana completa em 4 direções). |
+| 2026-12-10 | PR 16 | Redução da velocidade do tempo para `1 dia = 1 hora real` (`0.4 min/s`, `INV-SIM-02`) e HUD com indicadores circulares laterais exibidos apenas em atenção (`<=50%`) ou crítico (`<=25%`). |
