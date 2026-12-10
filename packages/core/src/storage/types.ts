@@ -40,6 +40,8 @@ export interface SavedLifeState {
   carY?: number;
   carHeading?: number;
   inCar?: boolean;
+  carHeadlightsOn?: boolean;
+  activeAppliances?: string[];
   weather?: WeatherState;
   summary: LifeSummary | null;
   logs: LogEntry[];

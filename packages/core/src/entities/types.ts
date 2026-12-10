@@ -75,7 +75,9 @@ export type WorldInteractionKind =
   | 'bus_travel'
   | 'fridge_open'
   | 'bed_rest'
-  | 'work_shift';
+  | 'work_shift'
+  | 'car_horn'
+  | 'car_headlights';
 
 export interface WorldInteractionOption {
   id: string;
@@ -101,6 +103,7 @@ export interface InventorySnapshot {
 }
 
 export type GaitState = 'idle' | 'walk' | 'jog' | 'sprint' | 'turn' | 'seated';
+export type PlayerPosture = 'standing' | 'seated' | 'lying';
 
 export interface LocomotionState {
   vx: number;
@@ -154,6 +157,8 @@ export interface PlayerState {
   gait: GaitState;
   stridePhase: number;
   bodyLean: number;
+  /** M5 character posture for articulated rendering */
+  posture?: PlayerPosture;
   /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
   /** Non-null when inside a commercial building without interior view (work/market) */
@@ -190,6 +195,9 @@ export interface CarState {
   wheelSpinPhase: number;
   surface: VehicleSurface;
   controlMode: VehicleControlMode;
+  // M5 Dynamic vehicle state
+  headlightsOn: boolean;
+  hornTimer: number;
 }
 
 export interface VisibilitySnapshot {
@@ -223,6 +231,28 @@ export interface LogEntry {
   message: string;
 }
 
+export type WorldFeedbackKind =
+  | 'energy'
+  | 'hunger'
+  | 'health'
+  | 'money'
+  | 'appliance'
+  | 'horn'
+  | 'headlights'
+  | 'info';
+
+export interface WorldFeedbackEvent {
+  id: number;
+  kind: WorldFeedbackKind;
+  icon: string;
+  label: string;
+  text: string;
+  x: number;
+  y: number;
+  ttl: number;
+  maxTtl: number;
+}
+
 export interface GameSnapshot {
   seed: string;
   status: LifeStatus;
@@ -254,6 +284,8 @@ export interface GameSnapshot {
   nearbyInteractions: WorldInteractionOption[];
   activeShopKind: ShopKind | null;
   activeNotice: ActiveNotice | null;
-  // M5 Weather
+  // M5 Weather & Dynamic World State
   weather: WeatherState;
+  activeAppliances: string[];
+  worldFeedbackEvents: WorldFeedbackEvent[];
 }

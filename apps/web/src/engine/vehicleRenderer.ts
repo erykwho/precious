@@ -695,7 +695,7 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
 export function renderPlayerCar3D(
   g: Graphics,
   car: CarState,
-  options: { headlightsOn: boolean; idleJitterZ: number },
+  options: { headlightsOn?: boolean; idleJitterZ: number },
 ): void {
   g.clear();
   renderVehicle3D(g, {
@@ -707,10 +707,48 @@ export function renderPlayerCar3D(
     pitch: car.pitch,
     roll: car.roll,
     idleJitterZ: options.idleJitterZ,
-    headlightsOn: options.headlightsOn,
+    headlightsOn: options.headlightsOn ?? Boolean(car.headlightsOn),
     brakeLightsOn: car.brakeLightsOn,
     reverseLightsOn: car.reverseLightsOn,
   });
+}
+
+/**
+ * Draws an expanding deterministic 2:1 isometric sound-wave ripple around the car
+ * while `car.hornTimer > 0`. Automatically freezes when paused because `hornTimer`
+ * only decays in GameEngine.step() when speed > 0 (INV-SIM-01).
+ */
+export function drawCarHornRipple(
+  g: Graphics,
+  hornTimer: number,
+  maxHornTimer: number,
+  heading: number,
+): void {
+  g.clear();
+  if (hornTimer <= 0) {
+    return;
+  }
+  const denom = Math.max(0.15, maxHornTimer);
+  const progress = 1 - Math.max(0, Math.min(1, hornTimer / denom));
+  const cosH = Math.cos(heading);
+  const sinH = Math.sin(heading);
+  const ox = (cosH - sinH) * 8;
+  const oy = (cosH + sinH) * 4 - 10;
+
+  for (let i = 0; i < 3; i += 1) {
+    const rp = progress * 1.55 - i * 0.25;
+    if (rp <= 0 || rp >= 1) {
+      continue;
+    }
+    const rx = 18 + rp * 58;
+    const ry = rx * 0.5;
+    const alpha = (1 - rp) * Math.min(1, rp * 5) * 0.76;
+    g.ellipse(ox, oy, rx, ry).stroke({
+      color: i === 1 ? 0x38bdf8 : 0xfef08a,
+      width: Math.max(0.8, 2.3 - rp * 1.2),
+      alpha,
+    });
+  }
 }
 
 /**

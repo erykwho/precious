@@ -452,6 +452,25 @@ export function App() {
     engineRef.current?.setVehicleControls(input);
   }, []);
 
+  const handleToggleCarHeadlights = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.toggleCarHeadlights();
+    setSnapshot(engine.getSnapshot());
+    persistEngine();
+  }, [persistEngine]);
+
+  const handleHonkCarHorn = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.honkCarHorn();
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
   const anyModalOpen =
     settingsOpen ||
     inventoryOpen ||
@@ -464,7 +483,7 @@ export function App() {
     Boolean(snapshot?.activeMenu) ||
     Boolean(snapshot?.activeNotice);
 
-  // Optional desktop keyboard controls (WASD/Arrows, Shift sprint, Space handbrake, E enter/exit car)
+  // Optional desktop keyboard controls (WASD/Arrows, Shift sprint, Space handbrake, E enter/exit car, L lights, H horn)
   const pressedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -540,6 +559,20 @@ export function App() {
         handleToggleCar();
         return;
       }
+      if (e.code === 'KeyL' && !e.repeat) {
+        if (engineRef.current?.getSnapshot().car.inCar) {
+          e.preventDefault();
+          handleToggleCarHeadlights();
+        }
+        return;
+      }
+      if (e.code === 'KeyH' && !e.repeat) {
+        if (engineRef.current?.getSnapshot().car.inCar) {
+          e.preventDefault();
+          handleHonkCarHorn();
+        }
+        return;
+      }
       if (
         e.code === 'KeyW' ||
         e.code === 'KeyA' ||
@@ -584,7 +617,7 @@ export function App() {
       window.removeEventListener('blur', clearAllInputs);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [anyModalOpen, handleToggleCar]);
+  }, [anyModalOpen, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn]);
 
   return (
     <div className="game-viewport">
@@ -619,6 +652,8 @@ export function App() {
             car={snapshot.car}
             carFuel={snapshot.carFuel}
             onControlsChange={handleVehicleControls}
+            onToggleHeadlights={handleToggleCarHeadlights}
+            onHonkHorn={handleHonkCarHorn}
           />
         )}
 

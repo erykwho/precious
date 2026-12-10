@@ -39,6 +39,8 @@ function makeCar(overrides: Partial<CarState> = {}): CarState {
     wheelSpinPhase: 0,
     surface: 'road',
     controlMode: 'manual',
+    headlightsOn: false,
+    hornTimer: 0,
     ...overrides,
   };
 }

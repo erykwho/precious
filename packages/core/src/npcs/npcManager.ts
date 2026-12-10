@@ -48,7 +48,66 @@ const SHOP_BUILDING_KINDS = new Set<BuildingKind>([
   'office_plaza',
 ]);
 
+const MORNING_SHOP_KINDS = new Set<BuildingKind>(['cafe', 'bakery']);
+const MIDDAY_SHOP_KINDS = new Set<BuildingKind>(['cafe', 'bakery', 'market_building']);
+
 const PLAZA_LANDMARK_KINDS = new Set<StreetPropKind>(['fountain', 'gazebo', 'pond']);
+
+export interface NpcRoutineWeights {
+  bench: number;
+  shop: number;
+  plaza: number;
+  stroll: number;
+  preferredShopKinds?: ReadonlySet<BuildingKind>;
+  eveningHomewardBias: boolean;
+}
+
+/**
+ * Deterministic time-of-day routine weights (M5):
+ * - Morning (07:00–10:00): café & bakery rush
+ * - Midday (11:30–14:30): lunch, parks & shops
+ * - Evening (18:00–21:30): calm benches & drifting homeward
+ * - Default daytime: balanced baseline weights
+ */
+export function getRoutineWeights(hour: number): NpcRoutineWeights {
+  const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 10;
+  if (h >= 7 && h < 10) {
+    return {
+      bench: 0.14,
+      shop: 0.5,
+      plaza: 0.14,
+      stroll: 0.22,
+      preferredShopKinds: MORNING_SHOP_KINDS,
+      eveningHomewardBias: false,
+    };
+  }
+  if (h >= 11.5 && h < 14.5) {
+    return {
+      bench: 0.28,
+      shop: 0.3,
+      plaza: 0.26,
+      stroll: 0.16,
+      preferredShopKinds: MIDDAY_SHOP_KINDS,
+      eveningHomewardBias: false,
+    };
+  }
+  if (h >= 18 && h < 21.5) {
+    return {
+      bench: 0.24,
+      shop: 0.12,
+      plaza: 0.18,
+      stroll: 0.46,
+      eveningHomewardBias: true,
+    };
+  }
+  return {
+    bench: 0.22,
+    shop: 0.26,
+    plaza: 0.2,
+    stroll: 0.32,
+    eveningHomewardBias: false,
+  };
+}
 
 export type NpcActivity =
   | 'walking'
@@ -104,6 +163,8 @@ export interface NpcSnapshot {
   seatFacing?: CardinalFacing;
   /** Optional target label (bench/shop/plaza name) */
   activityTarget?: string;
+  /** Seconds remaining on active car-horn / startled alert reaction (> 0 when alerted) */
+  alertTimer?: number;
 }
 
 interface PendingNpcDestination {
@@ -135,6 +196,11 @@ interface InternalNpc {
   pendingDest: PendingNpcDestination | null;
   seatFacing?: CardinalFacing;
   activityTarget?: string;
+  alertTimer: number;
+  alertSourceX: number;
+  alertSourceY: number;
+  nodTimer: number;
+  nodCooldown: number;
 }
 
 interface DestinationPick {
@@ -236,6 +302,11 @@ export class NpcManager {
           stuckTimerSec: 0,
           decisionCounter: 1,
           pendingDest: null,
+          alertTimer: 0,
+          alertSourceX: startX,
+          alertSourceY: startY,
+          nodTimer: 0,
+          nodCooldown: 0,
         });
       }
     }
@@ -289,8 +360,29 @@ export class NpcManager {
           npc.pendingDest = null;
           npc.seatFacing = undefined;
           npc.activityTarget = undefined;
+          npc.alertTimer = 0;
+          npc.nodTimer = 0;
+          npc.nodCooldown = 0;
         }
         continue;
+      }
+
+      // Decay M5 alert & proximity nod timers (frozen automatically when speed === 0)
+      if (npc.alertTimer > 0) {
+        npc.alertTimer = Math.max(0, npc.alertTimer - effectiveDt);
+      }
+      if (npc.nodTimer > 0) {
+        npc.nodTimer = Math.max(0, npc.nodTimer - effectiveDt);
+      }
+      if (npc.nodCooldown > 0) {
+        npc.nodCooldown = Math.max(0, npc.nodCooldown - effectiveDt);
+      }
+      if (avoidance && !avoidance.playerInCar && npc.alertTimer <= 0) {
+        const pDist = Math.hypot(npc.x - avoidance.playerX, npc.y - avoidance.playerY);
+        if (pDist < 2.6 && npc.nodCooldown <= 0) {
+          npc.nodTimer = 0.65;
+          npc.nodCooldown = 8.0;
+        }
       }
 
       // Weather reaction: outdoor NPCs hurry home when rain or storm hits
@@ -431,7 +523,7 @@ export class NpcManager {
         continue;
       }
 
-      // Daytime & dry: choose between bench sitting, shop visiting, plaza socializing, or strolling
+      // Daytime & dry: time-of-day weighted routine selection
       const rng = createPrng(
         hashCoords(
           this.seedHash ^ 0x6c4b,
@@ -439,14 +531,15 @@ export class NpcManager {
           npc.homeDoorTile.ty * 23 + npc.tileX,
         ),
       );
+      const weights = getRoutineWeights(hour);
       const roll = rng();
 
       let pick: DestinationPick | null = null;
-      if (roll < 0.22) {
+      if (roll < weights.bench) {
         pick = this.pickBenchDestination(world, npc, rng);
-      } else if (roll < 0.48) {
-        pick = this.pickShopDestination(world, npc, rng);
-      } else if (roll < 0.68) {
+      } else if (roll < weights.bench + weights.shop) {
+        pick = this.pickShopDestination(world, npc, rng, weights.preferredShopKinds);
+      } else if (roll < weights.bench + weights.shop + weights.plaza) {
         pick = this.pickPlazaDestination(world, npc, rng);
       }
 
@@ -466,8 +559,8 @@ export class NpcManager {
         }
       }
 
-      // Fallback or 32% choice: neighborhood stroll
-      const dest = this.pickStrollDestination(world, npc);
+      // Fallback or stroll choice (with evening homeward bias)
+      const dest = this.pickStrollDestination(world, npc, weights.eveningHomewardBias);
       if (dest) {
         const path = this.computeSmoothNpcPath(world, npc, dest);
         if (path.length > 0) {
@@ -480,6 +573,36 @@ export class NpcManager {
       }
       npc.idleRemainingSec = 4;
     }
+  }
+
+  /**
+   * Alerts nearby outdoor NPCs when the player honks the car horn.
+   * Never interrupts NPCs currently in dialogue (INV-BIZ-08).
+   */
+  public reactToCarHorn(carX: number, carY: number, radius = 8.5): number {
+    let alertedCount = 0;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home' || npc.activity === 'talking') {
+        continue;
+      }
+      const dist = Math.hypot(npc.x - carX, npc.y - carY);
+      if (dist > radius) {
+        continue;
+      }
+      npc.alertTimer = 2.4;
+      npc.alertSourceX = carX;
+      npc.alertSourceY = carY;
+      const angleToCar = Math.atan2(carY - npc.y, carX - npc.x);
+      npc.locomotion.lookAngle = clampLookAngle(npc.locomotion.facingAngle, angleToCar);
+      if (npc.activity === 'sitting' && dist <= 4.5) {
+        npc.activity = 'idle';
+        npc.seatFacing = undefined;
+        npc.activityTarget = undefined;
+        npc.locomotion.gait = 'idle';
+      }
+      alertedCount += 1;
+    }
+    return alertedCount;
   }
 
   private computeSmoothNpcPath(
@@ -503,11 +626,18 @@ export class NpcManager {
     outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
     avoidance: NpcAvoidanceContext | undefined,
     isWalking: boolean,
-  ): { avoidVx: number; avoidVy: number; isEvadingCar: boolean; lookTargetAngle?: number } {
+  ): {
+    avoidVx: number;
+    avoidVy: number;
+    isEvadingCar: boolean;
+    lookTargetAngle?: number;
+    alertFacingAngle?: number;
+  } {
     let avoidVx = 0;
     let avoidVy = 0;
     let isEvadingCar = false;
     let lookTargetAngle: number | undefined;
+    let alertFacingAngle: number | undefined;
 
     // Fade out pedestrian separation near final destination so NPCs settle cleanly on benches/doors
     let sepScale = isWalking ? 1 : 0;
@@ -603,7 +733,24 @@ export class NpcManager {
       }
     }
 
-    return { avoidVx, avoidVy, isEvadingCar, lookTargetAngle };
+    // 4. M5 Car Horn Alert Reaction (face car & step aside if close)
+    if (npc.alertTimer > 0) {
+      const dxCar = npc.alertSourceX - npc.x;
+      const dyCar = npc.alertSourceY - npc.y;
+      const alertDist = Math.hypot(dxCar, dyCar);
+      if (alertDist > 1e-3) {
+        const angleToCar = Math.atan2(dyCar, dxCar);
+        lookTargetAngle = angleToCar;
+        alertFacingAngle = angleToCar;
+        if (!isEvadingCar && alertDist < 4.8 && npc.activity !== 'sitting' && npc.alertTimer > 1.4) {
+          avoidVx += (-dxCar / alertDist) * 1.6;
+          avoidVy += (-dyCar / alertDist) * 1.6;
+          isEvadingCar = true;
+        }
+      }
+    }
+
+    return { avoidVx, avoidVy, isEvadingCar, lookTargetAngle, alertFacingAngle };
   }
 
   private stepStationaryNpc(
@@ -612,23 +759,21 @@ export class NpcManager {
     effectiveDt: number,
     avoidance: NpcAvoidanceContext | undefined,
   ): void {
-    const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle } = this.computeLocalAvoidance(
-      npc,
-      [],
-      avoidance,
-      false,
-    );
+    const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle, alertFacingAngle } =
+      this.computeLocalAvoidance(npc, [], avoidance, false);
 
     const isSeated = npc.activity === 'sitting' && !isEvadingCar;
     const desiredFacingAngle =
       isSeated && npc.seatFacing
         ? facingDirectionToAngle(cardinalToFacingDirection(npc.seatFacing))
-        : npc.locomotion.facingAngle;
+        : alertFacingAngle !== undefined
+          ? alertFacingAngle
+          : npc.locomotion.facingAngle;
 
     const desiredVx = isEvadingCar ? avoidVx : 0;
     const desiredVy = isEvadingCar ? avoidVy : 0;
 
-    // Fast path when completely settled and not evading
+    // Fast path when completely settled and not evading/alerted/nodding
     const targetLook =
       lookTargetAngle !== undefined
         ? clampLookAngle(npc.locomotion.facingAngle, lookTargetAngle)
@@ -638,6 +783,8 @@ export class NpcManager {
 
     if (
       !isEvadingCar &&
+      npc.alertTimer <= 0 &&
+      npc.nodTimer <= 0 &&
       npc.locomotion.speed === 0 &&
       Math.abs(npc.locomotion.angularVelocity) < 0.01 &&
       Math.abs(npc.locomotion.bodyLean) < 0.005 &&
@@ -673,6 +820,9 @@ export class NpcManager {
     npc.tileX = Math.round(npc.x);
     npc.tileY = Math.round(npc.y);
     npc.locomotion = res.state;
+    if (npc.nodTimer > 0 && npc.locomotion.speed < 0.15 && npc.activity !== 'sitting') {
+      npc.locomotion.bodyLean = Math.sin((npc.nodTimer / 0.65) * Math.PI) * 0.22;
+    }
     npc.facingDir = vectorToFacingDirection(
       Math.cos(res.state.facingAngle),
       Math.sin(res.state.facingAngle),
@@ -867,6 +1017,7 @@ export class NpcManager {
     world: WorldMap,
     npc: InternalNpc,
     rng: () => number,
+    preferredKinds?: ReadonlySet<BuildingKind>,
   ): DestinationPick | null {
     const fixed = world.getFixedWorldData();
     const candidates: BuildingFootprint[] = [];
@@ -895,7 +1046,15 @@ export class NpcManager {
       return null;
     }
 
-    const shop = candidates[Math.floor(rng() * candidates.length)]!;
+    let pool = candidates;
+    if (preferredKinds && preferredKinds.size > 0) {
+      const preferred = candidates.filter((b) => preferredKinds.has(b.kind));
+      if (preferred.length > 0 && rng() < 0.75) {
+        pool = preferred;
+      }
+    }
+
+    const shop = pool[Math.floor(rng() * pool.length)]!;
     return {
       dest: { ...shop.doorTile },
       pending: {
@@ -959,7 +1118,11 @@ export class NpcManager {
     return null;
   }
 
-  private pickStrollDestination(world: WorldMap, npc: InternalNpc): TileCoord | null {
+  private pickStrollDestination(
+    world: WorldMap,
+    npc: InternalNpc,
+    eveningHomewardBias = false,
+  ): TileCoord | null {
     const rng = createPrng(
       hashCoords(
         this.seedHash ^ 0x2f1d,
@@ -968,8 +1131,11 @@ export class NpcManager {
       ),
     );
 
-    // 25% chance to stroll back toward their own house door
-    if (rng() < 0.25 && (npc.tileX !== npc.homeDoorTile.tx || npc.tileY !== npc.homeDoorTile.ty)) {
+    const homeChance = eveningHomewardBias ? 0.55 : 0.25;
+    if (
+      rng() < homeChance &&
+      (npc.tileX !== npc.homeDoorTile.tx || npc.tileY !== npc.homeDoorTile.ty)
+    ) {
       return { ...npc.homeDoorTile };
     }
 
@@ -1090,6 +1256,7 @@ export class NpcManager {
       isMoving: loc.speed > 0.1 || (npc.activity === 'walking' && npc.path.length > 0),
       ...(npc.seatFacing ? { seatFacing: npc.seatFacing } : {}),
       ...(npc.activityTarget ? { activityTarget: npc.activityTarget } : {}),
+      ...(npc.alertTimer > 0 ? { alertTimer: Math.round(npc.alertTimer * 100) / 100 } : {}),
     };
   }
 }

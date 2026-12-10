@@ -12,8 +12,170 @@ export interface FurnitureVisual {
   tintTarget: Sprite | Graphics;
   /** Floating label for interactive props only */
   label: Text | null;
+  /** Optional live deterministic M5 appliance effect overlay (Y-sorted just above furniture) */
+  effectOverlay: Graphics | null;
   /** True for flat floor props like 'rug' that render beneath actors/walls */
   isFloorLevel: boolean;
+}
+
+export function isAnimatedApplianceKind(kind: FurnitureKind): boolean {
+  return (
+    kind === 'tv' ||
+    kind === 'stove' ||
+    kind === 'coffee_machine' ||
+    kind === 'lamp' ||
+    kind === 'radio' ||
+    kind === 'sink' ||
+    kind === 'shower'
+  );
+}
+
+/**
+ * Draws deterministic live M5 appliance visual effects (TV flicker, stove glow+steam,
+ * coffee steam, lamp shade glow, radio wave arcs, sink/shower water+mist).
+ * Driven exclusively by `simTime` so effects freeze cleanly when paused (INV-SIM-01).
+ */
+export function drawApplianceEffect(
+  g: Graphics,
+  kind: FurnitureKind,
+  simTime: number,
+  seedPhase: number,
+): void {
+  g.clear();
+
+  switch (kind) {
+    case 'tv': {
+      const flicker =
+        0.72 +
+        0.16 * Math.sin(simTime * 7.3 + seedPhase) +
+        0.12 * Math.sin(simTime * 19.1 + seedPhase * 2.1);
+      const s0 = isoLocal(0, 0, -0.255, 0.068, 13.6);
+      const s1 = isoLocal(0, 0, 0.255, 0.068, 13.6);
+      const s2 = isoLocal(0, 0, 0.255, 0.068, 22.4);
+      const s3 = isoLocal(0, 0, -0.255, 0.068, 22.4);
+      g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0xbae6fd, alpha: 0.58 * flicker });
+
+      const f0 = isoLocal(0, 0, -0.2, 0.07, 15.0);
+      const f1 = isoLocal(0, 0, 0.2, 0.07, 15.0);
+      const f2 = isoLocal(0, 0, 0.2, 0.07, 21.0);
+      const f3 = isoLocal(0, 0, -0.2, 0.07, 21.0);
+      g.poly([...f0, ...f1, ...f2, ...f3]).fill({ color: 0xe0f2fe, alpha: 0.25 * flicker });
+
+      const scanZ = 22.0 - (((simTime * 10 + seedPhase) % 8.0) + 8.0) % 8.0;
+      const l0 = isoLocal(0, 0, -0.24, 0.072, scanZ);
+      const l1 = isoLocal(0, 0, 0.24, 0.072, scanZ);
+      g.moveTo(l0[0], l0[1]).lineTo(l1[0], l1[1]).stroke({ color: 0xffffff, width: 1.1, alpha: 0.28 });
+
+      const led = isoLocal(0, 0, 0.24, 0.07, 12.8);
+      g.circle(led[0], led[1], 1.1).fill(0x4ade80);
+      break;
+    }
+
+    case 'stove': {
+      const pulse = 0.78 + 0.22 * Math.sin(simTime * 5.2 + seedPhase);
+      for (const bu of [-0.12, 0.12]) {
+        const bp = isoLocal(0, 0, bu, 0.1, 14.5);
+        g.ellipse(bp[0], bp[1], 4.0, 2.2).fill({ color: 0xf97316, alpha: 0.65 * pulse });
+        g.ellipse(bp[0], bp[1], 2.2, 1.2).fill({ color: 0xfef08a, alpha: 0.85 * pulse });
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const p = (((simTime * 0.7 + seedPhase + i * 0.25) % 1) + 1) % 1;
+        const base = isoLocal(0, 0, i % 2 === 0 ? -0.1 : 0.1, 0.08, 15.5 + p * 18.0);
+        const sway = Math.sin(simTime * 2.8 + i * 1.9 + seedPhase) * 2.4;
+        const alpha = (1 - p) * Math.min(1, p * 4) * 0.42;
+        g.circle(base[0] + sway, base[1], 1.8 + p * 3.0).fill({ color: 0xf8fafc, alpha });
+      }
+      break;
+    }
+
+    case 'coffee_machine': {
+      const led = isoLocal(0, 0, -0.1, 0.148, 22);
+      g.circle(led[0], led[1], 1.2).fill(0x22c55e);
+      const mugUs = [-0.08, 0, 0.08];
+      for (let i = 0; i < 3; i += 1) {
+        const p = (((simTime * 0.88 + seedPhase + i * 0.33) % 1) + 1) % 1;
+        const base = isoLocal(0, 0, mugUs[i]!, 0.12, 17.5 + p * 15.0);
+        const sway = Math.sin(simTime * 2.5 + i * 2.1 + seedPhase) * 1.6;
+        const alpha = (1 - p) * Math.min(1, p * 4) * 0.4;
+        g.circle(base[0] + sway, base[1], 1.3 + p * 2.4).fill({ color: 0xf8fafc, alpha });
+      }
+      break;
+    }
+
+    case 'lamp': {
+      const sBot = isoLocal(0, 0, 0, 0, 19.5);
+      g.ellipse(sBot[0], sBot[1], 8.2, 2.8).fill({ color: 0xfef08a, alpha: 0.58 });
+      g.ellipse(sBot[0], sBot[1] - 3.5, 5.5, 3.2).fill({ color: 0xfffbeb, alpha: 0.32 });
+      break;
+    }
+
+    case 'radio': {
+      const dial = isoLocal(0, 0, 0.08, 0.132, 12.5);
+      g.circle(dial[0], dial[1], 1.4).fill({ color: 0xfbbf24, alpha: 0.78 });
+      const spk = isoLocal(0, 0, -0.1, 0.05, 18);
+      for (let i = 0; i < 3; i += 1) {
+        const p = (((simTime * 0.9 + seedPhase + i * 0.33) % 1) + 1) % 1;
+        g.arc(
+          spk[0],
+          spk[1] - p * 14,
+          3 + p * 7,
+          -Math.PI * 0.85,
+          -Math.PI * 0.15,
+        ).stroke({
+          color: i % 2 === 0 ? 0x38bdf8 : 0xfde68a,
+          width: 1.2,
+          alpha: (1 - p) * 0.72,
+        });
+      }
+      break;
+    }
+
+    case 'sink': {
+      const tip = isoLocal(0, 0, 0, -0.05, 17.5);
+      const drain = isoLocal(0, 0, 0, 0, 14.4);
+      g.moveTo(tip[0], tip[1])
+        .lineTo(drain[0], drain[1])
+        .stroke({ color: 0x38bdf8, width: 1.6, alpha: 0.85 });
+      const p = (((simTime * 1.8 + seedPhase) % 1) + 1) % 1;
+      g.ellipse(drain[0], drain[1], 1.4 + p * 4.5, 0.7 + p * 2.2).stroke({
+        color: 0xe0f2fe,
+        width: 1.0,
+        alpha: (1 - p) * 0.8,
+      });
+      for (let i = 0; i < 3; i += 1) {
+        const mp = (((simTime * 1.5 + seedPhase + i * 0.33) % 1) + 1) % 1;
+        g.circle(drain[0] + (i - 1) * 2.2, drain[1] - 2 - mp * 7, 1.0).fill({
+          color: 0xbae6fd,
+          alpha: (1 - mp) * 0.55,
+        });
+      }
+      break;
+    }
+
+    case 'shower': {
+      for (let i = 0; i < 4; i += 1) {
+        const p = (((simTime * 2.3 + seedPhase + i * 0.25) % 1) + 1) % 1;
+        const sx = -4 + i * 2.5;
+        const sy = -34 + p * 22;
+        g.moveTo(sx, sy)
+          .lineTo(sx, sy + 6)
+          .stroke({ color: 0x7dd3fc, width: 1.1, alpha: 0.65 });
+      }
+      for (let i = 0; i < 3; i += 1) {
+        const mp = (((simTime * 0.65 + seedPhase + i * 0.33) % 1) + 1) % 1;
+        const mx = -4 + i * 4 + Math.sin(simTime * 2.1 + i * 1.8) * 2.0;
+        const my = -10 - mp * 24;
+        g.circle(mx, my, 2.2 + mp * 2.6).fill({
+          color: 0xe0f2fe,
+          alpha: (1 - mp) * Math.min(1, mp * 4) * 0.32,
+        });
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
 }
 
 function assertNever(value: never): never {
@@ -619,6 +781,14 @@ export function createFurnitureVisual(
     label.zIndex = (prop.tx + prop.ty) * 10 + 8;
   }
 
+  let effectOverlay: Graphics | null = null;
+  if (isAnimatedApplianceKind(prop.kind)) {
+    effectOverlay = new Graphics();
+    effectOverlay.position.set(pos.x, pos.y);
+    effectOverlay.zIndex = (prop.tx + prop.ty) * 10 + 4.5;
+    effectOverlay.visible = false;
+  }
+
   if (legacyTex) {
     const sprite = new Sprite(legacyTex);
     sprite.anchor.set(0.5, 48 / 64);
@@ -631,6 +801,7 @@ export function createFurnitureVisual(
       root: sprite,
       tintTarget: sprite,
       label,
+      effectOverlay,
       isFloorLevel: false,
     };
   }
@@ -650,6 +821,7 @@ export function createFurnitureVisual(
     root: g,
     tintTarget: g,
     label,
+    effectOverlay,
     isFloorLevel,
   };
 }

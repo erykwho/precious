@@ -29,6 +29,8 @@ export interface Limb2Seg {
   depth: number;
 }
 
+export type CharacterPosture = 'standing' | 'seated' | 'lying';
+
 export interface CharacterPoseInput {
   facingAngle: number;
   lookAngle: number;
@@ -36,6 +38,7 @@ export interface CharacterPoseInput {
   bodyLean: number;
   gait: GaitState;
   isSeated: boolean;
+  posture?: CharacterPosture;
   hasUmbrella: boolean;
   hasShoppingBag: boolean;
   isDead: boolean;
@@ -49,6 +52,7 @@ export interface CharacterPose {
   lookAngle: number;
   gait: GaitState;
   isSeated: boolean;
+  isLying: boolean;
   isDead: boolean;
   hasUmbrella: boolean;
   hasShoppingBag: boolean;
@@ -182,11 +186,113 @@ function projectHeadOffset(
 export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const facingAngle = wrapAngle(input.facingAngle);
   const lookAngle = clampLookAngle(facingAngle, input.lookAngle);
-  const isSeated = input.isSeated || input.gait === 'seated';
-  const gait: GaitState = isSeated ? 'seated' : input.gait;
+  const isLying = input.posture === 'lying';
+  const isSeated = !isLying && (input.posture === 'seated' || input.isSeated || input.gait === 'seated');
+  const gait: GaitState = isLying ? 'idle' : isSeated ? 'seated' : input.gait;
   const rawPhase = safeFinite(input.stridePhase, 0);
   const phase = ((rawPhase % TWO_PI) + TWO_PI) % TWO_PI;
   const bodyLean = clamp(safeFinite(input.bodyLean, 0), -1, 1);
+
+  if (isLying) {
+    const cosF = Math.cos(facingAngle);
+    const sinF = Math.sin(facingAngle);
+    const bodyFacingCam = (cosF + sinF) * ISO_SCALE;
+    const bodyScreenX = (cosF - sinF) * ISO_SCALE;
+    const pelvis = projectBodyPoint(-1.5, 0, 10.5, facingAngle);
+    const chest = projectBodyPoint(6.8, 0, 11.2, facingAngle);
+    const neck = projectBodyPoint(10.2, 0, 11.8, facingAngle);
+    const headCenter = projectBodyPoint(13.8, 0, 12.6, facingAngle);
+    const leftEye = projectHeadOffset(headCenter, 1.5, -1.7, 1.1, facingAngle);
+    const rightEye = projectHeadOffset(headCenter, 1.5, 1.7, 1.1, facingAngle);
+    const hairBack = projectHeadOffset(headCenter, -2.5, 0, 0.2, facingAngle);
+    const hairCrown = projectHeadOffset(headCenter, 0, 0, 2.2, facingAngle);
+    const hairFringe = projectHeadOffset(headCenter, 2.0, 0, 1.8, facingAngle);
+
+    const legLeftOrigin = projectBodyPoint(-1.5, -2.1, 10.5, facingAngle);
+    const legLeftMid = projectBodyPoint(-7.5, -2.1, 10.4, facingAngle);
+    const legLeftEnd = projectBodyPoint(-13.5, -2.2, 9.8, facingAngle);
+    const legRightOrigin = projectBodyPoint(-1.5, 2.1, 10.5, facingAngle);
+    const legRightMid = projectBodyPoint(-7.5, 2.1, 10.4, facingAngle);
+    const legRightEnd = projectBodyPoint(-13.5, 2.2, 9.8, facingAngle);
+
+    const armLeftOrigin = projectBodyPoint(6.5, -4.5, 11.2, facingAngle);
+    const armLeftMid = projectBodyPoint(2.0, -5.0, 10.8, facingAngle);
+    const armLeftEnd = projectBodyPoint(-2.2, -4.2, 10.5, facingAngle);
+    const armRightOrigin = projectBodyPoint(6.5, 4.5, 11.2, facingAngle);
+    const armRightMid = projectBodyPoint(2.0, 5.0, 10.8, facingAngle);
+    const armRightEnd = projectBodyPoint(-2.2, 4.2, 10.5, facingAngle);
+
+    const legLeft: Limb2Seg = {
+      origin: legLeftOrigin,
+      mid: legLeftMid,
+      end: legLeftEnd,
+      depth: (legLeftOrigin.depth + legLeftEnd.depth) * 0.5,
+    };
+    const legRight: Limb2Seg = {
+      origin: legRightOrigin,
+      mid: legRightMid,
+      end: legRightEnd,
+      depth: (legRightOrigin.depth + legRightEnd.depth) * 0.5,
+    };
+    const armLeft: Limb2Seg = {
+      origin: armLeftOrigin,
+      mid: armLeftMid,
+      end: armLeftEnd,
+      depth: (armLeftOrigin.depth + armLeftEnd.depth) * 0.5,
+    };
+    const armRight: Limb2Seg = {
+      origin: armRightOrigin,
+      mid: armRightMid,
+      end: armRightEnd,
+      depth: (armRightOrigin.depth + armRightEnd.depth) * 0.5,
+    };
+
+    const drawOrder: CharacterPartId[] = [
+      'leg_left',
+      'leg_right',
+      'torso',
+      'arm_left',
+      'arm_right',
+      'head',
+    ];
+
+    return {
+      facingAngle,
+      lookAngle: facingAngle,
+      gait,
+      isSeated: false,
+      isLying: true,
+      isDead: input.isDead,
+      hasUmbrella: false,
+      hasShoppingBag: false,
+      speechMode: 'none',
+      socialFloatY: 0,
+      bodyFacingCam,
+      faceFacingCam: 0.7,
+      bodyScreenX,
+      headScreenX: bodyScreenX,
+      torsoHalfW: 4.6,
+      seatDrop: 0,
+      bob: 0,
+      pelvis,
+      chest,
+      neck,
+      headCenter,
+      leftEye,
+      rightEye,
+      hairBack,
+      hairCrown,
+      hairFringe,
+      legLeft,
+      legRight,
+      armLeft,
+      armRight,
+      bagAnchor: armLeftEnd,
+      umbrellaHandle: armRightEnd,
+      umbrellaTop: headCenter,
+      drawOrder,
+    };
+  }
 
   let strideAmp = 0;
   let armSwingAmp = 0;
@@ -381,6 +487,7 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     lookAngle,
     gait,
     isSeated,
+    isLying: false,
     isDead: input.isDead,
     hasUmbrella: input.hasUmbrella,
     hasShoppingBag: input.hasShoppingBag && !isSeated,
@@ -423,8 +530,9 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
 export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   const facing = wrapAngle(input.facingAngle);
   const look = clampLookAngle(facing, input.lookAngle);
-  const isSeated = input.isSeated || input.gait === 'seated';
-  const gait: GaitState = isSeated ? 'seated' : input.gait;
+  const isLying = input.posture === 'lying';
+  const isSeated = !isLying && (input.posture === 'seated' || input.isSeated || input.gait === 'seated');
+  const gait: GaitState = isLying ? 'idle' : isSeated ? 'seated' : input.gait;
 
   // 72 bins (5 degrees per bin), normalized to [0..71]
   const facingBin = ((Math.round((facing + Math.PI) * (36 / Math.PI)) % 72) + 72) % 72;
@@ -433,7 +541,7 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   const rawPhase = safeFinite(input.stridePhase, 0);
   const wrappedPhase = ((rawPhase % TWO_PI) + TWO_PI) % TWO_PI;
   const strideBin =
-    gait === 'idle' || isSeated || input.isDead
+    gait === 'idle' || isSeated || isLying || input.isDead
       ? 0
       : Math.round((wrappedPhase / TWO_PI) * 16) & 15;
 
@@ -441,13 +549,14 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
 
   const flags =
     (isSeated ? 1 : 0) |
-    (input.hasUmbrella ? 2 : 0) |
-    (input.hasShoppingBag && !isSeated ? 4 : 0) |
+    (input.hasUmbrella && !isLying ? 2 : 0) |
+    (input.hasShoppingBag && !isSeated && !isLying ? 4 : 0) |
     (input.isDead ? 8 : 0) |
-    (input.castShadowActive ? 16 : 0);
+    (input.castShadowActive ? 16 : 0) |
+    (isLying ? 32 : 0);
 
   const socialBin =
-    input.speechMode === 'plaza_social'
+    input.speechMode === 'plaza_social' && !isLying
       ? Math.round((((safeFinite(input.socialBobPhase ?? 0, 0) % TWO_PI) + TWO_PI) % TWO_PI / TWO_PI) * 8) & 7
       : 0;
 
