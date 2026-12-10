@@ -286,6 +286,40 @@ export class GameEngine {
       return this.triggerPoiAction(poi.id);
     }
 
+    const building = this.world.getBuildingAt(tx, ty);
+    if (building && building.kind === 'neighbor_house') {
+      const doorEdge = this.world.getEdgeBetween(
+        building.doorTile.tx,
+        building.doorTile.ty,
+        building.doorTile.tx,
+        building.doorTile.ty - 1,
+      );
+      if (doorEdge === 'door_locked') {
+        if (
+          this.player.tileX === building.doorTile.tx &&
+          this.player.tileY === building.doorTile.ty
+        ) {
+          this.pushLog('A porta desta casa está trancada.');
+          return false;
+        }
+        const toDoor = findPath(
+          (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
+          { tx: this.player.tileX, ty: this.player.tileY },
+          building.doorTile,
+        );
+        if (toDoor.length > 0) {
+          this.player.activeAction = null;
+          this.player.pendingPoiId = null;
+          this.player.pendingFurnitureId = null;
+          this.player.path = toDoor;
+          this.pushLog('A porta desta casa está trancada.');
+          return true;
+        }
+        this.pushLog('A porta desta casa está trancada.');
+        return false;
+      }
+    }
+
     const furniture = this.world.getFurnitureAt(tx, ty);
     if (furniture && furniture.interactive) {
       return this.triggerFurnitureAction(furniture.id);

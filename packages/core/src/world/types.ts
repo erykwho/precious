@@ -11,7 +11,7 @@ export type TileKind =
 
 export type PoiKind = 'home' | 'work' | 'market';
 
-export type EdgeKind = 'none' | 'wall' | 'window' | 'door_closed' | 'door_open';
+export type EdgeKind = 'none' | 'wall' | 'window' | 'door_closed' | 'door_open' | 'door_locked';
 
 export interface TileEdges {
   /** Edge between (tx, ty) and (tx, ty - 1) */
@@ -34,13 +34,21 @@ export interface FurnitureProp {
   interactive: boolean;
 }
 
+export type BuildingKind = 'player_home' | 'neighbor_house';
+
+export type BuildingPalette = 'terracotta' | 'slate' | 'brick';
+
 export interface BuildingFootprint {
   id: string;
+  kind: BuildingKind;
+  palette: BuildingPalette;
   name: string;
   minTx: number;
   minTy: number;
   maxTx: number;
   maxTy: number;
+  /** Walkable sidewalk tile directly outside the front door */
+  doorTile: TileCoord;
 }
 
 export interface TileCoord {
@@ -77,11 +85,11 @@ export function isWalkableTileKind(kind: TileKind): boolean {
 }
 
 export function isEdgeBlockingMovement(edge: EdgeKind): boolean {
-  return edge === 'wall' || edge === 'window';
+  return edge === 'wall' || edge === 'window' || edge === 'door_locked';
 }
 
 export function isEdgeBlockingVision(edge: EdgeKind): boolean {
-  return edge === 'wall' || edge === 'door_closed';
+  return edge === 'wall' || edge === 'door_closed' || edge === 'door_locked';
 }
 
 export function tileKey(tx: number, ty: number): string {
