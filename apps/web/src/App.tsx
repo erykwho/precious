@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
+import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { DeathModal } from './ui/DeathModal';
@@ -23,6 +24,8 @@ export function App() {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
   const [memorialOpen, setMemorialOpen] = useState(false);
+  const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
 
   const persistEngine = useCallback(() => {
@@ -204,6 +207,17 @@ export function App() {
     }
   }, []);
 
+  const handleForceUpdate = useCallback(() => {
+    setUpdatingApp(true);
+    persistEngine();
+    void forceAppUpdate();
+  }, [persistEngine]);
+
+  const handleConfirmNewLife = useCallback(() => {
+    setConfirmNewLifeOpen(false);
+    startNewLife();
+  }, [startNewLife]);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -213,10 +227,13 @@ export function App() {
           snapshot={snapshot}
           memorialCount={memorial.length}
           canInstallPwa={canInstall}
+          updatingApp={updatingApp}
           onInstallPwa={() => void promptInstall()}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
           onOpenMemorial={() => setMemorialOpen(true)}
+          onRequestNewLife={() => setConfirmNewLifeOpen(true)}
+          onForceUpdate={handleForceUpdate}
         />
       )}
 
@@ -257,6 +274,34 @@ export function App() {
 
       {memorialOpen && (
         <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
+      )}
+
+      {confirmNewLifeOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar Nova Vida"
+        >
+          <div className="modal-card">
+            <h2>Iniciar Nova Vida?</h2>
+            <p className="modal-subtitle">
+              A vida atual será encerrada e um novo mundo será gerado com uma nova seed.
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setConfirmNewLifeOpen(false)}
+              >
+                Cancelar
+              </button>
+              <button type="button" className="primary-btn" onClick={handleConfirmNewLife}>
+                Nova Vida
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
