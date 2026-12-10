@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.0',
+    date: '10/12/2026',
+    title: 'Materiais Procedurais, Realismo Arquitetônico, Mobília Sombreada e Água Animada',
+    highlights: [
+      'Atlas procedural determinístico 2× HiDPI com 4 variações por piso (asfalto com agregado e marcas de pneu, calçadas com juntas chanfradas, grama/parque com transição suave de meio-fio e 6 pisos internos com veio de madeira e rejunte).',
+      'Assamento do chão externo por chunk em textura dedicada (<= 9 draw calls), viewport frustum culling, eliminação de alocações por frame e câmera suavizada independente de FPS mantendo 60fps no mobile.',
+      'Fachadas arquitetônicas assadas em 4 materiais (reboco, tijolo, madeira e pedra) com oclusão de base e beiral, telhados residenciais 3D (duas águas e quatro águas) com beirais/calhas e coberturas comerciais com manta asfáltica, platibandas 3D e equipamentos sombreados.',
+      'Árvores e mobiliário urbano em sprites 2× HiDPI texturizados (árvores de parque, pinheiros, árvores floridas, postes, bancos, pontos de ônibus, caçambas e hidrantes) e 20 móveis internos procedurais com chanfros, sombreamento direcional e sombras de contato suaves.',
+      'Superfícies de água animadas em lagos, fontes e poças com bordas de seixos/espuma, reflexo do céu sensível ao horário e clima e ondulações suaves que pausam corretamente junto com o jogo.',
+    ],
+  },
   {
     version: '1.6.0',
     date: '10/12/2026',

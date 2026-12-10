@@ -1,4 +1,4 @@
-import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
 import {
   CardinalFacing,
   GroundDecal,
@@ -7,7 +7,9 @@ import {
   ParkedVehicleKind,
   StreetProp,
   StreetPropKind,
+  WeatherKind,
 } from '@precious/core';
+import type { BakedPropMaterials } from '../assets/proceduralMaterials';
 import { HALF_TILE_H, HALF_TILE_W, tileToWorld } from './isoMath';
 
 function assertNever(value: never): never {
@@ -257,9 +259,11 @@ function drawDecal(g: Graphics, decal: GroundDecal): void {
     }
 
     case 'puddle': {
-      g.ellipse(cx - 2, cy + 1, 9.5, 4.5).fill({ color: 0x38bdf8, alpha: 0.24 });
-      g.ellipse(cx + 4, cy - 1, 6.2, 3.0).fill({ color: 0x0ea5e9, alpha: 0.22 });
-      g.ellipse(cx - 3, cy, 4.5, 1.8).fill({ color: 0xe0f2fe, alpha: 0.30 });
+      // Grounded wet-asphalt darkened rim + static base water body (animated shimmer overlays in waterDecalLayer)
+      g.ellipse(cx - 1.5, cy + 1, 11.2, 5.4).fill({ color: 0x0f172a, alpha: 0.18 });
+      g.ellipse(cx + 4, cy - 0.8, 7.2, 3.5).fill({ color: 0x0f172a, alpha: 0.15 });
+      g.ellipse(cx - 2, cy + 1, 9.4, 4.4).fill({ color: 0x0369a1, alpha: 0.22 });
+      g.ellipse(cx + 4, cy - 1, 6.0, 2.9).fill({ color: 0x0284c7, alpha: 0.20 });
       return;
     }
 
@@ -383,11 +387,341 @@ function drawFenceBounds(facing: CardinalFacing): { u0: number; v0: number; u1: 
   return { u0: 0.36, v0: -0.48, u1: 0.48, v1: 0.48 };
 }
 
+export interface WaterPalette {
+  waterTint: number;
+  shimmerColor: number;
+  foamColor: number;
+  reflectionAlpha: number;
+}
+
+export interface AnimatedWaterProp {
+  kind: 'pond' | 'fountain';
+  x: number;
+  y: number;
+  phase: number;
+  overlay: Graphics;
+}
+
+function lerpHexColor(a: number, b: number, t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  const ar = (a >> 16) & 0xff;
+  const ag = (a >> 8) & 0xff;
+  const ab = a & 0xff;
+  const br = (b >> 16) & 0xff;
+  const bg = (b >> 8) & 0xff;
+  const bb = b & 0xff;
+  const r = Math.round(ar + (br - ar) * clamped);
+  const g = Math.round(ag + (bg - ag) * clamped);
+  const bl = Math.round(ab + (bb - ab) * clamped);
+  return (r << 16) | (g << 8) | bl;
+}
+
+export function computeWaterPalette(
+  nightFactor: number,
+  goldenFactor: number,
+  goldenColor: number,
+  weatherKind: WeatherKind,
+): WaterPalette {
+  let waterTint = 0x38bdf8;
+  let shimmerColor = 0xe0f2fe;
+  let foamColor = 0xf0f9ff;
+  let reflectionAlpha = 0.42;
+
+  if (weatherKind === 'overcast' || weatherKind === 'rain' || weatherKind === 'storm') {
+    const wetBlend = weatherKind === 'overcast' ? 0.55 : 0.78;
+    waterTint = lerpHexColor(waterTint, 0x64748b, wetBlend);
+    shimmerColor = lerpHexColor(shimmerColor, 0xcbd5e1, wetBlend);
+    reflectionAlpha = weatherKind === 'storm' ? 0.30 : 0.34;
+  }
+
+  if (goldenFactor > 0.01) {
+    waterTint = lerpHexColor(waterTint, goldenColor, goldenFactor * 0.65);
+    shimmerColor = lerpHexColor(shimmerColor, 0xfef3c7, goldenFactor * 0.72);
+    foamColor = lerpHexColor(foamColor, 0xffedd5, goldenFactor * 0.5);
+  }
+
+  if (nightFactor > 0.01) {
+    waterTint = lerpHexColor(waterTint, 0x1e3a8a, nightFactor * 0.82);
+    shimmerColor = lerpHexColor(shimmerColor, 0x93c5fd, nightFactor * 0.72);
+    foamColor = lerpHexColor(foamColor, 0xbfdbfe, nightFactor * 0.55);
+    reflectionAlpha = reflectionAlpha * (1 - nightFactor * 0.38);
+  }
+
+  return { waterTint, shimmerColor, foamColor, reflectionAlpha };
+}
+
+export function renderAnimatedWaterPropOverlay(
+  prop: AnimatedWaterProp,
+  waterTime: number,
+  palette: WaterPalette,
+  weatherKind: WeatherKind,
+): void {
+  const g = prop.overlay;
+  g.clear();
+  const t = waterTime + prop.phase;
+  const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
+
+  if (prop.kind === 'pond') {
+    // Sky-reflection sheen drifting gently across pond
+    const driftX = Math.sin(t * 0.85) * 2.2;
+    const driftY = Math.cos(t * 0.65) * 0.8;
+    g.ellipse(-3 + driftX, -2 + driftY, 13, 5.4).fill({
+      color: palette.waterTint,
+      alpha: palette.reflectionAlpha * 0.72,
+    });
+
+    // 3 drifting translucent caustic shimmer arcs
+    for (let i = 0; i < 3; i += 1) {
+      const caustPhase = t * 1.1 + i * 2.1;
+      const sx = -11 + i * 9 + Math.sin(caustPhase) * 2.8;
+      const sy = -3 + (i % 2) * 3.2 + Math.cos(caustPhase * 0.8) * 1.1;
+      const alpha = (0.20 + 0.16 * Math.sin(caustPhase * 1.4)) * (palette.reflectionAlpha / 0.42);
+      g.moveTo(sx - 3.8, sy)
+        .quadraticCurveTo(sx, sy - 1.3, sx + 3.8, sy)
+        .stroke({ color: palette.shimmerColor, width: 1.1, alpha: Math.max(0.05, alpha) });
+    }
+
+    // Subtle expanding ripple ring
+    const rip = (t * 0.35) % 1;
+    g.ellipse(2, -1, 3 + rip * 11, 1.4 + rip * 5.2).stroke({
+      color: palette.foamColor,
+      width: 0.9,
+      alpha: (1 - rip) * 0.28,
+    });
+
+    if (isRaining) {
+      for (let r = 0; r < 2; r += 1) {
+        const rp = (t * 1.4 + r * 0.5) % 1;
+        const rx = r === 0 ? -7 : 8;
+        const ry = r === 0 ? 1.5 : -2.5;
+        g.ellipse(rx, ry, 1.5 + rp * 5.5, 0.7 + rp * 2.6).stroke({
+          color: palette.foamColor,
+          width: 0.85,
+          alpha: (1 - rp) * 0.42,
+        });
+      }
+    }
+    return;
+  }
+
+  // 'fountain': shimmering basin reflection + concentric jet landing ripples + pulsing water arcs
+  const pulse = 0.82 + 0.18 * Math.sin(t * 4.5);
+  g.ellipse(0, -3.2, 13.5, 6.2).fill({
+    color: palette.waterTint,
+    alpha: palette.reflectionAlpha * 0.75,
+  });
+
+  // Concentric expanding ripples around jet landing points (-10, -5) and (+10, -5)
+  for (const side of [-1, 1] as const) {
+    const lx = side * 10;
+    const ly = -5;
+    for (let k = 0; k < 2; k += 1) {
+      const rp = (t * 1.25 + k * 0.5 + (side > 0 ? 0.25 : 0)) % 1;
+      g.ellipse(lx, ly, 1.4 + rp * 5.2, 0.7 + rp * 2.4).stroke({
+        color: palette.foamColor,
+        width: 0.9,
+        alpha: (1 - rp) * 0.58,
+      });
+    }
+  }
+
+  // Animated water jet arcs from top spout (0, -24)
+  const apexY = -24.5 - Math.sin(t * 5.2) * 0.9;
+  g.moveTo(0, apexY)
+    .quadraticCurveTo(-7, apexY + 1.2, -10, -5)
+    .moveTo(0, apexY)
+    .quadraticCurveTo(7, apexY + 1.2, 10, -5)
+    .stroke({ color: palette.shimmerColor, width: 1.6, alpha: 0.82 * pulse });
+
+  // Sparkling crown foam & droplet highlights
+  g.circle(0, apexY, 2.3 * pulse).fill({ color: palette.foamColor, alpha: 0.92 });
+  g.circle(-10, -5, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
+  g.circle(10, -5, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
+}
+
+export function drawAnimatedPuddleOverlay(
+  g: Graphics,
+  x: number,
+  y: number,
+  phase: number,
+  variant: number,
+  waterTime: number,
+  palette: WaterPalette,
+  weatherKind: WeatherKind,
+): void {
+  const t = waterTime + phase;
+  const shift = Math.sin(t * 1.15) * 1.2;
+  const shimmerAlpha = (0.24 + 0.14 * Math.sin(t * 1.8 + variant)) * (palette.reflectionAlpha / 0.42);
+
+  // Sky-tinted reflection crescent
+  g.ellipse(x - 2 + shift * 0.4, y + 0.6, 8.2, 3.6).fill({
+    color: palette.waterTint,
+    alpha: palette.reflectionAlpha * 0.52,
+  });
+  g.ellipse(x - 3.2 + shift, y - 0.1, 4.2, 1.5).fill({
+    color: palette.shimmerColor,
+    alpha: Math.max(0.06, shimmerAlpha),
+  });
+
+  if (weatherKind === 'rain' || weatherKind === 'storm') {
+    const rp = (t * 1.65) % 1;
+    g.ellipse(x + (variant % 2 === 0 ? -1.5 : 2.5), y + 0.5, 1.4 + rp * 5.6, 0.7 + rp * 2.6).stroke({
+      color: palette.foamColor,
+      width: 0.85,
+      alpha: (1 - rp) * 0.46,
+    });
+  }
+}
+
 /**
  * Builds a Y-sorted isometric PixiJS visual for any StreetPropKind.
+ * Uses pre-baked 2x HiDPI canvas sprites for foliage & high-frequency street props when provided.
  */
-export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
+export function createStreetPropVisual(
+  prop: StreetProp,
+  propMaterials?: BakedPropMaterials,
+  outWaterProps?: AnimatedWaterProp[],
+): Graphics | Container | Sprite {
   const pos = tileToWorld(prop.tx, prop.ty);
+  const zIndex = getStreetPropZIndex(prop);
+
+  // Pre-baked 2x HiDPI textured sprites for trees & high-frequency street props
+  if (propMaterials) {
+    let bakedTex: import('pixi.js').Texture | null = null;
+    const anchorX = 0.5;
+    let anchorY = 0.5;
+
+    if (prop.kind === 'park_tree') {
+      bakedTex = propMaterials.park_tree[hash2(prop.tx, prop.ty, 19) & 1]!;
+      anchorY = 58 / 72;
+    } else if (prop.kind === 'pine_tree') {
+      bakedTex = propMaterials.pine_tree[hash2(prop.tx, prop.ty, 23) & 1]!;
+      anchorY = 60 / 72;
+    } else if (prop.kind === 'flowering_tree') {
+      bakedTex = propMaterials.flowering_tree[hash2(prop.tx, prop.ty, 29) & 1]!;
+      anchorY = 58 / 72;
+    } else if (prop.kind === 'streetlamp') {
+      const armDir = prop.facing === 'W' || prop.facing === 'S' ? 'left' : 'right';
+      bakedTex = propMaterials.streetlamp[armDir];
+      anchorY = 56 / 64;
+    } else if (prop.kind === 'bench') {
+      const alongU = prop.facing === 'N' || prop.facing === 'S';
+      bakedTex = alongU ? propMaterials.bench.u : propMaterials.bench.v;
+      anchorY = 24 / 36;
+    } else if (prop.kind === 'bus_stop') {
+      bakedTex = propMaterials.bus_stop;
+      anchorY = 50 / 68;
+    } else if (prop.kind === 'dumpster') {
+      bakedTex = propMaterials.dumpster;
+      anchorY = 30 / 42;
+    } else if (prop.kind === 'fire_hydrant') {
+      bakedTex = propMaterials.fire_hydrant;
+      anchorY = 18 / 24;
+    }
+
+    if (bakedTex) {
+      const sprite = new Sprite(bakedTex);
+      sprite.anchor.set(anchorX, anchorY);
+      sprite.scale.set(0.5);
+      sprite.position.set(pos.x, pos.y);
+      sprite.zIndex = zIndex;
+      return sprite;
+    }
+  }
+
+  // Animated water props: pond & fountain
+  if (prop.kind === 'pond') {
+    const container = new Container();
+    container.position.set(pos.x, pos.y);
+    container.zIndex = zIndex;
+
+    const baseG = new Graphics();
+    // Shoreline pebble/stone bank
+    baseG.ellipse(0, 0.5, 27.5, 13.8).fill(0x57534e);
+    baseG.ellipse(0, 0, 26, 13).fill(0x78716c);
+    for (let i = 0; i < 14; i += 1) {
+      const h = hash2(prop.tx, prop.ty, 131 + i);
+      const ang = (i / 14) * Math.PI * 2 + ((h & 15) / 16) * 0.25;
+      const px = Math.cos(ang) * 24.5;
+      const py = Math.sin(ang) * 12.2;
+      const pr = 2.0 + ((h >>> 4) & 3) * 0.55;
+      baseG.ellipse(px, py, pr * 1.25, pr * 0.72).fill((h & 1) === 0 ? 0xa8a29e : 0x64748b);
+    }
+    // Shallow turquoise rim + soft shoreline foam ring + deep basin
+    baseG.ellipse(0, -0.4, 23.2, 11.4).fill(0x0ea5e9);
+    baseG.ellipse(0, -0.4, 22.4, 10.9).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.45 });
+    baseG.ellipse(0, -0.6, 20.5, 9.8).fill(0x0369a1);
+    baseG.ellipse(-1.5, -1, 15.5, 7.2).fill(0x075985);
+
+    const waterOverlay = new Graphics();
+    const waterDescriptor: AnimatedWaterProp = {
+      kind: 'pond',
+      x: pos.x,
+      y: pos.y,
+      phase: (hash2(prop.tx, prop.ty, 311) % 628) / 100,
+      overlay: waterOverlay,
+    };
+    renderAnimatedWaterPropOverlay(
+      waterDescriptor,
+      0,
+      computeWaterPalette(0, 0, 0xf97316, 'clear'),
+      'clear',
+    );
+    if (outWaterProps) {
+      outWaterProps.push(waterDescriptor);
+    }
+
+    const topG = new Graphics();
+    // Lily pads + lotus flower above animated ripples
+    topG.ellipse(7.5, 2.5, 3.8, 1.9).fill({ color: 0x020617, alpha: 0.2 });
+    topG.ellipse(7, 2, 3.6, 1.8).fill(0x22c55e).stroke({ color: 0x15803d, width: 0.6 });
+    topG.ellipse(-9, 3, 3.1, 1.6).fill(0x16a34a).stroke({ color: 0x14532d, width: 0.6 });
+    topG.circle(7.5, 1.4, 1.4).fill(0xf9a8d4);
+    topG.circle(7.5, 1.4, 0.6).fill(0xfef08a);
+
+    container.addChild(baseG, waterOverlay, topG);
+    return container;
+  }
+
+  if (prop.kind === 'fountain') {
+    const container = new Container();
+    container.position.set(pos.x, pos.y);
+    container.zIndex = zIndex;
+
+    const baseG = new Graphics();
+    baseG.ellipse(0, 2.2, 22.5, 11.2).fill({ color: 0x020617, alpha: 0.30 });
+    baseG.ellipse(0, 0, 21, 10.5).fill(0x94a3b8);
+    baseG.ellipse(0, -2, 19.5, 9.5).fill(0xcbd5e1).stroke({ color: 0xe2e8f0, width: 0.9 });
+    baseG.ellipse(0, -2.5, 16.2, 7.7).fill(0x0369a1);
+    baseG.ellipse(0, -2.5, 15.8, 7.4).stroke({ color: 0xe0f2fe, width: 0.8, alpha: 0.35 });
+    // Central stone pedestal & upper bowl
+    baseG.rect(-3.6, -18, 7.2, 15).fill(0x94a3b8);
+    baseG.rect(-3.6, -18, 2.4, 15).fill(0xcbd5e1);
+    baseG.ellipse(0, -17, 9.2, 4.3).fill(0xcbd5e1).stroke({ color: 0x94a3b8, width: 0.8 });
+    baseG.ellipse(0, -18, 6.6, 3.0).fill(0x0ea5e9);
+
+    const waterOverlay = new Graphics();
+    const waterDescriptor: AnimatedWaterProp = {
+      kind: 'fountain',
+      x: pos.x,
+      y: pos.y,
+      phase: (hash2(prop.tx, prop.ty, 353) % 628) / 100,
+      overlay: waterOverlay,
+    };
+    renderAnimatedWaterPropOverlay(
+      waterDescriptor,
+      0,
+      computeWaterPalette(0, 0, 0xf97316, 'clear'),
+      'clear',
+    );
+    if (outWaterProps) {
+      outWaterProps.push(waterDescriptor);
+    }
+
+    container.addChild(baseG, waterOverlay);
+    return container;
+  }
+
   if (prop.kind === 'welcome_sign') {
     const container = new Container();
     container.position.set(pos.x, pos.y);
@@ -464,7 +798,7 @@ export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
   g.position.set(pos.x, pos.y);
   g.zIndex = getStreetPropZIndex(prop);
 
-  const kind: Exclude<StreetPropKind, 'welcome_sign'> = prop.kind;
+  const kind: Exclude<StreetPropKind, 'welcome_sign' | 'pond' | 'fountain'> = prop.kind;
   switch (kind) {
     case 'streetlamp': {
       g.ellipse(0, 1, 7, 3.2).fill({ color: 0x020617, alpha: 0.3 });
@@ -668,26 +1002,6 @@ export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
       return g;
     }
 
-    case 'fountain': {
-      g.ellipse(0, 2, 22, 11).fill({ color: 0x020617, alpha: 0.3 });
-      g.ellipse(0, 0, 21, 10.5).fill(0x94a3b8);
-      g.ellipse(0, -2, 19.5, 9.5).fill(0xcbd5e1);
-      g.ellipse(0, -2.5, 16, 7.6).fill(0x0ea5e9);
-      g.ellipse(0, -3.5, 12, 5.5).fill({ color: 0x38bdf8, alpha: 0.75 });
-      // Central stone pedestal & tier
-      g.rect(-3.5, -18, 7, 15).fill(0x94a3b8);
-      g.ellipse(0, -17, 9, 4.2).fill(0xcbd5e1);
-      g.ellipse(0, -18, 6.5, 3).fill(0x38bdf8);
-      // Water jet arcs
-      g.moveTo(0, -24)
-        .quadraticCurveTo(-7, -23, -10, -5)
-        .moveTo(0, -24)
-        .quadraticCurveTo(7, -23, 10, -5)
-        .stroke({ color: 0xe0f2fe, width: 1.5, alpha: 0.85 });
-      g.circle(0, -24, 2.5).fill({ color: 0xe0f2fe, alpha: 0.9 });
-      return g;
-    }
-
     case 'gazebo': {
       g.ellipse(0, 3, 24, 12).fill({ color: 0x020617, alpha: 0.3 });
       // Raised wood/stone deck
@@ -714,18 +1028,6 @@ export function createStreetPropVisual(prop: StreetProp): Graphics | Container {
       g.poly([...r2, ...r3, ...apex]).fill(0x7c2d12);
       g.poly([...r3, ...r0, ...apex]).fill(0x92400e);
       g.circle(apex[0], apex[1] - 1.5, 2.2).fill(0xfbbf24);
-      return g;
-    }
-
-    case 'pond': {
-      g.ellipse(0, 0, 26, 13).fill(0x64748b);
-      g.ellipse(0, -0.5, 23, 11.2).fill(0x0369a1);
-      g.ellipse(-2, -1, 18, 8.5).fill(0x0284c7);
-      g.ellipse(-5, -2.5, 8, 3.2).fill({ color: 0x7dd3fc, alpha: 0.45 });
-      // Lily pads
-      g.ellipse(7, 2, 3.5, 1.8).fill(0x22c55e);
-      g.ellipse(-9, 3, 3.0, 1.5).fill(0x16a34a);
-      g.circle(7.5, 1.5, 1.2).fill(0xf9a8d4);
       return g;
     }
 
