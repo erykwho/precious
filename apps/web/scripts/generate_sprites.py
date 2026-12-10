@@ -16,7 +16,7 @@ import math
 import os
 from PIL import Image, ImageDraw, ImageFilter
 
-OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "public", "assets", "sprites")
+OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "public", "assets", "sprites-v2")
 
 
 def hash2d(x: int, y: int, seed: int = 0) -> float:

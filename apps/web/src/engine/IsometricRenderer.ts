@@ -277,15 +277,18 @@ export class IsometricRenderer {
 
     this.depthLayer.sortableChildren = true;
 
+    this.playerSprite.texture = this.atlas.get('player_ne');
     this.playerSprite.anchor.set(0.5, 56 / 64);
-    this.playerSprite.scale.set(0.5);
+    this.playerSprite.width = 48;
+    this.playerSprite.height = 64;
     this.playerContainer.addChild(this.playerSprite);
     this.playerContainer.addChild(this.playerOverlay);
     this.depthLayer.addChild(this.playerContainer);
 
     this.npcSprite.texture = this.atlas.get('npc_hostile');
     this.npcSprite.anchor.set(0.5, 56 / 64);
-    this.npcSprite.scale.set(0.5);
+    this.npcSprite.width = 48;
+    this.npcSprite.height = 64;
     this.npcContainer.addChild(this.npcSprite);
     this.npcContainer.addChild(this.npcOverlay);
     this.npcContainer.visible = false;
@@ -415,7 +418,8 @@ export class IsometricRenderer {
 
         const floorSprite = new Sprite(atlas.getFloor(kind));
         floorSprite.anchor.set(0.5, 0.5);
-        floorSprite.scale.set(0.5);
+        floorSprite.width = 64;
+        floorSprite.height = 32;
         floorSprite.position.set(pos.x, pos.y);
         groundContainer.addChild(floorSprite);
 
@@ -469,7 +473,8 @@ export class IsometricRenderer {
 
         const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false));
         sprite.anchor.set(0.5, 80 / 96);
-        sprite.scale.set(0.5);
+        sprite.width = 64;
+        sprite.height = 96;
         sprite.position.set(pos.x, pos.y);
         sprite.zIndex = (tx + ty) * 10 - 2;
         this.depthLayer.addChild(sprite);
@@ -493,7 +498,8 @@ export class IsometricRenderer {
       const pos = tileToWorld(prop.tx, prop.ty);
       const sprite = new Sprite(atlas.getFurniture(prop.kind));
       sprite.anchor.set(0.5, 48 / 64);
-      sprite.scale.set(0.5);
+      sprite.width = 64;
+      sprite.height = 64;
       sprite.position.set(pos.x, pos.y);
       sprite.zIndex = (prop.tx + prop.ty) * 10 + 4;
       this.depthLayer.addChild(sprite);
@@ -522,7 +528,8 @@ export class IsometricRenderer {
           const pos = tileToWorld(tx, ty);
           const roofTile = new Sprite(roofTexture);
           roofTile.anchor.set(0.5, 32 / 48);
-          roofTile.scale.set(0.5);
+          roofTile.width = 64;
+          roofTile.height = 48;
           roofTile.position.set(pos.x, pos.y - 44);
           roofContainer.addChild(roofTile);
         }
@@ -620,6 +627,8 @@ export class IsometricRenderer {
 
         const shouldCutaway = (insideThisBuilding && ref.isExteriorFront) || isInteriorFrontWall;
         ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway);
+        ref.sprite.width = 64;
+        ref.sprite.height = 96;
 
         if (!insideThisBuilding) {
           // Closed/neighbor building: render only exterior facade walls (mobile GPU optimization)
@@ -706,6 +715,8 @@ export class IsometricRenderer {
     const bob = isMoving ? Math.abs(Math.sin(this.animTime * 11)) * 3.5 : 0;
 
     this.playerSprite.texture = atlas.getPlayer(snapshot.player.facingDir);
+    this.playerSprite.width = 48;
+    this.playerSprite.height = 64;
     this.playerSprite.tint = snapshot.status === 'dead' ? 0x64748b : 0xffffff;
     this.playerContainer.position.set(pos.x, pos.y - bob);
     this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;

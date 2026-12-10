@@ -1,6 +1,6 @@
 # SPRITES.md — Guia de Sprites 2D Isométrico (2× HiDPI Semi-Realista)
 
-Todos os sprites do jogo ficam em `apps/web/public/assets/sprites/` e são carregados automaticamente por [`spriteRegistry.ts`](../apps/web/src/assets/spriteRegistry.ts) com filtro `linear` (`scaleMode: 'linear'`) em resolução **2× HiDPI** (renderizados a `scale = 0.5` sobre o grid lógico `64 × 32` para máxima nitidez em telas Retina mobile e desktop).
+Todos os sprites do jogo ficam em `apps/web/public/assets/sprites-v2/` e são carregados automaticamente por [`spriteRegistry.ts`](../apps/web/src/assets/spriteRegistry.ts) com filtro `linear` (`scaleMode: 'linear'`) em resolução **2× HiDPI** (renderizados com dimensões lógicas fixas sobre o grid `64 × 32` para máxima nitidez em telas Retina mobile e desktop).
 
 Para substituir qualquer sprite por arte final desenhada à mão (Photoshop, Krita, Procreate, Blender 2D render, etc.), basta sobrescrever o PNG correspondente mantendo as dimensões e âncoras abaixo — **nenhuma linha de código precisa ser alterada**.
 
