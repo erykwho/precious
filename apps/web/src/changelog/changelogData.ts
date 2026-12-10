@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.1',
+    date: '10/12/2026',
+    title: 'Aceleração 20x no Trabalho',
+    highlights: [
+      'Enquanto o personagem está trabalhando, o tempo passa automaticamente 20x mais rápido.',
+      'Se qualquer estado (saúde, energia ou fome) entrar em nível crítico (≤ 25%), a velocidade volta ao normal para você reagir.',
+    ],
+  },
   {
     version: '1.0.0',
     date: '10/12/2026',
