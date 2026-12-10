@@ -8,6 +8,7 @@ interface HudProps {
   onInstallPwa: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
+  onOpenInventory: () => void;
   onOpenMemorial: () => void;
   onRequestNewLife: () => void;
   onForceUpdate: () => void;
@@ -66,6 +67,7 @@ export function Hud({
   onInstallPwa,
   onSetSpeed,
   onCancelAction,
+  onOpenInventory,
   onOpenMemorial,
   onRequestNewLife,
   onForceUpdate,
@@ -129,6 +131,14 @@ export function Hud({
         </div>
 
         <div className="hud-utility-row">
+          <button
+            type="button"
+            className="utility-btn"
+            onClick={onOpenInventory}
+            aria-label="Abrir inventário"
+          >
+            🎒 Inventário ({snapshot.inventory.totalItems})
+          </button>
           <button
             type="button"
             className="utility-btn"

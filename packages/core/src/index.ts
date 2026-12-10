@@ -16,6 +16,7 @@ export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
 export * from './clock/clock.js';
 export * from './entities/types.js';
+export * from './inventory/items.js';
 export * from './events/types.js';
 export * from './events/randomEvents.js';
 export * from './storage/types.js';

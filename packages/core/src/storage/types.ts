@@ -1,5 +1,6 @@
 import { GameSpeed } from '../clock/clock.js';
 import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
+import { InventorySlot } from '../inventory/items.js';
 
 export const SAVE_SCHEMA_VERSION = 1;
 
@@ -19,6 +20,8 @@ export interface SavedLifeState {
   nextEventCheckMinute?: number;
   exploredTiles?: string[];
   openDoors?: string[];
+  inventoryItems?: InventorySlot[];
+  fridgeStock?: InventorySlot[];
   summary: LifeSummary | null;
   logs: LogEntry[];
 }

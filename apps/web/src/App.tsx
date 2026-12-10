@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
+import { FoodItemId, GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import { DeathModal } from './ui/DeathModal';
 import { EventModal } from './ui/EventModal';
+import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
+import { InventoryModal } from './ui/InventoryModal';
 import { MemorialModal } from './ui/MemorialModal';
 
 const storage = new LocalStorageAdapter();
@@ -23,6 +25,7 @@ export function App() {
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -40,6 +43,7 @@ export function App() {
     const fresh = new GameEngine({ seed: generateRandomSeed() });
     engineRef.current = fresh;
     recordedDeathSeedRef.current = null;
+    setInventoryOpen(false);
     const snap = fresh.getSnapshot();
     setSnapshot(snap);
     rendererRef.current?.recenterOnPlayer();
@@ -218,6 +222,54 @@ export function App() {
     startNewLife();
   }, [startNewLife]);
 
+  const handleConsumeItem = useCallback(
+    (itemId: FoodItemId) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      engine.consumeInventoryItem(itemId);
+      setSnapshot(engine.getSnapshot());
+      persistEngine();
+    },
+    [persistEngine],
+  );
+
+  const handleBuyFood = useCallback(
+    (itemId: FoodItemId) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      engine.buyFoodItem(itemId);
+      setSnapshot(engine.getSnapshot());
+      persistEngine();
+    },
+    [persistEngine],
+  );
+
+  const handleTakeFromFridge = useCallback(
+    (itemId: FoodItemId) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      engine.takeFromFridge(itemId);
+      setSnapshot(engine.getSnapshot());
+      persistEngine();
+    },
+    [persistEngine],
+  );
+
+  const handleCloseFoodMenu = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    engine.closeFoodMenu();
+    setSnapshot(engine.getSnapshot());
+  }, []);
+
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
@@ -231,6 +283,7 @@ export function App() {
           onInstallPwa={() => void promptInstall()}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
+          onOpenInventory={() => setInventoryOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onRequestNewLife={() => setConfirmNewLifeOpen(true)}
           onForceUpdate={handleForceUpdate}
@@ -266,6 +319,25 @@ export function App() {
 
       {snapshot?.status === 'alive' && snapshot.activeEvent && (
         <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
+      )}
+
+      {snapshot?.status === 'alive' && !snapshot.activeEvent && snapshot.activeMenu && (
+        <FoodShopModal
+          menu={snapshot.activeMenu}
+          inventory={snapshot.inventory}
+          fridgeStock={snapshot.fridgeStock}
+          onBuy={handleBuyFood}
+          onTakeFromFridge={handleTakeFromFridge}
+          onClose={handleCloseFoodMenu}
+        />
+      )}
+
+      {inventoryOpen && snapshot?.status === 'alive' && (
+        <InventoryModal
+          inventory={snapshot.inventory}
+          onConsume={handleConsumeItem}
+          onClose={() => setInventoryOpen(false)}
+        />
       )}
 
       {snapshot?.status === 'dead' && snapshot.summary && (
