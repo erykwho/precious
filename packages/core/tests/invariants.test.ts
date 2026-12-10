@@ -20,8 +20,8 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
     let workCount = 0;
     let homePoiCount = 0;
 
-    for (let cy = -2; cy <= 2; cy += 1) {
-      for (let cx = -2; cx <= 2; cx += 1) {
+    for (let cy = 0; cy < 4; cy += 1) {
+      for (let cx = 0; cx < 4; cx += 1) {
         const chunk = generateChunk('unique-home-work-seed', cx, cy);
         for (const b of chunk.buildings) {
           if (b.id === 'player_home') {
@@ -35,7 +35,7 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
             homePoiCount += 1;
           } else if (poi.kind === 'work') {
             workCount += 1;
-            expect(cx).toBe(0);
+            expect(cx).toBe(2);
             expect(cy).toBe(0);
           }
         }
@@ -108,24 +108,27 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
 describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', () => {
   it('walks to work building door, enters insidePoiId while working, and earns money on completion', () => {
     const engine = new GameEngine({ seed: 'poi-work', enableRandomEvents: false });
-    const initialMoney = engine.getNeeds().money;
+    const saved = engine.serialize();
+    saved.tileX = 64;
+    saved.tileY = 18; // near work building in Porto Sol (x=62..66, y=12..15, door at 64, 16)
+    const worker = GameEngine.deserialize(saved, { enableRandomEvents: false });
+    const initialMoney = worker.getNeeds().money;
 
-    // Starter work building is at x=4..8, y=16..19 (door at 6, 20)
-    const accepted = engine.setTargetTile(6, 17);
+    const accepted = worker.setTargetTile(64, 13);
     expect(accepted).toBe(true);
 
     // Walk to door and enter work building
-    for (let i = 0; i < 80; i += 1) {
-      engine.step(0.25);
+    for (let i = 0; i < 40; i += 1) {
+      worker.step(0.25);
     }
-    expect(engine.getSnapshot().player.insidePoiId).not.toBeNull();
+    expect(worker.getSnapshot().player.insidePoiId).not.toBeNull();
 
     // Finish 240-min shift (600 real seconds = 2400 steps of 0.25s)
     for (let i = 0; i < 2520; i += 1) {
-      engine.step(0.25);
+      worker.step(0.25);
     }
 
-    const snap = engine.getSnapshot();
+    const snap = worker.getSnapshot();
     expect(snap.player.needs.money).toBe(initialMoney + WORK_SHIFT_PAY);
     expect(snap.player.insidePoiId).toBeNull();
     expect(snap.player.stepsTaken).toBeGreaterThan(0);

@@ -20,11 +20,11 @@ describe('Hold-and-drag steering (steerTowardTile)', () => {
   it('falls back to a walkable tile along the ray when steering over a non-walkable building', () => {
     const engine = new GameEngine({ seed: 'steer-fallback-seed' });
     const chunk = engine.getVisibleChunks(0)[0]!;
-    const workPoi = chunk.pois.find((p) => p.kind === 'work');
-    expect(workPoi).toBeDefined();
+    const marketPoi = chunk.pois.find((p) => p.kind === 'market');
+    expect(marketPoi).toBeDefined();
 
-    // Work POI tile is 'building' (not walkable). Steering toward it should walk toward it without triggering work.
-    const moved = engine.steerTowardTile(workPoi!.tx, workPoi!.ty);
+    // Market POI tile is 'building' (not walkable). Steering toward it should walk toward it without opening market.
+    const moved = engine.steerTowardTile(marketPoi!.tx, marketPoi!.ty);
     expect(moved).toBe(true);
 
     const snap = engine.getSnapshot();

@@ -287,10 +287,10 @@ export class GameEngine {
   }
 
   private getMinimapMarkers(): MinimapMarker[] {
-    const starter = this.world.getChunk(0, 0);
+    const fixed = this.world.getFixedWorldData();
     const markers: MinimapMarker[] = [];
 
-    const homeBuilding = starter.buildings.find((b) => b.kind === 'player_home');
+    const homeBuilding = fixed.buildings.find((b) => b.kind === 'player_home');
     if (homeBuilding) {
       markers.push({
         kind: 'home',
@@ -300,7 +300,7 @@ export class GameEngine {
       });
     }
 
-    const workPoi = starter.pois.find((p) => p.kind === 'work');
+    const workPoi = fixed.pois.find((p) => p.kind === 'work');
     if (workPoi) {
       markers.push({
         kind: 'work',

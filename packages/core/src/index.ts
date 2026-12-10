@@ -11,6 +11,7 @@ export * from './rng/prng.js';
 export * from './world/types.js';
 export * from './world/houseBlueprint.js';
 export * from './world/houseCatalog.js';
+export * from './world/fixedWorld.js';
 export * from './world/chunkGenerator.js';
 export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';

@@ -1,4 +1,7 @@
 export const CHUNK_SIZE = 24;
+/** Fixed open-world size: 4x4 chunks = 96x96 tiles containing 3 distinct cities */
+export const WORLD_CHUNKS = 4;
+export const WORLD_SIZE_TILES = CHUNK_SIZE * WORLD_CHUNKS;
 
 export type TileKind =
   | 'grass'
@@ -38,6 +41,30 @@ export type BuildingKind = 'player_home' | 'neighbor_house' | 'work_building' | 
 
 export type BuildingPalette = 'terracotta' | 'slate' | 'brick';
 
+export type WindowStyle = 'classic' | 'arched' | 'panoramic' | 'shuttered';
+export type DoorStyle = 'wood' | 'painted' | 'glass' | 'double';
+export type GardenStyle = 'lawn' | 'flowerbed' | 'hedges' | 'stone_path' | 'trees';
+
+export interface HouseVisualStyle {
+  facadeColor: number;
+  roofColor: number;
+  windowStyle: WindowStyle;
+  doorStyle: DoorStyle;
+  gardenStyle: GardenStyle;
+}
+
+export interface CityRegion {
+  id: 'vila_aurora' | 'porto_sol' | 'serra_verde';
+  name: string;
+  description: string;
+  centerTx: number;
+  centerTy: number;
+  minTx: number;
+  minTy: number;
+  maxTx: number;
+  maxTy: number;
+}
+
 export interface BuildingFootprint {
   id: string;
   kind: BuildingKind;
@@ -51,6 +78,10 @@ export interface BuildingFootprint {
   doorTile: TileCoord;
   /** Linked POI id for commercial buildings (work_building, market_building) */
   poiId?: string;
+  /** House layout id from the 30-layout catalog */
+  layoutId?: string;
+  /** Rich visual customization (facade, roof, windows, door, garden) */
+  style?: HouseVisualStyle;
 }
 
 export interface TileCoord {
