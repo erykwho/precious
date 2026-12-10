@@ -1,0 +1,132 @@
+import { Assets, Texture } from 'pixi.js';
+import type { FacingDirection, FurnitureKind, TileKind } from '@precious/core';
+
+export type SpriteId =
+  | 'floor_grass'
+  | 'floor_park'
+  | 'floor_sidewalk'
+  | 'floor_road'
+  | 'floor_wood'
+  | 'floor_tile'
+  | 'wall_n'
+  | 'wall_w'
+  | 'wall_cut_n'
+  | 'wall_cut_w'
+  | 'window_n'
+  | 'window_w'
+  | 'door_closed_n'
+  | 'door_closed_w'
+  | 'door_open_n'
+  | 'door_open_w'
+  | 'roof_terracotta'
+  | 'prop_bed'
+  | 'prop_fridge'
+  | 'prop_sofa'
+  | 'prop_table'
+  | 'prop_shower'
+  | 'player_ne'
+  | 'player_se'
+  | 'player_sw'
+  | 'player_nw'
+  | 'npc_hostile';
+
+const SPRITE_FILES: Record<SpriteId, string> = {
+  floor_grass: '/assets/sprites/floor_grass.png',
+  floor_park: '/assets/sprites/floor_park.png',
+  floor_sidewalk: '/assets/sprites/floor_sidewalk.png',
+  floor_road: '/assets/sprites/floor_road.png',
+  floor_wood: '/assets/sprites/floor_wood.png',
+  floor_tile: '/assets/sprites/floor_tile.png',
+  wall_n: '/assets/sprites/wall_n.png',
+  wall_w: '/assets/sprites/wall_w.png',
+  wall_cut_n: '/assets/sprites/wall_cut_n.png',
+  wall_cut_w: '/assets/sprites/wall_cut_w.png',
+  window_n: '/assets/sprites/window_n.png',
+  window_w: '/assets/sprites/window_w.png',
+  door_closed_n: '/assets/sprites/door_closed_n.png',
+  door_closed_w: '/assets/sprites/door_closed_w.png',
+  door_open_n: '/assets/sprites/door_open_n.png',
+  door_open_w: '/assets/sprites/door_open_w.png',
+  roof_terracotta: '/assets/sprites/roof_terracotta.png',
+  prop_bed: '/assets/sprites/prop_bed.png',
+  prop_fridge: '/assets/sprites/prop_fridge.png',
+  prop_sofa: '/assets/sprites/prop_sofa.png',
+  prop_table: '/assets/sprites/prop_table.png',
+  prop_shower: '/assets/sprites/prop_shower.png',
+  player_ne: '/assets/sprites/player_ne.png',
+  player_se: '/assets/sprites/player_se.png',
+  player_sw: '/assets/sprites/player_sw.png',
+  player_nw: '/assets/sprites/player_nw.png',
+  npc_hostile: '/assets/sprites/npc_hostile.png',
+};
+
+export interface SpriteAtlas {
+  get(id: SpriteId): Texture;
+  getFloor(kind: TileKind): Texture;
+  getFurniture(kind: FurnitureKind): Texture;
+  getPlayer(dir: FacingDirection): Texture;
+}
+
+const FLOOR_MAP: Record<TileKind, SpriteId> = {
+  grass: 'floor_grass',
+  park: 'floor_park',
+  sidewalk: 'floor_sidewalk',
+  road: 'floor_road',
+  building: 'floor_sidewalk',
+  floor_wood: 'floor_wood',
+  floor_tile: 'floor_tile',
+};
+
+const FURNITURE_MAP: Record<FurnitureKind, SpriteId> = {
+  bed: 'prop_bed',
+  fridge: 'prop_fridge',
+  sofa: 'prop_sofa',
+  table: 'prop_table',
+  shower: 'prop_shower',
+};
+
+const PLAYER_DIR_MAP: Record<FacingDirection, SpriteId> = {
+  NE: 'player_ne',
+  SE: 'player_se',
+  SW: 'player_sw',
+  NW: 'player_nw',
+};
+
+let cachedAtlas: SpriteAtlas | null = null;
+
+/**
+ * Loads all isometric pixel-art sprites with nearest-neighbor scaling so pixel art stays razor sharp.
+ */
+export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
+  if (cachedAtlas) {
+    return cachedAtlas;
+  }
+
+  const entries = Object.entries(SPRITE_FILES) as Array<[SpriteId, string]>;
+  const textures = new Map<SpriteId, Texture>();
+
+  await Promise.all(
+    entries.map(async ([id, url]) => {
+      const tex = await Assets.load<Texture>(url);
+      tex.source.scaleMode = 'nearest';
+      textures.set(id, tex);
+    }),
+  );
+
+  cachedAtlas = {
+    get(id: SpriteId): Texture {
+      return textures.get(id) ?? Texture.WHITE;
+    },
+    getFloor(kind: TileKind): Texture {
+      return textures.get(FLOOR_MAP[kind]) ?? Texture.WHITE;
+    },
+    getFurniture(kind: FurnitureKind): Texture {
+      return textures.get(FURNITURE_MAP[kind]) ?? Texture.WHITE;
+    },
+    getPlayer(dir: FacingDirection): Texture {
+      return textures.get(PLAYER_DIR_MAP[dir]) ?? Texture.WHITE;
+    },
+  };
+
+  return cachedAtlas;
+}
