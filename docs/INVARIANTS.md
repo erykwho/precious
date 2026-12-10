@@ -96,3 +96,5 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-09 | PR 7 | Sistema de eventos aleatórios determinísticos (`INV-BIZ-05`) e primeiro evento letal `hostile_stranger` com NPC visível no mapa e `DeathCause: 'npc_attack'`. |
 | 2026-12-10 | PR 8 | Garantia de apenas 1 Casa e 1 Trabalho em todo o mundo (`INV-BIZ-03`), redução da probabilidade do evento perigoso para `0.2%/hora` e `100%` de sobrevivência ao entregar dinheiro (`INV-BIZ-05`). |
 | 2026-12-10 | PR 9 | Casa em tamanho real (`5×5`, 4 cômodos, paredes em arestas, portas, janelas, Cama e Geladeira) e motor de visibilidade estilo Project Zomboid (`INV-BIZ-06`). |
+| 2026-12-10 | PR 10 | Pipeline de sprites pixel art isométrico (`spriteRegistry.ts`, 27 PNGs modulares, `docs/SPRITES.md`) com filtro `nearest-neighbor`. |
+| 2026-12-10 | PR 11 | Renderização com sprites pixel art, Y-sort real, fade de telhado, cutaway de paredes frontais e fog-of-war em 3 estados dentro da casa. |
