@@ -343,6 +343,102 @@ describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
     expect(houseEngine.getSnapshot().visibility.currentBuildingId).toBe(visitableHouse.id);
   });
 
+  it('guarantees BFS reachability of every walkable interior tile and every RoomKind across all 68 buildings', () => {
+    const world = getFixedWorld();
+    const map = new WorldMap('m3-all-68-bfs');
+    const cardinalDirs: ReadonlyArray<[number, number]> = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+
+    expect(world.buildings.length).toBe(68);
+
+    for (const b of world.buildings) {
+      const interiorTiles = new Set<string>();
+      const walkableInteriorTiles: Array<{ tx: number; ty: number }> = [];
+      const roomKinds = new Set<RoomKind>();
+
+      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          const room = world.rooms[tileKey(tx, ty)];
+          if (room === undefined) {
+            continue;
+          }
+          const key = tileKey(tx, ty);
+          interiorTiles.add(key);
+          roomKinds.add(room);
+          if (map.isWalkable(tx, ty)) {
+            walkableInteriorTiles.push({ tx, ty });
+          }
+        }
+      }
+
+      expect(interiorTiles.size, `${b.id} must have interior tiles`).toBeGreaterThan(0);
+      expect(walkableInteriorTiles.length, `${b.id} must have walkable interior tiles`).toBeGreaterThan(0);
+      expect(roomKinds.size, `${b.id} must have at least one RoomKind`).toBeGreaterThan(0);
+
+      // Front door connects exterior doorTile to entry tile immediately north (ty - 1)
+      const entryTx = b.doorTile.tx;
+      const entryTy = b.doorTile.ty - 1;
+      const frontDoorEdge = map.getEdgeBetween(b.doorTile.tx, b.doorTile.ty, entryTx, entryTy);
+      expect(
+        frontDoorEdge === 'door_closed' || frontDoorEdge === 'door_locked',
+        `${b.id} front door edge must be door_closed or door_locked (got ${frontDoorEdge})`,
+      ).toBe(true);
+      expect(
+        map.isWalkable(entryTx, entryTy),
+        `${b.id} entry tile (${entryTx},${entryTy}) must be walkable`,
+      ).toBe(true);
+
+      // BFS from doorTile through the front door (unlocking door_locked for connectivity verification)
+      const visited = new Set<string>();
+      const visitedRoomKinds = new Set<RoomKind>();
+      const entryKey = tileKey(entryTx, entryTy);
+      const queue: Array<[number, number]> = [[entryTx, entryTy]];
+      visited.add(entryKey);
+      const entryRoom = world.rooms[entryKey];
+      if (entryRoom) {
+        visitedRoomKinds.add(entryRoom);
+      }
+
+      while (queue.length > 0) {
+        const [cx, cy] = queue.shift()!;
+        for (const [dx, dy] of cardinalDirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          const nKey = tileKey(nx, ny);
+          if (!interiorTiles.has(nKey) || visited.has(nKey)) {
+            continue;
+          }
+          if (!map.isWalkable(nx, ny)) {
+            continue;
+          }
+          const edge = map.getEdgeBetween(cx, cy, nx, ny);
+          if (edge === 'wall' || edge === 'window' || edge === 'door_locked') {
+            continue;
+          }
+          visited.add(nKey);
+          const nRoom = world.rooms[nKey];
+          if (nRoom) {
+            visitedRoomKinds.add(nRoom);
+          }
+          queue.push([nx, ny]);
+        }
+      }
+
+      expect(
+        visited.size,
+        `${b.id} (${b.layoutId ?? b.kind}): expected all ${walkableInteriorTiles.length} walkable interior tiles to be BFS-reachable, reached ${visited.size}`,
+      ).toBe(walkableInteriorTiles.length);
+      expect(
+        visitedRoomKinds.size,
+        `${b.id} (${b.layoutId ?? b.kind}): expected all ${roomKinds.size} rooms (${[...roomKinds].join(',')}) to have >= 1 reachable walkable tile, reached ${[...visitedRoomKinds].join(',')}`,
+      ).toBe(roomKinds.size);
+    }
+  });
+
   it('is 100% deterministic across repeated generateChunk calls for interiors & furniture (INV-ARCH-02)', () => {
     const chunkA = generateChunk('det-m3', 2, 0);
     const chunkB = generateChunk('det-m3', 2, 0);

@@ -336,6 +336,7 @@ export class IsometricRenderer {
     this.app.canvas.style.touchAction = 'none';
 
     this.depthLayer.sortableChildren = true;
+    this.rugLayer.sortableChildren = true;
 
     this.playerSprite.texture = this.atlas.get('player_ne');
     this.playerSprite.anchor.set(0.5, 56 / 64);

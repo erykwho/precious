@@ -735,6 +735,7 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
     'kitchen',
     'living_room',
   ];
+  const presentRooms = new Set<RoomKind>(cellRooms.values());
 
   const seedOffset = Math.abs(minTx * 7 + minTy * 13);
 
@@ -767,6 +768,18 @@ export function stampHouseLayoutOnGrid(params: StampHouseOnGridParams): Building
           const reachable = computeReachable(blockedCells);
           const expectedReachable = occupied.size - blockedCells.size;
           if (reachable.size < expectedReachable) {
+            blockedCells.delete(key);
+            continue;
+          }
+          // Ensure every room present in the house keeps at least 1 reachable walkable tile
+          const reachableRooms = new Set<RoomKind>();
+          for (const rKey of reachable) {
+            const rKind = cellRooms.get(rKey);
+            if (rKind) {
+              reachableRooms.add(rKind);
+            }
+          }
+          if (reachableRooms.size < presentRooms.size) {
             blockedCells.delete(key);
             continue;
           }

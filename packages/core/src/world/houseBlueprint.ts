@@ -55,7 +55,7 @@ function setEdge(
  * - Bedroom (x=4..5, y=4..5): wood floor, Bed at (4, 4), door to living room at (5, 6) north edge
  * - Bathroom (x=6, y=4..5): ceramic tile, Shower at (6, 4), door to living room at (6, 6) north edge
  * - Kitchen (x=7..8, y=4..5): ceramic tile, Fridge at (8, 4), open archway to living room
- * - Living Room (x=4..8, y=6..8): wood floor, Sofa at (4, 7), Table at (7, 7), front door at (6, 9) north edge
+ * - Living Room (x=4..8, y=6..8): wood floor, Sofa at (4, 7), Table at (7, 8), front door at (6, 9) north edge
  */
 export function stampPlayerHome(
   tiles: TileKind[],
@@ -234,11 +234,11 @@ export function stampPlayerHome(
       blocksMovement: false,
     },
     {
-      id: 'furniture:table:7,7',
+      id: 'furniture:table:7,8',
       kind: 'table',
       name: 'Mesa',
       tx: 7,
-      ty: 7,
+      ty: 8,
       buildingId: PLAYER_HOME_ID,
       interactive: false,
     },
