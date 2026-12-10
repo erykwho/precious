@@ -21,7 +21,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 ### INV-ARCH-04: Compatibilidade Mobile-First, PWA e Portabilidade PC/Steam
 - Todo fluxo jogável (mover, interagir, controlar câmera, pausar/acelerar tempo, iniciar nova vida) deve ser operável 100% por toque em telas mobile.
 - Por padrão, tocar ou **segurar e arrastar** na tela movimenta o personagem livremente em **coordenadas contínuas sub-tile (360°)** até o ponto exato tocado (com suavização de rota ao redor de obstáculos e sinais visuais sutis); existe um botão dedicado para alternar para o **Modo Navegação de Mapa** (arrastar move a câmera livremente sem mover o personagem). Pinch-to-zoom funciona em ambos os modos.
-- Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios.
+- Nenhuma mecânica central pode depender de `hover` de mouse ou atalhos de teclado obrigatórios. Quando dentro do carro (`inCar === true`), controles táteis dedicados de direção multi-toque (`>= 48px`, `env(safe-area-inset-*)`: esquerda/direita, acelerador, freio/ré e freio de mão) convivem com o toque-para-dirigir automático no mapa; no desktop, atalhos opcionais de teclado (`WASD`/Setas, `Shift`, `Espaço`, `E`) são suportados sem serem obrigatórios no mobile.
 - O cliente web (`apps/web`) é distribuído como **PWA instalável** (`manifest.webmanifest` + Service Worker com cache offline dos assets estáticos), mantendo a jogabilidade offline no celular.
 
 ---
@@ -140,6 +140,20 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - Toda nova vida inicia o Dia 1 às 08:00 com tempo seco (`'clear'` ou `'overcast'`); transições climáticas ocorrem deterministicamente a cada `120–360` minutos de jogo com `intensity` sempre clamped em `[0, 1]`, e permanecem congeladas quando `speed === 0` (`INV-SIM-01`).
 - O estado atual é exposto em `GameSnapshot.weather` e persistido de forma opcional em `SavedLifeState.weather` (100% retrocompatível com saves v1/v1.4 e com sanitização determinística via `sanitizeWeatherState` para entradas ausentes ou malformadas).
 
+### INV-BIZ-12: Física Multi-DOF de Veículo, Locomoção Contínua e Desvio Local de NPCs (`M1` / `v1.6.0`)
+- **Veículo Multi-DOF (`packages/core/src/physics/vehiclePhysics.ts` + `collision.ts`)**:
+  - Simulação 100% pura e determinística (`INV-ARCH-01`) com integrador de sub-passos fixos (`<= 1/60s`, máximo 16 sub-passos), modelo cinemático Ackermann contínuo em 360° (`heading`, `steeringAngle`, `speed`, `lateralVelocity`, `angularVelocity`, `vx`, `vy`, `pitch`, `roll`, `brakeLightsOn`, `reverseLightsOn`, `wheelSpinPhase`, `surface`, `controlMode`).
+  - Suporta aceleração, frenagem, marcha ré (`speed <= 0.15`), freio de mão com escorregamento controlado, matriz determinística de aderência 4×4 superfície (`road`/`sidewalk`/`grass`/`park`) × clima (`clear`/`overcast`/`rain`/`storm`), colisão contínua por cápsula de duplo círculo com deslizamento suave e proteção anti-travamento, além de piloto automático *pure-pursuit* sobre rotas de estrada (`findCarPath`).
+  - Sem combustível (`carFuel <= 0`), o acelerador é ignorado e o carro desacelera suavemente até parar; entradas `NaN`/`Infinity` são sanitizadas.
+- **Locomoção Humana Contínua (`packages/core/src/physics/locomotion.ts` + `collision.ts`)**:
+  - Velocidade contínua `(vx, vy)` com inércia de aceleração/desaceleração, rotação suave em 360° com taxa limitada (`facingAngle`) e olhar independente limitado a `±65°` (`lookAngle`), estados de marcha (`idle`/`walk`/`jog`/`sprint`/`turn`/`seated`, com `sprint` bloqueado quando `energy <= 15` e multiplicador proporcional de gasto de energia), `stridePhase` contínuo e `bodyLean`.
+  - Colisão circular (`R = 0.28` tiles) com deslizamento suave em cantos/paredes/props e abertura proativa de portas fechadas (`door_closed`, raio `0.45` tiles) para o jogador a pé, preservando `INV-BIZ-10`.
+- **NPCs com Rotas Suavizadas e Desvio Local (`npcManager.ts`)**:
+  - Todos os NPCs aplicam `smoothPath` nas rotas, possuem `LocomotionState` completo e executam desvio local determinístico (separação NPC-NPC, cedência ao jogador e evasão lateral diante da trajetória projetada de carros em movimento) resolvido via colisão circular.
+- **Congelamento e Persistência**:
+  - `speed === 0`, `status === 'dead'`, `activeEvent !== null` e `activeDialogue !== null` congelam toda física/velocidade (`INV-SIM-01`).
+  - Campos novos de posição/orientação contínua em `SavedLifeState` (`playerX?`, `playerY?`, `playerFacingAngle?`, `carX?`, `carY?`, `carHeading?`) são opcionais com defaults determinísticos (`INV-ARCH-03`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -178,3 +192,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-10 | H1 (`v1.3.1`) | Adicionada `INV-BIZ-10` com `isTileEscapable`, `findNearestSafeOutdoorTile`, `isSafeRoadTile` e `findNearestSafeRoadTile` no `WorldMap`, validação no construtor e `GameEngine.deserialize()` e guarda de auto-resgate em `setTargetTile()`/`steerTowardTile()`. |
 | 2026-12-10 | M4 (`v1.4.0`) | Interações profundas no mundo (`nearbyInteractions`, `executeWorldInteraction`): portas manuais/trancáveis em `player_home` (com salvaguarda `unlockableDoorKeys` em `INV-BIZ-10`), bater em portas vizinhas, janelas e cortinas bloqueando visão (`visibility.ts`), interruptores de luz (`litRooms`), equipamentos internos, 18 itens, 5 lojas especializadas, 6+ contêineres vasculháveis + porta-malas, serviços urbanos (`vending_machine`, `atm`, `water_fountain`, `notice_board`, `bus_stop`, `fuel_pump` + `carFuel` anti-soft-lock), `ContextActionBar` mobile-first (`>= 44px`), anel de destaque e banner de entrada de cidade. |
 | 2026-12-10 | M5 (`v1.5.0`) | Iluminação dinâmica de amanhecer/entardecer/noite (`lightingLayer` aditivo com postes, janelas, luminárias internas, letreiros, faróis e sombras estáticas de edificações), clima determinístico persistido (`INV-BIZ-11`: `clear`/`overcast`/`rain`/`storm` com partículas e badge no HUD) e vida urbana viva em `INV-BIZ-08` (NPCs sentando em bancos, visitando lojas, socializando em praças e buscando abrigo na chuva/tempestade). |
+| 2026-12-10 | M1 (`v1.6.0`) | Adicionada `INV-BIZ-12` com física Multi-DOF de veículo (modelo Ackermann 360°, sub-passos fixos, matriz superfície × clima, marcha ré, freio de mão/drift, colisão de duplo círculo com deslizamento e piloto automático pure-pursuit), locomoção humana contínua (`vx/vy`, `facingAngle`, `lookAngle` ±65°, marchas, `stridePhase`, `bodyLean`, colisão circular com abertura proativa de portas), `smoothPath` + desvio local determinístico para NPCs (separação, cedência e evasão de carros), APIs `setVehicleControls`/`setPlayerMoveVector`, controles táteis de direção (`DrivingControls.tsx`, `>= 48px`) e suporte opcional a teclado (`INV-ARCH-04`). |

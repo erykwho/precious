@@ -13,6 +13,9 @@ export interface SavedLifeState {
   elapsedMinutes: number;
   tileX: number;
   tileY: number;
+  playerX?: number;
+  playerY?: number;
+  playerFacingAngle?: number;
   facingX?: number;
   facingY?: number;
   needs: Needs;
@@ -33,6 +36,9 @@ export interface SavedLifeState {
   fridgeStock?: InventorySlot[];
   carTileX?: number;
   carTileY?: number;
+  carX?: number;
+  carY?: number;
+  carHeading?: number;
   inCar?: boolean;
   weather?: WeatherState;
   summary: LifeSummary | null;

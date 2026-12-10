@@ -584,7 +584,7 @@ export class IsometricRenderer {
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds);
     this.renderPath(snapshot);
     this.renderProximityHighlight(snapshot);
-    this.renderActors(snapshot, dtSeconds);
+    this.renderActors(snapshot);
     this.updateCamera(snapshot);
     this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(snapshot);
@@ -1257,15 +1257,18 @@ export class IsometricRenderer {
       .fill({ color: 0xf8fafc, alpha: 0.45 * fade });
   }
 
-  private renderActors(snapshot: GameSnapshot, dtSeconds: number): void {
+  private renderActors(snapshot: GameSnapshot): void {
     const atlas = this.atlas!;
     const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
-    const isMoving = snapshot.player.path.length > 0 && snapshot.speed > 0;
+    const isMoving =
+      (snapshot.player.speed > 0.12 || snapshot.player.path.length > 0) && snapshot.speed > 0;
 
     let frameIdx = 0;
     if (isMoving) {
-      this.walkAnimTime += dtSeconds * snapshot.speed;
-      frameIdx = 1 + (Math.floor(this.walkAnimTime * 11) % PLAYER_WALK_FRAMES);
+      const twoPi = Math.PI * 2;
+      const wrappedPhase = ((snapshot.player.stridePhase % twoPi) + twoPi) % twoPi;
+      frameIdx =
+        1 + (Math.floor((wrappedPhase / twoPi) * PLAYER_WALK_FRAMES) % PLAYER_WALK_FRAMES);
     } else {
       this.walkAnimTime = 0;
     }
@@ -1314,10 +1317,10 @@ export class IsometricRenderer {
       this.npcContainer.visible = false;
     }
 
-    this.renderResidentNpcs(snapshot, dtSeconds);
+    this.renderResidentNpcs(snapshot);
   }
 
-  private renderResidentNpcs(snapshot: GameSnapshot, dtSeconds: number): void {
+  private renderResidentNpcs(snapshot: GameSnapshot): void {
     this.lastNpcs = snapshot.npcs;
     const activeIds = new Set<string>();
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
@@ -1339,8 +1342,8 @@ export class IsometricRenderer {
         this.residentVisuals.set(npc.id, visual);
       }
 
-      if (npc.isMoving && snapshot.speed > 0) {
-        visual.walkPhase += dtSeconds * snapshot.speed * 7.5;
+      if ((npc.isMoving || npc.speed > 0.08) && snapshot.speed > 0) {
+        visual.walkPhase = npc.stridePhase;
       } else {
         visual.walkPhase = 0;
       }
@@ -1371,9 +1374,13 @@ export class IsometricRenderer {
   ): void {
     g.clear();
     const { skinHex, hairHex, shirtHex, pantsHex, accentHex } = npc.appearance;
-    const stride = npc.isMoving ? Math.sin(walkPhase) : 0;
-    const bob = npc.isMoving ? Math.abs(Math.sin(walkPhase)) * 1.4 : 0;
-    const faceOffsetX = npc.facingDir === 'NE' || npc.facingDir === 'SE' ? 1.2 : -1.2;
+    const isNpcMoving = npc.isMoving || npc.speed > 0.08;
+    const stride = isNpcMoving ? Math.sin(walkPhase) : 0;
+    const bob = isNpcMoving ? Math.abs(Math.sin(walkPhase)) * 1.4 : 0;
+    const faceOffsetX = Math.max(
+      -1.6,
+      Math.min(1.6, (Math.cos(npc.facingAngle) - Math.sin(npc.facingAngle)) * 1.4),
+    );
     const isSitting = npc.activity === 'sitting';
     const seatDrop = isSitting ? 6 : 0;
 
@@ -1645,11 +1652,12 @@ export class IsometricRenderer {
     const car = snapshot.car;
     if ((car.inCar || e > 0.15) && e > 0.05) {
       const carPos = tileToWorld(car.x, car.y);
-      const dir = car.facingDir;
-      const alongX = dir === 'SE' ? 1 : dir === 'NW' ? -1 : dir === 'NE' ? 1 : -1;
-      const alongY = dir === 'SE' ? 0.5 : dir === 'NW' ? -0.5 : dir === 'NE' ? -0.5 : 0.5;
-      const perpX = -alongY * 1.1;
-      const perpY = alongX * 0.55;
+      const cosH = Math.cos(car.heading);
+      const sinH = Math.sin(car.heading);
+      const alongX = cosH - sinH;
+      const alongY = (cosH + sinH) * 0.5;
+      const perpX = (-sinH - cosH) * 0.65;
+      const perpY = (-sinH + cosH) * 0.325;
       const L = 20;
       const W = 10;
 
@@ -1909,22 +1917,22 @@ export class IsometricRenderer {
     g.clear();
 
     const isNight = snapshot.clock.hour < 6 || snapshot.clock.hour >= 19;
-    // Isometric axis direction: SE/NW aligns along (+2, +1), SW/NE aligns along (-2, +1)
-    const dir = car.facingDir;
-    const alongX = dir === 'SE' ? 1 : dir === 'NW' ? -1 : dir === 'NE' ? 1 : -1;
-    const alongY = dir === 'SE' ? 0.5 : dir === 'NW' ? -0.5 : dir === 'NE' ? -0.5 : 0.5;
-    // Perpendicular width axis
-    const perpX = -alongY * 1.1;
-    const perpY = alongX * 0.55;
+    // Continuous 360-degree isometric projection basis from car.heading
+    const cosH = Math.cos(car.heading);
+    const sinH = Math.sin(car.heading);
+    const alongX = cosH - sinH;
+    const alongY = (cosH + sinH) * 0.5;
+    const perpX = (-sinH - cosH) * 0.65;
+    const perpY = (-sinH + cosH) * 0.325;
 
     const L = 20; // half length
     const W = 10; // half width
     const H = 10; // body height
 
-    const pt = (l: number, w: number, z: number): [number, number] => [
-      l * alongX + w * perpX,
-      l * alongY + w * perpY - z,
-    ];
+    const pt = (l: number, w: number, z: number): [number, number] => {
+      const zEff = z + (l / L) * car.pitch * 1.4 + (w / W) * car.roll * 1.6;
+      return [l * alongX + w * perpX, l * alongY + w * perpY - zEff];
+    };
 
     // Soft ground shadow
     const s0 = pt(L + 3, W + 2, -1);
@@ -1933,7 +1941,7 @@ export class IsometricRenderer {
     const s3 = pt(-L - 3, W + 2, -1);
     g.poly([...s0, ...s1, ...s2, ...s3]).fill({ color: 0x020617, alpha: 0.42 });
 
-    // Lower metallic chassis (dark side + bright hood/trunk)
+    // Lower metallic chassis (painter's order back-to-front by screen Y)
     const b0 = pt(L, W, 2);
     const b1 = pt(L, -W, 2);
     const b2 = pt(-L, -W, 2);
@@ -1943,11 +1951,16 @@ export class IsometricRenderer {
     const t2 = pt(-L, -W, H);
     const t3 = pt(-L, W, H);
 
-    // Side skirts
-    g.poly([...b0, ...b3, ...t3, ...t0]).fill(0x1d4ed8);
-    g.poly([...b1, ...b2, ...t2, ...t1]).fill(0x1e40af);
-    g.poly([...b0, ...b1, ...t1, ...t0]).fill(0x2563eb);
-    g.poly([...b2, ...b3, ...t3, ...t2]).fill(0x1e3a8a);
+    const chassisFaces: Array<{ pts: number[]; color: number; depthY: number }> = [
+      { pts: [...b0, ...b3, ...t3, ...t0], color: 0x1d4ed8, depthY: perpY },
+      { pts: [...b1, ...b2, ...t2, ...t1], color: 0x1e40af, depthY: -perpY },
+      { pts: [...b0, ...b1, ...t1, ...t0], color: 0x2563eb, depthY: alongY },
+      { pts: [...b2, ...b3, ...t3, ...t2], color: 0x1e3a8a, depthY: -alongY },
+    ];
+    chassisFaces.sort((a, b) => a.depthY - b.depthY);
+    for (const face of chassisFaces) {
+      g.poly(face.pts).fill(face.color);
+    }
     // Top hood / deck
     g.poly([...t0, ...t1, ...t2, ...t3]).fill(0x3b82f6);
 
@@ -1964,10 +1977,16 @@ export class IsometricRenderer {
     const ct2 = pt(-cL, -cW + 1.5, cH);
     const ct3 = pt(-cL, cW - 1.5, cH);
 
-    // Windshield & windows
-    g.poly([...cb0, ...cb1, ...ct1, ...ct0]).fill(0x0f172a);
-    g.poly([...cb0, ...cb3, ...ct3, ...ct0]).fill(0x1e293b);
-    g.poly([...cb1, ...cb2, ...ct2, ...ct1]).fill(0x1e293b);
+    const cabinFaces: Array<{ pts: number[]; color: number; depthY: number }> = [
+      { pts: [...cb0, ...cb1, ...ct1, ...ct0], color: 0x0f172a, depthY: alongY },
+      { pts: [...cb2, ...cb3, ...ct3, ...ct2], color: 0x172554, depthY: -alongY },
+      { pts: [...cb0, ...cb3, ...ct3, ...ct0], color: 0x1e293b, depthY: perpY },
+      { pts: [...cb1, ...cb2, ...ct2, ...ct1], color: 0x1e293b, depthY: -perpY },
+    ];
+    cabinFaces.sort((a, b) => a.depthY - b.depthY);
+    for (const face of cabinFaces) {
+      g.poly(face.pts).fill(face.color);
+    }
     // Roof panel
     g.poly([...ct0, ...ct1, ...ct2, ...ct3]).fill(0x60a5fa);
 
@@ -1985,11 +2004,22 @@ export class IsometricRenderer {
     g.circle(hl1[0], hl1[1], 2.2).fill(0xfef9c3);
     g.circle(hl2[0], hl2[1], 2.2).fill(0xfef9c3);
 
-    // Taillights
+    // Taillights, brake glow halos & reverse pips
     const tl1 = pt(-L - 0.5, W * 0.55, 6);
     const tl2 = pt(-L - 0.5, -W * 0.55, 6);
-    g.circle(tl1[0], tl1[1], 2).fill(0xef4444);
-    g.circle(tl2[0], tl2[1], 2).fill(0xef4444);
+    if (car.brakeLightsOn) {
+      g.circle(tl1[0], tl1[1], 4.2).fill({ color: 0xff1f4b, alpha: 0.45 });
+      g.circle(tl2[0], tl2[1], 4.2).fill({ color: 0xff1f4b, alpha: 0.45 });
+    }
+    g.circle(tl1[0], tl1[1], 2).fill(car.brakeLightsOn ? 0xff2e55 : 0xef4444);
+    g.circle(tl2[0], tl2[1], 2).fill(car.brakeLightsOn ? 0xff2e55 : 0xef4444);
+
+    if (car.reverseLightsOn) {
+      const rl1 = pt(-L - 0.5, W * 0.26, 6);
+      const rl2 = pt(-L - 0.5, -W * 0.26, 6);
+      g.circle(rl1[0], rl1[1], 1.6).fill(0xf8fafc);
+      g.circle(rl2[0], rl2[1], 1.6).fill(0xf8fafc);
+    }
   }
 
   private isParkedCarTapped(clientX: number, clientY: number): boolean {

@@ -491,6 +491,155 @@ body,
   pointer-events: none;
 }
 
+.context-action-bar.driving-offset {
+  bottom: max(186px, calc(env(safe-area-inset-bottom) + 178px));
+}
+
+/* --- Mobile-First Touch Driving Controls (M1 v1.6.0) --- */
+.driving-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.driving-steer-group {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left));
+  bottom: max(116px, calc(env(safe-area-inset-bottom) + 108px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.driving-pedal-group {
+  position: absolute;
+  right: max(64px, calc(env(safe-area-inset-right) + 56px));
+  bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.driving-speed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.driving-gear.gear-r {
+  background: rgba(245, 158, 11, 0.32);
+  color: #fcd34d;
+}
+
+.driving-gear.gear-p {
+  background: rgba(239, 68, 68, 0.34);
+  color: #fca5a5;
+}
+
+.driving-pedal-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.driving-btn {
+  pointer-events: auto;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  font-size: 1.15rem;
+  font-weight: 800;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.42);
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.08s ease, border-color 0.08s ease;
+}
+
+.driving-steer-btn {
+  width: 54px;
+  height: 54px;
+}
+
+.driving-gas-btn {
+  width: 56px;
+  height: 56px;
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.34);
+}
+
+.driving-brake-btn {
+  width: 50px;
+  height: 50px;
+  border-color: rgba(251, 146, 60, 0.65);
+  background: rgba(234, 88, 12, 0.32);
+}
+
+.driving-handbrake-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 0.92rem;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(220, 38, 38, 0.28);
+}
+
+.driving-btn.active {
+  transform: scale(0.93);
+  border-color: rgba(248, 250, 252, 0.85);
+  background: rgba(56, 189, 248, 0.55);
+}
+
+.driving-gas-btn.active {
+  background: rgba(16, 185, 129, 0.68);
+}
+
+.driving-brake-btn.active {
+  background: rgba(234, 88, 12, 0.68);
+}
+
+.driving-handbrake-btn.active {
+  background: rgba(220, 38, 38, 0.68);
+}
+
+.driving-btn.disabled,
+.driving-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .context-action-scroll {
   pointer-events: auto;
   display: flex;

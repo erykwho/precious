@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.6.0',
+    date: '10/12/2026',
+    title: 'Física Multi-DOF de Direção, Locomoção Fluida e Controles Táteis/Teclado',
+    highlights: [
+      'Direção realista em 360° (modelo Ackermann com sub-passos fixos): aceleração, freio, marcha ré, freio de mão/drift, matriz determinística de tração por superfície (asfalto/calçada/grama/parque) e clima, inclinação de suspensão (pitch/roll), luzes de freio/ré e piloto automático suave por toque.',
+      'Locomoção contínua de pessoas com inércia de velocidade, rotação suave em 360° (corpo e olhar independente limitado a ±65°), marchas (caminhar, trotar e correr com escalonamento de energia) e colisão circular com deslizamento suave em paredes e abertura proativa de portas.',
+      'NPCs com rotas suavizadas (caminhada diagonal natural), separação entre pedestres, cedência ao jogador e evasão lateral automática diante de carros em movimento.',
+      'Novos controles táteis de direção mobile-first (botões multi-toque >= 48px de direção, acelerador, freio/ré e freio de mão) mantendo o toque-para-dirigir no mapa, além de suporte opcional a teclado no desktop (WASD/Setas, Shift, Espaço e E).',
+    ],
+  },
   {
     version: '1.5.0',
     date: '10/12/2026',

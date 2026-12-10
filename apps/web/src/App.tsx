@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FoodItemId, GameEngine, GameSnapshot, GameSpeed, LifeSummary } from '@precious/core';
+import {
+  FoodItemId,
+  GameEngine,
+  GameSnapshot,
+  GameSpeed,
+  LifeSummary,
+  VehicleControlInput,
+} from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
@@ -8,6 +15,7 @@ import { ChangelogModal } from './ui/ChangelogModal';
 import { ContextActionBar } from './ui/ContextActionBar';
 import { DeathModal } from './ui/DeathModal';
 import { DialogueModal } from './ui/DialogueModal';
+import { DrivingControls } from './ui/DrivingControls';
 import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
@@ -440,6 +448,10 @@ export function App() {
     setSnapshot(engine.getSnapshot());
   }, []);
 
+  const handleVehicleControls = useCallback((input: Partial<VehicleControlInput>) => {
+    engineRef.current?.setVehicleControls(input);
+  }, []);
+
   const anyModalOpen =
     settingsOpen ||
     inventoryOpen ||
@@ -451,6 +463,128 @@ export function App() {
     Boolean(snapshot?.activeDialogue) ||
     Boolean(snapshot?.activeMenu) ||
     Boolean(snapshot?.activeNotice);
+
+  // Optional desktop keyboard controls (WASD/Arrows, Shift sprint, Space handbrake, E enter/exit car)
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const clearAllInputs = () => {
+      pressedKeysRef.current.clear();
+      const engine = engineRef.current;
+      if (engine) {
+        engine.setVehicleControls({ throttle: 0, brake: 0, steer: 0, handbrake: false });
+        engine.setPlayerMoveVector(0, 0, false);
+      }
+    };
+
+    if (anyModalOpen) {
+      clearAllInputs();
+      return;
+    }
+
+    const dispatchFromKeys = () => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      const keys = pressedKeysRef.current;
+      const snap = engine.getSnapshot();
+      if (snap.status !== 'alive') {
+        return;
+      }
+
+      const up = keys.has('KeyW') || keys.has('ArrowUp');
+      const down = keys.has('KeyS') || keys.has('ArrowDown');
+      const left = keys.has('KeyA') || keys.has('ArrowLeft');
+      const right = keys.has('KeyD') || keys.has('ArrowRight');
+
+      if (snap.car.inCar) {
+        engine.setPlayerMoveVector(0, 0, false);
+        engine.setVehicleControls({
+          throttle: up ? 1 : 0,
+          brake: down ? 1 : 0,
+          steer: (right ? 1 : 0) - (left ? 1 : 0),
+          handbrake: keys.has('Space'),
+        });
+      } else {
+        const sx = (right ? 1 : 0) - (left ? 1 : 0);
+        const sy = (down ? 1 : 0) - (up ? 1 : 0);
+        if (sx === 0 && sy === 0) {
+          engine.setPlayerMoveVector(0, 0, false);
+        } else {
+          // Project screen-space WASD vector to 2:1 isometric tile space
+          const dx = sx + sy;
+          const dy = sy - sx;
+          const len = Math.hypot(dx, dy) || 1;
+          const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+          engine.setPlayerMoveVector(dx / len, dy / len, sprint);
+        }
+      }
+    };
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) {
+        return false;
+      }
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) {
+        return;
+      }
+      if (e.code === 'KeyE' && !e.repeat) {
+        e.preventDefault();
+        clearAllInputs();
+        handleToggleCar();
+        return;
+      }
+      if (
+        e.code === 'KeyW' ||
+        e.code === 'KeyA' ||
+        e.code === 'KeyS' ||
+        e.code === 'KeyD' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space' ||
+        e.code === 'ShiftLeft' ||
+        e.code === 'ShiftRight'
+      ) {
+        if (e.code === 'Space' || e.code.startsWith('Arrow')) {
+          e.preventDefault();
+        }
+        pressedKeysRef.current.add(e.code);
+        dispatchFromKeys();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (pressedKeysRef.current.delete(e.code)) {
+        dispatchFromKeys();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        clearAllInputs();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearAllInputs);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearAllInputs);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [anyModalOpen, handleToggleCar]);
 
   return (
     <div className="game-viewport">
@@ -478,12 +612,25 @@ export function App() {
 
       {snapshot &&
         snapshot.status === 'alive' &&
+        snapshot.car.inCar &&
+        !mapNavMode &&
+        !anyModalOpen && (
+          <DrivingControls
+            car={snapshot.car}
+            carFuel={snapshot.carFuel}
+            onControlsChange={handleVehicleControls}
+          />
+        )}
+
+      {snapshot &&
+        snapshot.status === 'alive' &&
         !mapNavMode &&
         !anyModalOpen &&
         snapshot.nearbyInteractions.length > 0 && (
           <ContextActionBar
             interactions={snapshot.nearbyInteractions}
             onExecute={handleExecuteInteraction}
+            drivingOffset={snapshot.car.inCar}
           />
         )}
 

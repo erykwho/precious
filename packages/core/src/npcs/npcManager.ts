@@ -1,4 +1,17 @@
-import { findPath } from '../pathfinding/astar.js';
+import type { GaitState, LocomotionState } from '../entities/types.js';
+import { findPath, smoothPath } from '../pathfinding/astar.js';
+import { resolvePersonWorldCollision } from '../physics/collision.js';
+import {
+  NPC_ACCEL,
+  NPC_DECEL,
+  NPC_MAX_TURN_RATE,
+  clampLookAngle,
+  computeWaypointDesiredVelocity,
+  createLocomotionState,
+  facingDirectionToAngle,
+  stepPersonLocomotion,
+  wrapAngle,
+} from '../physics/locomotion.js';
 import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { FacingDirection, vectorToFacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
@@ -46,6 +59,17 @@ export type NpcActivity =
   | 'visiting_shop'
   | 'plaza_social';
 
+export interface NpcAvoidanceContext {
+  playerX: number;
+  playerY: number;
+  playerInCar: boolean;
+  carX: number;
+  carY: number;
+  carVx: number;
+  carVy: number;
+  carSpeed: number;
+}
+
 export interface NpcSnapshot {
   id: string;
   personaId: string;
@@ -61,7 +85,19 @@ export interface NpcSnapshot {
   y: number;
   tileX: number;
   tileY: number;
+  facingX: number;
+  facingY: number;
   facingDir: FacingDirection;
+  // M1 Multi-DOF locomotion fields
+  vx: number;
+  vy: number;
+  speed: number;
+  facingAngle: number;
+  angularVelocity: number;
+  lookAngle: number;
+  gait: GaitState;
+  stridePhase: number;
+  bodyLean: number;
   activity: NpcActivity;
   isMoving: boolean;
   /** Bench facing when activity === 'sitting' (for seated pose rendering in apps/web) */
@@ -90,9 +126,11 @@ interface InternalNpc {
   tileX: number;
   tileY: number;
   facingDir: FacingDirection;
+  locomotion: LocomotionState;
   activity: NpcActivity;
   path: TileCoord[];
   idleRemainingSec: number;
+  stuckTimerSec: number;
   decisionCounter: number;
   pendingDest: PendingNpcDestination | null;
   seatFacing?: CardinalFacing;
@@ -191,9 +229,11 @@ export class NpcManager {
           tileX: startX,
           tileY: startY,
           facingDir: 'SE',
+          locomotion: createLocomotionState(facingDirectionToAngle('SE')),
           activity: isNight ? 'at_home' : 'idle',
           path: [],
           idleRemainingSec: 1.5 + rng() * 5,
+          stuckTimerSec: 0,
           decisionCounter: 1,
           pendingDest: null,
         });
@@ -213,12 +253,21 @@ export class NpcManager {
     effectiveDt: number,
     hour: number,
     weather?: WeatherState,
+    avoidance?: NpcAvoidanceContext,
   ): void {
     const isNight = hour >= 22 || hour < 6.5;
     const weatherKind = weather?.kind ?? 'clear';
     const isRain = weatherKind === 'rain';
     const isStorm = weatherKind === 'storm';
     const shouldShelter = isNight || isRain || isStorm;
+
+    // Pre-snapshot outdoor NPC positions for deterministic order-independent separation
+    const outdoorPositions: Array<{ id: string; x: number; y: number }> = [];
+    for (const n of this.npcs.values()) {
+      if (n.activity !== 'at_home') {
+        outdoorPositions.push({ id: n.id, x: n.x, y: n.y });
+      }
+    }
 
     for (const npc of this.npcs.values()) {
       if (npc.activity === 'talking') {
@@ -232,8 +281,11 @@ export class NpcManager {
           npc.y = npc.homeDoorTile.ty;
           npc.tileX = npc.homeDoorTile.tx;
           npc.tileY = npc.homeDoorTile.ty;
+          npc.locomotion = createLocomotionState(facingDirectionToAngle('SE'));
+          npc.facingDir = 'SE';
           npc.activity = 'idle';
           npc.idleRemainingSec = 2;
+          npc.stuckTimerSec = 0;
           npc.pendingDest = null;
           npc.seatFacing = undefined;
           npc.activityTarget = undefined;
@@ -249,17 +301,19 @@ export class NpcManager {
           if (npc.tileX === npc.homeDoorTile.tx && npc.tileY === npc.homeDoorTile.ty) {
             npc.path = [];
             npc.pendingDest = null;
+            npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
             npc.activity = 'at_home';
             continue;
           }
-          const pathHome = findPath(
-            (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
-            { tx: npc.tileX, ty: npc.tileY },
+          const pathHome = this.computeSmoothNpcPath(
+            world,
+            npc,
             npc.homeDoorTile,
             HOME_PATH_MAX_EXPANDED,
           );
           if (pathHome.length > 0) {
             npc.path = pathHome;
+            npc.stuckTimerSec = 0;
             npc.activity = 'walking';
             npc.pendingDest = {
               arrivalActivity: 'idle',
@@ -284,14 +338,16 @@ export class NpcManager {
               ? NPC_STORM_HURRY_MULTIPLIER
               : NPC_RAIN_HURRY_MULTIPLIER
             : 1;
-        this.advanceNpcMovement(npc, effectiveDt, speedMultiplier);
+        this.advanceNpcMovement(world, npc, effectiveDt, speedMultiplier, outdoorPositions, avoidance);
         if (npc.path.length === 0) {
+          npc.stuckTimerSec = 0;
           if (
             shouldShelter &&
             npc.tileX === npc.homeDoorTile.tx &&
             npc.tileY === npc.homeDoorTile.ty
           ) {
             npc.activity = 'at_home';
+            npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
             npc.pendingDest = null;
             npc.seatFacing = undefined;
             npc.activityTarget = undefined;
@@ -300,6 +356,12 @@ export class NpcManager {
             npc.activity = dest.arrivalActivity;
             if (dest.facingDir) {
               npc.facingDir = dest.facingDir;
+              const angle = facingDirectionToAngle(dest.facingDir);
+              npc.locomotion.facingAngle = angle;
+              npc.locomotion.lookAngle = angle;
+            }
+            if (dest.arrivalActivity === 'sitting') {
+              npc.locomotion.gait = 'seated';
             }
             npc.seatFacing = dest.seatFacing;
             npc.activityTarget = dest.targetLabel;
@@ -319,6 +381,9 @@ export class NpcManager {
         continue;
       }
 
+      // Stationary outdoor NPC: still apply smooth deceleration, car evasion, and seated/look pose
+      this.stepStationaryNpc(world, npc, effectiveDt, avoidance);
+
       // Idle timer countdown before picking next destination
       npc.idleRemainingSec -= effectiveDt;
       if (npc.idleRemainingSec > 0) {
@@ -333,16 +398,18 @@ export class NpcManager {
       if (shouldShelter) {
         if (npc.tileX === npc.homeDoorTile.tx && npc.tileY === npc.homeDoorTile.ty) {
           npc.activity = 'at_home';
+          npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
           npc.pendingDest = null;
         } else {
-          const pathHome = findPath(
-            (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
-            { tx: npc.tileX, ty: npc.tileY },
+          const pathHome = this.computeSmoothNpcPath(
+            world,
+            npc,
             npc.homeDoorTile,
             HOME_PATH_MAX_EXPANDED,
           );
           if (pathHome.length > 0) {
             npc.path = pathHome;
+            npc.stuckTimerSec = 0;
             npc.activity = 'walking';
             npc.pendingDest = {
               arrivalActivity: 'idle',
@@ -355,6 +422,7 @@ export class NpcManager {
             npc.y = npc.homeDoorTile.ty;
             npc.tileX = npc.homeDoorTile.tx;
             npc.tileY = npc.homeDoorTile.ty;
+            npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
             npc.path = [];
             npc.pendingDest = null;
             npc.activity = 'at_home';
@@ -383,14 +451,15 @@ export class NpcManager {
       }
 
       if (pick) {
-        const path = findPath(
-          (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
-          { tx: npc.tileX, ty: npc.tileY },
+        const path = this.computeSmoothNpcPath(
+          world,
+          npc,
           pick.dest,
           ACTIVITY_PATH_MAX_EXPANDED,
         );
         if (path.length > 0) {
           npc.path = path;
+          npc.stuckTimerSec = 0;
           npc.pendingDest = pick.pending;
           npc.activity = 'walking';
           continue;
@@ -400,13 +469,10 @@ export class NpcManager {
       // Fallback or 32% choice: neighborhood stroll
       const dest = this.pickStrollDestination(world, npc);
       if (dest) {
-        const path = findPath(
-          (fx, fy, nx, ny) => world.canStepBetween(fx, fy, nx, ny),
-          { tx: npc.tileX, ty: npc.tileY },
-          dest,
-        );
+        const path = this.computeSmoothNpcPath(world, npc, dest);
         if (path.length > 0) {
           npc.path = path;
+          npc.stuckTimerSec = 0;
           npc.pendingDest = null;
           npc.activity = 'walking';
           continue;
@@ -416,34 +482,292 @@ export class NpcManager {
     }
   }
 
-  private advanceNpcMovement(
+  private computeSmoothNpcPath(
+    world: WorldMap,
     npc: InternalNpc,
-    effectiveDt: number,
-    speedMultiplier = 1,
-  ): void {
-    let remaining = effectiveDt * NPC_WALK_TILES_PER_REAL_SECOND * speedMultiplier;
+    dest: TileCoord,
+    maxExpanded?: number,
+  ): TileCoord[] {
+    const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+      world.canStepBetween(fx, fy, nx, ny);
+    const isWalkable = (tx: number, ty: number) => world.isWalkable(tx, ty);
+    const raw = findPath(canStep, { tx: npc.tileX, ty: npc.tileY }, dest, maxExpanded);
+    if (raw.length === 0) {
+      return [];
+    }
+    return smoothPath(canStep, isWalkable, npc.x, npc.y, raw, dest);
+  }
 
-    while (remaining > 0 && npc.path.length > 0) {
-      const next = npc.path[0]!;
-      const dx = next.tx - npc.x;
-      const dy = next.ty - npc.y;
-      const dist = Math.hypot(dx, dy);
+  private computeLocalAvoidance(
+    npc: InternalNpc,
+    outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
+    avoidance: NpcAvoidanceContext | undefined,
+    isWalking: boolean,
+  ): { avoidVx: number; avoidVy: number; isEvadingCar: boolean; lookTargetAngle?: number } {
+    let avoidVx = 0;
+    let avoidVy = 0;
+    let isEvadingCar = false;
+    let lookTargetAngle: number | undefined;
 
-      if (dist > 0.001) {
-        npc.facingDir = vectorToFacingDirection(dx, dy);
+    // Fade out pedestrian separation near final destination so NPCs settle cleanly on benches/doors
+    let sepScale = isWalking ? 1 : 0;
+    if (isWalking && npc.path.length === 1) {
+      const finalWp = npc.path[0]!;
+      const distFinal = Math.hypot(finalWp.tx - npc.x, finalWp.ty - npc.y);
+      if (distFinal < 0.8) {
+        sepScale = 0;
+      }
+    }
+
+    // 1. NPC-NPC Separation
+    if (sepScale > 0) {
+      const sepRadius = 0.9;
+      for (const other of outdoorPositions) {
+        if (other.id === npc.id) {
+          continue;
+        }
+        const dx = npc.x - other.x;
+        const dy = npc.y - other.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < sepRadius) {
+          if (dist > 1e-4) {
+            const weight = ((sepRadius - dist) / sepRadius) * 1.4 * sepScale;
+            avoidVx += (dx / dist) * weight;
+            avoidVy += (dy / dist) * weight;
+          } else {
+            const sign = npc.id < other.id ? 1 : -1;
+            avoidVx += sign * 0.9 * sepScale;
+          }
+        }
+      }
+    }
+
+    if (avoidance) {
+      // 2. NPC-Player Yielding & Head Look
+      const pDx = npc.x - avoidance.playerX;
+      const pDy = npc.y - avoidance.playerY;
+      const pDist = Math.hypot(pDx, pDy);
+      if (pDist < 3.5 && pDist > 1e-3) {
+        lookTargetAngle = Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x);
+      }
+      if (sepScale > 0 && !avoidance.playerInCar && pDist < 0.85) {
+        if (pDist > 1e-4) {
+          const weight = ((0.85 - pDist) / 0.85) * 1.15 * sepScale;
+          avoidVx += (pDx / pDist) * weight;
+          avoidVy += (pDy / pDist) * weight;
+        } else {
+          avoidVx += 0.8 * sepScale;
+        }
       }
 
-      if (dist <= remaining) {
-        npc.x = next.tx;
-        npc.y = next.ty;
-        npc.tileX = next.tx;
-        npc.tileY = next.ty;
-        npc.path.shift();
-        remaining -= dist;
+      // 3. NPC-Car Projected Trajectory Evasion
+      const carAbsSpeed = Math.abs(avoidance.carSpeed);
+      const cVelLen = Math.hypot(avoidance.carVx, avoidance.carVy);
+      if (carAbsSpeed > 0.5 && cVelLen > 0.1) {
+        const cUx = avoidance.carVx / cVelLen;
+        const cUy = avoidance.carVy / cVelLen;
+        const lookahead = Math.min(4.5, carAbsSpeed * 1.2);
+        const relX = npc.x - avoidance.carX;
+        const relY = npc.y - avoidance.carY;
+        const distToCar = Math.hypot(relX, relY);
+
+        if (distToCar < 4.5) {
+          const proj = Math.max(0, Math.min(lookahead, relX * cUx + relY * cUy));
+          const closestX = avoidance.carX + cUx * proj;
+          const closestY = avoidance.carY + cUy * proj;
+          const offX = npc.x - closestX;
+          const offY = npc.y - closestY;
+          const distToSeg = Math.hypot(offX, offY);
+
+          const canDisplace =
+            isWalking ||
+            npc.activity === 'idle' ||
+            distToCar < 1.2;
+
+          if (distToSeg < 1.6 && canDisplace) {
+            // Lateral normal pointing away from car centerline
+            const cross = cUx * relY - cUy * relX;
+            const sideSign = cross >= 0 ? 1 : -1;
+            const latX = -cUy * sideSign;
+            const latY = cUx * sideSign;
+            const awayLen = distToCar > 1e-4 ? distToCar : 1;
+            const awayX = relX / awayLen;
+            const awayY = relY / awayLen;
+
+            avoidVx = latX * 3.1 + awayX * 0.7;
+            avoidVy = latY * 3.1 + awayY * 0.7;
+            isEvadingCar = true;
+            lookTargetAngle = Math.atan2(avoidance.carY - npc.y, avoidance.carX - npc.x);
+          }
+        }
+      }
+    }
+
+    return { avoidVx, avoidVy, isEvadingCar, lookTargetAngle };
+  }
+
+  private stepStationaryNpc(
+    world: WorldMap,
+    npc: InternalNpc,
+    effectiveDt: number,
+    avoidance: NpcAvoidanceContext | undefined,
+  ): void {
+    const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle } = this.computeLocalAvoidance(
+      npc,
+      [],
+      avoidance,
+      false,
+    );
+
+    const isSeated = npc.activity === 'sitting' && !isEvadingCar;
+    const desiredFacingAngle =
+      isSeated && npc.seatFacing
+        ? facingDirectionToAngle(cardinalToFacingDirection(npc.seatFacing))
+        : npc.locomotion.facingAngle;
+
+    const desiredVx = isEvadingCar ? avoidVx : 0;
+    const desiredVy = isEvadingCar ? avoidVy : 0;
+
+    // Fast path when completely settled and not evading
+    const targetLook =
+      lookTargetAngle !== undefined
+        ? clampLookAngle(npc.locomotion.facingAngle, lookTargetAngle)
+        : npc.locomotion.facingAngle;
+    const lookSettled = Math.abs(wrapAngle(targetLook - npc.locomotion.lookAngle)) < 0.01;
+    const facingSettled = Math.abs(wrapAngle(desiredFacingAngle - npc.locomotion.facingAngle)) < 0.01;
+
+    if (
+      !isEvadingCar &&
+      npc.locomotion.speed === 0 &&
+      Math.abs(npc.locomotion.angularVelocity) < 0.01 &&
+      Math.abs(npc.locomotion.bodyLean) < 0.005 &&
+      npc.locomotion.stridePhase === 0 &&
+      lookSettled &&
+      facingSettled &&
+      npc.locomotion.gait === (isSeated ? 'seated' : 'idle')
+    ) {
+      return;
+    }
+
+    const res = stepPersonLocomotion(
+      {
+        x: npc.x,
+        y: npc.y,
+        state: npc.locomotion,
+        desiredVx,
+        desiredVy,
+        accel: isEvadingCar ? 14 : NPC_ACCEL,
+        decel: NPC_DECEL,
+        maxTurnRate: NPC_MAX_TURN_RATE,
+        maxSubstep: 0.125,
+        isSeated,
+        desiredFacingAngle,
+        lookTargetAngle,
+        resolveCollision: (nx, ny, vx, vy) => resolvePersonWorldCollision(world, nx, ny, vx, vy),
+      },
+      effectiveDt,
+    );
+
+    npc.x = res.x;
+    npc.y = res.y;
+    npc.tileX = Math.round(npc.x);
+    npc.tileY = Math.round(npc.y);
+    npc.locomotion = res.state;
+    npc.facingDir = vectorToFacingDirection(
+      Math.cos(res.state.facingAngle),
+      Math.sin(res.state.facingAngle),
+    );
+  }
+
+  private advanceNpcMovement(
+    world: WorldMap,
+    npc: InternalNpc,
+    effectiveDt: number,
+    speedMultiplier: number,
+    outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
+    avoidance: NpcAvoidanceContext | undefined,
+  ): void {
+    const baseSpeed = NPC_WALK_TILES_PER_REAL_SECOND * speedMultiplier;
+    const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle } = this.computeLocalAvoidance(
+      npc,
+      outdoorPositions,
+      avoidance,
+      true,
+    );
+
+    const maxSpeed = isEvadingCar ? 3.3 : baseSpeed;
+
+    const res = stepPersonLocomotion(
+      {
+        x: npc.x,
+        y: npc.y,
+        state: npc.locomotion,
+        desiredVx: isEvadingCar ? avoidVx : 0,
+        desiredVy: isEvadingCar ? avoidVy : 0,
+        accel: isEvadingCar ? 14 : NPC_ACCEL,
+        decel: NPC_DECEL,
+        maxTurnRate: NPC_MAX_TURN_RATE,
+        maxSubstep: isEvadingCar ? 0.05 : 0.125,
+        lookTargetAngle,
+        getDesiredVelocity: isEvadingCar
+          ? undefined
+          : (cx, cy, cSpeed, h) => {
+              const wp = computeWaypointDesiredVelocity(
+                cx,
+                cy,
+                npc.path,
+                baseSpeed,
+                NPC_DECEL,
+                cSpeed,
+                h,
+              );
+              let dvx = wp.desiredVx + avoidVx;
+              let dvy = wp.desiredVy + avoidVy;
+              const len = Math.hypot(dvx, dvy);
+              if (len > maxSpeed && len > 1e-6) {
+                dvx = (dvx / len) * maxSpeed;
+                dvy = (dvy / len) * maxSpeed;
+              }
+              return { desiredVx: dvx, desiredVy: dvy, arrivalTarget: wp.arrivalTarget };
+            },
+        resolveCollision: (nx, ny, vx, vy) => resolvePersonWorldCollision(world, nx, ny, vx, vy),
+      },
+      effectiveDt,
+    );
+
+    npc.x = res.x;
+    npc.y = res.y;
+    npc.tileX = Math.round(npc.x);
+    npc.tileY = Math.round(npc.y);
+    npc.locomotion = res.state;
+    npc.facingDir = vectorToFacingDirection(
+      Math.cos(res.state.facingAngle),
+      Math.sin(res.state.facingAngle),
+    );
+
+    if (res.arrived && npc.path.length > 0) {
+      npc.path.shift();
+      npc.stuckTimerSec = 0;
+      return;
+    }
+
+    // Stuck recovery if avoidance pushed NPC behind a corner
+    if (npc.path.length > 0 && !isEvadingCar) {
+      if (res.distanceTraveled < 0.02 * effectiveDt) {
+        npc.stuckTimerSec += effectiveDt;
+        if (npc.stuckTimerSec > 1.5) {
+          const finalGoal = npc.path[npc.path.length - 1]!;
+          const replanned = this.computeSmoothNpcPath(
+            world,
+            npc,
+            finalGoal,
+            npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
+          );
+          npc.path = replanned;
+          npc.stuckTimerSec = 0;
+        }
       } else {
-        npc.x += (dx / dist) * remaining;
-        npc.y += (dy / dist) * remaining;
-        remaining = 0;
+        npc.stuckTimerSec = 0;
       }
     }
   }
@@ -701,10 +1025,19 @@ export class NpcManager {
       npc.pendingDest = null;
       npc.seatFacing = undefined;
       npc.activityTarget = undefined;
+      npc.locomotion.vx = 0;
+      npc.locomotion.vy = 0;
+      npc.locomotion.speed = 0;
+      npc.locomotion.angularVelocity = 0;
+      npc.locomotion.gait = 'idle';
+      npc.locomotion.bodyLean = 0;
       if (faceTarget) {
-        const dx = faceTarget.tx - npc.tileX;
-        const dy = faceTarget.ty - npc.tileY;
+        const dx = faceTarget.tx - npc.x;
+        const dy = faceTarget.ty - npc.y;
         if (Math.hypot(dx, dy) > 0.001) {
+          const angle = Math.atan2(dy, dx);
+          npc.locomotion.facingAngle = angle;
+          npc.locomotion.lookAngle = angle;
           npc.facingDir = vectorToFacingDirection(dx, dy);
         }
       }
@@ -725,6 +1058,7 @@ export class NpcManager {
   }
 
   private toSnapshot(npc: InternalNpc): NpcSnapshot {
+    const loc = npc.locomotion;
     return {
       id: npc.id,
       personaId: npc.persona.id,
@@ -740,9 +1074,20 @@ export class NpcManager {
       y: npc.y,
       tileX: npc.tileX,
       tileY: npc.tileY,
+      facingX: Math.cos(loc.facingAngle),
+      facingY: Math.sin(loc.facingAngle),
       facingDir: npc.facingDir,
+      vx: loc.vx,
+      vy: loc.vy,
+      speed: loc.speed,
+      facingAngle: loc.facingAngle,
+      angularVelocity: loc.angularVelocity,
+      lookAngle: loc.lookAngle,
+      gait: loc.gait,
+      stridePhase: loc.stridePhase,
+      bodyLean: loc.bodyLean,
       activity: npc.activity,
-      isMoving: npc.activity === 'walking' && npc.path.length > 0,
+      isMoving: loc.speed > 0.1 || (npc.activity === 'walking' && npc.path.length > 0),
       ...(npc.seatFacing ? { seatFacing: npc.seatFacing } : {}),
       ...(npc.activityTarget ? { activityTarget: npc.activityTarget } : {}),
     };
