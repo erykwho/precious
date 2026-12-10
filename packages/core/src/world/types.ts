@@ -53,8 +53,12 @@ export interface HouseVisualStyle {
   gardenStyle: GardenStyle;
 }
 
+export type CityId = 'vila_aurora' | 'porto_sol' | 'serra_verde';
+
+export type CardinalFacing = 'N' | 'S' | 'E' | 'W';
+
 export interface CityRegion {
-  id: 'vila_aurora' | 'porto_sol' | 'serra_verde';
+  id: CityId;
   name: string;
   description: string;
   centerTx: number;
@@ -97,6 +101,90 @@ export interface Poi {
   ty: number;
 }
 
+export type StreetPropKind =
+  // Street furniture & civic props (12)
+  | 'streetlamp'
+  | 'fire_hydrant'
+  | 'mailbox'
+  | 'trash_bin'
+  | 'dumpster'
+  | 'bench'
+  | 'bus_stop'
+  | 'traffic_sign'
+  | 'power_pole'
+  | 'planter'
+  | 'bike_rack'
+  | 'bollard'
+  // Fence & hedge lot perimeters (4)
+  | 'wood_fence'
+  | 'iron_fence'
+  | 'brick_wall'
+  | 'hedge'
+  // Park centerpieces & flora (7)
+  | 'fountain'
+  | 'gazebo'
+  | 'pond'
+  | 'park_tree'
+  | 'pine_tree'
+  | 'flowering_tree'
+  | 'lantern_post';
+
+export interface StreetProp {
+  id: string;
+  kind: StreetPropKind;
+  tx: number;
+  ty: number;
+  facing: CardinalFacing;
+  cityId: CityId;
+  /** Solid props block pedestrian movement; slender curb-edge props do not */
+  blocksMovement: boolean;
+  interactive: boolean;
+  label: string;
+  metadata?: Record<string, string | number | boolean>;
+}
+
+export type GroundDecalKind =
+  // Road markings & paving (5)
+  | 'dashed_centerline'
+  | 'zebra_crosswalk'
+  | 'stop_line'
+  | 'curb_lip'
+  | 'parking_stall'
+  // Driveways, walkways & park paving (4)
+  | 'driveway'
+  | 'stone_path'
+  | 'park_path'
+  | 'plaza_paving'
+  // Micro-details & urban wear (8)
+  | 'manhole'
+  | 'storm_drain'
+  | 'asphalt_crack'
+  | 'puddle'
+  | 'fallen_leaves'
+  | 'grass_tuft'
+  | 'utility_box'
+  | 'litter';
+
+export interface GroundDecal {
+  kind: GroundDecalKind;
+  tx: number;
+  ty: number;
+  /** Orientation in degrees (0 = N/EW-horizontal, 90 = E/NS-vertical, 180 = S, 270 = W) */
+  rotation?: number;
+  variant?: number;
+}
+
+export type ParkedVehicleKind = 'sedan' | 'van' | 'pickup' | 'taxi' | 'delivery_truck';
+
+export interface ParkedVehicle {
+  id: string;
+  kind: ParkedVehicleKind;
+  tx: number;
+  ty: number;
+  facing: CardinalFacing;
+  color: number;
+}
+
 export interface Chunk {
   cx: number;
   cy: number;
@@ -111,6 +199,12 @@ export interface Chunk {
   buildings: BuildingFootprint[];
   /** Room kind keyed by "tx,ty" for interior tiles */
   rooms: Record<string, RoomKind>;
+  /** Street furniture, fences/hedges, and park landmarks in this chunk */
+  streetProps: StreetProp[];
+  /** Static ground markings, driveways, park paths, and micro-details in this chunk */
+  decals: GroundDecal[];
+  /** Ambient parked vehicles in this chunk */
+  parkedVehicles: ParkedVehicle[];
 }
 
 export function isWalkableTileKind(kind: TileKind): boolean {

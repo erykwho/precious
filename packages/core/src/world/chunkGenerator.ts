@@ -5,7 +5,10 @@ import {
   Chunk,
   EdgeKind,
   FurnitureProp,
+  GroundDecal,
+  ParkedVehicle,
   Poi,
+  StreetProp,
   TileEdges,
   TileKind,
   chunkKey,
@@ -190,6 +193,34 @@ export class WorldMap {
     return chunk.rooms[tileKey(tx, ty)] !== undefined;
   }
 
+  public getStreetPropAt(tx: number, ty: number): StreetProp | null {
+    if (!isInsideFixedWorld(tx, ty)) {
+      return null;
+    }
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.streetProps.find((p) => p.tx === tx && p.ty === ty) ?? null;
+  }
+
+  public getParkedVehicleAt(tx: number, ty: number): ParkedVehicle | null {
+    if (!isInsideFixedWorld(tx, ty)) {
+      return null;
+    }
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.parkedVehicles.find((v) => v.tx === tx && v.ty === ty) ?? null;
+  }
+
+  public getDecalsAt(tx: number, ty: number): GroundDecal[] {
+    if (!isInsideFixedWorld(tx, ty)) {
+      return [];
+    }
+    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
+    return chunk.decals.filter((d) => d.tx === tx && d.ty === ty);
+  }
+
+  public getParkedVehicleTileKeys(): ReadonlySet<string> {
+    return getFixedWorld().parkedVehicleTiles;
+  }
+
   public isWalkable(tx: number, ty: number): boolean {
     if (!isInsideFixedWorld(tx, ty)) {
       return false;
@@ -197,7 +228,15 @@ export class WorldMap {
     if (!isWalkableTileKind(this.getTile(tx, ty))) {
       return false;
     }
-    return this.getFurnitureAt(tx, ty) === null;
+    if (this.getFurnitureAt(tx, ty) !== null) {
+      return false;
+    }
+    const fixed = getFixedWorld();
+    const key = tileKey(tx, ty);
+    if (fixed.blockingPropTiles.has(key) || fixed.parkedVehicleTiles.has(key)) {
+      return false;
+    }
+    return true;
   }
 
   public canStepBetween(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {
