@@ -33,7 +33,20 @@ const TILE_COLORS: Record<string, string> = {
 
 export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticLayerRef = useRef<HTMLCanvasElement | null>(null);
   const currentCity = getCityAtTile(snapshot.player.tileX, snapshot.player.tileY);
+
+  const playerX = snapshot.player.x;
+  const playerY = snapshot.player.y;
+  const carX = snapshot.car.x;
+  const carY = snapshot.car.y;
+  const inCar = snapshot.car.inCar;
+  const playerPath = snapshot.player.path;
+  const minimapMarkers = snapshot.minimap.markers;
+  const pathKey =
+    playerPath.length === 0
+      ? ''
+      : `${playerPath.length}:${playerPath[0]?.tx},${playerPath[0]?.ty}:${playerPath[playerPath.length - 1]?.tx},${playerPath[playerPath.length - 1]?.ty}`;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -45,70 +58,77 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       return;
     }
 
-    const world = getFixedWorld();
+    // 1. Pre-render static terrain + buildings + city labels once into an offscreen canvas
+    if (!staticLayerRef.current) {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = CANVAS_PX;
+      offscreen.height = CANVAS_PX;
+      const octx = offscreen.getContext('2d');
+      if (octx) {
+        const world = getFixedWorld();
+        for (let ty = 0; ty < world.height; ty += 1) {
+          for (let tx = 0; tx < world.width; tx += 1) {
+            const kind = world.tiles[ty * world.width + tx] ?? 'grass';
+            octx.fillStyle = TILE_COLORS[kind] ?? '#1e3a2f';
+            octx.fillRect(tx * CANVAS_SCALE, ty * CANVAS_SCALE, CANVAS_SCALE, CANVAS_SCALE);
+          }
+        }
+
+        for (const b of world.buildings) {
+          const bx = b.minTx * CANVAS_SCALE;
+          const by = b.minTy * CANVAS_SCALE;
+          const bw = (b.maxTx - b.minTx + 1) * CANVAS_SCALE;
+          const bh = (b.maxTy - b.minTy + 1) * CANVAS_SCALE;
+
+          if (b.kind === 'neighbor_house' && b.style) {
+            octx.fillStyle = `#${b.style.roofColor.toString(16).padStart(6, '0')}`;
+          } else {
+            octx.fillStyle = BUILDING_ARCHETYPE_THEME[b.kind].mapColor;
+          }
+          octx.fillRect(bx, by, bw, bh);
+
+          if (!isResidentialBuildingKind(b.kind)) {
+            octx.strokeStyle = '#0f172a';
+            octx.lineWidth = 1;
+            octx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+          }
+        }
+
+        octx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+        octx.textAlign = 'center';
+        for (const city of FIXED_CITIES) {
+          const cx = city.centerTx * CANVAS_SCALE;
+          const cy = city.centerTy * CANVAS_SCALE;
+          octx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+          const w = octx.measureText(city.name).width + 12;
+          octx.beginPath();
+          octx.roundRect(cx - w / 2, cy - 11, w, 16, 6);
+          octx.fill();
+          octx.fillStyle = '#f8fafc';
+          octx.fillText(city.name, cx, cy + 1);
+        }
+      }
+      staticLayerRef.current = offscreen;
+    }
+
     ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
-
-    // 1. Base terrain & wide winding roads
-    for (let ty = 0; ty < world.height; ty += 1) {
-      for (let tx = 0; tx < world.width; tx += 1) {
-        const kind = world.tiles[ty * world.width + tx] ?? 'grass';
-        ctx.fillStyle = TILE_COLORS[kind] ?? '#1e3a2f';
-        ctx.fillRect(tx * CANVAS_SCALE, ty * CANVAS_SCALE, CANVAS_SCALE, CANVAS_SCALE);
-      }
+    if (staticLayerRef.current) {
+      ctx.drawImage(staticLayerRef.current, 0, 0);
     }
 
-    // 2. Buildings (color-coded by archetype / residential roof color)
-    for (const b of world.buildings) {
-      const bx = b.minTx * CANVAS_SCALE;
-      const by = b.minTy * CANVAS_SCALE;
-      const bw = (b.maxTx - b.minTx + 1) * CANVAS_SCALE;
-      const bh = (b.maxTy - b.minTy + 1) * CANVAS_SCALE;
-
-      if (b.kind === 'neighbor_house' && b.style) {
-        ctx.fillStyle = `#${b.style.roofColor.toString(16).padStart(6, '0')}`;
-      } else {
-        ctx.fillStyle = BUILDING_ARCHETYPE_THEME[b.kind].mapColor;
-      }
-      ctx.fillRect(bx, by, bw, bh);
-
-      if (!isResidentialBuildingKind(b.kind)) {
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-      }
-    }
-
-    // 3. Active travel route (walking or driving)
-    if (snapshot.player.path.length > 0) {
-      ctx.strokeStyle = snapshot.car.inCar ? '#38bdf8' : '#e0f2fe';
+    // 2. Active travel route (walking or driving)
+    if (playerPath.length > 0) {
+      ctx.strokeStyle = inCar ? '#38bdf8' : '#e0f2fe';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(
-        snapshot.player.x * CANVAS_SCALE + 1.5,
-        snapshot.player.y * CANVAS_SCALE + 1.5,
-      );
-      for (const node of snapshot.player.path) {
+      ctx.moveTo(playerX * CANVAS_SCALE + 1.5, playerY * CANVAS_SCALE + 1.5);
+      for (const node of playerPath) {
         ctx.lineTo(node.tx * CANVAS_SCALE + 1.5, node.ty * CANVAS_SCALE + 1.5);
       }
       ctx.stroke();
     }
 
-    // 4. City labels
-    ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    for (const city of FIXED_CITIES) {
-      const cx = city.centerTx * CANVAS_SCALE;
-      const cy = city.centerTy * CANVAS_SCALE;
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
-      const w = ctx.measureText(city.name).width + 12;
-      ctx.beginPath();
-      ctx.roundRect(cx - w / 2, cy - 11, w, 16, 6);
-      ctx.fill();
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(city.name, cx, cy + 1);
-    }
-
-    // 5. Key Markers: Home, Work, Parked Car, and Player
+    // 3. Key Markers: Home, Work, Parked Car, and Player
     const drawPin = (tx: number, ty: number, fill: string, label: string) => {
       const px = tx * CANVAS_SCALE + 1.5;
       const py = ty * CANVAS_SCALE + 1.5;
@@ -121,6 +141,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       ctx.stroke();
 
       ctx.font = 'bold 9px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 2.5;
@@ -128,7 +149,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       ctx.fillText(label, px, py - 8);
     };
 
-    for (const marker of snapshot.minimap.markers) {
+    for (const marker of minimapMarkers) {
       if (marker.kind === 'home') {
         drawPin(marker.tx, marker.ty, '#38bdf8', 'Casa');
       } else if (marker.kind === 'work') {
@@ -136,21 +157,25 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       }
     }
 
-    if (!snapshot.car.inCar) {
-      drawPin(snapshot.car.x, snapshot.car.y, '#60a5fa', 'Carro');
+    if (!inCar) {
+      drawPin(carX, carY, '#60a5fa', 'Carro');
     }
 
-    drawPin(
-      snapshot.player.x,
-      snapshot.player.y,
-      '#ffffff',
-      snapshot.car.inCar ? 'Você (🚗)' : 'Você',
-    );
-  }, [snapshot]);
+    drawPin(playerX, playerY, '#ffffff', inCar ? 'Você (🚗)' : 'Você');
+  }, [playerX, playerY, carX, carY, inCar, pathKey, playerPath, minimapMarkers]);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Mapa das 3 Cidades">
-      <div className="modal-card memorial-card worldmap-card">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mapa das 3 Cidades"
+      onClick={onClose}
+    >
+      <div
+        className="modal-card memorial-card worldmap-card"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="memorial-header">
           <div>
             <h2>🌍 Mapa das Cidades</h2>

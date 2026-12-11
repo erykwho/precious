@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DevNeedKey,
   FoodItemId,
@@ -13,11 +13,11 @@ import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engin
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
+import { loadUiPref, saveUiPref } from './storage/uiPrefsStorage';
 import {
   ActivityTransitionOverlay,
   ActivityTransitionView,
 } from './ui/ActivityTransitionOverlay';
-import { ChangelogModal } from './ui/ChangelogModal';
 import { ContextActionBar } from './ui/ContextActionBar';
 import { DeathModal } from './ui/DeathModal';
 import { DialogueModal } from './ui/DialogueModal';
@@ -26,13 +26,23 @@ import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
 import { InventoryModal } from './ui/InventoryModal';
-import { MemorialModal } from './ui/MemorialModal';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
-import { RelationshipsModal } from './ui/RelationshipsModal';
-import { SettingsModal } from './ui/SettingsModal';
-import { WorldMapModal } from './ui/WorldMapModal';
 
-const storage = new LocalStorageAdapter();
+const ChangelogModal = lazy(() =>
+  import('./ui/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
+);
+const MemorialModal = lazy(() =>
+  import('./ui/MemorialModal').then((m) => ({ default: m.MemorialModal })),
+);
+const RelationshipsModal = lazy(() =>
+  import('./ui/RelationshipsModal').then((m) => ({ default: m.RelationshipsModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const WorldMapModal = lazy(() =>
+  import('./ui/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
+);
 
 function generateRandomSeed(): string {
   return `vida-${Math.random().toString(36).slice(2, 8)}`;
@@ -46,6 +56,7 @@ export function App() {
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [relationshipsOpen, setRelationshipsOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
@@ -60,38 +71,47 @@ export function App() {
   }));
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const anyModalOpenRef = useRef(false);
-  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('precious:minimapVisible') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  const [showLogs, setShowLogs] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('precious:showLogs') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  const [devMode, setDevMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('precious:devMode') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const activeEventRef = useRef(false);
+  const uiDirtyRef = useRef(false);
+  const lastPublishedSpeedRef = useRef<GameSpeed | null>(null);
+
+  const [activityTransition, setActivityTransition] = useState<ActivityTransitionView | null>(null);
+  const transitionInProgressRef = useRef(false);
+  const transitionTimersRef = useRef<number[]>([]);
+
+  const storage = useMemo(
+    () =>
+      new LocalStorageAdapter({
+        onQuotaError: () => {
+          setStorageWarning('Armazenamento cheio: seu progresso pode não ser salvo.');
+        },
+      }),
+    [],
+  );
+
+  const [minimapVisible, setMinimapVisible] = useState<boolean>(() => loadUiPref('minimapVisible'));
+  const [showLogs, setShowLogs] = useState<boolean>(() => loadUiPref('showLogs'));
+  const [devMode, setDevMode] = useState<boolean>(() => loadUiPref('devMode'));
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
+
+  const publishSnapshot = useCallback((next: GameSnapshot) => {
+    lastPublishedSpeedRef.current = next.speed;
+    uiDirtyRef.current = false;
+    setSnapshot(next);
+  }, []);
+
+  const clearTransitionTimers = useCallback(() => {
+    for (const id of transitionTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    transitionTimersRef.current = [];
+  }, []);
 
   const handleToggleMinimap = useCallback(() => {
     setMinimapVisible((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('precious:minimapVisible', String(next));
-      } catch {
-        // ignore storage errors
-      }
+      saveUiPref('minimapVisible', next);
       return next;
     });
   }, []);
@@ -99,11 +119,7 @@ export function App() {
   const handleToggleLogs = useCallback(() => {
     setShowLogs((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('precious:showLogs', String(next));
-      } catch {
-        // ignore storage errors
-      }
+      saveUiPref('showLogs', next);
       return next;
     });
   }, []);
@@ -111,11 +127,7 @@ export function App() {
   const handleToggleDevMode = useCallback(() => {
     setDevMode((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('precious:devMode', String(next));
-      } catch {
-        // ignore storage errors
-      }
+      saveUiPref('devMode', next);
       return next;
     });
   }, []);
@@ -126,31 +138,31 @@ export function App() {
       return;
     }
     void storage.saveCurrentLife(engine.serialize());
-  }, []);
+  }, [storage]);
 
   const handleDevAddMoney = useCallback(
     (amount: number) => {
       const engine = engineRef.current;
-      if (!engine) {
+      if (!engine || activeEventRef.current) {
         return;
       }
       if (engine.devAddMoney(amount)) {
-        setSnapshot(engine.getSnapshot());
+        publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleDevSetNeed = useCallback(
     (need: DevNeedKey, value: number) => {
       const engine = engineRef.current;
-      if (!engine) {
+      if (!engine || activeEventRef.current) {
         return;
       }
       if (engine.devSetNeed(need, value)) {
         const updated = engine.getSnapshot();
-        setSnapshot(updated);
+        publishSnapshot(updated);
         persistEngine();
         if (
           updated.status === 'dead' &&
@@ -166,22 +178,31 @@ export function App() {
         }
       }
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot, storage],
   );
 
   const startNewLife = useCallback(() => {
+    clearTransitionTimers();
+    transitionInProgressRef.current = false;
+    setActivityTransition(null);
     const fresh = new GameEngine({ seed: generateRandomSeed() });
     engineRef.current = fresh;
     recordedDeathSeedRef.current = null;
     setInventoryOpen(false);
+    setSettingsOpen(false);
+    setRelationshipsOpen(false);
+    setMemorialOpen(false);
+    setChangelogOpen(false);
+    setWorldMapOpen(false);
+    setConfirmNewLifeOpen(false);
     setMapNavMode(false);
     rendererRef.current?.setMapNavigationMode(false);
     const snap = fresh.getSnapshot();
-    setSnapshot(snap);
+    publishSnapshot(snap);
     rendererRef.current?.recenterOnPlayer();
     rendererRef.current?.resetCameraView();
     void storage.saveCurrentLife(fresh.serialize());
-  }, []);
+  }, [clearTransitionTimers, publishSnapshot, storage]);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -215,7 +236,7 @@ export function App() {
           return;
         }
         engine.setTargetTile(tx, ty);
-        setSnapshot(engine.getSnapshot());
+        publishSnapshot(engine.getSnapshot());
       },
       onTileSteer: (tx, ty) => {
         const engine = engineRef.current;
@@ -223,7 +244,7 @@ export function App() {
           return;
         }
         if (engine.steerTowardTile(tx, ty)) {
-          setSnapshot(engine.getSnapshot());
+          publishSnapshot(engine.getSnapshot());
         }
       },
       onNpcTap: (npcId) => {
@@ -232,7 +253,7 @@ export function App() {
           return;
         }
         if (engine.interactWithNpc(npcId)) {
-          setSnapshot(engine.getSnapshot());
+          publishSnapshot(engine.getSnapshot());
         }
       },
       onCarTap: () => {
@@ -241,7 +262,7 @@ export function App() {
           return;
         }
         if (engine.enterCar()) {
-          setSnapshot(engine.getSnapshot());
+          publishSnapshot(engine.getSnapshot());
         }
       },
       onCameraChange: (yaw, pitch) => {
@@ -289,7 +310,7 @@ export function App() {
           : new GameEngine({ seed: generateRandomSeed() });
 
       engineRef.current = engine;
-      setSnapshot(engine.getSnapshot());
+      publishSnapshot(engine.getSnapshot());
 
       await renderer.mount(host);
       if (cancelled) {
@@ -336,16 +357,18 @@ export function App() {
             const sx = (right ? 1 : 0) - (left ? 1 : 0);
             const sy = (down ? 1 : 0) - (up ? 1 : 0);
             if (sx !== 0 || sy !== 0) {
-              const preSnap = currentEngine.getSnapshot();
-              if (preSnap.status === 'alive' && !preSnap.car.inCar) {
+              if (currentEngine.isAlive() && !currentEngine.isInCar()) {
                 const dir = renderer.screenVectorToWorld(sx, sy);
                 const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
                 currentEngine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
+                uiDirtyRef.current = true;
               }
             }
           }
 
-          currentEngine.step(dt);
+          if (!transitionInProgressRef.current) {
+            currentEngine.step(dt);
+          }
           const current = currentEngine.getSnapshot();
           renderer.render(current, currentEngine.getVisibleChunks(1), dt);
 
@@ -355,7 +378,7 @@ export function App() {
             recordedDeathSeedRef.current !== current.seed
           ) {
             recordedDeathSeedRef.current = current.seed;
-            setSnapshot(current);
+            publishSnapshot(current);
             void storage.saveCurrentLife(currentEngine.serialize());
             void storage.appendMemorial(current.summary).then(async () => {
               const updated = await storage.loadMemorial();
@@ -364,10 +387,17 @@ export function App() {
               }
             });
           } else {
+            const speedChanged = lastPublishedSpeedRef.current !== current.speed;
+            const eventTriggered = current.activeEvent !== null && !activeEventRef.current;
             uiAccumulator += dt;
-            if (uiAccumulator >= 0.15) {
+            if (eventTriggered || speedChanged) {
               uiAccumulator = 0;
-              setSnapshot(current);
+              publishSnapshot(current);
+            } else if (uiAccumulator >= 0.15) {
+              uiAccumulator = 0;
+              if (current.speed !== 0 || uiDirtyRef.current) {
+                publishSnapshot(current);
+              }
             }
 
             saveAccumulator += dt;
@@ -391,7 +421,7 @@ export function App() {
         persistEngine();
       }
     };
-    window.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('beforeunload', persistEngine);
 
     return () => {
@@ -402,22 +432,25 @@ export function App() {
         cameraUiTimerId = null;
       }
       pendingCameraAngles = null;
-      window.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', persistEngine);
       persistEngine();
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [persistEngine]);
+  }, [persistEngine, publishSnapshot, storage]);
 
-  const handleSetSpeed = useCallback((speed: GameSpeed) => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    engine.setSpeed(speed);
-    setSnapshot(engine.getSnapshot());
-  }, []);
+  const handleSetSpeed = useCallback(
+    (speed: GameSpeed) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      engine.setSpeed(speed);
+      publishSnapshot(engine.getSnapshot());
+    },
+    [publishSnapshot],
+  );
 
   const handleCancelAction = useCallback(() => {
     const engine = engineRef.current;
@@ -425,31 +458,34 @@ export function App() {
       return;
     }
     engine.cancelAction();
-    setSnapshot(engine.getSnapshot());
-  }, []);
+    publishSnapshot(engine.getSnapshot());
+  }, [publishSnapshot]);
 
-  const handleResolveEvent = useCallback((choiceId: string) => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    engine.resolveEventChoice(choiceId);
-    const updated = engine.getSnapshot();
-    setSnapshot(updated);
-    void storage.saveCurrentLife(engine.serialize());
+  const handleResolveEvent = useCallback(
+    (choiceId: string) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      engine.resolveEventChoice(choiceId);
+      const updated = engine.getSnapshot();
+      publishSnapshot(updated);
+      void storage.saveCurrentLife(engine.serialize());
 
-    if (
-      updated.status === 'dead' &&
-      updated.summary &&
-      recordedDeathSeedRef.current !== updated.seed
-    ) {
-      recordedDeathSeedRef.current = updated.seed;
-      void storage.appendMemorial(updated.summary).then(async () => {
-        const list = await storage.loadMemorial();
-        setMemorial(list);
-      });
-    }
-  }, []);
+      if (
+        updated.status === 'dead' &&
+        updated.summary &&
+        recordedDeathSeedRef.current !== updated.seed
+      ) {
+        recordedDeathSeedRef.current = updated.seed;
+        void storage.appendMemorial(updated.summary).then(async () => {
+          const list = await storage.loadMemorial();
+          setMemorial(list);
+        });
+      }
+    },
+    [publishSnapshot, storage],
+  );
 
   const handleForceUpdate = useCallback(() => {
     setUpdatingApp(true);
@@ -469,10 +505,10 @@ export function App() {
         return;
       }
       engine.consumeInventoryItem(itemId);
-      setSnapshot(engine.getSnapshot());
+      publishSnapshot(engine.getSnapshot());
       persistEngine();
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleBuyFood = useCallback(
@@ -482,10 +518,10 @@ export function App() {
         return;
       }
       engine.buyFoodItem(itemId);
-      setSnapshot(engine.getSnapshot());
+      publishSnapshot(engine.getSnapshot());
       persistEngine();
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleTakeFromFridge = useCallback(
@@ -495,10 +531,10 @@ export function App() {
         return;
       }
       engine.takeFromFridge(itemId);
-      setSnapshot(engine.getSnapshot());
+      publishSnapshot(engine.getSnapshot());
       persistEngine();
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleCloseFoodMenu = useCallback(() => {
@@ -507,8 +543,8 @@ export function App() {
       return;
     }
     engine.closeFoodMenu();
-    setSnapshot(engine.getSnapshot());
-  }, []);
+    publishSnapshot(engine.getSnapshot());
+  }, [publishSnapshot]);
 
   const handleToggleMapNavMode = useCallback(() => {
     setMapNavMode((prev) => {
@@ -536,14 +572,17 @@ export function App() {
     rendererRef.current?.resetCameraView();
   }, []);
 
-  const handleSelectDialogueOption = useCallback((optionId: string) => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    engine.selectDialogueOption(optionId);
-    setSnapshot(engine.getSnapshot());
-  }, []);
+  const handleSelectDialogueOption = useCallback(
+    (optionId: string) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      engine.selectDialogueOption(optionId);
+      publishSnapshot(engine.getSnapshot());
+    },
+    [publishSnapshot],
+  );
 
   const handleCloseDialogue = useCallback(() => {
     const engine = engineRef.current;
@@ -551,18 +590,18 @@ export function App() {
       return;
     }
     engine.closeDialogue();
-    setSnapshot(engine.getSnapshot());
-  }, []);
+    publishSnapshot(engine.getSnapshot());
+  }, [publishSnapshot]);
 
   const handleToggleCar = useCallback(() => {
     const engine = engineRef.current;
-    if (!engine) {
+    if (!engine || activeEventRef.current) {
       return;
     }
     engine.toggleCar();
-    setSnapshot(engine.getSnapshot());
+    publishSnapshot(engine.getSnapshot());
     persistEngine();
-  }, [persistEngine]);
+  }, [persistEngine, publishSnapshot]);
 
   const handleExecuteInteraction = useCallback(
     (interactionId: string) => {
@@ -571,11 +610,11 @@ export function App() {
         return;
       }
       if (engine.executeWorldInteraction(interactionId)) {
-        setSnapshot(engine.getSnapshot());
+        publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleTakeFromCarTrunk = useCallback(
@@ -585,11 +624,11 @@ export function App() {
         return;
       }
       if (engine.takeFromCarTrunk(itemId)) {
-        setSnapshot(engine.getSnapshot());
+        publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleStoreInCarTrunk = useCallback(
@@ -599,11 +638,11 @@ export function App() {
         return;
       }
       if (engine.storeInCarTrunk(itemId)) {
-        setSnapshot(engine.getSnapshot());
+        publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
     },
-    [persistEngine],
+    [persistEngine, publishSnapshot],
   );
 
   const handleCloseNotice = useCallback(() => {
@@ -612,8 +651,8 @@ export function App() {
       return;
     }
     engine.closeNotice();
-    setSnapshot(engine.getSnapshot());
-  }, []);
+    publishSnapshot(engine.getSnapshot());
+  }, [publishSnapshot]);
 
   const handleVehicleControls = useCallback((input: Partial<VehicleControlInput>) => {
     engineRef.current?.setVehicleControls(input);
@@ -625,9 +664,9 @@ export function App() {
       return;
     }
     engine.toggleCarHeadlights();
-    setSnapshot(engine.getSnapshot());
+    publishSnapshot(engine.getSnapshot());
     persistEngine();
-  }, [persistEngine]);
+  }, [persistEngine, publishSnapshot]);
 
   const handleHonkCarHorn = useCallback(() => {
     const engine = engineRef.current;
@@ -635,18 +674,31 @@ export function App() {
       return;
     }
     engine.honkCarHorn();
-    setSnapshot(engine.getSnapshot());
+    publishSnapshot(engine.getSnapshot());
+  }, [publishSnapshot]);
+
+  const handleOpenSettings = useCallback(() => {
+    if (!activeEventRef.current) {
+      setSettingsOpen(true);
+    }
   }, []);
 
-  const [activityTransition, setActivityTransition] = useState<ActivityTransitionView | null>(null);
-  const transitionInProgressRef = useRef(false);
-  const transitionTimersRef = useRef<number[]>([]);
-
-  const clearTransitionTimers = useCallback(() => {
-    for (const id of transitionTimersRef.current) {
-      window.clearTimeout(id);
+  const handleOpenInventory = useCallback(() => {
+    if (!activeEventRef.current) {
+      setInventoryOpen(true);
     }
-    transitionTimersRef.current = [];
+  }, []);
+
+  const handleOpenWorldMap = useCallback(() => {
+    if (!activeEventRef.current) {
+      setWorldMapOpen(true);
+    }
+  }, []);
+
+  const handleOpenRelationships = useCallback(() => {
+    if (!activeEventRef.current) {
+      setRelationshipsOpen(true);
+    }
   }, []);
 
   const dismissActivityTransition = useCallback(() => {
@@ -664,6 +716,21 @@ export function App() {
       clearTransitionTimers();
     };
   }, [clearTransitionTimers]);
+
+  const hasActiveEvent = Boolean(snapshot?.activeEvent);
+  activeEventRef.current = hasActiveEvent;
+
+  useEffect(() => {
+    if (hasActiveEvent) {
+      setSettingsOpen(false);
+      setInventoryOpen(false);
+      setRelationshipsOpen(false);
+      setWorldMapOpen(false);
+      setMemorialOpen(false);
+      setChangelogOpen(false);
+      setConfirmNewLifeOpen(false);
+    }
+  }, [hasActiveEvent]);
 
   const activeActionKind = snapshot?.player.activeAction?.kind ?? null;
   const activeActionPoiName = snapshot?.player.activeAction?.poiName ?? '';
@@ -702,7 +769,7 @@ export function App() {
 
       const result = engine.fastForwardActiveAction();
       const updated = engine.getSnapshot();
-      setSnapshot(updated);
+      publishSnapshot(updated);
       void storage.saveCurrentLife(engine.serialize());
 
       if (
@@ -744,6 +811,8 @@ export function App() {
     activeStatus,
     clearTransitionTimers,
     dismissActivityTransition,
+    publishSnapshot,
+    storage,
   ]);
 
   const anyModalOpen =
@@ -761,6 +830,95 @@ export function App() {
     Boolean(snapshot?.activeNotice);
 
   anyModalOpenRef.current = anyModalOpen;
+
+  // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
+  useEffect(() => {
+    const onEscapeKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat) {
+        return;
+      }
+      if (snapshot?.status === 'dead' || snapshot?.activeEvent) {
+        return;
+      }
+      if (confirmNewLifeOpen) {
+        e.preventDefault();
+        setConfirmNewLifeOpen(false);
+        return;
+      }
+      if (worldMapOpen) {
+        e.preventDefault();
+        setWorldMapOpen(false);
+        return;
+      }
+      if (changelogOpen) {
+        e.preventDefault();
+        setChangelogOpen(false);
+        return;
+      }
+      if (memorialOpen) {
+        e.preventDefault();
+        setMemorialOpen(false);
+        return;
+      }
+      if (relationshipsOpen) {
+        e.preventDefault();
+        setRelationshipsOpen(false);
+        return;
+      }
+      if (inventoryOpen) {
+        e.preventDefault();
+        setInventoryOpen(false);
+        return;
+      }
+      if (settingsOpen) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        return;
+      }
+      if (snapshot?.activeNotice) {
+        e.preventDefault();
+        handleCloseNotice();
+        return;
+      }
+      if (snapshot?.activeMenu) {
+        e.preventDefault();
+        handleCloseFoodMenu();
+        return;
+      }
+      if (snapshot?.activeDialogue) {
+        e.preventDefault();
+        handleCloseDialogue();
+        return;
+      }
+      if (activityTransition?.phase === 'summary') {
+        e.preventDefault();
+        dismissActivityTransition();
+      }
+    };
+
+    window.addEventListener('keydown', onEscapeKey);
+    return () => {
+      window.removeEventListener('keydown', onEscapeKey);
+    };
+  }, [
+    snapshot?.status,
+    snapshot?.activeEvent,
+    snapshot?.activeNotice,
+    snapshot?.activeMenu,
+    snapshot?.activeDialogue,
+    confirmNewLifeOpen,
+    worldMapOpen,
+    changelogOpen,
+    memorialOpen,
+    relationshipsOpen,
+    inventoryOpen,
+    settingsOpen,
+    activityTransition?.phase,
+    handleCloseNotice,
+    handleCloseFoodMenu,
+    handleCloseDialogue,
+    dismissActivityTransition,
+  ]);
 
   // Optional desktop keyboard controls:
   // WASD/Arrows (screen-relative on foot, car-relative driving), Shift sprint, Space handbrake,
@@ -782,21 +940,17 @@ export function App() {
 
     const dispatchFromKeys = () => {
       const engine = engineRef.current;
-      if (!engine) {
+      if (!engine || !engine.isAlive()) {
         return;
       }
       const keys = pressedKeysRef.current;
-      const snap = engine.getSnapshot();
-      if (snap.status !== 'alive') {
-        return;
-      }
 
       const up = keys.has('KeyW') || keys.has('ArrowUp');
       const down = keys.has('KeyS') || keys.has('ArrowDown');
       const left = keys.has('KeyA') || keys.has('ArrowLeft');
       const right = keys.has('KeyD') || keys.has('ArrowRight');
 
-      if (snap.car.inCar) {
+      if (engine.isInCar()) {
         engine.setPlayerMoveVector(0, 0, false);
         engine.setVehicleControls({
           throttle: up ? 1 : 0,
@@ -842,14 +996,14 @@ export function App() {
         return;
       }
       if (e.code === 'KeyL' && !e.repeat) {
-        if (engineRef.current?.getSnapshot().car.inCar) {
+        if (engineRef.current?.isInCar()) {
           e.preventDefault();
           handleToggleCarHeadlights();
         }
         return;
       }
       if (e.code === 'KeyH' && !e.repeat) {
-        if (engineRef.current?.getSnapshot().car.inCar) {
+        if (engineRef.current?.isInCar()) {
           e.preventDefault();
           handleHonkCarHorn();
         }
@@ -934,6 +1088,8 @@ export function App() {
           mapNavMode={mapNavMode}
           cameraYaw={cameraAngles.yaw}
           cameraPitch={cameraAngles.pitch}
+          storageWarning={storageWarning}
+          onDismissStorageWarning={() => setStorageWarning(null)}
           onToggleMinimap={handleToggleMinimap}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
@@ -945,9 +1101,9 @@ export function App() {
           onRotateCameraBy={handleRotateCameraBy}
           onSetCameraAngles={handleSetCameraAngles}
           onResetCameraView={handleResetCameraView}
-          onOpenWorldMap={() => setWorldMapOpen(true)}
-          onOpenInventory={() => setInventoryOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenWorldMap={handleOpenWorldMap}
+          onOpenInventory={handleOpenInventory}
+          onOpenSettings={handleOpenSettings}
         />
       )}
 
@@ -984,32 +1140,34 @@ export function App() {
           ) : null;
         })()}
 
-      {settingsOpen && (
-        <SettingsModal
-          minimapVisible={minimapVisible}
-          showLogs={showLogs}
-          devMode={devMode}
-          needs={snapshot?.player.needs ?? null}
-          isAlive={snapshot?.status === 'alive'}
-          relationshipsCount={snapshot?.relationships.length ?? 0}
-          memorialCount={memorial.length}
-          canInstallPwa={canInstall}
-          updatingApp={updatingApp}
-          onToggleMinimap={handleToggleMinimap}
-          onToggleLogs={handleToggleLogs}
-          onToggleDevMode={handleToggleDevMode}
-          onDevAddMoney={handleDevAddMoney}
-          onDevSetNeed={handleDevSetNeed}
-          onOpenWorldMap={() => setWorldMapOpen(true)}
-          onOpenRelationships={() => setRelationshipsOpen(true)}
-          onOpenMemorial={() => setMemorialOpen(true)}
-          onOpenChangelog={() => setChangelogOpen(true)}
-          onRequestNewLife={() => setConfirmNewLifeOpen(true)}
-          onForceUpdate={handleForceUpdate}
-          onInstallPwa={() => void promptInstall()}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            minimapVisible={minimapVisible}
+            showLogs={showLogs}
+            devMode={devMode}
+            needs={snapshot?.player.needs ?? null}
+            isAlive={snapshot?.status === 'alive'}
+            relationshipsCount={snapshot?.relationships.length ?? 0}
+            memorialCount={memorial.length}
+            canInstallPwa={canInstall}
+            updatingApp={updatingApp}
+            onToggleMinimap={handleToggleMinimap}
+            onToggleLogs={handleToggleLogs}
+            onToggleDevMode={handleToggleDevMode}
+            onDevAddMoney={handleDevAddMoney}
+            onDevSetNeed={handleDevSetNeed}
+            onOpenWorldMap={handleOpenWorldMap}
+            onOpenRelationships={handleOpenRelationships}
+            onOpenMemorial={() => setMemorialOpen(true)}
+            onOpenChangelog={() => setChangelogOpen(true)}
+            onRequestNewLife={() => setConfirmNewLifeOpen(true)}
+            onForceUpdate={handleForceUpdate}
+            onInstallPwa={() => void promptInstall()}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {snapshot?.status === 'alive' && snapshot.activeEvent && (
         <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
@@ -1056,26 +1214,34 @@ export function App() {
         />
       )}
 
-      {relationshipsOpen && snapshot && (
-        <RelationshipsModal
-          relationships={snapshot.relationships}
-          onClose={() => setRelationshipsOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {relationshipsOpen && snapshot && (
+          <RelationshipsModal
+            relationships={snapshot.relationships}
+            onClose={() => setRelationshipsOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {snapshot?.status === 'dead' && snapshot.summary && (
         <DeathModal summary={snapshot.summary} onStartNewLife={startNewLife} />
       )}
 
-      {memorialOpen && (
-        <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
-      )}
+      <Suspense fallback={null}>
+        {memorialOpen && (
+          <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
+        )}
+      </Suspense>
 
-      {changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
+      <Suspense fallback={null}>
+        {changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
+      </Suspense>
 
-      {worldMapOpen && snapshot && (
-        <WorldMapModal snapshot={snapshot} onClose={() => setWorldMapOpen(false)} />
-      )}
+      <Suspense fallback={null}>
+        {worldMapOpen && snapshot && (
+          <WorldMapModal snapshot={snapshot} onClose={() => setWorldMapOpen(false)} />
+        )}
+      </Suspense>
 
       {confirmNewLifeOpen && (
         <div
@@ -1083,8 +1249,9 @@ export function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Confirmar Nova Vida"
+          onClick={() => setConfirmNewLifeOpen(false)}
         >
-          <div className="modal-card">
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h2>Iniciar Nova Vida?</h2>
             <p className="modal-subtitle">
               A vida atual será encerrada e um novo mundo será gerado com uma nova seed.

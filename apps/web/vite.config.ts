@@ -55,6 +55,31 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    // PixiJS v8 is isolated in its own long-term cached vendor-pixi chunk (~615 kB / 180 kB gzip);
+    // app entry (~318 kB), vendor-react (~223 kB), core (~224 kB), and lazy modals stay well under 500 kB.
+    chunkSizeWarningLimit: 650,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes('node_modules/react-dom') ||
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/scheduler')
+          ) {
+            return 'vendor-react';
+          }
+          if (id.includes('packages/core') || id.includes('@precious/core')) {
+            return 'core';
+          }
+          if (id.includes('node_modules/pixi.js') || id.includes('node_modules/@pixi')) {
+            return 'vendor-pixi';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     host: true,
     port: 5173,

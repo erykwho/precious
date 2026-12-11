@@ -11,8 +11,12 @@ export function ChangelogModal({ onClose }: ChangelogModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Histórico de mudanças e versão"
+      onClick={onClose}
     >
-      <div className="modal-card memorial-card changelog-card">
+      <div
+        className="modal-card memorial-card changelog-card"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="memorial-header">
           <div>
             <h2>📜 Novidades</h2>
