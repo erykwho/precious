@@ -84,59 +84,165 @@ export interface FixedWorldData {
   parkedVehicleTiles: ReadonlySet<string>;
 }
 
-interface Point2D {
+export interface RoadSplinePoint {
   x: number;
   y: number;
 }
 
-/**
- * Evaluates a smooth polyline using Catmull-Rom spline interpolation and paints
- * a wide road ribbon (4+ tiles wide so two cars fit comfortably).
- */
-function paintCurvedRoad(tiles: TileKind[], points: ReadonlyArray<Point2D>, halfWidth = 2): void {
-  if (points.length < 2) {
-    return;
-  }
+export interface RoadSplineSpec {
+  id: string;
+  points: ReadonlyArray<RoadSplinePoint>;
+  halfWidth: number;
+}
 
-  const samplesPerSegment = 48;
+/**
+ * Single source of truth for the 7 winding Catmull-Rom road splines across the 3 cities.
+ * Used both for deterministic tile rasterization and smooth vector road/curb/sidewalk rendering.
+ */
+export const FIXED_ROAD_SPLINES: ReadonlyArray<RoadSplineSpec> = [
+  {
+    id: 'main_east_west',
+    halfWidth: 2,
+    points: [
+      { x: 2, y: 13 },
+      { x: 18, y: 13 },
+      { x: 34, y: 17 },
+      { x: 48, y: 23 },
+      { x: 64, y: 22 },
+      { x: 80, y: 19 },
+      { x: 93, y: 22 },
+    ],
+  },
+  {
+    id: 'west_south_highway',
+    halfWidth: 2,
+    points: [
+      { x: 13, y: 14 },
+      { x: 11, y: 30 },
+      { x: 17, y: 46 },
+      { x: 24, y: 60 },
+      { x: 34, y: 74 },
+      { x: 52, y: 80 },
+      { x: 74, y: 76 },
+    ],
+  },
+  {
+    id: 'east_south_connector',
+    halfWidth: 2,
+    points: [
+      { x: 74, y: 21 },
+      { x: 82, y: 38 },
+      { x: 80, y: 56 },
+      { x: 73, y: 75 },
+    ],
+  },
+  {
+    id: 'vila_aurora_loop',
+    halfWidth: 2,
+    points: [
+      { x: 12, y: 32 },
+      { x: 28, y: 36 },
+      { x: 42, y: 30 },
+      { x: 47, y: 23 },
+    ],
+  },
+  {
+    id: 'porto_sol_diagonal',
+    halfWidth: 2,
+    points: [
+      { x: 52, y: 4 },
+      { x: 54, y: 22 },
+      { x: 60, y: 40 },
+      { x: 80, y: 42 },
+    ],
+  },
+  {
+    id: 'serra_verde_boulevard',
+    halfWidth: 2,
+    points: [
+      { x: 22, y: 56 },
+      { x: 42, y: 53 },
+      { x: 60, y: 59 },
+      { x: 79, y: 57 },
+    ],
+  },
+  {
+    id: 'serra_verde_cross',
+    halfWidth: 2,
+    points: [
+      { x: 48, y: 54 },
+      { x: 51, y: 70 },
+      { x: 50, y: 92 },
+    ],
+  },
+];
+
+/**
+ * Evaluates a smooth Catmull-Rom spline into evenly sampled 2D tile-space coordinates.
+ */
+export function sampleRoadSpline(
+  points: ReadonlyArray<RoadSplinePoint>,
+  samplesPerSegment = 48,
+): RoadSplinePoint[] {
+  const out: RoadSplinePoint[] = [];
+  if (points.length < 2) {
+    return out;
+  }
   for (let i = 0; i < points.length - 1; i += 1) {
     const p0 = points[Math.max(0, i - 1)]!;
     const p1 = points[i]!;
     const p2 = points[i + 1]!;
     const p3 = points[Math.min(points.length - 1, i + 2)]!;
 
-    for (let s = 0; s <= samplesPerSegment; s += 1) {
+    const startS = i === 0 ? 0 : 1;
+    for (let s = startS; s <= samplesPerSegment; s += 1) {
       const t = s / samplesPerSegment;
       const t2 = t * t;
       const t3 = t2 * t;
 
-      const cx =
+      const x =
         0.5 *
         (2 * p1.x +
           (-p0.x + p2.x) * t +
           (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
           (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
-      const cy =
+      const y =
         0.5 *
         (2 * p1.y +
           (-p0.y + p2.y) * t +
           (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
           (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+      out.push({ x, y });
+    }
+  }
+  return out;
+}
 
-      const ix = Math.round(cx);
-      const iy = Math.round(cy);
+/**
+ * Evaluates a smooth polyline using Catmull-Rom spline interpolation and paints
+ * a wide road ribbon (4+ tiles wide so two cars fit comfortably).
+ */
+function paintCurvedRoad(
+  tiles: TileKind[],
+  points: ReadonlyArray<RoadSplinePoint>,
+  halfWidth = 2,
+): void {
+  const samples = sampleRoadSpline(points, 48);
+  const minOff = -Math.floor(halfWidth - 0.5);
+  const maxOff = Math.ceil(halfWidth);
 
-      // Paint 4-tile-wide road disc (dx in -1..2, dy in -1..2 for halfWidth=2)
-      const minOff = -Math.floor(halfWidth - 0.5);
-      const maxOff = Math.ceil(halfWidth);
-      for (let dy = minOff; dy <= maxOff; dy += 1) {
-        for (let dx = minOff; dx <= maxOff; dx += 1) {
-          const tx = ix + dx;
-          const ty = iy + dy;
-          if (tx >= 0 && tx < WORLD_SIZE_TILES && ty >= 0 && ty < WORLD_SIZE_TILES) {
-            if (Math.hypot(dx - 0.5, dy - 0.5) <= halfWidth + 0.35) {
-              tiles[ty * WORLD_SIZE_TILES + tx] = 'road';
-            }
+  for (const pt of samples) {
+    const ix = Math.round(pt.x);
+    const iy = Math.round(pt.y);
+
+    // Paint 4-tile-wide road disc (dx in -1..2, dy in -1..2 for halfWidth=2)
+    for (let dy = minOff; dy <= maxOff; dy += 1) {
+      for (let dx = minOff; dx <= maxOff; dx += 1) {
+        const tx = ix + dx;
+        const ty = iy + dy;
+        if (tx >= 0 && tx < WORLD_SIZE_TILES && ty >= 0 && ty < WORLD_SIZE_TILES) {
+          if (Math.hypot(dx - 0.5, dy - 0.5) <= halfWidth + 0.35) {
+            tiles[ty * WORLD_SIZE_TILES + tx] = 'road';
           }
         }
       }
@@ -258,64 +364,9 @@ export function getFixedWorld(): FixedWorldData {
   const occupiedMask = new Uint8Array(total);
 
   // 1. Paint wide (4-tile) curved & winding roads connecting the 3 cities + irregular blocks
-  // Main East-West Winding Boulevard: Vila Aurora <-> Porto Sol
-  paintCurvedRoad(tiles, [
-    { x: 2, y: 13 },
-    { x: 18, y: 13 },
-    { x: 34, y: 17 },
-    { x: 48, y: 23 },
-    { x: 64, y: 22 },
-    { x: 80, y: 19 },
-    { x: 93, y: 22 },
-  ]);
-
-  // West-South Winding Highway: Vila Aurora -> Serra Verde
-  paintCurvedRoad(tiles, [
-    { x: 13, y: 14 },
-    { x: 11, y: 30 },
-    { x: 17, y: 46 },
-    { x: 24, y: 60 },
-    { x: 34, y: 74 },
-    { x: 52, y: 80 },
-    { x: 74, y: 76 },
-  ]);
-
-  // East-South Curved Connector: Porto Sol -> Serra Verde
-  paintCurvedRoad(tiles, [
-    { x: 74, y: 21 },
-    { x: 82, y: 38 },
-    { x: 80, y: 56 },
-    { x: 73, y: 75 },
-  ]);
-
-  // Vila Aurora curved inner loop (creates organic blocks)
-  paintCurvedRoad(tiles, [
-    { x: 12, y: 32 },
-    { x: 28, y: 36 },
-    { x: 42, y: 30 },
-    { x: 47, y: 23 },
-  ]);
-
-  // Porto Sol diagonal avenue (creates trapezoidal/irregular blocks)
-  paintCurvedRoad(tiles, [
-    { x: 52, y: 4 },
-    { x: 54, y: 22 },
-    { x: 60, y: 40 },
-    { x: 80, y: 42 },
-  ]);
-
-  // Serra Verde winding mountain boulevard & cross street
-  paintCurvedRoad(tiles, [
-    { x: 22, y: 56 },
-    { x: 42, y: 53 },
-    { x: 60, y: 59 },
-    { x: 79, y: 57 },
-  ]);
-  paintCurvedRoad(tiles, [
-    { x: 48, y: 54 },
-    { x: 51, y: 70 },
-    { x: 50, y: 92 },
-  ]);
+  for (const spline of FIXED_ROAD_SPLINES) {
+    paintCurvedRoad(tiles, spline.points, spline.halfWidth);
+  }
 
   // 2. Paint 2-tile-wide sidewalks bordering every road
   const roadCoords: Array<[number, number]> = [];

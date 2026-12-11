@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.2.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.1',
+    date: '11/12/2026',
+    title: 'Ruas e Calçadas com Curvas Naturais Suaves',
+    highlights: [
+      'Eliminados os degraus quadrados ("dentes de serra") nas curvas das ruas e calçadas das 3 cidades.',
+      'Nova renderização vetorial contínua baseada nos splines Catmull-Rom reais das avenidas: asfalto curvo, meios-fios contínuos, juntas de dilatação na calçada e faixas amarelas centrais seguindo a curvatura natural em todos os ângulos de câmera.',
+    ],
+  },
   {
     version: '2.2.0',
     date: '11/12/2026',
