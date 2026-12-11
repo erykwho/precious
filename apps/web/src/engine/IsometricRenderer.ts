@@ -62,6 +62,10 @@ import {
   renderPlayerCar3D,
 } from './vehicleRenderer';
 import {
+  buildSmoothRoadNetworkGraphics,
+  isTileInSmoothRoadCorridor,
+} from './smoothRoadRenderer';
+import {
   OUTDOOR_OPEN_SKY,
   OUTDOOR_WET_PAVED,
   computeAmbientGrade,
@@ -605,6 +609,7 @@ export class IsometricRenderer {
   private readonly groundPlaneRotate = new Container();
   private readonly groundPlaneInner = new Container();
   private readonly groundLayer = new Container();
+  private readonly smoothRoadLayer = new Container();
   private readonly decalLayer = new Container();
   private readonly waterDecalLayer = new Graphics();
   private readonly wetReflectionPool = new LightSpritePool(96, false);
@@ -785,6 +790,9 @@ export class IsometricRenderer {
     this.atmosphere.init(this.atlas.materials.lighting);
 
     this.groundPlaneInner.addChild(this.groundLayer);
+    this.smoothRoadLayer.removeChildren();
+    this.smoothRoadLayer.addChild(buildSmoothRoadNetworkGraphics());
+    this.groundPlaneInner.addChild(this.smoothRoadLayer);
     this.groundPlaneInner.addChild(this.decalLayer);
     this.groundPlaneInner.addChild(this.waterDecalLayer);
     this.groundPlaneInner.addChild(this.wetReflectionPool.container);
@@ -1209,14 +1217,28 @@ export class IsometricRenderer {
         const pos = tileToWorld(tx, ty, 0, DEFAULT_PROJECTION);
         const tKey = tileKey(tx, ty);
 
-        const floorSprite = new Sprite(atlas.getFloor(kind, tx, ty));
+        const roomKind = chunk.rooms[tKey];
+        let visualKind = kind;
+        if (
+          roomKind === undefined &&
+          (kind === 'road' || kind === 'sidewalk') &&
+          isTileInSmoothRoadCorridor(tx, ty)
+        ) {
+          const nearBuilding = chunk.buildings.some(
+            (b) => tx >= b.minTx - 1 && tx <= b.maxTx + 1 && ty >= b.minTy - 1 && ty <= b.maxTy + 1,
+          );
+          if (!nearBuilding) {
+            visualKind = 'grass';
+          }
+        }
+
+        const floorSprite = new Sprite(atlas.getFloor(visualKind, tx, ty));
         floorSprite.anchor.set(0.5, 0.5);
-        const isSeamlessOutdoor = kind === 'grass' || kind === 'park' || kind === 'road';
+        const isSeamlessOutdoor =
+          visualKind === 'grass' || visualKind === 'park' || visualKind === 'road';
         floorSprite.width = isSeamlessOutdoor ? 65.5 : 64;
         floorSprite.height = isSeamlessOutdoor ? 33 : 32;
         floorSprite.position.set(pos.x, pos.y);
-
-        const roomKind = chunk.rooms[tKey];
         if (roomKind !== undefined) {
           interiorGroundContainer.addChild(floorSprite);
           const ownerBuilding = findBuildingForTile(chunk.buildings, tx, ty);
@@ -1330,7 +1352,17 @@ export class IsometricRenderer {
     this.groundLayer.addChild(interiorGroundContainer);
 
     // 1b. Static ground decals + collect puddle anchors for animated water shimmer
-    const decals = chunk.decals ?? [];
+    // Skip blocky tile-aligned curb/lane-dash decals inside smooth curved road corridors
+    const rawDecals = chunk.decals ?? [];
+    const decals = rawDecals.filter((d) => {
+      if (
+        (d.kind === 'dashed_centerline' || d.kind === 'curb_lip') &&
+        isTileInSmoothRoadCorridor(d.tx, d.ty)
+      ) {
+        return false;
+      }
+      return true;
+    });
     const decalGraphics = bakeChunkDecals(decals);
     this.decalLayer.addChild(decalGraphics);
 
