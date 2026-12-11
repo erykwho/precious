@@ -1906,9 +1906,33 @@ export function drawRooftopFlag(
     .stroke({ color: 0xfacc15, width: 1.0 });
 }
 
+export interface BuildingDepthAttachment {
+  container: Container;
+  sortPoints: ReadonlyArray<{ tx: number; ty: number }>;
+  bias: number;
+  fadesWithRoof: boolean;
+}
+
+export function computeAttachmentZIndex(
+  attachment: BuildingDepthAttachment,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): number {
+  let maxDepth = -Infinity;
+  for (let i = 0; i < attachment.sortPoints.length; i += 1) {
+    const pt = attachment.sortPoints[i]!;
+    const d = tileDepth(pt.tx, pt.ty, proj, attachment.bias);
+    if (d > maxDepth) {
+      maxDepth = d;
+    }
+  }
+  return maxDepth;
+}
+
 /**
  * Adds awnings, framed fascia signboards, 3D parapets, rooftop AC/vents/skylights/chimneys/cupola,
- * and gas station forecourt canopies directly into `roofContainer` under CameraProjection.
+ * and gas station forecourt canopies under CameraProjection.
+ * South-side awnings and gas station canopy/columns are emitted as depth-sorted attachments
+ * when `outAttachments` is provided so they sort accurately against walls & actors at all 360° yaws.
  */
 export function decorateBuildingRoof(
   roofContainer: Container,
@@ -1918,6 +1942,7 @@ export function decorateBuildingRoof(
   pitchedHandle?: PitchedRoofHandle,
   outFlags?: RooftopFlagAnchor[],
   camProj: CameraProjection = DEFAULT_PROJECTION,
+  outAttachments?: BuildingDepthAttachment[],
 ): void {
   const theme = BUILDING_ARCHETYPE_THEME[building.kind];
   const g = new Graphics();
@@ -1926,7 +1951,7 @@ export function decorateBuildingRoof(
   const zs = camProj.zScale;
   const ryScale = camProj.sinPitch / 0.5;
 
-  // 1. Striped commercial awnings along south facade
+  // 1. Striped commercial awnings along south facade (emitted as depth-sorted attachment when available)
   const awningA = building.exterior?.awningColor ?? theme.awningColorA;
   const awningB = building.exterior?.awningStripeColor ?? theme.awningColorB ?? 0xf8fafc;
   if (awningA !== undefined && building.kind !== 'gas_station') {
@@ -1937,6 +1962,7 @@ export function decorateBuildingRoof(
     const step = (endX - startX) / stripeCount;
     const frontY = building.maxTy + 1;
     const basePos = tileToWorld(0, frontY, 0, camProj);
+    const awningTarget = outAttachments ? new Graphics() : g;
 
     for (let i = 0; i < stripeCount; i += 1) {
       const a0 = startX + i * step;
@@ -1946,18 +1972,33 @@ export function decorateBuildingRoof(
       const p2 = isoLocal(basePos.x, basePos.y, a1, -0.04, 27, camProj);
       const p3 = isoLocal(basePos.x, basePos.y, a0, -0.04, 27, camProj);
       const stripeColor = i % 2 === 0 ? awningA : awningB;
-      g.poly([...p0, ...p1, ...p2, ...p3]).fill(stripeColor);
+      awningTarget.poly([...p0, ...p1, ...p2, ...p3]).fill(stripeColor);
 
       if (zs > 0.08 && isNormalFacingCamera(0, 1, camProj)) {
         const v2 = isoLocal(basePos.x, basePos.y, a1, -0.04, 23.5, camProj);
         const v3 = isoLocal(basePos.x, basePos.y, a0, -0.04, 23.5, camProj);
-        g.poly([...p3, ...p2, ...v2, ...v3]).fill(shadeHex(stripeColor, 0.85));
+        awningTarget.poly([...p3, ...p2, ...v2, ...v3]).fill(shadeHex(stripeColor, 0.85));
       }
+    }
+
+    if (outAttachments && awningTarget !== g) {
+      const attachment: BuildingDepthAttachment = {
+        container: awningTarget,
+        sortPoints: [
+          { tx: startX, ty: building.maxTy + 0.73 },
+          { tx: endX, ty: building.maxTy + 0.73 },
+        ],
+        bias: 6.2,
+        fadesWithRoof: true,
+      };
+      awningTarget.zIndex = computeAttachmentZIndex(attachment, camProj);
+      outAttachments.push(attachment);
     }
   }
 
   // 2. Rooftop architectural details
   let civicFlagG: Graphics | null = null;
+  let gasCanopyRoofContainer: Container | null = null;
   if (theme.roofType === 'flat_commercial') {
     drawCommercialParapet(g, building, camProj);
 
@@ -2063,66 +2104,118 @@ export function decorateBuildingRoof(
     civicFlagG = flagG;
     outFlags?.push({ graphics: flagG, x: flagX, y: flagY, phase: flagPhase });
   } else if (theme.roofType === 'gas_canopy' || building.exterior?.hasCanopy) {
-    const drawGasCanopy = (): void => {
-      const basePos = tileToWorld(0, building.maxTy + 1, 0, camProj);
-      const leftX = building.minTx - 0.55;
-      const rightX = building.maxTx + 0.55;
+    drawCommercialParapet(g, building, camProj);
 
-      // Ground underside shadow under canopy
-      const sh0 = isoLocal(basePos.x, basePos.y, leftX, -0.2, 0, camProj);
-      const sh1 = isoLocal(basePos.x, basePos.y, rightX, -0.2, 0, camProj);
-      const sh2 = isoLocal(basePos.x, basePos.y, rightX, 1.45, 0, camProj);
-      const sh3 = isoLocal(basePos.x, basePos.y, leftX, 1.45, 0, camProj);
-      g.poly([...sh0, ...sh1, ...sh2, ...sh3]).fill({ color: 0x020617, alpha: 0.16 });
+    const basePos = tileToWorld(0, building.maxTy + 1, 0, camProj);
+    const leftX = building.minTx - 0.55;
+    const rightX = building.maxTx + 0.55;
 
-      // 2 steel support columns with yellow safety base bumpers
-      for (const colX of [building.minTx + 0.2, building.maxTx - 0.2]) {
-        const cBot = isoLocal(basePos.x, basePos.y, colX, 0.85, 0, camProj);
-        const cTop = isoLocal(basePos.x, basePos.y, colX, 0.85, 38, camProj);
-        if (zs > 0.05) {
-          g.moveTo(cBot[0], cBot[1])
-            .lineTo(cTop[0], cTop[1])
-            .stroke({ color: 0x475569, width: 4.4 });
-        }
-        g.ellipse(cBot[0], cBot[1], 4.2, 2.1 * ryScale).fill(0xfacc15).stroke({ color: 0x1e293b, width: 0.8 });
+    // Ground underside shadow under canopy (sorted below actors & columns when using outAttachments)
+    const shadowTarget = outAttachments ? new Graphics() : g;
+    const sh0 = isoLocal(basePos.x, basePos.y, leftX, -0.2, 0, camProj);
+    const sh1 = isoLocal(basePos.x, basePos.y, rightX, -0.2, 0, camProj);
+    const sh2 = isoLocal(basePos.x, basePos.y, rightX, 1.45, 0, camProj);
+    const sh3 = isoLocal(basePos.x, basePos.y, leftX, 1.45, 0, camProj);
+    shadowTarget.poly([...sh0, ...sh1, ...sh2, ...sh3]).fill({ color: 0x020617, alpha: 0.16 });
+    if (outAttachments && shadowTarget !== g) {
+      const shadowAtt: BuildingDepthAttachment = {
+        container: shadowTarget,
+        sortPoints: [
+          { tx: leftX, ty: building.maxTy + 0.8 },
+          { tx: rightX, ty: building.maxTy + 2.45 },
+        ],
+        bias: 0.5,
+        fadesWithRoof: true,
+      };
+      shadowTarget.zIndex = computeAttachmentZIndex(shadowAtt, camProj);
+      outAttachments.push(shadowAtt);
+    }
+
+    // 2 steel support columns with yellow safety base bumpers (each independently depth-sorted!)
+    for (const colX of [building.minTx + 0.2, building.maxTx - 0.2]) {
+      const colTarget = outAttachments ? new Graphics() : g;
+      const cBot = isoLocal(basePos.x, basePos.y, colX, 0.85, 0, camProj);
+      const cTop = isoLocal(basePos.x, basePos.y, colX, 0.85, 38, camProj);
+      if (zs > 0.05) {
+        colTarget
+          .moveTo(cBot[0], cBot[1])
+          .lineTo(cTop[0], cTop[1])
+          .stroke({ color: 0x475569, width: 4.4 });
       }
-
-      // Full 3D canopy slab (automatically draws visible fascia sides at any 360° yaw & top-down)
-      drawIsoPrism(g, basePos.x, basePos.y, leftX, -0.4, rightX, 1.35, 38, 44, 0xf8fafc, 0xdc2626, 0x991b1b, camProj);
-
-      // Yellow brand stripe on visible fascia sides
-      if (zs > 0.1) {
-        if (isNormalFacingCamera(0, 1, camProj)) {
-          const s0 = isoLocal(basePos.x, basePos.y, leftX, 1.35, 40.5, camProj);
-          const s1 = isoLocal(basePos.x, basePos.y, rightX, 1.35, 40.5, camProj);
-          g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.2 });
-        }
-        if (isNormalFacingCamera(0, -1, camProj)) {
-          const s0 = isoLocal(basePos.x, basePos.y, leftX, -0.4, 40.5, camProj);
-          const s1 = isoLocal(basePos.x, basePos.y, rightX, -0.4, 40.5, camProj);
-          g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.2 });
-        }
-        if (isNormalFacingCamera(1, 0, camProj)) {
-          const s0 = isoLocal(basePos.x, basePos.y, rightX, -0.4, 40.5, camProj);
-          const s1 = isoLocal(basePos.x, basePos.y, rightX, 1.35, 40.5, camProj);
-          g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.0 });
-        }
-        if (isNormalFacingCamera(-1, 0, camProj)) {
-          const s0 = isoLocal(basePos.x, basePos.y, leftX, -0.4, 40.5, camProj);
-          const s1 = isoLocal(basePos.x, basePos.y, leftX, 1.35, 40.5, camProj);
-          g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.0 });
-        }
+      colTarget
+        .ellipse(cBot[0], cBot[1], 4.2, 2.1 * ryScale)
+        .fill(0xfacc15)
+        .stroke({ color: 0x1e293b, width: 0.8 });
+      if (outAttachments && colTarget !== g) {
+        const colAtt: BuildingDepthAttachment = {
+          container: colTarget,
+          sortPoints: [{ tx: colX, ty: building.maxTy + 1.85 }],
+          bias: 6.1,
+          fadesWithRoof: true,
+        };
+        colTarget.zIndex = computeAttachmentZIndex(colAtt, camProj);
+        outAttachments.push(colAtt);
       }
-    };
+    }
 
-    // Depth-sort south-side canopy relative to building roof: when viewing from the North,
-    // draw canopy first so the building's roof cleanly occludes it.
-    if (isNormalFacingCamera(0, -1, camProj)) {
-      drawGasCanopy();
-      drawCommercialParapet(g, building, camProj);
-    } else {
-      drawCommercialParapet(g, building, camProj);
-      drawGasCanopy();
+    // Full 3D canopy slab (sorted independently in depthLayer so north walls occlude it when viewing from North)
+    const canopySlabG = outAttachments ? new Graphics() : g;
+    drawIsoPrism(
+      canopySlabG,
+      basePos.x,
+      basePos.y,
+      leftX,
+      -0.4,
+      rightX,
+      1.35,
+      38,
+      44,
+      0xf8fafc,
+      0xdc2626,
+      0x991b1b,
+      camProj,
+    );
+
+    // Yellow brand stripe on visible fascia sides
+    if (zs > 0.1) {
+      if (isNormalFacingCamera(0, 1, camProj)) {
+        const s0 = isoLocal(basePos.x, basePos.y, leftX, 1.35, 40.5, camProj);
+        const s1 = isoLocal(basePos.x, basePos.y, rightX, 1.35, 40.5, camProj);
+        canopySlabG.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.2 });
+      }
+      if (isNormalFacingCamera(0, -1, camProj)) {
+        const s0 = isoLocal(basePos.x, basePos.y, leftX, -0.4, 40.5, camProj);
+        const s1 = isoLocal(basePos.x, basePos.y, rightX, -0.4, 40.5, camProj);
+        canopySlabG.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.2 });
+      }
+      if (isNormalFacingCamera(1, 0, camProj)) {
+        const s0 = isoLocal(basePos.x, basePos.y, rightX, -0.4, 40.5, camProj);
+        const s1 = isoLocal(basePos.x, basePos.y, rightX, 1.35, 40.5, camProj);
+        canopySlabG.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.0 });
+      }
+      if (isNormalFacingCamera(-1, 0, camProj)) {
+        const s0 = isoLocal(basePos.x, basePos.y, leftX, -0.4, 40.5, camProj);
+        const s1 = isoLocal(basePos.x, basePos.y, leftX, 1.35, 40.5, camProj);
+        canopySlabG.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0xfacc15, width: 2.0 });
+      }
+    }
+
+    if (outAttachments && canopySlabG !== g) {
+      gasCanopyRoofContainer = new Container();
+      gasCanopyRoofContainer.addChild(canopySlabG);
+      const canopyAtt: BuildingDepthAttachment = {
+        container: gasCanopyRoofContainer,
+        sortPoints: [
+          { tx: leftX, ty: building.maxTy + 0.6 },
+          { tx: rightX, ty: building.maxTy + 0.6 },
+          { tx: rightX, ty: building.maxTy + 2.35 },
+          { tx: leftX, ty: building.maxTy + 2.35 },
+        ],
+        bias: 12,
+        fadesWithRoof: true,
+      };
+      gasCanopyRoofContainer.zIndex = computeAttachmentZIndex(canopyAtt, camProj);
+      outAttachments.push(canopyAtt);
     }
   }
 
@@ -2190,7 +2283,11 @@ export function decorateBuildingRoof(
     }
 
     textNode.position.set(frontCenter.x + (isClinic ? 5 : 0), signY);
-    roofContainer.addChild(signG);
-    roofContainer.addChild(textNode);
+    const signParent =
+      building.kind === 'gas_station' && gasCanopyRoofContainer
+        ? gasCanopyRoofContainer
+        : roofContainer;
+    signParent.addChild(signG);
+    signParent.addChild(textNode);
   }
 }

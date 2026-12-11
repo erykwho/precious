@@ -113,10 +113,12 @@ import {
 } from './isoMath';
 import {
   BUILDING_ARCHETYPE_THEME,
+  type BuildingDepthAttachment,
   type BuildingGroundDetailsVisual,
   type RooftopFlagAnchor,
   bakeBuildingShadows,
   buildPitchedResidentialRoof,
+  computeAttachmentZIndex,
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
@@ -127,6 +129,14 @@ import {
   resolveBuildingWallMaterial,
   updateBuildingGroundDetailsZIndex,
 } from './buildingExteriorRenderer';
+import {
+  computeBuildingRoofZIndex,
+  computeLightConeHeight,
+  computeTrafficLightLensYs,
+  nextHadMultiTouchState,
+  pruneSeenFeedbackIds,
+  shouldAllowSinglePointerSteer,
+} from './rendererHelpers';
 import {
   FurnitureVisual,
   createFurnitureVisual,
@@ -311,6 +321,7 @@ interface BuildingRoofRef {
   builtOriginX: number;
   builtOriginY: number;
   container: Container;
+  attachments: BuildingDepthAttachment[];
   groundDetails: BuildingGroundDetailsVisual;
   gardenGraphics: Graphics | null;
   alpha: number;
@@ -426,6 +437,7 @@ interface BuiltChunk {
   lastTier2Pitch: number;
   outdoorGroundContainer: Container;
   interiorGroundContainer: Container;
+  buildingShadows: Graphics;
   decalGraphics: Graphics;
   rugItems: Array<Container | Sprite | Graphics>;
   depthItems: Array<Container | Sprite | Graphics | Text>;
@@ -610,6 +622,7 @@ export class IsometricRenderer {
   private readonly groundPlaneInner = new Container();
   private readonly groundLayer = new Container();
   private readonly smoothRoadLayer = new Container();
+  private readonly buildingAoLayer = new Container();
   private readonly decalLayer = new Container();
   private readonly waterDecalLayer = new Graphics();
   private readonly wetReflectionPool = new LightSpritePool(96, false);
@@ -678,6 +691,7 @@ export class IsometricRenderer {
   private lastCarPos: { x: number; y: number; inCar: boolean } | null = null;
 
   private readonly builtChunks = new Map<string, BuiltChunk>();
+  private readonly builtChunkList: BuiltChunk[] = [];
   private readonly callbacks: IsometricRendererCallbacks;
 
   private atlas: SpriteAtlas | null = null;
@@ -704,6 +718,7 @@ export class IsometricRenderer {
 
   // Pointer & touch gesture tracking
   private activePointers = new Map<number, { x: number; y: number }>();
+  private hadMultiTouch = false;
   private dragStart: { x: number; y: number } | null = null;
   private dragMoved = false;
   private lastPanPoint: { x: number; y: number } | null = null;
@@ -793,9 +808,9 @@ export class IsometricRenderer {
     this.smoothRoadLayer.removeChildren();
     this.smoothRoadLayer.addChild(buildSmoothRoadNetworkGraphics());
     this.groundPlaneInner.addChild(this.smoothRoadLayer);
+    this.groundPlaneInner.addChild(this.buildingAoLayer);
     this.groundPlaneInner.addChild(this.decalLayer);
     this.groundPlaneInner.addChild(this.waterDecalLayer);
-    this.groundPlaneInner.addChild(this.wetReflectionPool.container);
     this.groundPlaneInner.addChild(this.shadowLayer);
     this.groundPlaneInner.addChild(this.interiorAoLayer);
     this.groundPlaneInner.addChild(this.rugLayer);
@@ -804,6 +819,7 @@ export class IsometricRenderer {
     this.groundPlaneInner.addChild(this.atmosphere.cloudShadowLayer);
 
     this.worldContainer.addChild(this.groundPlaneOuter);
+    this.worldContainer.addChild(this.wetReflectionPool.container);
     this.worldContainer.addChild(this.vehicleEffects.graphics);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
@@ -1009,13 +1025,13 @@ export class IsometricRenderer {
       this.shadowLayer,
       shadowParams,
       snapshot,
-      this.builtChunks.values(),
+      this.builtChunkList,
       this.getGroundViewBounds(280),
     );
     renderInteriorWallAo(
       this.interiorAoLayer,
       snapshot,
-      this.builtChunks.values(),
+      this.builtChunkList,
       this.visibleTilesSet,
       this.exploredTilesSet,
       this.litRoomsSet,
@@ -1088,11 +1104,19 @@ export class IsometricRenderer {
     return b.maxX >= v.minX && b.minX <= v.maxX && b.maxY >= v.minY && b.minY <= v.maxY;
   }
 
+  private rebuildBuiltChunkList(): void {
+    this.builtChunkList.length = 0;
+    for (const built of this.builtChunks.values()) {
+      this.builtChunkList.push(built);
+    }
+  }
+
   private clearAllChunks(): void {
     for (const built of this.builtChunks.values()) {
       this.destroyBuiltChunk(built);
     }
     this.builtChunks.clear();
+    this.builtChunkList.length = 0;
   }
 
   private destroyBuiltChunk(built: BuiltChunk): void {
@@ -1106,6 +1130,9 @@ export class IsometricRenderer {
     this.groundLayer.removeChild(built.interiorGroundContainer);
     built.interiorGroundContainer.destroy({ children: true });
 
+    this.buildingAoLayer.removeChild(built.buildingShadows);
+    built.buildingShadows.destroy();
+
     this.decalLayer.removeChild(built.decalGraphics);
     built.decalGraphics.destroy();
     for (const rug of built.rugItems) {
@@ -1117,8 +1144,12 @@ export class IsometricRenderer {
       item.destroy({ children: true });
     }
     for (const roof of built.roofs) {
-      this.roofLayer.removeChild(roof.container);
+      this.depthLayer.removeChild(roof.container);
       roof.container.destroy({ children: true });
+      for (const att of roof.attachments) {
+        this.depthLayer.removeChild(att.container);
+        att.container.destroy({ children: true });
+      }
     }
   }
 
@@ -1135,12 +1166,14 @@ export class IsometricRenderer {
       chunkMap.set(key, chunk);
     }
 
+    let chunksChanged = false;
     for (let i = 0; i < visibleChunks.length; i += 1) {
       const chunk = visibleChunks[i]!;
       const key = chunkKey(chunk.cx, chunk.cy);
       if (!this.builtChunks.has(key)) {
         const built = this.buildChunk(chunk, chunkMap);
         this.builtChunks.set(key, built);
+        chunksChanged = true;
       }
     }
 
@@ -1148,7 +1181,12 @@ export class IsometricRenderer {
       if (!activeKeys.has(key)) {
         this.destroyBuiltChunk(built);
         this.builtChunks.delete(key);
+        chunksChanged = true;
       }
+    }
+
+    if (chunksChanged) {
+      this.rebuildBuiltChunkList();
     }
   }
 
@@ -1256,7 +1294,7 @@ export class IsometricRenderer {
         // Legacy 1-tile buildings (only when not part of a multi-tile BuildingFootprint)
         if (kind === 'building' && !findBuildingForTile(chunk.buildings, tx, ty)) {
           const itemContainer = new Container();
-          itemContainer.zIndex = (tx + ty) * 10 + 5;
+          itemContainer.zIndex = tileDepth(tx, ty, this.projection, 5);
           const g = new Graphics();
           const poi = poiMap.get(tKey);
           if (poi) {
@@ -1293,7 +1331,20 @@ export class IsometricRenderer {
       if (nlx < 0 || nlx >= CHUNK_SIZE || nly < 0 || nly >= CHUNK_SIZE) {
         return null;
       }
-      return targetChunk.tiles[nly * CHUNK_SIZE + nlx] ?? null;
+      const rawKind = targetChunk.tiles[nly * CHUNK_SIZE + nlx] ?? null;
+      if (
+        (rawKind === 'road' || rawKind === 'sidewalk') &&
+        targetChunk.rooms[tileKey(ntx, nty)] === undefined &&
+        isTileInSmoothRoadCorridor(ntx, nty)
+      ) {
+        const nearBuilding = targetChunk.buildings.some(
+          (b) => ntx >= b.minTx - 1 && ntx <= b.maxTx + 1 && nty >= b.minTy - 1 && nty <= b.maxTy + 1,
+        );
+        if (!nearBuilding) {
+          return 'grass';
+        }
+      }
+      return rawKind;
     };
 
     const edgeBlendGraphics = new Graphics();
@@ -1339,7 +1390,7 @@ export class IsometricRenderer {
     outdoorGroundContainer.addChild(turfMacroGraphics);
 
     const buildingShadows = bakeBuildingShadows(chunk.buildings, chunk.rooms);
-    outdoorGroundContainer.addChild(buildingShadows);
+    this.buildingAoLayer.addChild(buildingShadows);
 
     this.groundLayer.addChild(outdoorGroundContainer);
     if (outdoorGroundContainer.children.length > 0) {
@@ -1564,16 +1615,19 @@ export class IsometricRenderer {
       furniture.push(visual);
     }
 
-    // 4. Independent 3D roof containers + garden decorations per building
+    // 4. Independent 3D roof containers + depth-sorted facade attachments + garden decorations per building
     for (const b of chunk.buildings) {
       const roofContainer = new Container();
-      const d0 = tileDepth(b.minTx, b.minTy, this.projection, 0);
-      const d1 = tileDepth(b.maxTx, b.minTy, this.projection, 0);
-      const d2 = tileDepth(b.maxTx, b.maxTy, this.projection, 0);
-      const d3 = tileDepth(b.minTx, b.maxTy, this.projection, 0);
-      roofContainer.zIndex = Math.max(d0, d1, d2, d3);
+      roofContainer.zIndex = computeBuildingRoofZIndex(
+        b.minTx,
+        b.maxTx,
+        b.minTy,
+        b.maxTy,
+        this.projection,
+      );
       const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
       const theme = BUILDING_ARCHETYPE_THEME[b.kind];
+      const attachments: BuildingDepthAttachment[] = [];
 
       if (theme.roofType === 'pitched_residential') {
         const pitchedHandle = buildPitchedResidentialRoof(
@@ -1591,6 +1645,7 @@ export class IsometricRenderer {
           pitchedHandle,
           rooftopFlags,
           this.projection,
+          attachments,
         );
       } else {
         decorateBuildingRoof(
@@ -1601,6 +1656,7 @@ export class IsometricRenderer {
           undefined,
           rooftopFlags,
           this.projection,
+          attachments,
         );
       }
 
@@ -1639,7 +1695,10 @@ export class IsometricRenderer {
       const anchorTy = (b.minTy + b.maxTy) * 0.5;
       const anchorWorld = tileToWorld(anchorTx, anchorTy, 0, this.projection);
 
-      this.roofLayer.addChild(roofContainer);
+      this.depthLayer.addChild(roofContainer);
+      for (let a = 0; a < attachments.length; a += 1) {
+        this.depthLayer.addChild(attachments[a]!.container);
+      }
       const roofRef: BuildingRoofRef = {
         buildingId: b.id,
         building: b,
@@ -1653,6 +1712,7 @@ export class IsometricRenderer {
         builtOriginX: anchorWorld.x,
         builtOriginY: anchorWorld.y,
         container: roofContainer,
+        attachments,
         groundDetails,
         gardenGraphics,
         alpha: 1,
@@ -1708,7 +1768,8 @@ export class IsometricRenderer {
       } else if (prop.kind === 'traffic_light') {
         const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
         const [armU, armV] = facingToLightArm(prop.facing);
-        const armDelta = projectTileDelta(armU, armV, 0, this.projection);
+        const headDelta = projectTileDelta(armU, armV, 46, this.projection);
+        const lens = computeTrafficLightLensYs(pos.y + headDelta.y, this.projection.zScale);
         const axis: TrafficLightAxis =
           prop.metadata?.axis === 'ns' || prop.metadata?.axis === 'ew'
             ? prop.metadata.axis
@@ -1722,10 +1783,10 @@ export class IsometricRenderer {
           y: pos.y,
           armU,
           armV,
-          lensX: pos.x + armDelta.x,
-          lensRedY: pos.y + armDelta.y - 45.5 * this.projection.zScale,
-          lensYellowY: pos.y + armDelta.y - 41 * this.projection.zScale,
-          lensGreenY: pos.y + armDelta.y - 36.5 * this.projection.zScale,
+          lensX: pos.x + headDelta.x,
+          lensRedY: lens.redY,
+          lensYellowY: lens.yellowY,
+          lensGreenY: lens.greenY,
           axis,
         });
       } else if (prop.kind === 'vending_machine') {
@@ -1802,6 +1863,7 @@ export class IsometricRenderer {
       lastTier2Pitch: this.projection.pitch,
       outdoorGroundContainer,
       interiorGroundContainer,
+      buildingShadows,
       decalGraphics,
       rugItems,
       depthItems,
@@ -1968,11 +2030,18 @@ export class IsometricRenderer {
           const dx = curAnchor.x - roof.builtOriginX;
           const dy = curAnchor.y - roof.builtOriginY;
           roof.container.position.set(dx, dy);
-          const d0 = tileDepth(roof.minTx, roof.minTy, proj, 0);
-          const d1 = tileDepth(roof.maxTx, roof.minTy, proj, 0);
-          const d2 = tileDepth(roof.maxTx, roof.maxTy, proj, 0);
-          const d3 = tileDepth(roof.minTx, roof.maxTy, proj, 0);
-          roof.container.zIndex = Math.max(d0, d1, d2, d3);
+          roof.container.zIndex = computeBuildingRoofZIndex(
+            roof.minTx,
+            roof.maxTx,
+            roof.minTy,
+            roof.maxTy,
+            proj,
+          );
+          for (let a = 0; a < roof.attachments.length; a += 1) {
+            const att = roof.attachments[a]!;
+            att.container.position.set(dx, dy);
+            att.container.zIndex = computeAttachmentZIndex(att, proj);
+          }
 
           roof.groundDetails.stoop.position.set(dx, dy);
           roof.groundDetails.downspout.position.set(dx, dy);
@@ -2025,13 +2094,14 @@ export class IsometricRenderer {
         for (let i = 0; i < built.trafficLights.length; i += 1) {
           const tl = built.trafficLights[i]!;
           const p = tileToWorld(tl.tx, tl.ty, 0, proj);
-          const armDelta = projectTileDelta(tl.armU, tl.armV, 0, proj);
+          const headDelta = projectTileDelta(tl.armU, tl.armV, 46, proj);
+          const lens = computeTrafficLightLensYs(p.y + headDelta.y, proj.zScale);
           tl.x = p.x;
           tl.y = p.y;
-          tl.lensX = p.x + armDelta.x;
-          tl.lensRedY = p.y + armDelta.y - 45.5 * proj.zScale;
-          tl.lensYellowY = p.y + armDelta.y - 41 * proj.zScale;
-          tl.lensGreenY = p.y + armDelta.y - 36.5 * proj.zScale;
+          tl.lensX = p.x + headDelta.x;
+          tl.lensRedY = lens.redY;
+          tl.lensYellowY = lens.yellowY;
+          tl.lensGreenY = lens.greenY;
         }
 
         for (let i = 0; i < built.kioskLights.length; i += 1) {
@@ -2103,7 +2173,7 @@ export class IsometricRenderer {
         }
       }
 
-      // 2b. Rebuild 3D roofs, rooftop flags, building ground details, and gardens
+      // 2b. Rebuild 3D roofs, depth-sorted facade attachments, rooftop flags, building ground details, and gardens
       built.rooftopFlags.length = 0;
       for (let i = 0; i < built.roofs.length; i += 1) {
         const roof = built.roofs[i]!;
@@ -2111,6 +2181,13 @@ export class IsometricRenderer {
         for (let c = 0; c < oldChildren.length; c += 1) {
           oldChildren[c]!.destroy({ children: true });
         }
+        for (let a = 0; a < roof.attachments.length; a += 1) {
+          const oldAtt = roof.attachments[a]!;
+          this.depthLayer.removeChild(oldAtt.container);
+          oldAtt.container.destroy({ children: true });
+        }
+        roof.attachments.length = 0;
+
         const rebuiltAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
         roof.builtOriginX = rebuiltAnchor.x;
         roof.builtOriginY = rebuiltAnchor.y;
@@ -2139,6 +2216,7 @@ export class IsometricRenderer {
             pitchedHandle,
             built.rooftopFlags,
             proj,
+            roof.attachments,
           );
         } else {
           decorateBuildingRoof(
@@ -2149,7 +2227,14 @@ export class IsometricRenderer {
             undefined,
             built.rooftopFlags,
             proj,
+            roof.attachments,
           );
+        }
+        for (let a = 0; a < roof.attachments.length; a += 1) {
+          const att = roof.attachments[a]!;
+          att.container.alpha = att.fadesWithRoof ? roof.alpha : 1;
+          att.container.visible = att.fadesWithRoof ? roof.container.visible : true;
+          this.depthLayer.addChild(att.container);
         }
         drawBuildingGroundDetails(roof.groundDetails, roof.building, proj);
         if (roof.gardenGraphics) {
@@ -2263,15 +2348,26 @@ export class IsometricRenderer {
         activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId);
 
       built.outdoorGroundContainer.visible = inView;
+      built.buildingShadows.visible = inView;
       built.decalGraphics.visible = inView;
       built.interiorGroundContainer.visible = inView || chunkHasActiveBuilding;
 
-      // 1. Per-building roof fade
+      // 1. Per-building roof & depth-sorted attachment fade
       for (const roof of built.roofs) {
         const targetAlpha = activeBuildingId === roof.buildingId ? 0 : 1;
         roof.alpha += (targetAlpha - roof.alpha) * lerpRate;
         roof.container.alpha = roof.alpha;
-        roof.container.visible = (inView || chunkHasActiveBuilding) && roof.alpha > 0.02;
+        const roofVisible = (inView || chunkHasActiveBuilding) && roof.alpha > 0.02;
+        roof.container.visible = roofVisible;
+        for (let a = 0; a < roof.attachments.length; a += 1) {
+          const att = roof.attachments[a]!;
+          if (att.fadesWithRoof) {
+            att.container.alpha = roof.alpha;
+            att.container.visible = roofVisible;
+          } else {
+            att.container.visible = inView || chunkHasActiveBuilding;
+          }
+        }
       }
 
       if (!inView && !chunkHasActiveBuilding) {
@@ -2920,7 +3016,7 @@ export class IsometricRenderer {
           castShadowActive,
           speechMode,
           socialBobPhase:
-            speechMode === 'plaza_social' ? this.animTime * 3.2 + (npc.tileX + npc.tileY) : 0,
+            speechMode === 'plaza_social' ? this.simEffectTime * 3.2 + (npc.tileX + npc.tileY) : 0,
           camYaw: proj.yaw,
           camPitch: proj.pitch,
         },
@@ -3057,7 +3153,6 @@ export class IsometricRenderer {
     const pitchRatio = proj.sinPitch * 2;
     const zScale = proj.zScale;
     const viewBounds = this.getViewBounds(240);
-    const groundViewBounds = this.getGroundViewBounds(240);
 
     // 1. Streetlamps & lantern_posts (frustum culled, soft volumetric + ground pool + wet reflection)
     if (e > 0.02) {
@@ -3095,14 +3190,14 @@ export class IsometricRenderer {
               0xfde68a,
               0.26 * e,
             );
-            // Soft downward volumetric light cone (scales with pitch zScale)
+            // Soft downward volumetric light cone (linear in pitch zScale)
             if (zScale > 0.08) {
               this.lightPool.emit(
                 tex.light_cone_down,
                 sl.headX,
                 sl.headY,
                 78,
-                Math.max(40, sl.y - sl.headY + 12) * zScale,
+                computeLightConeHeight(sl.y, sl.headY, zScale, 'streetlamp'),
                 0xfef08a,
                 0.20 * e * Math.min(1, zScale),
                 0.5,
@@ -3116,13 +3211,12 @@ export class IsometricRenderer {
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.1 + sl.tx * 0.7 + sl.ty);
-              const gp = tileToWorld(sl.tx, sl.ty, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                gp.x,
-                gp.y + 4,
+                sl.x,
+                sl.y + 4 * pitchRatio,
                 42,
-                104,
+                104 * pitchRatio,
                 0xf59e0b,
                 0.34 * wetStrength * e * shimmer,
                 0.5,
@@ -3154,7 +3248,7 @@ export class IsometricRenderer {
                 sl.headX,
                 sl.headY,
                 52,
-                Math.max(30, sl.y - sl.headY + 10) * zScale,
+                computeLightConeHeight(sl.y, sl.headY, zScale, 'lantern_post'),
                 0xfef3c7,
                 0.17 * e * Math.min(1, zScale),
                 0.5,
@@ -3167,13 +3261,12 @@ export class IsometricRenderer {
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.9 + sl.tx + sl.ty * 0.6);
-              const gp = tileToWorld(sl.tx, sl.ty, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                gp.x,
-                gp.y + 4,
+                sl.x,
+                sl.y + 4 * pitchRatio,
                 32,
-                82,
+                82 * pitchRatio,
                 0xfb923c,
                 0.28 * wetStrength * e * shimmer,
                 0.5,
@@ -3277,13 +3370,13 @@ export class IsometricRenderer {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.0 + wl.lateNightHash);
               const midTx = (wl.side === 'west' ? wl.tx - 0.5 : wl.tx) + wl.outNx * 0.42;
               const midTy = (wl.side === 'north' ? wl.ty - 0.5 : wl.ty) + wl.outNy * 0.42;
-              const gp = tileToWorld(midTx, midTy, 0, DEFAULT_PROJECTION);
+              const gp = tileToWorld(midTx, midTy, 0, proj);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
                 gp.x,
-                gp.y + 3,
+                gp.y + 3 * pitchRatio,
                 28,
-                64,
+                64 * pitchRatio,
                 0xfde68a,
                 0.22 * wetStrength * e * shimmer,
                 0.5,
@@ -3327,13 +3420,13 @@ export class IsometricRenderer {
               (this.getOutdoorTileFlags(sg.groundTx, sg.groundTy) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.7 + sg.groundTx);
-              const gp = tileToWorld(sg.signTx, sg.signTy, 0, DEFAULT_PROJECTION);
+              const gp = tileToWorld(sg.signTx, sg.signTy, 0, proj);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
                 gp.x,
                 gp.y,
                 40,
-                78,
+                78 * pitchRatio,
                 sg.color,
                 0.26 * wetStrength * e * shimmer,
                 0.5,
@@ -3372,13 +3465,12 @@ export class IsometricRenderer {
             wetStrength > 0.02 &&
             (this.getOutdoorTileFlags(kl.tx, kl.ty) & OUTDOOR_WET_PAVED) !== 0
           ) {
-            const gp = tileToWorld(kl.tx, kl.ty, 0, DEFAULT_PROJECTION);
             this.wetReflectionPool.emit(
               tex.light_wet_reflection,
-              gp.x + 4,
-              gp.y + 10,
+              kl.x + 4,
+              kl.y + 10 * pitchRatio,
               24,
-              54,
+              54 * pitchRatio,
               kl.color,
               0.24 * wetStrength * e,
               0.5,
@@ -3424,13 +3516,12 @@ export class IsometricRenderer {
             wetStrength > 0.02 &&
             (this.getOutdoorTileFlags(tl.tx, tl.ty) & OUTDOOR_WET_PAVED) !== 0
           ) {
-            const gp = tileToWorld(tl.tx, tl.ty, 0, DEFAULT_PROJECTION);
             this.wetReflectionPool.emit(
               tex.light_wet_reflection,
-              gp.x,
-              gp.y + 4,
+              tl.x,
+              tl.y + 4 * pitchRatio,
               26,
-              64,
+              64 * pitchRatio,
               color,
               0.22 * wetStrength * e,
               0.5,
@@ -3627,14 +3718,14 @@ export class IsometricRenderer {
             car.x + Math.cos(car.heading) * 0.9,
             car.y + Math.sin(car.heading) * 0.9,
             0,
-            DEFAULT_PROJECTION,
+            proj,
           );
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
             gp.x,
             gp.y,
             44,
-            72,
+            72 * pitchRatio,
             0xfef08a,
             0.30 * wetStrength * carHeadlightStrength,
             0.5,
@@ -3661,14 +3752,14 @@ export class IsometricRenderer {
             car.x - Math.cos(car.heading) * 0.9,
             car.y - Math.sin(car.heading) * 0.9,
             0,
-            DEFAULT_PROJECTION,
+            proj,
           );
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
             gp.x,
             gp.y,
             34,
-            58,
+            58 * pitchRatio,
             tailColor,
             (car.brakeLightsOn ? 0.34 : 0.20) * wetStrength * tailStrength,
             0.5,
@@ -3689,7 +3780,7 @@ export class IsometricRenderer {
       const skySheenAlpha = 0.14 * wetStrength * (1 - ambientGrade.nightFactor * 0.55);
       if (skySheenAlpha > 0.015) {
         for (const built of this.builtChunks.values()) {
-          if (!IsometricRenderer.intersectsView(built.groundBounds, groundViewBounds)) {
+          if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
             continue;
           }
           const originTx = built.chunk.cx * CHUNK_SIZE;
@@ -3708,12 +3799,12 @@ export class IsometricRenderer {
               if ((this.getOutdoorTileFlags(tx, ty) & OUTDOOR_WET_PAVED) === 0) {
                 continue;
               }
-              const pos = tileToWorld(tx, ty, 0, DEFAULT_PROJECTION);
+              const pos = tileToWorld(tx, ty, 0, proj);
               if (
-                pos.x < groundViewBounds.minX ||
-                pos.x > groundViewBounds.maxX ||
-                pos.y < groundViewBounds.minY ||
-                pos.y > groundViewBounds.maxY
+                pos.x < viewBounds.minX ||
+                pos.x > viewBounds.maxX ||
+                pos.y < viewBounds.minY ||
+                pos.y > viewBounds.maxY
               ) {
                 continue;
               }
@@ -3723,7 +3814,7 @@ export class IsometricRenderer {
                 pos.x,
                 pos.y,
                 56,
-                26,
+                26 * pitchRatio,
                 0x93c5fd,
                 skySheenAlpha * shimmer,
               );
@@ -3841,9 +3932,12 @@ export class IsometricRenderer {
 
   private updateHoldSteering(dtSeconds: number): void {
     if (
-      this.mapNavigationMode ||
-      this.isOrbitDragging ||
-      this.activePointers.size !== 1 ||
+      !shouldAllowSinglePointerSteer(
+        this.activePointers.size,
+        this.hadMultiTouch,
+        this.isOrbitDragging,
+        this.mapNavigationMode,
+      ) ||
       !this.holdClientPos
     ) {
       return;
@@ -3877,7 +3971,11 @@ export class IsometricRenderer {
   };
 
   private readonly handlePointerDown = (e: PointerEvent) => {
-    this.app.canvas.setPointerCapture(e.pointerId);
+    try {
+      this.app.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic or already-cancelled pointers on mobile browsers
+    }
 
     // Desktop orbit drag: Right-click (2), Middle-click (1), or Alt + Left-click (0)
     if (
@@ -3889,6 +3987,7 @@ export class IsometricRenderer {
         this.lastPanPoint = null;
         this.lastSteerTile = null;
         this.dragMoved = false;
+        this.hadMultiTouch = false;
       }
       this.isOrbitDragging = true;
       this.orbitPointerId = e.pointerId;
@@ -3899,6 +3998,7 @@ export class IsometricRenderer {
     }
 
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.hadMultiTouch = nextHadMultiTouchState(this.hadMultiTouch, this.activePointers.size);
 
     if (this.activePointers.size === 1) {
       this.dragStart = { x: e.clientX, y: e.clientY };
@@ -3910,7 +4010,7 @@ export class IsometricRenderer {
       this.lastSteerTile = null;
       this.lastTwoFinger = null;
       this.twoFingerMemory = createTwoFingerMemory();
-    } else if (this.activePointers.size === 2) {
+    } else if (this.activePointers.size >= 2) {
       this.dragMoved = true;
       this.isSteering = false;
       this.holdClientPos = null;
@@ -3942,6 +4042,7 @@ export class IsometricRenderer {
     }
     if (e.pointerType === 'mouse' && e.buttons === 0) {
       this.activePointers.delete(e.pointerId);
+      this.hadMultiTouch = nextHadMultiTouchState(this.hadMultiTouch, this.activePointers.size);
       if (this.activePointers.size === 0) {
         this.dragStart = null;
         this.lastPanPoint = null;
@@ -3972,10 +4073,10 @@ export class IsometricRenderer {
     }
 
     if (this.activePointers.size === 1 && this.dragStart && this.lastPanPoint) {
-      this.holdClientPos = { x: e.clientX, y: e.clientY };
       const totalDist = Math.hypot(e.clientX - this.dragStart.x, e.clientY - this.dragStart.y);
 
       if (this.mapNavigationMode) {
+        this.holdClientPos = { x: e.clientX, y: e.clientY };
         if (totalDist > TAP_THRESHOLD_PX) {
           this.dragMoved = true;
           this.followPlayer = false;
@@ -3987,7 +4088,15 @@ export class IsometricRenderer {
           this.camTx = Math.max(-2, Math.min(WORLD_SIZE_TILES + 2, this.camTx - tileDelta.dTx));
           this.camTy = Math.max(-2, Math.min(WORLD_SIZE_TILES + 2, this.camTy - tileDelta.dTy));
         }
-      } else {
+      } else if (
+        shouldAllowSinglePointerSteer(
+          this.activePointers.size,
+          this.hadMultiTouch,
+          this.isOrbitDragging,
+          this.mapNavigationMode,
+        )
+      ) {
+        this.holdClientPos = { x: e.clientX, y: e.clientY };
         if (totalDist > TAP_THRESHOLD_PX) {
           this.dragMoved = true;
           this.isSteering = true;
@@ -4108,14 +4217,18 @@ export class IsometricRenderer {
     const proj = this.projection;
     const zOverlayScale = Math.max(0.35, proj.zScale);
     const events = snapshot.worldFeedbackEvents ?? [];
+    if (this.seenFeedbackIds.size > 64) {
+      pruneSeenFeedbackIds(
+        this.seenFeedbackIds,
+        events.map((ev) => ev.id),
+        64,
+      );
+    }
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i]!;
       const key = String(ev.id);
       if (this.seenFeedbackIds.has(key)) {
         continue;
-      }
-      if (this.seenFeedbackIds.size > 64) {
-        this.seenFeedbackIds.clear();
       }
       this.seenFeedbackIds.add(key);
 
@@ -4258,7 +4371,7 @@ export class IsometricRenderer {
     const wx = (sx - this.worldContainer.position.x) / this.zoom;
     const wy = (sy - this.worldContainer.position.y) / this.zoom;
     const hitOffsetY = 8 * this.projection.zScale;
-    const hitRadius = Math.max(18, 28);
+    const hitRadius = 28;
     return Math.hypot(wx - this.lastCarPos.x, wy - (this.lastCarPos.y - hitOffsetY)) <= hitRadius;
   }
 
@@ -4281,9 +4394,11 @@ export class IsometricRenderer {
     const wasSingleTap =
       e.type === 'pointerup' &&
       this.activePointers.size === 1 &&
+      !this.hadMultiTouch &&
       !this.dragMoved &&
       !this.isSteering;
     this.activePointers.delete(e.pointerId);
+    this.hadMultiTouch = nextHadMultiTouchState(this.hadMultiTouch, this.activePointers.size);
 
     if (wasSingleTap && !this.mapNavigationMode) {
       if (this.isParkedCarTapped(e.clientX, e.clientY) && this.callbacks.onCarTap) {
@@ -4311,6 +4426,7 @@ export class IsometricRenderer {
       this.lastTwoFinger = null;
       this.twoFingerMemory = createTwoFingerMemory();
       this.dragMoved = false;
+      this.hadMultiTouch = false;
     } else if (this.activePointers.size === 1) {
       const remaining = Array.from(this.activePointers.values())[0]!;
       this.dragStart = { ...remaining };
@@ -4338,6 +4454,7 @@ export class IsometricRenderer {
     this.orbitPointerId = null;
     this.lastOrbitPoint = null;
     this.activePointers.clear();
+    this.hadMultiTouch = false;
     this.dragStart = null;
     this.lastPanPoint = null;
     this.holdClientPos = null;

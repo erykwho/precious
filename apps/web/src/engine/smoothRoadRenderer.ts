@@ -233,12 +233,14 @@ export function buildSmoothRoadNetworkGraphics(): Graphics {
     }
   }
 
-  // Subtle perpendicular concrete sidewalk expansion joints along each curve
+  // Subtle perpendicular concrete sidewalk expansion joints along each curve (batched into 1 stroke)
+  let hasExpansionJoints = false;
   for (const road of roads) {
     let accumDist = 0;
     const jointSpacing = 1.6;
     const innerR = road.halfWidth + 0.55;
     const outerR = road.halfWidth + 2.12;
+    const midR = (innerR + outerR) * 0.5;
     for (let i = 1; i < road.points.length; i += 1) {
       const p0 = road.points[i - 1]!;
       const p1 = road.points[i]!;
@@ -246,26 +248,32 @@ export function buildSmoothRoadNetworkGraphics(): Graphics {
       accumDist += segLen;
       if (accumDist >= jointSpacing) {
         accumDist -= jointSpacing;
-        if (isInsideOtherRoad(p1, road.id, roads)) continue;
         const nx = -(p1.y - p0.y) / (segLen || 1);
         const ny = (p1.x - p0.x) / (segLen || 1);
         for (const side of [-1, 1] as const) {
-          const a = tileToWorld(
-            p1.x + nx * innerR * side,
-            p1.y + ny * innerR * side,
-            0,
-            DEFAULT_PROJECTION,
-          );
+          const innerPt = { x: p1.x + nx * innerR * side, y: p1.y + ny * innerR * side };
+          const midPt = { x: p1.x + nx * midR * side, y: p1.y + ny * midR * side };
+          if (
+            isInsideOtherRoad(innerPt, road.id, roads) ||
+            isInsideOtherRoad(midPt, road.id, roads)
+          ) {
+            continue;
+          }
+          const a = tileToWorld(innerPt.x, innerPt.y, 0, DEFAULT_PROJECTION);
           const b = tileToWorld(
             p1.x + nx * outerR * side,
             p1.y + ny * outerR * side,
             0,
             DEFAULT_PROJECTION,
           );
-          g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: 0x475569, width: 1, alpha: 0.24 });
+          g.moveTo(a.x, a.y).lineTo(b.x, b.y);
+          hasExpansionJoints = true;
         }
       }
     }
+  }
+  if (hasExpansionJoints) {
+    g.stroke({ color: 0x475569, width: 1, alpha: 0.24 });
   }
 
   // Pass 2: Crisp continuous raised concrete curbs & dark gutter rims
@@ -296,7 +304,7 @@ export function buildSmoothRoadNetworkGraphics(): Graphics {
     }
   }
 
-  // Subtle curved outer white shoulder lines along road edges (skipping intersections)
+  // Subtle curved outer white shoulder lines along road edges (skipping intersections at offset shoulder points)
   for (const road of roads) {
     const edgeOffset = road.halfWidth + 0.08;
     for (const side of [-1, 1] as const) {
@@ -305,16 +313,17 @@ export function buildSmoothRoadNetworkGraphics(): Graphics {
         const prev = road.points[Math.max(0, i - 1)]!;
         const curr = road.points[i]!;
         const next = road.points[Math.min(road.points.length - 1, i + 1)]!;
-        if (isInsideOtherRoad(curr, road.id, roads)) {
-          penDown = false;
-          continue;
-        }
         const tx = next.x - prev.x;
         const ty = next.y - prev.y;
         const len = Math.hypot(tx, ty) || 1;
         const nx = (-ty / len) * edgeOffset * side;
         const ny = (tx / len) * edgeOffset * side;
-        const p = tileToWorld(curr.x + nx, curr.y + ny, 0, DEFAULT_PROJECTION);
+        const shoulderPt = { x: curr.x + nx, y: curr.y + ny };
+        if (isInsideOtherRoad(shoulderPt, road.id, roads)) {
+          penDown = false;
+          continue;
+        }
+        const p = tileToWorld(shoulderPt.x, shoulderPt.y, 0, DEFAULT_PROJECTION);
         if (!penDown) {
           g.moveTo(p.x, p.y);
           penDown = true;
