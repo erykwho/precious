@@ -2087,7 +2087,7 @@ export class GameEngine {
 
       const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
       const hourFloat = this.clock.hour + this.clock.minute / 60;
-      const activeNpcs = this.npcManager.getSnapshots();
+      const activeNpcPositions = this.npcManager.getOutdoorPositions();
       this.trafficManager.step(this.world, npcDt, {
         elapsedMinutes: this.clock.elapsedMinutes,
         hour: hourFloat,
@@ -2099,7 +2099,7 @@ export class GameEngine {
         carY: this.car.y,
         carHeading: this.car.heading,
         carSpeed: this.car.speed,
-        pedestrians: activeNpcs,
+        pedestrians: activeNpcPositions,
         residents: this.npcManager.getPopulationCensus(this.world).residents,
       });
 

@@ -264,11 +264,14 @@ const PROCEDURAL_NAME_STRIDE = 1097;
  * name permutation over rich Portuguese pools. Zero `Math.random()`.
  */
 export function generateProceduralPersona(seedHash: number, index: number): NpcPersona {
-  const safeIndex = Math.max(NPC_PERSONAS.length, Math.floor(index));
+  const finiteSeed = Number.isFinite(seedHash) ? Math.trunc(seedHash) : 0;
+  const finiteIndex = Number.isFinite(index) ? Math.floor(index) : NPC_PERSONAS.length;
+  const safeIndex = Math.max(NPC_PERSONAS.length, finiteIndex);
   const procIdx = safeIndex - NPC_PERSONAS.length;
-  const rng = createPrng(hashCoords(seedHash ^ 0x4b7d, safeIndex, 17));
+  const rng = createPrng(hashCoords(finiteSeed ^ 0x4b7d, safeIndex, 17));
 
-  const startOffset = ((seedHash % PROCEDURAL_NAME_COMBOS) + PROCEDURAL_NAME_COMBOS) % PROCEDURAL_NAME_COMBOS;
+  const startOffset =
+    ((finiteSeed % PROCEDURAL_NAME_COMBOS) + PROCEDURAL_NAME_COMBOS) % PROCEDURAL_NAME_COMBOS;
   const cycle = Math.floor(procIdx / PROCEDURAL_NAME_COMBOS);
   const slot = (startOffset + (procIdx % PROCEDURAL_NAME_COMBOS) * PROCEDURAL_NAME_STRIDE) % PROCEDURAL_NAME_COMBOS;
   const firstName = PROCEDURAL_FIRST_NAMES[Math.floor(slot / PROCEDURAL_SURNAMES.length)]!;
@@ -308,7 +311,8 @@ export function generateProceduralPersona(seedHash: number, index: number): NpcP
  * deterministic procedural persona (`npc_0101`+) for indices >= 100.
  */
 export function getResidentPersona(seedHash: number, index: number): NpcPersona {
-  const safeIndex = Math.max(0, Math.floor(index));
+  const finiteIndex = Number.isFinite(index) ? Math.floor(index) : 0;
+  const safeIndex = Math.max(0, finiteIndex);
   if (safeIndex < NPC_PERSONAS.length) {
     return NPC_PERSONAS[safeIndex]!;
   }

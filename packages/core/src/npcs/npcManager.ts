@@ -199,6 +199,8 @@ interface PendingNpcDestination {
 
 interface InternalNpc {
   id: string;
+  censusIndex: number;
+  householdSlot: number;
   persona: NpcPersona;
   homeBuildingId: string;
   homeDoorTile: TileCoord;
@@ -270,6 +272,8 @@ interface PathfindBudget {
 export class NpcManager {
   private readonly seedHash: number;
   private readonly npcs = new Map<string, InternalNpc>();
+  private readonly outdoorPositionsScratch: Array<{ x: number; y: number }> = [];
+  private readonly stepOutdoorPositionsScratch: Array<{ id: string; x: number; y: number }> = [];
   private census: CityPopulationCensus | null = null;
   private poiIndex: CityPoiIndex | null = null;
   private lastStepPathfinds = 0;
@@ -358,13 +362,16 @@ export class NpcManager {
 
   /**
    * Deterministic daytime wake scattering: spreads waking household members across
-   * nearby walkable outdoor `sidewalk` / `park` tiles within ~10 tiles of home so
-   * multiple residents of the same house don't stack on one door tile.
+   * nearby walkable outdoor `sidewalk` / `park` tiles within 7 tiles of home and
+   * safely inside `(NPC_DESPAWN_RADIUS_TILES - 2)` of the player so waking never
+   * exceeds LOD hysteresis.
    */
   private pickWakeTile(
     world: WorldMap,
     record: ResidentRecord,
     hour: number,
+    playerTx: number,
+    playerTy: number,
     occupiedTiles: Set<string>,
   ): TileCoord {
     const door = record.homeDoorTile;
@@ -379,12 +386,19 @@ export class NpcManager {
       hashCoords(this.seedHash ^ 0x51a3, record.censusIndex * 17 + hourBucket, door.tx * 31 + door.ty),
     );
     const scatterRadius = record.householdSlot === 0 ? 4 : 10;
+    const maxPlayerDistSq = (NPC_DESPAWN_RADIUS_TILES - 2) * (NPC_DESPAWN_RADIUS_TILES - 2);
 
     for (let attempt = 0; attempt < 18; attempt += 1) {
       const ox = Math.floor((rng() * 2 - 1) * scatterRadius);
       const oy = Math.floor((rng() * 2 - 1) * scatterRadius);
       const tx = door.tx + ox;
       const ty = door.ty + oy;
+      const pdx = tx - playerTx;
+      const pdy = ty - playerTy;
+      const pDistSq = pdx * pdx + pdy * pdy;
+      if (pDistSq > maxPlayerDistSq || pDistSq < 16) {
+        continue;
+      }
       const key = `${tx},${ty}`;
       if (occupiedTiles.has(key)) {
         continue;
@@ -483,10 +497,12 @@ export class NpcManager {
       );
       const wakeTile = isNight
         ? { tx: record.homeDoorTile.tx, ty: record.homeDoorTile.ty }
-        : this.pickWakeTile(world, record, hour, occupiedTiles);
+        : this.pickWakeTile(world, record, hour, playerTx, playerTy, occupiedTiles);
 
       this.npcs.set(record.residentId, {
         id: record.residentId,
+        censusIndex: record.censusIndex,
+        householdSlot: record.householdSlot,
         persona: record.persona,
         homeBuildingId: record.homeBuildingId,
         homeDoorTile: { ...record.homeDoorTile },
@@ -528,13 +544,23 @@ export class NpcManager {
     const shouldShelter = isNight || isRain || isStorm;
     const pathBudget: PathfindBudget = { used: 0, limit: MAX_PATHFINDS_PER_STEP };
 
-    // Pre-snapshot outdoor NPC positions for deterministic order-independent separation
-    const outdoorPositions: Array<{ id: string; x: number; y: number }> = [];
+    // Pre-snapshot outdoor NPC positions into reusable scratch buffer for deterministic separation
+    let outdoorCount = 0;
     for (const n of this.npcs.values()) {
       if (n.activity !== 'at_home') {
-        outdoorPositions.push({ id: n.id, x: n.x, y: n.y });
+        const slot = this.stepOutdoorPositionsScratch[outdoorCount];
+        if (slot) {
+          slot.id = n.id;
+          slot.x = n.x;
+          slot.y = n.y;
+        } else {
+          this.stepOutdoorPositionsScratch.push({ id: n.id, x: n.x, y: n.y });
+        }
+        outdoorCount += 1;
       }
     }
+    this.stepOutdoorPositionsScratch.length = outdoorCount;
+    const outdoorPositions = this.stepOutdoorPositionsScratch;
 
     for (const npc of this.npcs.values()) {
       if (npc.activity === 'talking') {
@@ -743,8 +769,8 @@ export class NpcManager {
       const rng = createPrng(
         hashCoords(
           this.seedHash ^ 0x6c4b,
-          npc.homeDoorTile.tx * 37 + npc.decisionCounter * 13,
-          npc.homeDoorTile.ty * 23 + npc.tileX,
+          npc.homeDoorTile.tx * 37 + npc.decisionCounter * 13 + npc.censusIndex * 7,
+          npc.homeDoorTile.ty * 23 + npc.tileX + npc.householdSlot * 29,
         ),
       );
       const weights = getRoutineWeights(hour);
@@ -876,14 +902,17 @@ export class NpcManager {
     // 1. NPC-NPC Separation
     if (sepScale > 0) {
       const sepRadius = 0.9;
-      for (const other of outdoorPositions) {
+      const sepRadiusSq = sepRadius * sepRadius;
+      for (let idx = 0; idx < outdoorPositions.length; idx += 1) {
+        const other = outdoorPositions[idx]!;
         if (other.id === npc.id) {
           continue;
         }
         const dx = npc.x - other.x;
         const dy = npc.y - other.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < sepRadius) {
+        const distSq = dx * dx + dy * dy;
+        if (distSq < sepRadiusSq) {
+          const dist = Math.sqrt(distSq);
           if (dist > 1e-4) {
             const weight = ((sepRadius - dist) / sepRadius) * 1.4 * sepScale;
             avoidVx += (dx / dist) * weight;
@@ -900,39 +929,61 @@ export class NpcManager {
       // 2. NPC-Player Yielding & Head Look
       const pDx = npc.x - avoidance.playerX;
       const pDy = npc.y - avoidance.playerY;
-      const pDist = Math.hypot(pDx, pDy);
-      if (pDist < 3.5 && pDist > 1e-3) {
-        lookTargetAngle = Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x);
-      }
-      if (sepScale > 0 && !avoidance.playerInCar && pDist < 0.85) {
-        if (pDist > 1e-4) {
-          const weight = ((0.85 - pDist) / 0.85) * 1.15 * sepScale;
-          avoidVx += (pDx / pDist) * weight;
-          avoidVy += (pDy / pDist) * weight;
-        } else {
-          avoidVx += 0.8 * sepScale;
+      const pDistSq = pDx * pDx + pDy * pDy;
+      if (pDistSq < 3.5 * 3.5) {
+        const pDist = Math.sqrt(pDistSq);
+        if (pDist > 1e-3) {
+          lookTargetAngle = Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x);
+        }
+        if (sepScale > 0 && !avoidance.playerInCar && pDist < 0.85) {
+          if (pDist > 1e-4) {
+            const weight = ((0.85 - pDist) / 0.85) * 1.15 * sepScale;
+            avoidVx += (pDx / pDist) * weight;
+            avoidVy += (pDy / pDist) * weight;
+          } else {
+            avoidVx += 0.8 * sepScale;
+          }
         }
       }
 
       // 3. NPC-Car Projected Trajectory Evasion (player car + NPC-driven traffic cars)
-      const evaluateCarEvasion = (
-        carX: number,
-        carY: number,
-        carVx: number,
-        carVy: number,
-        carSpeed: number,
-      ): void => {
+      const trafficCars = avoidance.trafficCars;
+      const totalCars = 1 + (trafficCars ? trafficCars.length : 0);
+      for (let cIdx = 0; cIdx < totalCars; cIdx += 1) {
+        let carX: number;
+        let carY: number;
+        let carVx: number;
+        let carVy: number;
+        let carSpeed: number;
+        if (cIdx === 0) {
+          carX = avoidance.carX;
+          carY = avoidance.carY;
+          carVx = avoidance.carVx;
+          carVy = avoidance.carVy;
+          carSpeed = avoidance.carSpeed;
+        } else {
+          const tc = trafficCars![cIdx - 1]!;
+          carX = tc.x;
+          carY = tc.y;
+          carVx = tc.vx;
+          carVy = tc.vy;
+          carSpeed = tc.speed;
+        }
         const carAbsSpeed = Math.abs(carSpeed);
-        const cVelLen = Math.hypot(carVx, carVy);
-        if (carAbsSpeed <= 0.5 || cVelLen <= 0.1) {
-          return;
+        if (carAbsSpeed <= 0.5) {
+          continue;
         }
         const relX = npc.x - carX;
         const relY = npc.y - carY;
-        const distToCar = Math.hypot(relX, relY);
-        if (distToCar >= 5.0) {
-          return;
+        const distToCarSq = relX * relX + relY * relY;
+        if (distToCarSq >= 25.0) {
+          continue;
         }
+        const cVelLen = Math.hypot(carVx, carVy);
+        if (cVelLen <= 0.1) {
+          continue;
+        }
+        const distToCar = Math.sqrt(distToCarSq);
         const cUx = carVx / cVelLen;
         const cUy = carVy / cVelLen;
         const lookahead = Math.min(4.5, carAbsSpeed * 1.2);
@@ -941,11 +992,11 @@ export class NpcManager {
         const closestY = carY + cUy * proj;
         const offX = npc.x - closestX;
         const offY = npc.y - closestY;
-        const distToSeg = Math.hypot(offX, offY);
+        const distToSegSq = offX * offX + offY * offY;
 
         const canDisplace = isWalking || npc.activity === 'idle' || distToCar < 1.2;
 
-        if (distToSeg < 1.6 && canDisplace) {
+        if (distToSegSq < 1.6 * 1.6 && canDisplace) {
           // Lateral normal pointing away from car centerline
           const cross = cUx * relY - cUy * relX;
           const sideSign = cross >= 0 ? 1 : -1;
@@ -959,23 +1010,7 @@ export class NpcManager {
           avoidVy = latY * 3.1 + awayY * 0.7;
           isEvadingCar = true;
           lookTargetAngle = Math.atan2(carY - npc.y, carX - npc.x);
-        }
-      };
-
-      evaluateCarEvasion(
-        avoidance.carX,
-        avoidance.carY,
-        avoidance.carVx,
-        avoidance.carVy,
-        avoidance.carSpeed,
-      );
-
-      if (!isEvadingCar && avoidance.trafficCars && avoidance.trafficCars.length > 0) {
-        for (const tc of avoidance.trafficCars) {
-          evaluateCarEvasion(tc.x, tc.y, tc.vx, tc.vy, tc.speed);
-          if (isEvadingCar) {
-            break;
-          }
+          break;
         }
       }
     }
@@ -1385,8 +1420,8 @@ export class NpcManager {
     const rng = createPrng(
       hashCoords(
         this.seedHash ^ 0x2f1d,
-        npc.homeDoorTile.tx * 31 + npc.decisionCounter,
-        npc.homeDoorTile.ty * 17,
+        npc.homeDoorTile.tx * 31 + npc.decisionCounter + npc.censusIndex * 11,
+        npc.homeDoorTile.ty * 17 + npc.householdSlot * 23,
       ),
     );
 
@@ -1474,6 +1509,29 @@ export class NpcManager {
       npc.activity = 'idle';
       npc.idleRemainingSec = 2.5;
     }
+  }
+
+  /**
+   * Returns a reusable scratch array of outdoor NPC positions (`{ x, y }`).
+   * Zero per-call allocation — callers must consume before the next call.
+   */
+  public getOutdoorPositions(): ReadonlyArray<{ x: number; y: number }> {
+    let count = 0;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home') {
+        continue;
+      }
+      const slot = this.outdoorPositionsScratch[count];
+      if (slot) {
+        slot.x = npc.x;
+        slot.y = npc.y;
+      } else {
+        this.outdoorPositionsScratch.push({ x: npc.x, y: npc.y });
+      }
+      count += 1;
+    }
+    this.outdoorPositionsScratch.length = count;
+    return this.outdoorPositionsScratch;
   }
 
   public getSnapshots(): NpcSnapshot[] {

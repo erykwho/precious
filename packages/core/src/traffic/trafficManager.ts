@@ -46,6 +46,8 @@ const TRAFFIC_MAX_ACCEL = 4.2;
 const TRAFFIC_COMFORT_DECEL = 7.5;
 const TRAFFIC_EMERGENCY_DECEL = 16.0;
 const TRAFFIC_DEADLOCK_SECONDS = 12.0;
+const TRAFFIC_DEADLOCK_BYPASS_SECONDS = 2.0;
+const TRAFFIC_TURN_BLEND_SECONDS = 0.25;
 
 const TRAFFIC_VEHICLE_KINDS: ReadonlyArray<ParkedVehicleKind> = [
   'sedan',
@@ -97,6 +99,10 @@ export interface RoadLaneSpline {
   roadClass: RoadSplineSpec['roadClass'];
   halfWidth: number;
   totalLength: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
   samples: RoadLaneSample[];
   junctions: SplineJunctionLink[];
 }
@@ -147,7 +153,9 @@ interface InternalTrafficVehicle {
   brakeLightsOn: boolean;
   headlightsOn: boolean;
   stoppedTimer: number;
+  deadlockBypassTimer: number;
   junctionCooldown: number;
+  turnBlendTimer: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -246,12 +254,28 @@ export function getRoadLaneNetwork(): ReadonlyArray<RoadLaneSpline> {
       samples[i]!.curvature = clamp(dTheta / ds, -0.45, 0.45);
     }
 
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < samples.length; i += 1) {
+      const sPt = samples[i]!;
+      if (sPt.x < minX) minX = sPt.x;
+      if (sPt.x > maxX) maxX = sPt.x;
+      if (sPt.y < minY) minY = sPt.y;
+      if (sPt.y > maxY) maxY = sPt.y;
+    }
+
     splines.push({
       index: splines.length,
       id: spec.id,
       roadClass: spec.roadClass,
       halfWidth: spec.halfWidth,
       totalLength,
+      minX,
+      maxX,
+      minY,
+      maxY,
       samples,
       junctions: [],
     });
@@ -309,9 +333,9 @@ export function getRoadLaneNetwork(): ReadonlyArray<RoadLaneSpline> {
 }
 
 /**
- * Evaluates a spline at continuous arc-length `s` by linearly interpolating adjacent samples.
+ * Zero-allocation spline evaluation into a caller-provided `RoadLaneSample` buffer.
  */
-export function evaluateRoadSplineAtS(spline: RoadLaneSpline, s: number): RoadLaneSample {
+function evaluateRoadSplineInto(spline: RoadLaneSpline, s: number, out: RoadLaneSample): void {
   const clampedS = clamp(s, 0, spline.totalLength);
   const idxFloat = clampedS / TRAFFIC_SAMPLE_STEP_S;
   const i0 = clamp(Math.floor(idxFloat), 0, spline.samples.length - 1);
@@ -327,16 +351,23 @@ export function evaluateRoadSplineAtS(spline: RoadLaneSpline, s: number): RoadLa
   const tx = tLen > 1e-6 ? txRaw / tLen : a.tx;
   const ty = tLen > 1e-6 ? tyRaw / tLen : a.ty;
 
-  return {
-    x: a.x + (b.x - a.x) * t,
-    y: a.y + (b.y - a.y) * t,
-    tx,
-    ty,
-    nx: -ty,
-    ny: tx,
-    s: clampedS,
-    curvature: a.curvature + (b.curvature - a.curvature) * t,
-  };
+  out.x = a.x + (b.x - a.x) * t;
+  out.y = a.y + (b.y - a.y) * t;
+  out.tx = tx;
+  out.ty = ty;
+  out.nx = -ty;
+  out.ny = tx;
+  out.s = clampedS;
+  out.curvature = a.curvature + (b.curvature - a.curvature) * t;
+}
+
+/**
+ * Evaluates a spline at continuous arc-length `s` by linearly interpolating adjacent samples.
+ */
+export function evaluateRoadSplineAtS(spline: RoadLaneSpline, s: number): RoadLaneSample {
+  const out: RoadLaneSample = { x: 0, y: 0, tx: 1, ty: 0, nx: 0, ny: 1, s: 0, curvature: 0 };
+  evaluateRoadSplineInto(spline, s, out);
+  return out;
 }
 
 /**
@@ -347,6 +378,35 @@ export function evaluateRoadSplineAtS(spline: RoadLaneSpline, s: number): RoadLa
 export class TrafficManager {
   private readonly seedHash: number;
   private readonly vehicles: InternalTrafficVehicle[] = [];
+  private readonly toRemoveIndices: number[] = [];
+  private readonly sampleScratch: RoadLaneSample = {
+    x: 0,
+    y: 0,
+    tx: 1,
+    ty: 0,
+    nx: 0,
+    ny: 1,
+    s: 0,
+    curvature: 0,
+  };
+  private readonly linkSampleScratch: RoadLaneSample = {
+    x: 0,
+    y: 0,
+    tx: 1,
+    ty: 0,
+    nx: 0,
+    ny: 1,
+    s: 0,
+    curvature: 0,
+  };
+  private readonly avoidanceScratch: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    speed: number;
+  }> = [];
+  private readonly dynamicCollidersScratch: DynamicVehicleCollider[] = [];
   private trafficLights: ReadonlyArray<StreetProp> | null = null;
   private spawnCounter = 0;
   private spawnCooldownSec = 0;
@@ -443,21 +503,28 @@ export class TrafficManager {
     }
 
     // 3. Advance each active traffic car with IDM-lite longitudinal braking & lane following
-    const toRemove = new Set<number>();
+    this.toRemoveIndices.length = 0;
 
     for (let i = 0; i < this.vehicles.length; i += 1) {
       const v = this.vehicles[i]!;
       const spline = network[v.splineIndex];
       if (!spline) {
-        toRemove.add(i);
+        this.toRemoveIndices.push(i);
         continue;
       }
 
       if (v.junctionCooldown > 0) {
         v.junctionCooldown = Math.max(0, v.junctionCooldown - dt);
       }
+      if (v.deadlockBypassTimer > 0) {
+        v.deadlockBypassTimer = Math.max(0, v.deadlockBypassTimer - dt);
+      }
+      if (v.turnBlendTimer > 0) {
+        v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
+      }
 
-      const sample = evaluateRoadSplineAtS(spline, v.s);
+      const sample = this.sampleScratch;
+      evaluateRoadSplineInto(spline, v.s, sample);
       const fx = sample.tx * v.direction;
       const fy = sample.ty * v.direction;
       const rx = -fy;
@@ -478,91 +545,148 @@ export class TrafficManager {
       let emergencyBrake = false;
       let yieldToAheadSpeed = targetSpeed;
 
-      const checkObstacle = (
-        ox: number,
-        oy: number,
-        minGap: number,
-        lateralTol: number,
-        obstacleForwardSpeed: number,
-        isEmergencyVulnerable: boolean,
-      ): void => {
-        const dx = ox - v.x;
-        const dy = oy - v.y;
-        const forward = dx * fx + dy * fy;
-        if (forward <= 0.1 || forward > scanDist + minGap) {
-          return;
-        }
-        const lateral = Math.abs(dx * rx + dy * ry);
-        if (lateral > lateralTol) {
-          return;
-        }
-        const gap = forward - minGap;
-        if (gap <= 0) {
-          mustStopDist = Math.min(mustStopDist, 0);
-          if (isEmergencyVulnerable) {
-            emergencyBrake = true;
-          }
-        } else {
-          mustStopDist = Math.min(mustStopDist, gap);
-          if (obstacleForwardSpeed < yieldToAheadSpeed) {
-            yieldToAheadSpeed = Math.max(0, obstacleForwardSpeed);
-          }
-        }
-      };
-
-      // 3a. Other traffic cars ahead (with deterministic deadlock right-of-way by numericId)
+      // 3a. Other traffic cars ahead (with deterministic deadlock right-of-way for opposing/crossing cars)
+      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR;
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === i) {
           continue;
         }
         const other = this.vehicles[j]!;
-        // If both cars are deadlocked > 12s, higher numericId yields while lower numericId creeps through
-        if (
-          v.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
-          other.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
-          v.numericId < other.numericId
-        ) {
+        const dx = other.x - v.x;
+        const dy = other.y - v.y;
+        const forward = dx * fx + dy * fy;
+        if (forward <= 0.1 || forward > carScanLimit) {
           continue;
         }
-        const otherFwdSpeed = other.vx * fx + other.vy * fy;
-        checkObstacle(other.x, other.y, TRAFFIC_MIN_GAP_CAR, 1.15, Math.max(0, otherFwdSpeed), false);
+        const lateral = Math.abs(dx * rx + dy * ry);
+        if (lateral > 1.15) {
+          continue;
+        }
+        const otherFx = Math.cos(other.heading);
+        const otherFy = Math.sin(other.heading);
+        const headingDot = fx * otherFx + fy * otherFy;
+        // Restrict deadlock right-of-way to opposing/crossing headings (never same-lane queues)
+        if (headingDot < 0.5) {
+          if (v.deadlockBypassTimer > 0) {
+            continue;
+          }
+          if (
+            v.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
+            other.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
+            v.numericId < other.numericId
+          ) {
+            v.deadlockBypassTimer = TRAFFIC_DEADLOCK_BYPASS_SECONDS;
+            continue;
+          }
+        }
+        const gap = forward - TRAFFIC_MIN_GAP_CAR;
+        if (gap <= 0) {
+          mustStopDist = 0;
+        } else {
+          if (gap < mustStopDist) mustStopDist = gap;
+          const otherFwdSpeed = Math.max(0, other.vx * fx + other.vy * fy);
+          if (otherFwdSpeed < yieldToAheadSpeed) {
+            yieldToAheadSpeed = otherFwdSpeed;
+          }
+        }
       }
 
       // 3b. Player car (brake smoothly to >= 2.6 tiles)
-      const playerCarFwdSpeed = Math.cos(ctx.carHeading) * ctx.carSpeed * fx +
-        Math.sin(ctx.carHeading) * ctx.carSpeed * fy;
-      checkObstacle(
-        ctx.carX,
-        ctx.carY,
-        TRAFFIC_MIN_GAP_PLAYER_CAR,
-        1.25,
-        Math.max(0, playerCarFwdSpeed),
-        true,
-      );
+      {
+        const dx = ctx.carX - v.x;
+        const dy = ctx.carY - v.y;
+        const forward = dx * fx + dy * fy;
+        if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR) {
+          const lateral = Math.abs(dx * rx + dy * ry);
+          if (lateral <= 1.25) {
+            const gap = forward - TRAFFIC_MIN_GAP_PLAYER_CAR;
+            if (gap <= 0) {
+              mustStopDist = 0;
+              emergencyBrake = true;
+            } else {
+              if (gap < mustStopDist) mustStopDist = gap;
+              const playerCarFwdSpeed = Math.max(
+                0,
+                Math.cos(ctx.carHeading) * ctx.carSpeed * fx +
+                  Math.sin(ctx.carHeading) * ctx.carSpeed * fy,
+              );
+              if (playerCarFwdSpeed < yieldToAheadSpeed) {
+                yieldToAheadSpeed = playerCarFwdSpeed;
+              }
+            }
+          }
+        }
+      }
 
       // 3c. Player on foot (brake early >= 3.2 tiles so NPC cars NEVER hit the player — INV-BIZ-04)
       if (!ctx.playerInCar) {
-        checkObstacle(ctx.playerX, ctx.playerY, TRAFFIC_MIN_GAP_PLAYER_FOOT, 1.55, 0, true);
+        const dx = ctx.playerX - v.x;
+        const dy = ctx.playerY - v.y;
+        const forward = dx * fx + dy * fy;
+        if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_FOOT) {
+          const lateral = Math.abs(dx * rx + dy * ry);
+          if (lateral <= 1.55) {
+            const gap = forward - TRAFFIC_MIN_GAP_PLAYER_FOOT;
+            if (gap <= 0) {
+              mustStopDist = 0;
+              emergencyBrake = true;
+            } else {
+              if (gap < mustStopDist) mustStopDist = gap;
+              yieldToAheadSpeed = 0;
+            }
+          }
+        }
       }
 
       // 3d. Pedestrians on/near the road ahead (< 2.8 tiles)
-      for (const ped of ctx.pedestrians) {
-        checkObstacle(ped.x, ped.y, TRAFFIC_MIN_GAP_PEDESTRIAN, 1.25, 0, true);
+      const pedScanLimit = scanDist + TRAFFIC_MIN_GAP_PEDESTRIAN;
+      for (let pIdx = 0; pIdx < ctx.pedestrians.length; pIdx += 1) {
+        const ped = ctx.pedestrians[pIdx]!;
+        const dx = ped.x - v.x;
+        const dy = ped.y - v.y;
+        if (Math.abs(dx) > pedScanLimit + 2 || Math.abs(dy) > pedScanLimit + 2) {
+          continue;
+        }
+        const forward = dx * fx + dy * fy;
+        if (forward <= 0.1 || forward > pedScanLimit) {
+          continue;
+        }
+        const lateral = Math.abs(dx * rx + dy * ry);
+        if (lateral > 1.25) {
+          continue;
+        }
+        const gap = forward - TRAFFIC_MIN_GAP_PEDESTRIAN;
+        if (gap <= 0) {
+          mustStopDist = 0;
+          emergencyBrake = true;
+        } else {
+          if (gap < mustStopDist) mustStopDist = gap;
+          yieldToAheadSpeed = 0;
+        }
       }
 
       // 3e. Pre-indexed traffic lights ahead
       const axis: 'ew' | 'ns' = Math.abs(fx) >= Math.abs(fy) ? 'ew' : 'ns';
       const lightPhase = getTrafficLightPhase(ctx.elapsedMinutes, axis);
       if (lightPhase !== 'green') {
-        for (const light of lights) {
+        const lightLookahead = scanDist + 2.0;
+        const lightBox = lightLookahead + 4.0;
+        for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
+          const light = lights[lIdx]!;
           const dx = light.tx - v.x;
           const dy = light.ty - v.y;
+          if (Math.abs(dx) > lightBox || Math.abs(dy) > lightBox) {
+            continue;
+          }
           const forward = dx * fx + dy * fy;
-          if (forward >= 1.2 && forward <= 5.0) {
+          if (forward >= 1.2 && forward <= lightLookahead) {
             const lateral = Math.abs(dx * rx + dy * ry);
             if (lateral <= 3.8) {
               const stopGap = Math.max(0, forward - 2.0);
-              mustStopDist = Math.min(mustStopDist, stopGap);
+              if (stopGap <= mustStopDist) {
+                mustStopDist = stopGap;
+                yieldToAheadSpeed = 0;
+              }
             }
           }
         }
@@ -613,7 +737,8 @@ export class TrafficManager {
       // Check spline junction transitions
       let transitioned = false;
       if (v.junctionCooldown <= 0 && spline.junctions.length > 0) {
-        for (const link of spline.junctions) {
+        for (let jIdx = 0; jIdx < spline.junctions.length; jIdx += 1) {
+          const link = spline.junctions[jIdx]!;
           const crossed =
             (v.direction === 1 && prevS <= link.fromS && v.s >= link.fromS) ||
             (v.direction === -1 && prevS >= link.fromS && v.s <= link.fromS);
@@ -624,9 +749,9 @@ export class TrafficManager {
           if (!targetSpline) {
             continue;
           }
-          const targetSample = evaluateRoadSplineAtS(targetSpline, link.toS);
-          const toFx = targetSample.tx * link.toDir;
-          const toFy = targetSample.ty * link.toDir;
+          evaluateRoadSplineInto(targetSpline, link.toS, this.linkSampleScratch);
+          const toFx = this.linkSampleScratch.tx * link.toDir;
+          const toFy = this.linkSampleScratch.ty * link.toDir;
           const alignDot = fx * toFx + fy * toFy;
           // Reject U-turns
           if (alignDot < -0.25) {
@@ -645,52 +770,71 @@ export class TrafficManager {
             v.direction = link.toDir;
             v.s = link.toS;
             v.junctionCooldown = 2.5;
+            v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
             transitioned = true;
             break;
           }
         }
       }
 
-      // Handle spline endpoints cleanly
+      // Handle spline endpoints cleanly with alignment filtering (reject U-turns)
       const activeSpline = network[v.splineIndex]!;
       if (!transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
-        // Look for any junction within 5 tiles of this endpoint
-        const endLink = activeSpline.junctions.find(
-          (l) => Math.abs(l.fromS - v.s) <= 5.0,
-        );
-        if (endLink) {
-          v.splineIndex = endLink.toSplineIndex;
-          v.direction = endLink.toDir;
-          v.s = endLink.toS;
+        let bestEndLink: SplineJunctionLink | null = null;
+        let bestAlignDot = -Infinity;
+        for (let jIdx = 0; jIdx < activeSpline.junctions.length; jIdx += 1) {
+          const l = activeSpline.junctions[jIdx]!;
+          if (Math.abs(l.fromS - v.s) > 5.0) {
+            continue;
+          }
+          const targetSpline = network[l.toSplineIndex];
+          if (!targetSpline) {
+            continue;
+          }
+          evaluateRoadSplineInto(targetSpline, l.toS, this.linkSampleScratch);
+          const toFx = this.linkSampleScratch.tx * l.toDir;
+          const toFy = this.linkSampleScratch.ty * l.toDir;
+          const alignDot = fx * toFx + fy * toFy;
+          if (alignDot >= -0.25 && alignDot > bestAlignDot) {
+            bestAlignDot = alignDot;
+            bestEndLink = l;
+          }
+        }
+        if (bestEndLink) {
+          v.splineIndex = bestEndLink.toSplineIndex;
+          v.direction = bestEndLink.toDir;
+          v.s = bestEndLink.toS;
           v.junctionCooldown = 2.5;
+          v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
+          transitioned = true;
         } else {
           // Despawn cleanly at world-edge dead end
-          toRemove.add(i);
+          this.toRemoveIndices.push(i);
           continue;
         }
       }
 
       // Update world position & visual kinematics
       const finalSpline = network[v.splineIndex]!;
-      const nextSample = evaluateRoadSplineAtS(finalSpline, v.s);
-      const nextFx = nextSample.tx * v.direction;
-      const nextFy = nextSample.ty * v.direction;
+      evaluateRoadSplineInto(finalSpline, v.s, sample);
+      const nextFx = sample.tx * v.direction;
+      const nextFy = sample.ty * v.direction;
       const nextRx = -nextFy;
       const nextRy = nextFx;
 
       const targetX = clamp(
-        nextSample.x + nextRx * TRAFFIC_LANE_OFFSET,
+        sample.x + nextRx * TRAFFIC_LANE_OFFSET,
         1.0,
         WORLD_SIZE_TILES - 2.0,
       );
       const targetY = clamp(
-        nextSample.y + nextRy * TRAFFIC_LANE_OFFSET,
+        sample.y + nextRy * TRAFFIC_LANE_OFFSET,
         1.0,
         WORLD_SIZE_TILES - 2.0,
       );
 
-      // Smoothly blend position on junction turns to avoid visual snapping
-      const posAlpha = transitioned ? 0.35 : 1.0;
+      // Smoothly blend position across junction/endpoint transitions to avoid visual snapping
+      const posAlpha = v.turnBlendTimer > 0 ? 1 - Math.exp(-12 * dt) : 1.0;
       v.x += (targetX - v.x) * posAlpha;
       v.y += (targetY - v.y) * posAlpha;
 
@@ -705,7 +849,7 @@ export class TrafficManager {
       v.vy = Math.sin(v.heading) * v.speed;
 
       v.steeringAngle = clamp(
-        Math.atan(VEHICLE_WHEELBASE * nextSample.curvature * v.direction),
+        Math.atan(VEHICLE_WHEELBASE * sample.curvature * v.direction),
         -VEHICLE_MAX_STEER_RAD,
         VEHICLE_MAX_STEER_RAD,
       );
@@ -727,12 +871,8 @@ export class TrafficManager {
       v.headlightsOn = headlightsOn;
     }
 
-    if (toRemove.size > 0) {
-      for (let i = this.vehicles.length - 1; i >= 0; i -= 1) {
-        if (toRemove.has(i)) {
-          this.vehicles.splice(i, 1);
-        }
-      }
+    for (let r = this.toRemoveIndices.length - 1; r >= 0; r -= 1) {
+      this.vehicles.splice(this.toRemoveIndices[r]!, 1);
     }
   }
 
@@ -757,6 +897,10 @@ export class TrafficManager {
     const minDistSq = minDist * minDist;
     const maxDistSq = maxDist * maxDist;
     const minClearanceSq = 6.0 * 6.0;
+    const boundMinX = playerX - maxDist;
+    const boundMaxX = playerX + maxDist;
+    const boundMinY = playerY - maxDist;
+    const boundMaxY = playerY + maxDist;
 
     // Collect deterministic candidate spawn points in the annulus [minDist, maxDist]
     const candidates: Array<{
@@ -770,9 +914,19 @@ export class TrafficManager {
 
     for (let spIdx = 0; spIdx < network.length; spIdx += 1) {
       const spline = network[spIdx]!;
+      // O(1) AABB cull: skip splines outside [playerX ± maxDist, playerY ± maxDist]
+      if (
+        spline.maxX < boundMinX ||
+        spline.minX > boundMaxX ||
+        spline.maxY < boundMinY ||
+        spline.minY > boundMaxY
+      ) {
+        continue;
+      }
       // Step every 6 tiles along the spline for fast deterministic sampling
-      for (let s = 6; s < spline.totalLength - 6; s += 6) {
-        const sample = evaluateRoadSplineAtS(spline, s);
+      const maxSampleIdx = spline.samples.length - 7;
+      for (let sIdx = 6; sIdx <= maxSampleIdx; sIdx += 6) {
+        const sample = spline.samples[sIdx]!;
         const dxP = sample.x - playerX;
         const dyP = sample.y - playerY;
         const dSq = dxP * dxP + dyP * dyP;
@@ -816,7 +970,7 @@ export class TrafficManager {
           candidates.push({
             splineIndex: spIdx,
             direction,
-            s,
+            s: sample.s,
             x: lx,
             y: ly,
             heading: Math.atan2(fy, fx),
@@ -829,13 +983,63 @@ export class TrafficManager {
       return false;
     }
 
-    this.spawnCounter += 1;
-    const h = hashCoords(
+    const pickHash = hashCoords(
       this.seedHash ^ 0x7c31,
-      this.spawnCounter * 29,
+      (this.spawnCounter + 1) * 29,
       Math.round(playerX) * 13 + Math.round(playerY) * 7,
     );
-    const pick = candidates[h % candidates.length]!;
+    const pick = candidates[pickHash % candidates.length]!;
+    this.spawnVehicleOnSpline(
+      pick.splineIndex,
+      pick.direction,
+      pick.s,
+      residents,
+      hour,
+      weather,
+      pickHash,
+    );
+    return true;
+  }
+
+  /**
+   * Spawns a deterministic traffic vehicle at a specific spline arc-length `s` and direction.
+   * Returns the spawned vehicle's ID, or `null` if the spline index is invalid.
+   */
+  public spawnVehicleOnSpline(
+    splineIndex: number,
+    direction: 1 | -1,
+    s: number,
+    residents: ReadonlyArray<ResidentRecord>,
+    hour: number,
+    weather: WeatherState,
+    seedRoll?: number,
+    initialSpeedOverride?: number,
+  ): string | null {
+    const network = getRoadLaneNetwork();
+    const spline = network[splineIndex];
+    if (!spline) {
+      return null;
+    }
+
+    const clampedS = clamp(s, 0, spline.totalLength);
+    const sample = evaluateRoadSplineAtS(spline, clampedS);
+    const fx = sample.tx * direction;
+    const fy = sample.ty * direction;
+    const rx = -fy;
+    const ry = fx;
+    const lx = clamp(sample.x + rx * TRAFFIC_LANE_OFFSET, 1.0, WORLD_SIZE_TILES - 2.0);
+    const ly = clamp(sample.y + ry * TRAFFIC_LANE_OFFSET, 1.0, WORLD_SIZE_TILES - 2.0);
+    const heading = Math.atan2(fy, fx);
+
+    this.spawnCounter += 1;
+    const h =
+      seedRoll !== undefined
+        ? seedRoll
+        : hashCoords(
+            this.seedHash ^ 0x7c31,
+            this.spawnCounter * 29,
+            splineIndex * 37 + Math.round(clampedS),
+          );
 
     // Assign driver deterministically from the world's resident census
     let driverPersonaId = `npc_driver_${this.spawnCounter}`;
@@ -848,7 +1052,7 @@ export class TrafficManager {
 
     if (residents.length > 0) {
       const residentIdx =
-        hashCoords(this.seedHash ^ 0x4e19, this.spawnCounter, pick.splineIndex * 37 + Math.round(pick.s)) %
+        hashCoords(this.seedHash ^ 0x4e19, this.spawnCounter, splineIndex * 37 + Math.round(clampedS)) %
         residents.length;
       const resident = residents[residentIdx]!;
       driverPersonaId = resident.persona.id;
@@ -869,30 +1073,34 @@ export class TrafficManager {
     const isNight = hour >= 19.5 || hour < 6.0;
     const headlightsOn = isNight || weather.kind === 'rain' || weather.kind === 'storm';
 
-    const spline = network[pick.splineIndex]!;
-    const inCity = getCityContainingTile(Math.round(pick.x), Math.round(pick.y)) !== null;
+    const inCity = getCityContainingTile(Math.round(lx), Math.round(ly)) !== null;
     const initialSpeed =
-      spline.roadClass === 'highway' && !inCity ? 6.5 : 3.5;
+      initialSpeedOverride !== undefined
+        ? Math.max(0, initialSpeedOverride)
+        : spline.roadClass === 'highway' && !inCity
+          ? 6.5
+          : 3.5;
 
+    const id = `traffic_${this.spawnCounter}`;
     this.vehicles.push({
-      id: `traffic_${this.spawnCounter}`,
+      id,
       numericId: this.spawnCounter,
       kind,
       color,
       driverPersonaId,
       driverName,
       driverAppearance,
-      splineIndex: pick.splineIndex,
-      direction: pick.direction,
-      s: pick.s,
+      splineIndex,
+      direction,
+      s: clampedS,
       speed: initialSpeed,
       cruiseFactor,
-      x: pick.x,
-      y: pick.y,
-      heading: pick.heading,
+      x: lx,
+      y: ly,
+      heading,
       steeringAngle: 0,
-      vx: Math.cos(pick.heading) * initialSpeed,
-      vy: Math.sin(pick.heading) * initialSpeed,
+      vx: Math.cos(heading) * initialSpeed,
+      vy: Math.sin(heading) * initialSpeed,
       angularVelocity: 0,
       pitch: 0,
       roll: 0,
@@ -900,10 +1108,12 @@ export class TrafficManager {
       brakeLightsOn: false,
       headlightsOn,
       stoppedTimer: 0,
+      deadlockBypassTimer: 0,
       junctionCooldown: 1.0,
+      turnBlendTimer: 0,
     });
 
-    return true;
+    return id;
   }
 
   public getSnapshots(): TrafficVehicleSnapshot[] {
@@ -927,30 +1137,60 @@ export class TrafficManager {
     }));
   }
 
-  public getAvoidanceList(): Array<{
+  public getAvoidanceList(): ReadonlyArray<{
     x: number;
     y: number;
     vx: number;
     vy: number;
     speed: number;
   }> {
-    return this.vehicles.map((v) => ({
-      x: v.x,
-      y: v.y,
-      vx: v.vx,
-      vy: v.vy,
-      speed: v.speed,
-    }));
+    const len = this.vehicles.length;
+    for (let i = 0; i < len; i += 1) {
+      const v = this.vehicles[i]!;
+      const slot = this.avoidanceScratch[i];
+      if (slot) {
+        slot.x = v.x;
+        slot.y = v.y;
+        slot.vx = v.vx;
+        slot.vy = v.vy;
+        slot.speed = v.speed;
+      } else {
+        this.avoidanceScratch.push({
+          x: v.x,
+          y: v.y,
+          vx: v.vx,
+          vy: v.vy,
+          speed: v.speed,
+        });
+      }
+    }
+    this.avoidanceScratch.length = len;
+    return this.avoidanceScratch;
   }
 
-  public getDynamicColliders(): DynamicVehicleCollider[] {
-    return this.vehicles.map((v) => ({
-      x: v.x,
-      y: v.y,
-      heading: v.heading,
-      vx: v.vx,
-      vy: v.vy,
-    }));
+  public getDynamicColliders(): ReadonlyArray<DynamicVehicleCollider> {
+    const len = this.vehicles.length;
+    for (let i = 0; i < len; i += 1) {
+      const v = this.vehicles[i]!;
+      const slot = this.dynamicCollidersScratch[i];
+      if (slot) {
+        slot.x = v.x;
+        slot.y = v.y;
+        slot.heading = v.heading;
+        slot.vx = v.vx;
+        slot.vy = v.vy;
+      } else {
+        this.dynamicCollidersScratch.push({
+          x: v.x,
+          y: v.y,
+          heading: v.heading,
+          vx: v.vx,
+          vy: v.vy,
+        });
+      }
+    }
+    this.dynamicCollidersScratch.length = len;
+    return this.dynamicCollidersScratch;
   }
 
   public getActiveCountByCity(): Record<CityId, number> {

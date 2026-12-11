@@ -272,28 +272,161 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     expect(finalCar!.brakeLightsOn).toBe(true);
   });
 
-  it('brakes for red traffic lights via getTrafficLightPhase', () => {
+  it('brakes for red traffic lights via getTrafficLightPhase and resumes on green', () => {
     const world = new WorldMap('traffic-light-seed');
     const fixed = world.getFixedWorldData();
     const lights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
     expect(lights.length).toBeGreaterThan(0);
 
-    // Find an elapsedMinutes where 'ew' is red and 'ns' is green (and vice versa)
-    let ewRedMinute = 0;
-    for (let m = 0; m < 10; m += 0.1) {
-      if (getTrafficLightPhase(m, 'ew') === 'red') {
-        ewRedMinute = m;
-        break;
+    const network = getRoadLaneNetwork();
+    // Find a real traffic_light prop adjacent to a road spline with >= 12 tiles of approach room
+    let chosenSplineIdx = -1;
+    let chosenDir: 1 | -1 = 1;
+    let chosenSpawnS = 0;
+    let chosenLight = lights[0]!;
+    let chosenAxis: 'ew' | 'ns' = 'ew';
+
+    outer: for (const light of lights) {
+      for (let spIdx = 0; spIdx < network.length; spIdx += 1) {
+        const spline = network[spIdx]!;
+        for (let sIdx = 12; sIdx < spline.samples.length - 12; sIdx += 1) {
+          const sample = spline.samples[sIdx]!;
+          for (const dir of [1, -1] as const) {
+            const fx = sample.tx * dir;
+            const fy = sample.ty * dir;
+            const rx = -fy;
+            const ry = fx;
+            const laneX = sample.x + rx * TRAFFIC_LANE_OFFSET;
+            const laneY = sample.y + ry * TRAFFIC_LANE_OFFSET;
+            const dx = light.tx - laneX;
+            const dy = light.ty - laneY;
+            const forward = dx * fx + dy * fy;
+            const lateral = Math.abs(dx * rx + dy * ry);
+            if (forward >= 6.5 && forward <= 8.0 && lateral <= 3.2) {
+              chosenSplineIdx = spIdx;
+              chosenDir = dir;
+              chosenSpawnS = sample.s;
+              chosenLight = light;
+              chosenAxis = Math.abs(fx) >= Math.abs(fy) ? 'ew' : 'ns';
+              break outer;
+            }
+          }
+        }
       }
     }
-    expect(getTrafficLightPhase(ewRedMinute, 'ew')).toBe('red');
+    expect(chosenSplineIdx).toBeGreaterThanOrEqual(0);
+
+    // Find an elapsedMinutes where chosenAxis is red and another where it is green
+    let redMinute = -1;
+    let greenMinute = -1;
+    for (let m = 0; m < 10; m += 0.1) {
+      const phase = getTrafficLightPhase(m, chosenAxis);
+      if (redMinute < 0 && phase === 'red') redMinute = m;
+      if (greenMinute < 0 && phase === 'green') greenMinute = m;
+      if (redMinute >= 0 && greenMinute >= 0) break;
+    }
+    expect(getTrafficLightPhase(redMinute, chosenAxis)).toBe('red');
+    expect(getTrafficLightPhase(greenMinute, chosenAxis)).toBe('green');
+
+    const census = buildCityPopulationCensus(hashSeed('traffic-light-seed'), fixed.buildings);
+    const traffic = new TrafficManager('traffic-light-seed');
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 999 };
+    const carId = traffic.spawnVehicleOnSpline(
+      chosenSplineIdx,
+      chosenDir,
+      chosenSpawnS,
+      census.residents,
+      10,
+      clearWeather,
+      undefined,
+      4.8,
+    );
+    expect(carId).not.toBeNull();
+
+    // Place player & player car far from the road lane (20 tiles laterally) so only the red light affects the car
+    const startCar = traffic.getSnapshots().find((v) => v.id === carId)!;
+    const fx0 = Math.cos(startCar.heading);
+    const fy0 = Math.sin(startCar.heading);
+    const farPlayerX = startCar.x - fy0 * 20;
+    const farPlayerY = startCar.y + fx0 * 20;
+
+    // Step 4.5s during RED phase: car must decelerate to a complete stop before crossing the light
+    let minForwardDuringRed = Infinity;
+    for (let i = 0; i < 90; i += 1) {
+      traffic.step(world, 0.05, {
+        elapsedMinutes: redMinute,
+        hour: 10,
+        weather: clearWeather,
+        playerX: farPlayerX,
+        playerY: farPlayerY,
+        playerInCar: false,
+        carX: farPlayerX,
+        carY: farPlayerY,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [],
+        residents: census.residents,
+      });
+      const snap = traffic.getSnapshots().find((v) => v.id === carId);
+      expect(snap).toBeDefined();
+      const fwd =
+        (chosenLight.tx - snap!.x) * Math.cos(snap!.heading) +
+        (chosenLight.ty - snap!.y) * Math.sin(snap!.heading);
+      if (fwd < minForwardDuringRed) {
+        minForwardDuringRed = fwd;
+      }
+    }
+
+    const stoppedCar = traffic.getSnapshots().find((v) => v.id === carId)!;
+    expect(minForwardDuringRed).toBeGreaterThanOrEqual(1.1);
+    expect(stoppedCar.speed).toBeLessThan(0.1);
+    expect(stoppedCar.brakeLightsOn).toBe(true);
+
+    // Switch to GREEN phase: car must accelerate and cross past the light
+    for (let i = 0; i < 60; i += 1) {
+      traffic.step(world, 0.05, {
+        elapsedMinutes: greenMinute,
+        hour: 10,
+        weather: clearWeather,
+        playerX: farPlayerX,
+        playerY: farPlayerY,
+        playerInCar: false,
+        carX: farPlayerX,
+        carY: farPlayerY,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [],
+        residents: census.residents,
+      });
+    }
+
+    const resumedCar = traffic.getSnapshots().find((v) => v.id === carId)!;
+    const fwdAfterGreen =
+      (chosenLight.tx - resumedCar.x) * Math.cos(resumedCar.heading) +
+      (chosenLight.ty - resumedCar.y) * Math.sin(resumedCar.heading);
+    expect(resumedCar.speed).toBeGreaterThan(1.5);
+    expect(fwdAfterGreen).toBeLessThan(0);
 
     // Verify road lane samples have valid right-hand normal offset
-    const spline = getRoadLaneNetwork()[0]!;
+    const spline = network[0]!;
     const sample = evaluateRoadSplineAtS(spline, 15);
     expect(Math.abs(sample.tx * sample.nx + sample.ty * sample.ny)).toBeLessThan(1e-6);
     expect(TRAFFIC_LANE_OFFSET).toBeGreaterThan(0.8);
     expect(TRAFFIC_LANE_OFFSET).toBeLessThan(1.2);
+  });
+
+  it('guards against NaN indices and empty building lists in persona and population helpers', () => {
+    const p1 = generateProceduralPersona(Number.NaN, Number.NaN);
+    expect(p1.id).toBe('npc_0101');
+    expect(p1.name).not.toContain('undefined');
+    expect(p1.name).not.toContain('NaN');
+
+    const p2 = getResidentPersona(42, Number.NaN);
+    expect(p2.id).toBe('npc_001');
+
+    const emptyCensus = buildCityPopulationCensus(12345, []);
+    expect(emptyCensus.residents.length).toBe(0);
+    expect(emptyCensus.totalByCity).toEqual({ vila_aurora: 0, porto_sol: 0, serra_verde: 0 });
   });
 
   it('resolves dual-circle vehicle-vs-vehicle collision cleanly without overlap or NaN', () => {

@@ -147,7 +147,8 @@ export function buildCityPopulationCensus(
   for (let i = 0; i < curatedCount; i += 1) {
     curatedOrder.push(i);
   }
-  const offset = ((seedHash % curatedCount) + curatedCount) % curatedCount;
+  const offset =
+    curatedCount > 0 ? ((seedHash % curatedCount) + curatedCount) % curatedCount : 0;
 
   const residents: ResidentRecord[] = [];
   const byCity: Record<CityId, ResidentRecord[]> = {
