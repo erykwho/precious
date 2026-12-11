@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECTION, tileDepth, type CameraProjection } from './isoMath';
+import { DEFAULT_PROJECTION, tileDepth, tileToWorld, type CameraProjection } from './isoMath';
 
 export interface TrafficLightLensYs {
   boxTopY: number;
@@ -341,3 +341,61 @@ export function computeWaterLayerDirtyKey(input: WaterLayerDirtyKeyInput): strin
   return `${wt}|${input.weatherKind}|${wi}|${rTime}|${wet}|${input.paletteBase}|${input.paletteHighlight}|${input.chunksVersion}|${gb}|${vb}|${cam}`;
 }
 
+export interface WorldRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+/**
+ * Computes the world-space bounding box of a building including its 3D roof height,
+ * facade attachments, stoop, and front yard garden under the active camera projection.
+ */
+export function computeBuildingWorldBounds(
+  minTx: number,
+  maxTx: number,
+  minTy: number,
+  maxTy: number,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+  out?: WorldRect,
+): WorldRect {
+  const c0 = tileToWorld(minTx - 0.75, minTy - 0.75, 0, proj);
+  const c1 = tileToWorld(maxTx + 0.75, minTy - 0.75, 0, proj);
+  const c2 = tileToWorld(maxTx + 0.75, maxTy + 1.75, 0, proj);
+  const c3 = tileToWorld(minTx - 0.75, maxTy + 1.75, 0, proj);
+  const topPad = 96 * Math.max(0, proj.zScale) + 32;
+  const sidePad = 32;
+  const minX = Math.min(c0.x, c1.x, c2.x, c3.x) - sidePad;
+  const maxX = Math.max(c0.x, c1.x, c2.x, c3.x) + sidePad;
+  const minY = Math.min(c0.y, c1.y, c2.y, c3.y) - topPad;
+  const maxY = Math.max(c0.y, c1.y, c2.y, c3.y) + sidePad;
+  if (out) {
+    out.minX = minX;
+    out.maxX = maxX;
+    out.minY = minY;
+    out.maxY = maxY;
+    return out;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+/**
+ * Decides whether a building's 3D roof, facade attachments, ground details, and garden
+ * must be re-projected immediately to match the exact active camera (yaw, pitch).
+ * Visible (or active) buildings always stay locked to the exact angle with zero 5° lag;
+ * off-screen buildings defer until they enter view.
+ */
+export function shouldRebuildBuildingNow(
+  inView: boolean,
+  isActiveBuilding: boolean,
+  lastProjYaw: number,
+  lastProjPitch: number,
+  yaw: number,
+  pitch: number,
+): boolean {
+  if (!inView && !isActiveBuilding) {
+    return false;
+  }
+  return lastProjYaw !== yaw || lastProjPitch !== pitch;
+}

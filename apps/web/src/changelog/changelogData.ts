@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.4.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.1',
+    date: '11/12/2026',
+    title: 'Estabilidade Estrutural das Casas ao Rotacionar a Câmera',
+    highlights: [
+      'Telhados 3D, janelas, portas, toldos, placas, degraus, jardins e móveis internos da casa ativa agora acompanham o ângulo exato da câmera a cada frame (em vez de atualizar em passos de 5°), eliminando o desalinhamento e os saltos estruturais ao rotacionar ou inclinar a tela.',
+      'Frustum culling por edificação mantém 60fps no mobile: prédios fora do campo de visão diferem a re-projeção até entrarem em tela.',
+    ],
+  },
   {
     version: '2.4.0',
     date: '11/12/2026',
