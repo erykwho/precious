@@ -156,7 +156,9 @@ export interface NpcSnapshot {
   lookAngle: number;
   gait: GaitState;
   stridePhase: number;
+  strideAmplitude: number;
   bodyLean: number;
+  lateralLean: number;
   activity: NpcActivity;
   isMoving: boolean;
   /** Bench facing when activity === 'sitting' (for seated pose rendering in apps/web) */
@@ -195,6 +197,7 @@ interface InternalNpc {
   decisionCounter: number;
   pendingDest: PendingNpcDestination | null;
   seatFacing?: CardinalFacing;
+  targetFacingAngle?: number;
   activityTarget?: string;
   alertTimer: number;
   alertSourceX: number;
@@ -442,15 +445,15 @@ export class NpcManager {
             npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
             npc.pendingDest = null;
             npc.seatFacing = undefined;
+            npc.targetFacingAngle = undefined;
             npc.activityTarget = undefined;
           } else if (npc.pendingDest && !npc.pendingDest.goingHome) {
             const dest = npc.pendingDest;
             npc.activity = dest.arrivalActivity;
             if (dest.facingDir) {
-              npc.facingDir = dest.facingDir;
-              const angle = facingDirectionToAngle(dest.facingDir);
-              npc.locomotion.facingAngle = angle;
-              npc.locomotion.lookAngle = angle;
+              npc.targetFacingAngle = facingDirectionToAngle(dest.facingDir);
+            } else {
+              npc.targetFacingAngle = undefined;
             }
             if (dest.arrivalActivity === 'sitting') {
               npc.locomotion.gait = 'seated';
@@ -463,6 +466,7 @@ export class NpcManager {
             npc.activity = 'idle';
             npc.pendingDest = null;
             npc.seatFacing = undefined;
+            npc.targetFacingAngle = undefined;
             npc.activityTarget = undefined;
             const rng = createPrng(
               hashCoords(this.seedHash, npc.tileX + npc.decisionCounter, npc.tileY),
@@ -768,7 +772,9 @@ export class NpcManager {
         ? facingDirectionToAngle(cardinalToFacingDirection(npc.seatFacing))
         : alertFacingAngle !== undefined
           ? alertFacingAngle
-          : npc.locomotion.facingAngle;
+          : npc.targetFacingAngle !== undefined
+            ? npc.targetFacingAngle
+            : npc.locomotion.facingAngle;
 
     const desiredVx = isEvadingCar ? avoidVx : 0;
     const desiredVy = isEvadingCar ? avoidVy : 0;
@@ -780,6 +786,8 @@ export class NpcManager {
         : npc.locomotion.facingAngle;
     const lookSettled = Math.abs(wrapAngle(targetLook - npc.locomotion.lookAngle)) < 0.01;
     const facingSettled = Math.abs(wrapAngle(desiredFacingAngle - npc.locomotion.facingAngle)) < 0.01;
+    const strideSettled =
+      npc.locomotion.stridePhase === 0 || Math.abs(npc.locomotion.stridePhase - Math.PI) < 1e-4;
 
     if (
       !isEvadingCar &&
@@ -788,7 +796,9 @@ export class NpcManager {
       npc.locomotion.speed === 0 &&
       Math.abs(npc.locomotion.angularVelocity) < 0.01 &&
       Math.abs(npc.locomotion.bodyLean) < 0.005 &&
-      npc.locomotion.stridePhase === 0 &&
+      Math.abs(npc.locomotion.lateralLean) < 0.005 &&
+      npc.locomotion.strideAmplitude < 0.005 &&
+      strideSettled &&
       lookSettled &&
       facingSettled &&
       npc.locomotion.gait === (isSeated ? 'seated' : 'idle')
@@ -806,7 +816,7 @@ export class NpcManager {
         accel: isEvadingCar ? 14 : NPC_ACCEL,
         decel: NPC_DECEL,
         maxTurnRate: NPC_MAX_TURN_RATE,
-        maxSubstep: isEvadingCar ? 0.05 : 0.125,
+        maxSubstep: 1 / 30,
         isSeated,
         desiredFacingAngle,
         lookTargetAngle,
@@ -857,7 +867,7 @@ export class NpcManager {
         accel: isEvadingCar ? 14 : NPC_ACCEL,
         decel: NPC_DECEL,
         maxTurnRate: NPC_MAX_TURN_RATE,
-        maxSubstep: isEvadingCar ? 0.05 : 0.125,
+        maxSubstep: 1 / 30,
         lookTargetAngle,
         getDesiredVelocity: isEvadingCar
           ? undefined
@@ -1190,13 +1200,17 @@ export class NpcManager {
       npc.path = [];
       npc.pendingDest = null;
       npc.seatFacing = undefined;
+      npc.targetFacingAngle = undefined;
       npc.activityTarget = undefined;
       npc.locomotion.vx = 0;
       npc.locomotion.vy = 0;
       npc.locomotion.speed = 0;
       npc.locomotion.angularVelocity = 0;
       npc.locomotion.gait = 'idle';
+      npc.locomotion.stridePhase = 0;
+      npc.locomotion.strideAmplitude = 0;
       npc.locomotion.bodyLean = 0;
+      npc.locomotion.lateralLean = 0;
       if (faceTarget) {
         const dx = faceTarget.tx - npc.x;
         const dy = faceTarget.ty - npc.y;
@@ -1251,7 +1265,9 @@ export class NpcManager {
       lookAngle: loc.lookAngle,
       gait: loc.gait,
       stridePhase: loc.stridePhase,
+      strideAmplitude: loc.strideAmplitude,
       bodyLean: loc.bodyLean,
+      lateralLean: loc.lateralLean,
       activity: npc.activity,
       isMoving: loc.speed > 0.1 || (npc.activity === 'walking' && npc.path.length > 0),
       ...(npc.seatFacing ? { seatFacing: npc.seatFacing } : {}),

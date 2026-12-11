@@ -9,6 +9,10 @@ import {
 } from './isoMath';
 
 export const MAX_LOOK_OFFSET_RAD = (65 * Math.PI) / 180;
+export const THIGH_LEN = 7.6;
+export const SHIN_LEN = 7.4;
+export const UPPER_ARM_LEN = 6.4;
+export const FOREARM_LEN = 6.0;
 const TWO_PI = Math.PI * 2;
 
 export type CharacterPartId =
@@ -29,11 +33,20 @@ export interface ProjectedPoint {
   depth: number;
 }
 
+export interface FootPose {
+  heel: ProjectedPoint;
+  toe: ProjectedPoint;
+  groundShadow: ProjectedPoint;
+  lift: number;
+  pitch: number;
+}
+
 export interface Limb2Seg {
   origin: ProjectedPoint;
   mid: ProjectedPoint;
   end: ProjectedPoint;
   depth: number;
+  foot?: FootPose;
 }
 
 export type CharacterPosture = 'standing' | 'seated' | 'lying';
@@ -52,6 +65,16 @@ export interface CharacterPoseInput {
   castShadowActive: boolean;
   speechMode: SpeechMode;
   socialBobPhase?: number;
+  /** Optional continuous ground speed in tiles/s for smooth gait blending */
+  speed?: number;
+  /** Optional body yaw rate in rad/s for turn-in-place stepping */
+  angularVelocity?: number;
+  /** Optional continuous normalized stride amplitude [0, 1] from core locomotion */
+  strideAmplitude?: number;
+  /** Optional centripetal lateral banking lean [-1, 1] on turns */
+  lateralLean?: number;
+  /** Optional deterministic idle breathing phase (radians, driven by simEffectTime) */
+  idleBreathPhase?: number;
   /** Active camera yaw in radians (defaults to DEFAULT_YAW = π/4) */
   camYaw?: number;
   /** Active camera pitch in radians (defaults to DEFAULT_PITCH = π/6) */
@@ -123,6 +146,71 @@ function safeFinite(v: number, fallback = 0): number {
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function canonicalSpeedForGait(gait: GaitState): number {
+  switch (gait) {
+    case 'walk':
+      return 2.2;
+    case 'jog':
+      return 3.8;
+    case 'sprint':
+      return 5.8;
+    case 'turn':
+      return 0.35;
+    case 'idle':
+    case 'seated':
+    default:
+      return 0;
+  }
+}
+
+function resolveMotionBlends(
+  input: CharacterPoseInput,
+  gait: GaitState,
+  isSeated: boolean,
+  isLying: boolean,
+): {
+  effSpeed: number;
+  moveBlend: number;
+  runBlend: number;
+  sprintBlend: number;
+  stanceFrac: number;
+} {
+  if (isSeated || isLying || input.isDead) {
+    return { effSpeed: 0, moveBlend: 0, runBlend: 0, sprintBlend: 0, stanceFrac: 0.6 };
+  }
+
+  const effSpeed =
+    input.speed !== undefined
+      ? Math.max(0, safeFinite(input.speed, 0))
+      : canonicalSpeedForGait(gait);
+  const angVel = Math.abs(safeFinite(input.angularVelocity ?? 0, 0));
+
+  let moveBlend: number;
+  if (input.strideAmplitude !== undefined && Number.isFinite(input.strideAmplitude)) {
+    moveBlend = clamp(input.strideAmplitude, 0, 1);
+  } else {
+    const speedMove = smoothstep(0.04, 0.55, effSpeed);
+    const turnMove =
+      gait === 'turn' ? Math.max(0.25, smoothstep(0.05, 0.4, angVel * 0.25)) : 0;
+    moveBlend = Math.max(speedMove, turnMove);
+  }
+
+  const runBlend = smoothstep(2.4, 4.2, effSpeed);
+  const sprintBlend = smoothstep(4.2, 5.8, effSpeed);
+  const stanceFrac = lerp(0.6, 0.36, runBlend);
+
+  return { effSpeed, moveBlend, runBlend, sprintBlend, stanceFrac };
 }
 
 /**
@@ -356,42 +444,40 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     };
   }
 
-  let strideAmp = 0;
-  let armSwingAmp = 0;
-  let bobAmp = 0;
+  const { moveBlend, runBlend, sprintBlend, stanceFrac } = resolveMotionBlends(
+    input,
+    gait,
+    isSeated,
+    false,
+  );
 
-  if (!isSeated && !input.isDead) {
-    switch (gait) {
-      case 'walk':
-        strideAmp = 1.0;
-        armSwingAmp = 0.85;
-        bobAmp = 1.1;
-        break;
-      case 'jog':
-        strideAmp = 1.35;
-        armSwingAmp = 1.25;
-        bobAmp = 1.75;
-        break;
-      case 'sprint':
-        strideAmp = 1.65;
-        armSwingAmp = 1.55;
-        bobAmp = 2.25;
-        break;
-      case 'turn':
-        strideAmp = 0.25;
-        armSwingAmp = 0.2;
-        bobAmp = 0.3;
-        break;
-      case 'idle':
-      case 'seated':
-      default:
-        break;
-    }
-  }
+  // Biomechanical CoM vertical bob:
+  // - Walk (inverted pendulum): LOWEST at heel-strike (0, PI), HIGHEST at mid-stance (PI/2, 3PI/2)
+  // - Jog/Sprint (spring-mass): lowest at mid-stance shock absorption, highest in flight
+  const walkBob = -Math.cos(2 * phase) * 1.15 * moveBlend;
+  const runBob = Math.cos(2 * phase - 0.4) * lerp(1.5, 2.0, sprintBlend) * moveBlend;
+  const bob = lerp(walkBob, runBob, runBlend);
 
-  const sinP = Math.sin(phase);
-  const cosP = Math.cos(phase);
-  const bob = strideAmp > 0 ? Math.abs(sinP) * bobAmp : 0;
+  // Subtle dynamic crouch during locomotion so rigid 2-bone legs reach cleanly without hyperextension
+  // (strictly 0 when moveBlend === 0, preserving exact idle height for RND-14)
+  const crouchDrop = moveBlend * lerp(0.85, 1.8, runBlend);
+
+  // Deterministic idle breathing (strictly 0 when idleBreathPhase is omitted, preserving RND-14)
+  const breathZ =
+    input.idleBreathPhase !== undefined && !input.isDead
+      ? Math.sin(safeFinite(input.idleBreathPhase, 0)) * 0.32 * (1 - moveBlend)
+      : 0;
+
+  // Lateral weight sway toward stance leg + centripetal turn banking
+  const pelvisSway = -Math.sin(phase) * 0.72 * moveBlend * (1 - 0.45 * runBlend);
+  const lateralLean =
+    isSeated || input.isDead ? 0 : clamp(safeFinite(input.lateralLean ?? 0, 0), -1, 1);
+  const latBank = lateralLean * 2.4;
+
+  // Pelvic & shoulder counter-rotation (yaw twist)
+  const pelvisTwist = Math.cos(phase) * lerp(0.14, 0.22, runBlend) * moveBlend;
+  const shoulderTwist = -Math.cos(phase) * lerp(0.18, 0.28, runBlend) * moveBlend;
+
   const seatDrop = isSeated ? 5.6 : 0;
   const deadSlump = input.isDead ? 2.4 : 0;
   const leanFwd = isSeated ? 0.6 : bodyLean * 3.6 + (input.isDead ? 1.8 : 0);
@@ -409,15 +495,15 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   // Torso narrows slightly in side profile (|bodyScreenX| near 1)
   const torsoHalfW = 5.5 - 1.35 * Math.abs(bodyScreenX);
 
-  const basePelvisZ = 15.0 - seatDrop - deadSlump * 0.4 + bob;
-  const baseChestZ = 25.5 - seatDrop - deadSlump * 0.8 + bob;
-  const baseNeckZ = 29.8 - seatDrop - deadSlump + bob;
-  const baseHeadZ = 34.4 - seatDrop - deadSlump + bob;
+  const basePelvisZ = 15.0 - seatDrop - deadSlump * 0.4 - crouchDrop + bob;
+  const baseChestZ = 25.5 - seatDrop - deadSlump * 0.8 - crouchDrop + bob + breathZ;
+  const baseNeckZ = 29.8 - seatDrop - deadSlump - crouchDrop + bob + breathZ;
+  const baseHeadZ = 34.4 - seatDrop - deadSlump - crouchDrop + bob + breathZ;
 
-  const pelvis = projBody(leanFwd * 0.2, 0, basePelvisZ, facingAngle);
-  const chest = projBody(leanFwd * 0.72, 0, baseChestZ, facingAngle);
-  const neck = projBody(leanFwd * 0.92, 0, baseNeckZ, facingAngle);
-  const headCenter = projBody(leanFwd, 0, baseHeadZ, facingAngle);
+  const pelvis = projBody(leanFwd * 0.2, pelvisSway + latBank * 0.15, basePelvisZ, facingAngle);
+  const chest = projBody(leanFwd * 0.72, pelvisSway * 0.4 + latBank * 0.7, baseChestZ, facingAngle);
+  const neck = projBody(leanFwd * 0.92, pelvisSway * 0.2 + latBank * 0.9, baseNeckZ, facingAngle);
+  const headCenter = projBody(leanFwd, latBank, baseHeadZ, facingAngle);
 
   // Head facial & hair features projected with independent lookAngle
   const leftEye = projectHeadOffset(headCenter, 4.4, -1.65, 0.35, lookAngle, proj);
@@ -426,36 +512,133 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const hairCrown = projectHeadOffset(headCenter, -0.4, 0, 3.6, lookAngle, proj);
   const hairFringe = projectHeadOffset(headCenter, 2.7, 0, 2.8, lookAngle, proj);
 
-  // Legs (2-segment: hip -> knee -> ankle/shoe)
-  const buildLeg = (sideSign: -1 | 1, legSin: number, legCos: number): Limb2Seg => {
-    const hipR = sideSign * 2.55;
+  // Co-calibrated stride reach matching packages/core computeStrideLengthTiles
+  const halfStride = lerp(lerp(8.0, 10.2, runBlend), 11.2, sprintBlend) * moveBlend;
+  const maxLegReach = THIGH_LEN + SHIN_LEN - 0.05;
+
+  // Asymmetric 60/40 stance-swing foot trajectory + rigid 2-bone analytic sagittal leg IK
+  const buildLeg = (sideSign: -1 | 1, cycleU: number): Limb2Seg => {
+    const hipR = sideSign * 2.55 + pelvisSway + latBank * 0.15;
     if (isSeated) {
-      const origin = projBody(0.5, hipR, 15.0 - seatDrop, facingAngle);
-      const mid = projBody(5.2, hipR * 1.08, 8.6, facingAngle);
-      const end = projBody(6.6, hipR * 1.06, 0.9, facingAngle);
+      const origin = projBody(0.5, sideSign * 2.55, 15.0 - seatDrop, facingAngle);
+      const mid = projBody(5.2, sideSign * 2.55 * 1.08, 8.6, facingAngle);
+      const end = projBody(6.6, sideSign * 2.55 * 1.06, 0.9, facingAngle);
+      const heel = projBody(5.4, sideSign * 2.55 * 1.06, 0.3, facingAngle);
+      const toe = projBody(9.3, sideSign * 2.55 * 1.06, 0.3, facingAngle);
+      const groundShadow = projBody(7.2, sideSign * 2.55 * 1.06, 0.1, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
-      return { origin, mid, end, depth };
+      return {
+        origin,
+        mid,
+        end,
+        depth,
+        foot: { heel, toe, groundShadow, lift: 0, pitch: 0 },
+      };
     }
 
-    const footLift = strideAmp > 0 ? Math.max(0, legCos) * 2.3 * Math.min(1.2, strideAmp) : 0;
-    const strideF = legSin * 4.6 * strideAmp;
-    const kneeFwd = strideF * 0.62 + (strideAmp > 0 ? Math.max(0, legCos) * 2.2 * strideAmp : 0.4);
+    const hipFwd = leanFwd * 0.15 - sideSign * 2.55 * Math.sin(pelvisTwist);
+    const hipTiltZ = -sideSign * Math.sin(phase) * 0.42 * moveBlend;
+    const hipZ = basePelvisZ + hipTiltZ;
 
-    const origin = projBody(leanFwd * 0.15, hipR, basePelvisZ, facingAngle);
-    const mid = projBody(kneeFwd, hipR, 8.2 + footLift * 0.65 + bob * 0.5, facingAngle);
-    const end = projBody(strideF, hipR, 1.1 + footLift, facingAngle);
+    let footFwd = 0;
+    let ankleZ = 1.0;
+    let footLift = 0;
+    let footPitch = 0;
+
+    if (moveBlend > 1e-4) {
+      if (cycleU < stanceFrac) {
+        // Stance phase: strictly linear ground sweep from +halfStride to -halfStride
+        const t = cycleU / stanceFrac;
+        footFwd = lerp(halfStride, -halfStride, t);
+        const heelRise = t > 0.8 ? Math.pow((t - 0.8) / 0.2, 2) * 1.5 * moveBlend : 0;
+        ankleZ = 1.0 + heelRise;
+        footLift = heelRise;
+        footPitch =
+          (t < 0.14
+            ? lerp(0.36, 0, t / 0.14)
+            : t > 0.76
+              ? lerp(0, -0.48, (t - 0.76) / 0.24)
+              : 0) * moveBlend;
+      } else {
+        // Swing phase: smooth forward recovery with toe clearance
+        const s = (cycleU - stanceFrac) / Math.max(1e-4, 1 - stanceFrac);
+        const swingEase = 0.5 - 0.5 * Math.cos(Math.PI * s);
+        footFwd = lerp(-halfStride, halfStride, swingEase);
+        const liftPeak = lerp(3.4, 6.2, runBlend) * moveBlend;
+        footLift = Math.pow(Math.sin(Math.PI * s), 0.85) * liftPeak;
+        ankleZ = 1.0 + footLift;
+        footPitch =
+          (s < 0.35
+            ? lerp(-0.48, 0.05, s / 0.35)
+            : lerp(0.05, 0.36, (s - 0.35) / 0.65)) * moveBlend;
+      }
+    }
+
+    // Clamp ankle target strictly inside reachable 2-bone leg radius so bones NEVER stretch
+    const rawDx = footFwd - hipFwd;
+    const rawDz = ankleZ - hipZ;
+    const rawDist = Math.hypot(rawDx, rawDz);
+    let effFootFwd = footFwd;
+    let effAnkleZ = ankleZ;
+
+    if (rawDist > maxLegReach && rawDist > 1e-6) {
+      const sReach = maxLegReach / rawDist;
+      effFootFwd = hipFwd + rawDx * sReach;
+      effAnkleZ = hipZ + rawDz * sReach;
+    }
+
+    const dx = effFootFwd - hipFwd;
+    const dz = effAnkleZ - hipZ;
+    const safeDist = Math.max(0.5, Math.hypot(dx, dz));
+    const cosAlpha = clamp(
+      (THIGH_LEN * THIGH_LEN + safeDist * safeDist - SHIN_LEN * SHIN_LEN) /
+        (2 * THIGH_LEN * safeDist),
+      -1,
+      1,
+    );
+    const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+    const ux = dx / safeDist;
+    const uz = dz / safeDist;
+    // (-uz, ux) always points +fwd when ankle is below hip (uz < 0) -> knee NEVER bends backward
+    const kneeFwd = hipFwd + ux * (THIGH_LEN * cosAlpha) + -uz * (THIGH_LEN * sinAlpha);
+    const kneeZ = hipZ + uz * (THIGH_LEN * cosAlpha) + ux * (THIGH_LEN * sinAlpha);
+
+    const origin = projBody(hipFwd, hipR, hipZ, facingAngle);
+    const mid = projBody(kneeFwd, hipR, kneeZ, facingAngle);
+    const end = projBody(effFootFwd, hipR, effAnkleZ, facingAngle);
+
+    // 3D-projected foot geometry (heel-strike dorsiflexion -> flat-foot -> toe-off plantarflexion)
+    const cosPitch = Math.cos(footPitch);
+    const sinPitchFoot = Math.sin(footPitch);
+    const heelFwd = effFootFwd - cosPitch * 1.4;
+    const heelZ = Math.max(0.2, effAnkleZ - 0.7 - sinPitchFoot * 1.1);
+    const toeFwd = effFootFwd + cosPitch * 3.1;
+    const toeZ = Math.max(0.2, effAnkleZ - 0.7 + sinPitchFoot * 2.4);
+
+    const foot: FootPose = {
+      heel: projBody(heelFwd, hipR, heelZ, facingAngle),
+      toe: projBody(toeFwd, hipR, toeZ, facingAngle),
+      groundShadow: projBody(effFootFwd + 0.6, hipR, 0.1, facingAngle),
+      lift: footLift,
+      pitch: footPitch,
+    };
+
     const depth = (origin.depth + mid.depth + end.depth) / 3;
-    return { origin, mid, end, depth };
+    return { origin, mid, end, depth, foot };
   };
 
-  // Left leg swings on +sinP, right leg opposite (-sinP)
-  const legLeft = buildLeg(-1, sinP, cosP);
-  const legRight = buildLeg(1, -sinP, -cosP);
+  // Cycle phase u in [0, 1): u = 0 is heel-strike, u = 0.25 is mid-stance
+  const uLeft = phase / TWO_PI;
+  const uRight = (uLeft + 0.5) % 1;
+  const legLeft = buildLeg(-1, uLeft);
+  const legRight = buildLeg(1, uRight);
 
-  // Arms (2-segment: shoulder -> elbow -> hand)
-  const buildArm = (sideSign: -1 | 1, armSin: number): Limb2Seg => {
-    const shoulderR = sideSign * 5.0;
-    const origin = projBody(leanFwd * 0.85, shoulderR, baseChestZ + 2.4, facingAngle);
+  // Arms (rigid 2-bone FK with contralateral phase lag & bent-arm jog/sprint mechanics)
+  const buildArm = (sideSign: -1 | 1): Limb2Seg => {
+    const shoulderR = sideSign * 5.0 + pelvisSway * 0.35 + latBank * 0.7;
+    const shoulderFwd = leanFwd * 0.85 - sideSign * 5.0 * Math.sin(shoulderTwist);
+    const shoulderZ = baseChestZ + 2.4;
+    const origin = projBody(shoulderFwd, shoulderR, shoulderZ, facingAngle);
 
     // Right arm holds umbrella when active
     if (sideSign === 1 && input.hasUmbrella) {
@@ -474,46 +657,51 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     }
 
     if (isSeated) {
-      const mid = projBody(1.8, shoulderR * 1.02, baseChestZ - 4.4, facingAngle);
-      const end = projBody(4.2, shoulderR * 0.72, baseChestZ - 8.2, facingAngle);
+      const mid = projBody(1.8, sideSign * 5.0 * 1.02, baseChestZ - 4.4, facingAngle);
+      const end = projBody(4.2, sideSign * 5.0 * 0.72, baseChestZ - 8.2, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
       return { origin, mid, end, depth };
     }
 
-    const swingF = armSin * 4.4 * armSwingAmp;
-    const elbowBend = Math.max(0, armSin) * 1.2 * armSwingAmp + 0.6;
-    const mid = projBody(
-      leanFwd * 0.5 + swingF * 0.52,
-      shoulderR + sideSign * 0.35,
-      baseChestZ - 4.2 + Math.abs(armSin) * 0.6 * armSwingAmp,
-      facingAngle,
-    );
-    const end = projBody(
-      leanFwd * 0.4 + swingF + elbowBend * 0.4,
-      shoulderR + sideSign * 0.2,
-      baseChestZ - 10.2 + Math.max(0, armSin) * 1.8 * armSwingAmp,
-      facingAngle,
-    );
+    // Contralateral swing: right arm (+1) swings forward at left heel-strike (phase ≈ 0) with 0.18 rad lag
+    const armSwing =
+      sideSign * Math.cos(phase - 0.18) * lerp(0.42, 0.95, runBlend) * moveBlend;
+    const walkFlex =
+      lerp(0.2, 0.58, clamp(armSwing * 1.2 + 0.5, 0, 1)) * moveBlend + 0.12 * (1 - moveBlend);
+    const runFlex = lerp(1.38, 1.72, clamp(armSwing + 0.5, 0, 1));
+    const elbowFlex = lerp(walkFlex, runFlex, runBlend);
+
+    const elbowFwd = shoulderFwd + Math.sin(armSwing) * UPPER_ARM_LEN;
+    const elbowZ = shoulderZ - Math.cos(armSwing) * UPPER_ARM_LEN;
+    const elbowR = shoulderR + sideSign * (0.3 + 0.25 * runBlend);
+
+    const forearmAngle = armSwing + elbowFlex;
+    const handFwd = elbowFwd + Math.sin(forearmAngle) * FOREARM_LEN;
+    const handZ = elbowZ - Math.cos(forearmAngle) * FOREARM_LEN;
+    const handR =
+      elbowR - sideSign * (0.15 + Math.max(0, armSwing) * 0.9 * (0.4 + 0.6 * runBlend));
+
+    const mid = projBody(elbowFwd, elbowR, elbowZ, facingAngle);
+    const end = projBody(handFwd, handR, handZ, facingAngle);
     const depth = (origin.depth + mid.depth + end.depth) / 3;
     return { origin, mid, end, depth };
   };
 
-  // Arms counter-swing opposite legs
-  const armLeft = buildArm(-1, -sinP);
-  const armRight = buildArm(1, sinP);
+  const armLeft = buildArm(-1);
+  const armRight = buildArm(1);
 
   // Accessories
   const bagAnchor = projBody(
     leanFwd * 0.3 + 1.5,
-    -5.8,
+    -5.8 + pelvisSway * 0.35 + latBank * 0.7,
     baseChestZ - 11.2,
     facingAngle,
   );
   const umbrellaHandle = armRight.end;
   const umbrellaTop = projBody(
     leanFwd * 0.4 + 1.2,
-    1.2,
-    46.5 - seatDrop + bob,
+    1.2 + latBank * 0.8,
+    46.5 - seatDrop - crouchDrop + bob + breathZ,
     facingAngle,
   );
 
@@ -589,11 +777,12 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
 
 /**
  * Quantizes continuous character inputs (including camera yaw & pitch) into a compact string key
- * so stationary actors incur zero per-frame Graphics.clear() redraws while camera orbits refresh immediately.
- * - Facing / Look / CamYaw: 5° bins (72 bins across 360°)
+ * so stationary actors incur zero per-frame Graphics.clear() redraws while moving actors animate smoothly.
+ * - Facing / Look: 2.5° bins (144 bins across 360°)
+ * - CamYaw: 5° bins (72 bins across 360°)
  * - CamPitch: ~3° bins (24 bins across [MIN_PITCH, MAX_PITCH])
- * - Stride: 16 bins (collapsed to 0 when idle or seated)
- * - Lean: 11 bins ([-5..+5])
+ * - Stride: 48 bins (7.5°/bin, collapsed to 0 when stationary/idle/seated/lying/dead)
+ * - Speed / StrideAmp / Lean / LateralLean / Breath: compact quantized bins
  */
 export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   const facing = wrapAngle(input.facingAngle);
@@ -603,20 +792,30 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   const isSeated = !isLying && (input.posture === 'seated' || input.isSeated || input.gait === 'seated');
   const gait: GaitState = isLying ? 'idle' : isSeated ? 'seated' : input.gait;
 
-  // 72 bins (5 degrees per bin), normalized to [0..71]
-  const facingBin = ((Math.round((facing + Math.PI) * (36 / Math.PI)) % 72) + 72) % 72;
-  const lookBin = ((Math.round((look + Math.PI) * (36 / Math.PI)) % 72) + 72) % 72;
+  const { effSpeed, moveBlend } = resolveMotionBlends(input, gait, isSeated, isLying);
+
+  // 144 bins (2.5 degrees per bin) for smooth character turning
+  const facingBin = ((Math.round((facing + Math.PI) * (72 / Math.PI)) % 144) + 144) % 144;
+  const lookBin = ((Math.round((look + Math.PI) * (72 / Math.PI)) % 144) + 144) % 144;
+  // 72 bins (5 degrees per bin) for camera yaw, ~3 degrees per bin for camera pitch
   const camYawBin = ((Math.round(proj.yaw * (36 / Math.PI)) % 72) + 72) % 72;
   const camPitchBin = Math.round(proj.pitch * (60 / Math.PI));
 
   const rawPhase = safeFinite(input.stridePhase, 0);
   const wrappedPhase = ((rawPhase % TWO_PI) + TWO_PI) % TWO_PI;
-  const strideBin =
-    gait === 'idle' || isSeated || isLying || input.isDead
-      ? 0
-      : Math.round((wrappedPhase / TWO_PI) * 16) & 15;
+  const isStationary =
+    (gait === 'idle' && moveBlend < 0.02) || isSeated || isLying || input.isDead;
+  const strideBin = isStationary
+    ? 0
+    : ((Math.round((wrappedPhase / TWO_PI) * 48) % 48) + 48) % 48;
 
+  const speedBin = isStationary ? 0 : Math.round(clamp(effSpeed / 6.0, 0, 1) * 12);
+  const ampBin = isStationary ? 0 : Math.round(moveBlend * 12);
   const leanBin = Math.round(clamp(safeFinite(input.bodyLean, 0), -1, 1) * 5);
+  const latLeanBin =
+    isSeated || isLying || input.isDead
+      ? 0
+      : Math.round(clamp(safeFinite(input.lateralLean ?? 0, 0), -1, 1) * 4);
 
   const flags =
     (isSeated ? 1 : 0) |
@@ -631,5 +830,10 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
       ? Math.round((((safeFinite(input.socialBobPhase ?? 0, 0) % TWO_PI) + TWO_PI) % TWO_PI / TWO_PI) * 8) & 7
       : 0;
 
-  return `${facingBin}|${lookBin}|${camYawBin}|${camPitchBin}|${strideBin}|${leanBin}|${gait}|${flags}|${input.speechMode}|${socialBin}`;
+  const breathBin =
+    input.idleBreathPhase !== undefined && !isLying && !input.isDead && moveBlend < 0.05
+      ? Math.round((((safeFinite(input.idleBreathPhase, 0) % TWO_PI) + TWO_PI) % TWO_PI / TWO_PI) * 8) & 7
+      : 0;
+
+  return `${facingBin}|${lookBin}|${camYawBin}|${camPitchBin}|${strideBin}|${speedBin}|${ampBin}|${leanBin}|${latLeanBin}|${gait}|${flags}|${input.speechMode}|${socialBin}|${breathBin}`;
 }

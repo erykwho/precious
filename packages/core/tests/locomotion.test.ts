@@ -7,10 +7,14 @@ import {
   PLAYER_DECEL,
   PLAYER_JOG_SPEED,
   PLAYER_MAX_TURN_RATE,
+  PLAYER_WALK_SPEED,
   WorldMap,
   clampLookAngle,
+  computeStrideLengthTiles,
+  computeWaypointDesiredVelocity,
   createLocomotionState,
   resolvePersonWorldCollision,
+  selectGait,
   stepPersonLocomotion,
   wrapAngle,
 } from '../src/index.js';
@@ -231,8 +235,289 @@ describe('Multi-DOF Human Locomotion & NPC Avoidance (INV-BIZ-12)', () => {
     const snap = restored.getSnapshot();
     expect(snap.player.gait).toBe('idle');
     expect(snap.player.speed).toBe(0);
+    expect(snap.player.strideAmplitude).toBe(0);
+    expect(snap.player.lateralLean).toBe(0);
     expect(Number.isFinite(snap.player.facingAngle)).toBe(true);
     expect(Number.isFinite(snap.car.heading)).toBe(true);
     expect(snap.car.controlMode).toBe('autopilot');
+  });
+
+  it('couples stridePhase to actual ground displacement ds and halts leg cycling when wall-blocked', () => {
+    let state = createLocomotionState(0);
+    state.vx = PLAYER_WALK_SPEED;
+    state.speed = PLAYER_WALK_SPEED;
+    state.gait = 'walk';
+    let x = 0;
+    let y = 0;
+    let totalPhaseAdvance = 0;
+    let totalDist = 0;
+    const twoPi = Math.PI * 2;
+
+    for (let i = 0; i < 60; i += 1) {
+      const prevPhase = state.stridePhase;
+      const res = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state,
+          desiredVx: PLAYER_WALK_SPEED,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+        },
+        1 / 60,
+      );
+      const deltaPhase = ((res.state.stridePhase - prevPhase + twoPi) % twoPi);
+      totalPhaseAdvance += deltaPhase;
+      totalDist += res.distanceTraveled;
+      x = res.x;
+      y = res.y;
+      state = res.state;
+    }
+
+    const expectedCycles = totalDist / computeStrideLengthTiles(PLAYER_WALK_SPEED);
+    const actualCycles = totalPhaseAdvance / twoPi;
+    expect(Math.abs(actualCycles - expectedCycles) / expectedCycles).toBeLessThan(0.05);
+
+    // Wall-blocked: resolver pins position to (x, y) -> ds === 0 -> legs must NOT keep cycling
+    let blockedState = state;
+    let totalBlockedDist = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const blocked = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state: blockedState,
+          desiredVx: PLAYER_WALK_SPEED,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+          resolveCollision: () => ({ x, y, vx: 0, vy: 0, collided: true }),
+        },
+        1 / 60,
+      );
+      totalBlockedDist += blocked.distanceTraveled;
+      blockedState = blocked.state;
+    }
+    expect(totalBlockedDist).toBe(0);
+    expect(blockedState.strideAmplitude).toBe(0);
+    // Settled cleanly to neutral stance (0 or PI) and stays frozen on subsequent blocked frames
+    const settledPhase = blockedState.stridePhase;
+    expect(settledPhase === 0 || Math.abs(settledPhase - Math.PI) < 1e-4).toBe(true);
+    const blockedAgain = stepPersonLocomotion(
+      {
+        x,
+        y,
+        state: blockedState,
+        desiredVx: PLAYER_WALK_SPEED,
+        desiredVy: 0,
+        accel: PLAYER_ACCEL,
+        decel: PLAYER_DECEL,
+        maxTurnRate: PLAYER_MAX_TURN_RATE,
+        resolveCollision: () => ({ x, y, vx: 0, vy: 0, collided: true }),
+      },
+      1 / 60,
+    );
+    expect(blockedAgain.state.stridePhase).toBeCloseTo(settledPhase, 6);
+  });
+
+  it('brakes smoothly into a final waypoint without backward torso whip on arrival', () => {
+    let state = createLocomotionState(0);
+    let x = 0;
+    let y = 0;
+    const path = [{ tx: 4.0, ty: 0 }];
+    let minBodyLean = 0;
+    let arrived = false;
+
+    for (let i = 0; i < 240 && !arrived; i += 1) {
+      const res = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state,
+          desiredVx: 0,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+          getDesiredVelocity: (cx, cy, cSpeed, h) =>
+            computeWaypointDesiredVelocity(cx, cy, path, PLAYER_JOG_SPEED, PLAYER_DECEL, cSpeed, h),
+        },
+        1 / 60,
+      );
+      x = res.x;
+      y = res.y;
+      state = res.state;
+      minBodyLean = Math.min(minBodyLean, state.bodyLean);
+      arrived = res.arrived;
+    }
+
+    expect(arrived).toBe(true);
+    expect(Math.hypot(x - 4.0, y)).toBeLessThan(0.05);
+    expect(minBodyLean).toBeGreaterThanOrEqual(-0.45);
+  });
+
+  it('settles stridePhase to nearest neutral stance (0 or PI) and decays strideAmplitude smoothly on stop', () => {
+    let state = createLocomotionState(0);
+    state.stridePhase = 2.6; // closer to PI (~3.1416) than 0
+    state.strideAmplitude = 0.85;
+    let x = 6;
+    let y = 9;
+
+    const first = stepPersonLocomotion(
+      {
+        x,
+        y,
+        state,
+        desiredVx: 0,
+        desiredVy: 0,
+        accel: PLAYER_ACCEL,
+        decel: PLAYER_DECEL,
+        maxTurnRate: PLAYER_MAX_TURN_RATE,
+      },
+      1 / 60,
+    );
+    // Stride amplitude ramps down smoothly instead of snapping to 0 in 1 frame
+    expect(first.state.strideAmplitude).toBeGreaterThan(0.5);
+    expect(first.state.strideAmplitude).toBeLessThan(0.85);
+
+    state = first.state;
+    for (let i = 0; i < 60; i += 1) {
+      const res = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state,
+          desiredVx: 0,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+        },
+        1 / 60,
+      );
+      x = res.x;
+      y = res.y;
+      state = res.state;
+    }
+
+    expect(state.stridePhase).toBeCloseTo(Math.PI, 4);
+    expect(state.strideAmplitude).toBe(0);
+  });
+
+  it('turns smoothly without instant facing snaps on setTargetTile and steerTowardTile', () => {
+    const engine = new GameEngine({ seed: 'loc-no-snap', enableRandomEvents: false });
+    const startSnap = engine.getSnapshot().player;
+    const initialFacing = startSnap.facingAngle; // -PI/2 (NE)
+
+    // Tap directly behind the player (+y = +PI/2)
+    engine.setTargetTile(startSnap.x, startSnap.y + 2.0);
+    const frame0 = engine.getSnapshot().player;
+    expect(frame0.facingAngle).toBeCloseTo(initialFacing, 6);
+
+    // After 50ms, torso turns smoothly within PLAYER_MAX_TURN_RATE and head leads within ±65°
+    engine.step(0.05);
+    const frame1 = engine.getSnapshot().player;
+    const turnDelta = Math.abs(wrapAngle(frame1.facingAngle - initialFacing));
+    expect(turnDelta).toBeGreaterThan(0.05);
+    expect(turnDelta).toBeLessThanOrEqual(PLAYER_MAX_TURN_RATE * 0.05 + 0.02);
+    expect(Math.abs(wrapAngle(frame1.lookAngle - frame1.facingAngle))).toBeLessThanOrEqual(
+      MAX_HEAD_LOOK_OFFSET_RAD + 1e-4,
+    );
+
+    // Same check for steerTowardTile
+    const beforeSteer = frame1.facingAngle;
+    engine.steerTowardTile(frame1.x - 2.0, frame1.y);
+    expect(engine.getSnapshot().player.facingAngle).toBeCloseTo(beforeSteer, 6);
+  });
+
+  it('prevents moonwalking on 180-degree velocity reversal while turning', () => {
+    let state = createLocomotionState(0);
+    state.vx = PLAYER_JOG_SPEED;
+    state.speed = PLAYER_JOG_SPEED;
+    state.gait = 'jog';
+    let x = 10;
+    let y = 10;
+    let minForwardProjection = Number.POSITIVE_INFINITY;
+
+    for (let i = 0; i < 40; i += 1) {
+      const res = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state,
+          desiredVx: -PLAYER_JOG_SPEED,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+        },
+        1 / 60,
+      );
+      x = res.x;
+      y = res.y;
+      state = res.state;
+      const fwdProj = state.vx * Math.cos(state.facingAngle) + state.vy * Math.sin(state.facingAngle);
+      minForwardProjection = Math.min(minForwardProjection, fwdProj);
+    }
+
+    // Should never sustain significant backward velocity along facingAngle (moonwalking)
+    expect(minForwardProjection).toBeGreaterThan(-0.35);
+    expect(Math.abs(wrapAngle(state.facingAngle - Math.PI))).toBeLessThan(0.2);
+  });
+
+  it('applies gait hysteresis and advances pivot stridePhase during turn-in-place', () => {
+    // Hysteresis around walkThreshold (2.95): once in jog, 2.85 stays jog; once in walk, 2.85 stays walk
+    expect(selectGait(3.05, 0, false, false, 2.95, 4.9, 'walk')).toBe('jog');
+    expect(selectGait(2.85, 0, false, false, 2.95, 4.9, 'jog')).toBe('jog');
+    expect(selectGait(2.85, 0, false, false, 2.95, 4.9, 'walk')).toBe('walk');
+    expect(selectGait(2.45, 0, false, false, 2.95, 4.9, 'jog')).toBe('walk');
+
+    // Turn-in-place pivot stepping
+    const state = createLocomotionState(0);
+    const res = stepPersonLocomotion(
+      {
+        x: 6,
+        y: 9,
+        state,
+        desiredVx: 0,
+        desiredVy: 0,
+        accel: PLAYER_ACCEL,
+        decel: PLAYER_DECEL,
+        maxTurnRate: PLAYER_MAX_TURN_RATE,
+        desiredFacingAngle: Math.PI,
+      },
+      0.1,
+    );
+    expect(res.state.gait).toBe('turn');
+    expect(res.state.stridePhase).toBeGreaterThan(0);
+    expect(res.state.strideAmplitude).toBeGreaterThan(0);
+  });
+
+  it('restores walk gait for partial analog input and resets NPC stride cleanly in setTalking', () => {
+    const engine = new GameEngine({ seed: 'loc-walk-partial', enableRandomEvents: false });
+    engine.setPlayerMoveVector(0.5, 0, false);
+    for (let i = 0; i < 12; i += 1) {
+      engine.step(0.05);
+    }
+    const snap = engine.getSnapshot().player;
+    expect(snap.gait).toBe('walk');
+    expect(snap.speed).toBeLessThanOrEqual(PLAYER_WALK_SPEED + 0.05);
+
+    // NPC setTalking stride reset
+    const world = new WorldMap('npc-talk-reset');
+    const manager = new NpcManager('npc-talk-reset');
+    manager.syncNearbyResidents(world, 6, 9, 10);
+    for (let i = 0; i < 30; i += 1) {
+      manager.step(world, 0.1, 10);
+    }
+    const movingNpc = manager.getSnapshots().find((n) => n.stridePhase > 0.1) ?? manager.getSnapshots()[0]!;
+    manager.setTalking(movingNpc.id, true, { tx: movingNpc.tileX + 1, ty: movingNpc.tileY });
+    const talkingSnap = manager.getSnapshots().find((n) => n.id === movingNpc.id)!;
+    expect(talkingSnap.stridePhase).toBe(0);
+    expect(talkingSnap.strideAmplitude).toBe(0);
+    expect(talkingSnap.lateralLean).toBe(0);
   });
 });
