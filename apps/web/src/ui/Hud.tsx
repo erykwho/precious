@@ -373,8 +373,15 @@ export function Hud({
         )}
 
         {nearCar && !mapNavMode && (
-          <div className={`fuel-pill ${fuelSeverity}`} aria-label={`Combustível do carro: ${fuelPct}%`}>
-            ⛽ Combustível: <strong>{fuelPct}%</strong>
+          <div
+            className={`fuel-pill ${snapshot.devInfiniteFuel ? '' : fuelSeverity}`}
+            aria-label={
+              snapshot.devInfiniteFuel
+                ? 'Combustível do carro: Infinito'
+                : `Combustível do carro: ${fuelPct}%`
+            }
+          >
+            ⛽ Combustível: <strong>{snapshot.devInfiniteFuel ? '∞' : `${fuelPct}%`}</strong>
             {car.headlightsOn ? ' · 💡' : ''}
           </div>
         )}

@@ -51,6 +51,47 @@ describe('Developer Mode helpers (INV-BIZ-01, INV-BIZ-04)', () => {
     expect(engine.devAddMoney(500_000)).toBe(false);
     expect(engine.devSetNeed('health', 100)).toBe(false);
     expect(engine.devSetNeed('energy', 100)).toBe(false);
+    expect(engine.devSetInfiniteFuel(true)).toBe(false);
     expect(engine.getNeeds().health).toBe(0);
   });
+
+  it('toggles infinite fuel, refills an empty tank, prevents fuel drain while driving, and persists across save/load', () => {
+    const engine = new GameEngine({ seed: 'dev-fuel-test', enableRandomEvents: false });
+    expect(engine.getSnapshot().devInfiniteFuel).toBe(false);
+
+    // Start from an empty tank via deserialize
+    const emptySave = { ...engine.serialize(), carFuel: 0, inCar: true };
+    const lowFuelEngine = GameEngine.deserialize(emptySave);
+    expect(lowFuelEngine.getSnapshot().carFuel).toBe(0);
+    expect(lowFuelEngine.getSnapshot().devInfiniteFuel).toBe(false);
+
+    // Enabling infinite fuel refills tank to 100% immediately
+    expect(lowFuelEngine.devSetInfiniteFuel(true)).toBe(true);
+    expect(lowFuelEngine.getSnapshot().devInfiniteFuel).toBe(true);
+    expect(lowFuelEngine.getSnapshot().carFuel).toBe(100);
+
+    // Drive forward for several seconds and confirm zero fuel drain
+    lowFuelEngine.setVehicleControls({ throttle: 1, brake: 0, steer: 0, handbrake: false });
+    const startX = lowFuelEngine.getSnapshot().car.x;
+    for (let i = 0; i < 60; i += 1) {
+      lowFuelEngine.step(0.05);
+    }
+    expect(Math.abs(lowFuelEngine.getSnapshot().car.x - startX)).toBeGreaterThan(2);
+    expect(lowFuelEngine.getSnapshot().carFuel).toBe(100);
+
+    // Persists through serialize / deserialize
+    const reloaded = GameEngine.deserialize(lowFuelEngine.serialize());
+    expect(reloaded.getSnapshot().devInfiniteFuel).toBe(true);
+    expect(reloaded.getSnapshot().carFuel).toBe(100);
+
+    // Disabling resumes normal fuel consumption
+    expect(reloaded.devSetInfiniteFuel(false)).toBe(true);
+    expect(reloaded.getSnapshot().devInfiniteFuel).toBe(false);
+    reloaded.setVehicleControls({ throttle: 1, brake: 0, steer: 0, handbrake: false });
+    for (let i = 0; i < 120; i += 1) {
+      reloaded.step(0.05);
+    }
+    expect(reloaded.getSnapshot().carFuel).toBeLessThan(100);
+  });
 });
+

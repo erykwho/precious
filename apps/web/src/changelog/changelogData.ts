@@ -5,9 +5,17 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.1';
+export const APP_VERSION = '2.4.2';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.2',
+    date: '11/12/2026',
+    title: 'Combustível Infinito no Modo Dev',
+    highlights: [
+      'Adicionada opção ⛽ Combustível Infinito dentro de ⚙ Configurações → 🛠 Modo Dev: ao ativar, o tanque é abastecido imediatamente para 100%, não consome combustível ao dirigir, persiste no save e exibe ⛽ Combustível: ∞ no HUD.',
+    ],
+  },
   {
     version: '2.4.1',
     date: '11/12/2026',

@@ -5,6 +5,7 @@ interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
   devMode: boolean;
+  devInfiniteFuel: boolean;
   needs: Needs | null;
   isAlive: boolean;
   relationshipsCount: number;
@@ -16,6 +17,7 @@ interface SettingsModalProps {
   onToggleDevMode: () => void;
   onDevAddMoney: (amount: number) => void;
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
+  onDevSetInfiniteFuel: (enabled: boolean) => void;
   onOpenWorldMap: () => void;
   onOpenRelationships: () => void;
   onOpenMemorial: () => void;
@@ -44,6 +46,7 @@ export function SettingsModal({
   minimapVisible,
   showLogs,
   devMode,
+  devInfiniteFuel,
   needs,
   isAlive,
   relationshipsCount,
@@ -55,6 +58,7 @@ export function SettingsModal({
   onToggleDevMode,
   onDevAddMoney,
   onDevSetNeed,
+  onDevSetInfiniteFuel,
   onOpenWorldMap,
   onOpenRelationships,
   onOpenMemorial,
@@ -184,6 +188,20 @@ export function SettingsModal({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="dev-subsection">
+                <button
+                  type="button"
+                  className="settings-row"
+                  disabled={!isAlive}
+                  onClick={() => onDevSetInfiniteFuel(!devInfiniteFuel)}
+                >
+                  <span>⛽ Combustível Infinito</span>
+                  <span className={`settings-pill ${devInfiniteFuel ? 'on' : 'off'}`}>
+                    {devInfiniteFuel ? 'Ativo' : 'Inativo'}
+                  </span>
+                </button>
               </div>
 
               <div className="dev-subsection">

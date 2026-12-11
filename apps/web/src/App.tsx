@@ -154,6 +154,20 @@ export function App() {
     [persistEngine, publishSnapshot],
   );
 
+  const handleDevSetInfiniteFuel = useCallback(
+    (enabled: boolean) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devSetInfiniteFuel(enabled)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
   const handleDevSetNeed = useCallback(
     (need: DevNeedKey, value: number) => {
       const engine = engineRef.current;
@@ -1146,6 +1160,7 @@ export function App() {
             minimapVisible={minimapVisible}
             showLogs={showLogs}
             devMode={devMode}
+            devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
             needs={snapshot?.player.needs ?? null}
             isAlive={snapshot?.status === 'alive'}
             relationshipsCount={snapshot?.relationships.length ?? 0}
@@ -1157,6 +1172,7 @@ export function App() {
             onToggleDevMode={handleToggleDevMode}
             onDevAddMoney={handleDevAddMoney}
             onDevSetNeed={handleDevSetNeed}
+            onDevSetInfiniteFuel={handleDevSetInfiniteFuel}
             onOpenWorldMap={handleOpenWorldMap}
             onOpenRelationships={handleOpenRelationships}
             onOpenMemorial={() => setMemorialOpen(true)}
