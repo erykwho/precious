@@ -4,6 +4,7 @@ import {
   FIXED_ROAD_SPLINES,
   RoadSplinePoint,
   WORLD_SIZE_TILES,
+  getCityContainingTile,
   getFixedWorld,
   sampleRoadSpline,
 } from '@precious/core';
@@ -705,6 +706,98 @@ export function buildSmoothRoadNetwork(): SmoothRoadNetwork {
         });
       }
 
+      // Spline-aligned urban zebra crosswalks & stop lines strictly confined inside road asphalt
+      // (never encroaching onto curbs or sidewalks and following the exact road curve tangent)
+      const CROSSWALK_MIN_SPACING_TILES = 16;
+      const CROSSWALK_PERIODIC_SPACING_TILES = 28;
+      let segDist = roadDistOffset;
+      let lastCrosswalkDist = -1000;
+      for (let i = 1; i < segPts.length - 1; i += 1) {
+        const prev = segPts[i - 1]!;
+        const curr = segPts[i]!;
+        const next = segPts[i + 1]!;
+        segDist += Math.hypot(curr.x - prev.x, curr.y - prev.y);
+
+        if (segDist - lastCrosswalkDist < CROSSWALK_MIN_SPACING_TILES) {
+          continue;
+        }
+        if (
+          getCityContainingTile(Math.round(curr.x), Math.round(curr.y)) === null ||
+          isBridgeOrWaterPoint(curr, worldTiles) ||
+          isInsideOtherRoad(curr, road.id, roads)
+        ) {
+          continue;
+        }
+
+        // Check if approaching/exiting a real intersection (2..3 samples ahead/behind)
+        const aheadIdx = Math.min(segPts.length - 1, i + 2);
+        const behindIdx = Math.max(0, i - 2);
+        const nearInterAhead = isInsideOtherRoad(segPts[aheadIdx]!, road.id, roads);
+        const nearInterBehind = isInsideOtherRoad(segPts[behindIdx]!, road.id, roads);
+        const periodicHit =
+          !nearInterAhead &&
+          !nearInterBehind &&
+          segDist - lastCrosswalkDist >= CROSSWALK_PERIODIC_SPACING_TILES &&
+          Math.floor(segDist / CROSSWALK_PERIODIC_SPACING_TILES) !==
+            Math.floor((segDist - Math.hypot(curr.x - prev.x, curr.y - prev.y)) / CROSSWALK_PERIODIC_SPACING_TILES);
+
+        if (!nearInterAhead && !nearInterBehind && !periodicHit) {
+          continue;
+        }
+
+        const tdx = next.x - prev.x;
+        const tdy = next.y - prev.y;
+        const tLen = Math.hypot(tdx, tdy);
+        if (tLen < 1e-4) {
+          continue;
+        }
+        const ux = tdx / tLen;
+        const uy = tdy / tLen;
+        const nx = -uy;
+        const ny = ux;
+
+        // Verify both asphalt edges stay clear of other intersecting roads
+        const checkR = Math.max(0.5, road.halfWidth - 0.22);
+        if (
+          isInsideOtherRoad({ x: curr.x + nx * checkR, y: curr.y + ny * checkR }, road.id, roads) ||
+          isInsideOtherRoad({ x: curr.x - nx * checkR, y: curr.y - ny * checkR }, road.id, roads)
+        ) {
+          continue;
+        }
+
+        const { stripes, stopLine } = computeCrosswalkStripeQuads(
+          curr,
+          { x: ux, y: uy },
+          road.halfWidth,
+          nearInterAhead ? -1 : nearInterBehind ? 1 : 0,
+        );
+
+        for (let s = 0; s < stripes.length; s += 1) {
+          const quad = stripes[s]!;
+          const p0 = tileToWorld(quad[0].x, quad[0].y, 0, DEFAULT_PROJECTION);
+          const p1 = tileToWorld(quad[1].x, quad[1].y, 0, DEFAULT_PROJECTION);
+          const p2 = tileToWorld(quad[2].x, quad[2].y, 0, DEFAULT_PROJECTION);
+          const p3 = tileToWorld(quad[3].x, quad[3].y, 0, DEFAULT_PROJECTION);
+          surface.poly([p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y]).fill({
+            color: 0xf8fafc,
+            alpha: 0.82,
+          });
+        }
+
+        if (stopLine) {
+          const p0 = tileToWorld(stopLine[0].x, stopLine[0].y, 0, DEFAULT_PROJECTION);
+          const p1 = tileToWorld(stopLine[1].x, stopLine[1].y, 0, DEFAULT_PROJECTION);
+          const p2 = tileToWorld(stopLine[2].x, stopLine[2].y, 0, DEFAULT_PROJECTION);
+          const p3 = tileToWorld(stopLine[3].x, stopLine[3].y, 0, DEFAULT_PROJECTION);
+          surface.poly([p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y]).fill({
+            color: 0xf8fafc,
+            alpha: 0.84,
+          });
+        }
+
+        lastCrosswalkDist = segDist;
+      }
+
       roadDistOffset = dist;
 
       underlayLayer.addChild(underlay);
@@ -739,3 +832,76 @@ export function buildSmoothRoadNetwork(): SmoothRoadNetwork {
     },
   };
 }
+
+export type TileQuad = readonly [RoadSplinePoint, RoadSplinePoint, RoadSplinePoint, RoadSplinePoint];
+
+export interface CrosswalkGeometry {
+  stripes: TileQuad[];
+  stopLine: TileQuad | null;
+}
+
+/**
+ * Computes tile-space polygons for a zebra crosswalk (and optional right-lane stop line)
+ * aligned to the road spline tangent and strictly confined within `[-halfWidth + 0.22, +halfWidth - 0.22]`
+ * so stripes never encroach onto curbs or sidewalks.
+ */
+export function computeCrosswalkStripeQuads(
+  center: RoadSplinePoint,
+  tangent: RoadSplinePoint,
+  halfWidth: number,
+  stopLineDirection: -1 | 0 | 1 = 0,
+): CrosswalkGeometry {
+  const tLen = Math.hypot(tangent.x, tangent.y) || 1;
+  const ux = tangent.x / tLen;
+  const uy = tangent.y / tLen;
+  const nx = -uy;
+  const ny = ux;
+
+  const usableHalfW = Math.max(0.5, halfWidth - 0.22);
+  const stripeCount = 6;
+  const halfLenAlong = 0.52;
+  const slotWidth = (usableHalfW * 2) / stripeCount;
+  const stripeHalfW = slotWidth * 0.28;
+
+  const makeQuad = (alongMin: number, alongMax: number, latMin: number, latMax: number): TileQuad => [
+    {
+      x: center.x + ux * alongMin + nx * latMin,
+      y: center.y + uy * alongMin + ny * latMin,
+    },
+    {
+      x: center.x + ux * alongMax + nx * latMin,
+      y: center.y + uy * alongMax + ny * latMin,
+    },
+    {
+      x: center.x + ux * alongMax + nx * latMax,
+      y: center.y + uy * alongMax + ny * latMax,
+    },
+    {
+      x: center.x + ux * alongMin + nx * latMax,
+      y: center.y + uy * alongMin + ny * latMax,
+    },
+  ];
+
+  const stripes: TileQuad[] = [];
+  for (let i = 0; i < stripeCount; i += 1) {
+    const latCenter = -usableHalfW + slotWidth * (i + 0.5);
+    stripes.push(makeQuad(-halfLenAlong, halfLenAlong, latCenter - stripeHalfW, latCenter + stripeHalfW));
+  }
+
+  let stopLine: TileQuad | null = null;
+  if (stopLineDirection !== 0) {
+    const alongCenter = stopLineDirection * (halfLenAlong + 0.45);
+    const laneSign = stopLineDirection === -1 ? 1 : -1;
+    const latA = laneSign * 0.14;
+    const latB = laneSign * usableHalfW;
+    stopLine = makeQuad(
+      alongCenter - 0.1,
+      alongCenter + 0.1,
+      Math.min(latA, latB),
+      Math.max(latA, latB),
+    );
+  }
+
+  return { stripes, stopLine };
+}
+

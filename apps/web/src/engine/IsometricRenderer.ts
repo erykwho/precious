@@ -1575,11 +1575,14 @@ export class IsometricRenderer {
     this.groundLayer.addChild(interiorGroundContainer);
 
     // 1b. Static ground decals + collect puddle anchors for animated water shimmer
-    // Skip blocky tile-aligned curb/lane-dash decals inside smooth curved road corridors
+    // Skip blocky tile-aligned curb/lane-dash/crosswalk decals inside smooth curved road corridors
     const rawDecals = chunk.decals ?? [];
     const decals = rawDecals.filter((d) => {
       if (
-        (d.kind === 'dashed_centerline' || d.kind === 'curb_lip') &&
+        (d.kind === 'dashed_centerline' ||
+          d.kind === 'curb_lip' ||
+          d.kind === 'zebra_crosswalk' ||
+          d.kind === 'stop_line') &&
         isTileInSmoothRoadCorridor(d.tx, d.ty)
       ) {
         return false;

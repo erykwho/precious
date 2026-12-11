@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.2';
+export const APP_VERSION = '2.4.3';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.3',
+    date: '11/12/2026',
+    title: 'Faixas de Pedestres Alinhadas à Rua e Semáforos nos Cruzamentos Principais',
+    highlights: [
+      'Faixas de pedestres e linhas de retenção agora são desenhadas diretamente sobre o asfalto curvo acompanhando o ângulo exato da rua, sem nunca invadir o meio-fio ou a calçada.',
+      'Semáforos reduzidos para apenas os 9 cruzamentos principais das 3 cidades (3 em Vila Aurora, 3 em Porto Sol e 3 em Serra Verde), eliminando sinais excessivos em curvas de ruas secundárias.',
+    ],
+  },
   {
     version: '2.4.2',
     date: '11/12/2026',
