@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.5';
+export const APP_VERSION = '2.4.6';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.6',
+    date: '11/12/2026',
+    title: 'Horizonte Contínuo e Carregamento Dinâmico de Chunks no Zoom Out / Ângulo Raso',
+    highlights: [
+      'Adicionado terreno base contínuo de horizonte sob todo o mapa (288×288 e entorno), eliminando o vazio preto que aparecia ao longe quando se dava zoom out ou inclinava a câmera em ângulos baixos.',
+      'Carregamento de chunks agora acompanha dinamicamente o zoom, a inclinação vertical (pitch) e o centro da câmera (até 3 anéis de chunks ao redor da visão), preenchendo construções e terreno distantes sem sobrecarregar o mobile.',
+    ],
+  },
   {
     version: '2.4.5',
     date: '11/12/2026',

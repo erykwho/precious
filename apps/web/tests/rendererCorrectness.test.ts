@@ -13,6 +13,7 @@ import {
   computeBuildingWorldBounds,
   computeLightConeHeight,
   computeTrafficLightLensYs,
+  computeVisibleChunkRadius,
   nextHadMultiTouchState,
   pruneSeenFeedbackIds,
   shouldAllowSinglePointerSteer,
@@ -590,6 +591,17 @@ describe('M2 Renderer Correctness Regression Suite', () => {
       }
       expect(samples.size).toBeGreaterThan(10);
       expect(computeOrganicEdgeJitter(5, 5, 1, 0)).toBe(0);
+    });
+
+    it('expands visible chunk radius dynamically on zoom-out or shallow pitch while clamping to [1, 3]', () => {
+      // Standard mobile close-up view
+      expect(computeVisibleChunkRadius(1.1, DEFAULT_PITCH, 390, 844)).toBe(1);
+      // Wide desktop zoomed-out or low-pitch view loads wider chunk rings
+      expect(computeVisibleChunkRadius(0.55, DEFAULT_PITCH, 1920, 1080)).toBeGreaterThanOrEqual(2);
+      expect(computeVisibleChunkRadius(0.45, (18 * Math.PI) / 180, 1920, 1080)).toBe(3);
+      // Never exceeds safe cap of 3 or drops below 1, even on malformed inputs
+      expect(computeVisibleChunkRadius(0.05, (18 * Math.PI) / 180, 4000, 3000)).toBe(3);
+      expect(computeVisibleChunkRadius(Number.NaN, Number.NaN, 800, 600)).toBeGreaterThanOrEqual(1);
     });
   });
 });

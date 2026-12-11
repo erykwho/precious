@@ -1,4 +1,11 @@
-import { DEFAULT_PROJECTION, tileDepth, tileToWorld, type CameraProjection } from './isoMath';
+import {
+  DEFAULT_PITCH,
+  DEFAULT_PROJECTION,
+  TILE_GROUND_SCALE,
+  tileDepth,
+  tileToWorld,
+  type CameraProjection,
+} from './isoMath';
 
 export interface TrafficLightLensYs {
   boxTopY: number;
@@ -399,3 +406,29 @@ export function shouldRebuildBuildingNow(
   }
   return lastProjYaw !== yaw || lastProjPitch !== pitch;
 }
+
+/**
+ * Computes how many 24-tile chunk rings around the camera center are needed to fill
+ * the active viewport given the current zoom, vertical pitch, and screen dimensions.
+ * Clamped to [1, 3] so zoomed-out / low-pitch views populate distant terrain & buildings
+ * without overloading mobile GPUs.
+ */
+export function computeVisibleChunkRadius(
+  zoom: number,
+  pitch: number,
+  screenW: number,
+  screenH: number,
+  chunkSizeTiles = 24,
+): number {
+  const safeZoom = Math.max(0.25, Number.isFinite(zoom) ? zoom : 1);
+  const safePitch = Number.isFinite(pitch) ? pitch : DEFAULT_PITCH;
+  const sinPitch = Math.max(0.25, Math.sin(safePitch));
+  const safeW = Math.max(320, Number.isFinite(screenW) ? screenW : 800);
+  const safeH = Math.max(320, Number.isFinite(screenH) ? screenH : 600);
+  const halfSpanX = safeW / (2 * safeZoom * TILE_GROUND_SCALE);
+  const halfSpanY = safeH / (2 * safeZoom * TILE_GROUND_SCALE * sinPitch);
+  const maxHalfTiles = Math.max(halfSpanX, halfSpanY);
+  const needed = Math.ceil(maxHalfTiles / Math.max(1, chunkSizeTiles));
+  return Math.max(1, Math.min(3, needed));
+}
+
