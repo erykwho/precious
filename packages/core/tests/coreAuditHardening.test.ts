@@ -15,6 +15,8 @@ import {
   sampleRoadSpline,
   sanitizeNpcMemories,
   tileKey,
+  type FoodItemId,
+  type GameSpeed,
 } from '../src/index.js';
 
 describe('M1 Core Audit Hardening & Perf Regression Suite (CORE-01..CORE-12, UI-03)', () => {
@@ -351,5 +353,99 @@ describe('M1 Core Audit Hardening & Perf Regression Suite (CORE-01..CORE-12, UI-
     expect(engine.getSnapshot().logs.some((l) => l.message === '[DEV] +$10.000 adicionados.')).toBe(
       true,
     );
+  });
+
+  it('CORE-10b: rejects Object.prototype keys in inventory/trunk/fridge, guards malformed exploredTiles, and isolates serialize().npcMemories', () => {
+    const base = new GameEngine({ seed: 'core10b-proto', enableRandomEvents: false });
+    const protoSlots = [
+      { itemId: 'toString' as FoodItemId, quantity: 2 },
+      { itemId: 'constructor' as FoodItemId, quantity: 1 },
+      { itemId: 'valueOf' as FoodItemId, quantity: 1 },
+      { itemId: 'hasOwnProperty' as FoodItemId, quantity: 1 },
+    ];
+    const saved = base.serialize();
+    saved.inventoryItems = protoSlots;
+    saved.carTrunkStock = protoSlots;
+    saved.fridgeStock = protoSlots;
+    // Malformed non-array exploredTiles must not throw
+    (saved as unknown as { exploredTiles: unknown }).exploredTiles = 12345;
+
+    const loaded = GameEngine.deserialize(saved, { enableRandomEvents: false });
+    const snap = loaded.getSnapshot();
+    expect(snap.inventory.items).toEqual([]);
+    expect(snap.carTrunkStock).toEqual([]);
+    expect(snap.fridgeStock).toEqual([]);
+    expect(loaded.consumeInventoryItem('toString' as FoodItemId)).toBe(false);
+
+    // Mutating serialize().npcMemories must not alias internal snapshot cache
+    for (let i = 0; i < 10; i += 1) loaded.step(0.1);
+    const npc = loaded.getSnapshot().npcs.find((n) => n.activity !== 'at_home');
+    expect(npc).toBeDefined();
+    loaded.interactWithNpc(npc!.id);
+    for (let i = 0; i < 400 && !loaded.getSnapshot().activeDialogue; i += 1) {
+      loaded.step(0.15);
+    }
+    const serialized = loaded.serialize();
+    expect(serialized.npcMemories && serialized.npcMemories.length).toBeGreaterThan(0);
+    const origAffinity = serialized.npcMemories![0]!.affinity;
+    serialized.npcMemories![0]!.affinity = -999;
+    serialized.npcMemories![0]!.knownTopics.push('mutated_topic');
+    serialized.npcMemories!.pop();
+
+    const snapAfterMutation = loaded.getSnapshot();
+    expect(snapAfterMutation.relationships.length).toBeGreaterThan(0);
+    expect(snapAfterMutation.relationships[0]!.affinity).toBe(origAffinity);
+    expect(snapAfterMutation.relationships[0]!.knownTopics).not.toContain('mutated_topic');
+  });
+
+  it('CORE-02b: bed fastForwardActiveAction completes accurately and fast across all speeds (0, 1, 2, 5, 20)', () => {
+    const speeds: readonly GameSpeed[] = [0, 1, 2, 5, 20];
+
+    const runBedFastForward = (speed: GameSpeed, seedSuffix: string) => {
+      const engine = new GameEngine({
+        seed: `core02b-bed-${seedSuffix}`,
+        enableRandomEvents: false,
+      });
+      engine.devSetNeed('energy', 35);
+      engine.devSetNeed('hunger', 95);
+      engine.devSetNeed('health', 100);
+      const bed = engine
+        .getVisibleChunks(1)
+        .flatMap((c) => c.furniture)
+        .find((f) => f.kind === 'bed');
+      expect(bed).toBeDefined();
+      expect(engine.triggerFurnitureAction(bed!.id)).toBe(true);
+      for (let i = 0; i < 200 && !engine.getSnapshot().player.activeAction; i += 1) {
+        engine.step(0.1);
+      }
+      const actionBefore = engine.getSnapshot().player.activeAction;
+      expect(actionBefore?.kind).toBe('bed');
+      const remainingBefore = actionBefore!.remainingMinutes;
+
+      engine.setSpeed(speed);
+      const t0 = performance.now();
+      const res = engine.fastForwardActiveAction();
+      const elapsedMs = performance.now() - t0;
+
+      expect(res).not.toBeNull();
+      expect(res!.outcome).toBe('completed');
+      expect(res!.elapsedGameMinutes).toBeGreaterThanOrEqual(remainingBefore - 0.5);
+      expect(res!.elapsedGameMinutes).toBeLessThanOrEqual(remainingBefore + 2.0);
+      expect(engine.getSnapshot().speed).toBe(speed);
+
+      // Verify NPCs remained finite during single-slice activeAction fast-forward
+      for (const npc of engine.getSnapshot().npcs) {
+        expect(Number.isFinite(npc.x)).toBe(true);
+        expect(Number.isFinite(npc.y)).toBe(true);
+      }
+      return elapsedMs;
+    };
+
+    // Warm up JIT once, then verify all 5 speeds stay well under 100ms
+    runBedFastForward(1, 'warmup');
+    for (const speed of speeds) {
+      const elapsedMs = runBedFastForward(speed, `speed-${speed}`);
+      expect(elapsedMs).toBeLessThan(100);
+    }
   });
 });

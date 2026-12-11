@@ -204,7 +204,7 @@ function sanitizeInventorySlots(raw: unknown, maxTotal: number): InventorySlot[]
     const candidate = entry as Partial<InventorySlot>;
     if (
       typeof candidate.itemId !== 'string' ||
-      FOOD_CATALOG[candidate.itemId as FoodItemId] === undefined ||
+      !Object.prototype.hasOwnProperty.call(FOOD_CATALOG, candidate.itemId) ||
       typeof candidate.quantity !== 'number' ||
       !Number.isFinite(candidate.quantity)
     ) {
@@ -441,7 +441,11 @@ export class GameEngine {
         ? sanitizeInventorySlots(saved.carTrunkStock, CAR_TRUNK_MAX_ITEMS)
         : createStarterCarTrunkStock();
 
-    engine.exploredTiles = new Set(saved.exploredTiles ?? []);
+    engine.exploredTiles = new Set(
+      Array.isArray(saved.exploredTiles)
+        ? saved.exploredTiles.filter((t): t is string => typeof t === 'string')
+        : [],
+    );
     engine.exploredTilesDirty = true;
     engine.inventoryItems =
       saved.inventoryItems !== undefined
@@ -673,7 +677,11 @@ export class GameEngine {
       inCar: this.car.inCar,
       carHeadlightsOn: this.car.headlightsOn,
       activeAppliances: Array.from(this.activeAppliances),
-      npcMemories: this.getSortedRelationships(),
+      npcMemories: this.getSortedRelationships().map((r) => ({
+        ...r,
+        knownTopics: [...r.knownTopics],
+        memories: r.memories.map((m) => ({ ...m })),
+      })),
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
@@ -1968,7 +1976,10 @@ export class GameEngine {
 
     const clampedDt = Math.min(dtSeconds, MAX_STEP_DT_SECONDS);
     const totalEffectiveDt = clampedDt * this.speed;
-    const sliceCount = Math.max(1, Math.ceil(totalEffectiveDt / MAX_PHYSICS_SLICE_DT));
+    const wasInActiveAction = this.player.activeAction !== null;
+    const sliceCount = wasInActiveAction
+      ? 1
+      : Math.max(1, Math.ceil(totalEffectiveDt / MAX_PHYSICS_SLICE_DT));
     const sliceDt = totalEffectiveDt / sliceCount;
     const sliceRealDt = clampedDt / sliceCount;
 
@@ -2013,9 +2024,10 @@ export class GameEngine {
         this.advanceMovement(sliceDt);
       }
 
+      const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
       this.npcManager.step(
         this.world,
-        sliceDt,
+        npcDt,
         this.clock.hour + this.clock.minute / 60,
         this.weather,
         {
