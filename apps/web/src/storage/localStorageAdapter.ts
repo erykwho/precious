@@ -81,10 +81,14 @@ export class LocalStorageAdapter implements StorageAdapter {
     if (this.storageOverride !== undefined) {
       return this.storageOverride;
     }
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
+    if (typeof window === 'undefined') {
+      return null;
     }
-    return null;
+    try {
+      return window.localStorage ?? null;
+    } catch {
+      return null;
+    }
   }
 
   public async loadCurrentLife(): Promise<SavedLifeState | null> {

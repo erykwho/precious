@@ -28,10 +28,14 @@ function resolveStorage(override?: StorageLike | null): StorageLike | null {
   if (override !== undefined) {
     return override;
   }
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  if (typeof window === 'undefined') {
+    return null;
   }
-  return null;
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function loadUiPref(key: UiPrefKey, storage?: StorageLike | null): boolean {

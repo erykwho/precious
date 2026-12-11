@@ -27,12 +27,20 @@ export function matchesRelationshipFilterTier(
   }
 }
 
+function normalizeSearchText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
 export function filterRelationships(
   relationships: ReadonlyArray<NpcRelationshipMemory>,
   query: string,
   tierFilter: RelationshipFilterTier,
 ): NpcRelationshipMemory[] {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = normalizeSearchText(query);
   return relationships.filter((rel) => {
     if (!matchesRelationshipFilterTier(rel, tierFilter)) {
       return false;
@@ -41,9 +49,9 @@ export function filterRelationships(
       return true;
     }
     return (
-      rel.npcName.toLowerCase().includes(normalizedQuery) ||
-      rel.npcOccupation.toLowerCase().includes(normalizedQuery) ||
-      rel.tierLabel.toLowerCase().includes(normalizedQuery)
+      normalizeSearchText(rel.npcName).includes(normalizedQuery) ||
+      normalizeSearchText(rel.npcOccupation).includes(normalizedQuery) ||
+      normalizeSearchText(rel.tierLabel).includes(normalizedQuery)
     );
   });
 }

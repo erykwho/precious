@@ -64,6 +64,40 @@ function makeRelationship(overrides: Partial<NpcRelationshipMemory> = {}): NpcRe
   };
 }
 
+function withThrowingWindowLocalStorage<T>(fn: () => T): T {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const securityError = new Error('The operation is insecure.');
+  securityError.name = 'SecurityError';
+  const restrictedWindow = {
+    get localStorage(): StorageLike {
+      throw securityError;
+    },
+  };
+  Object.defineProperty(globalThis, 'window', {
+    value: restrictedWindow,
+    configurable: true,
+    writable: true,
+  });
+  const restore = () => {
+    if (originalDescriptor) {
+      Object.defineProperty(globalThis, 'window', originalDescriptor);
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  };
+  try {
+    const result = fn();
+    if (result instanceof Promise) {
+      return result.finally(restore) as T;
+    }
+    restore();
+    return result;
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
 describe('LocalStorageAdapter', () => {
   it('saves, loads, and clears current life round-trip', async () => {
     const store = createMemoryStorage();
@@ -135,6 +169,20 @@ describe('LocalStorageAdapter', () => {
     await adapter.appendMemorial(makeSummary({ seed: 'vida-quota' }));
     expect(onQuotaError).toHaveBeenCalledWith(expect.any(Error), 'appendMemorial');
   });
+
+  it('never throws when window.localStorage getter itself throws SecurityError', async () => {
+    const adapter = new LocalStorageAdapter();
+    const saved = new GameEngine({ seed: 'vida-restricted' }).serialize();
+    const summary = makeSummary({ seed: 'vida-restricted' });
+
+    await withThrowingWindowLocalStorage(async () => {
+      await expect(adapter.loadCurrentLife()).resolves.toBeNull();
+      await expect(adapter.loadMemorial()).resolves.toEqual([]);
+      await expect(adapter.saveCurrentLife(saved)).resolves.toBeUndefined();
+      await expect(adapter.clearCurrentLife()).resolves.toBeUndefined();
+      await expect(adapter.appendMemorial(summary)).resolves.toBeUndefined();
+    });
+  });
 });
 
 describe('uiPrefsStorage', () => {
@@ -166,6 +214,20 @@ describe('uiPrefsStorage', () => {
       minimapVisible: true,
       showLogs: true,
       devMode: false,
+    });
+  });
+
+  it('returns fallback defaults and never throws when window.localStorage getter throws SecurityError', () => {
+    withThrowingWindowLocalStorage(() => {
+      expect(loadUiPref('minimapVisible')).toBe(true);
+      expect(loadUiPref('showLogs')).toBe(true);
+      expect(loadUiPref('devMode')).toBe(false);
+      expect(loadUiPrefs()).toEqual({
+        minimapVisible: true,
+        showLogs: true,
+        devMode: false,
+      });
+      expect(saveUiPref('devMode', true)).toBe(false);
     });
   });
 });
@@ -270,6 +332,17 @@ describe('filterRelationships', () => {
     expect(filterRelationships(sample, 'elena', 'friends')).toHaveLength(0);
     expect(filterRelationships(sample, 'mecânico', 'friends').map((r) => r.personaId)).toEqual([
       'p2',
+    ]);
+  });
+
+  it('matches Portuguese names and occupations regardless of diacritics', () => {
+    expect(filterRelationships(sample, 'fabio', 'all').map((r) => r.personaId)).toEqual(['p6']);
+    expect(filterRelationships(sample, 'Fábio', 'all').map((r) => r.personaId)).toEqual(['p6']);
+    expect(filterRelationships(sample, 'mecanico', 'all').map((r) => r.personaId)).toEqual(['p2']);
+    expect(filterRelationships(sample, 'bibliotecaria', 'all').map((r) => r.personaId)).toEqual(['p5']);
+    expect(filterRelationships(sample, 'seguranca', 'tense').map((r) => r.personaId)).toEqual(['p6']);
+    expect(filterRelationships(sample, 'medica', 'acquaintances').map((r) => r.personaId)).toEqual([
+      'p3',
     ]);
   });
 });
