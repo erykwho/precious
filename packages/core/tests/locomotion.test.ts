@@ -520,4 +520,135 @@ describe('Multi-DOF Human Locomotion & NPC Avoidance (INV-BIZ-12)', () => {
     expect(talkingSnap.strideAmplitude).toBe(0);
     expect(talkingSnap.lateralLean).toBe(0);
   });
+
+  it('settles stridePhase strictly forward to next neutral stance (0 or PI) without backward rewinding', () => {
+    const twoPi = Math.PI * 2;
+    for (const startPhase of [0.6, 1.2, 2.6, 3.7, 5.2]) {
+      let state = createLocomotionState(0);
+      state.stridePhase = startPhase;
+      state.strideAmplitude = 0.7;
+      let x = 6;
+      let y = 9;
+      const expectedTarget = startPhase < Math.PI ? Math.PI : 0;
+
+      for (let i = 0; i < 60; i += 1) {
+        const prevPhase = state.stridePhase;
+        const res = stepPersonLocomotion(
+          {
+            x,
+            y,
+            state,
+            desiredVx: 0,
+            desiredVy: 0,
+            accel: PLAYER_ACCEL,
+            decel: PLAYER_DECEL,
+            maxTurnRate: PLAYER_MAX_TURN_RATE,
+          },
+          1 / 60,
+        );
+        const nextPhase = res.state.stridePhase;
+        // Signed shortest delta in (-PI, PI]; forward-only settling must NEVER rewind backward
+        let signedDelta = nextPhase - prevPhase;
+        if (signedDelta > Math.PI) signedDelta -= twoPi;
+        if (signedDelta < -Math.PI) signedDelta += twoPi;
+        expect(signedDelta).toBeGreaterThanOrEqual(-1e-6);
+
+        x = res.x;
+        y = res.y;
+        state = res.state;
+      }
+
+      expect(state.stridePhase).toBeCloseTo(expectedTarget, 4);
+      expect(state.strideAmplitude).toBe(0);
+
+      // Once settled at 0 or PI, subsequent idle frames must NOT start a new half-cycle
+      const nextIdle = stepPersonLocomotion(
+        {
+          x,
+          y,
+          state,
+          desiredVx: 0,
+          desiredVy: 0,
+          accel: PLAYER_ACCEL,
+          decel: PLAYER_DECEL,
+          maxTurnRate: PLAYER_MAX_TURN_RATE,
+        },
+        1 / 60,
+      );
+      expect(nextIdle.state.stridePhase).toBeCloseTo(expectedTarget, 6);
+    }
+  });
+
+  it('sanitizes malformed inputs in selectGait and stepPersonLocomotion (including dt = 0 and negative stridePhase)', () => {
+    const twoPi = Math.PI * 2;
+    expect(selectGait(Number.NaN, 0, false, true)).toBe('idle');
+    expect(selectGait(Number.POSITIVE_INFINITY, Number.NaN, false, true)).toBe('idle');
+    expect(selectGait(0, Number.NaN, false, false)).toBe('idle');
+
+    // dt = 0 with dirty NaN state must still return sanitized finite state with stridePhase in [0, 2π)
+    const dirtyState = {
+      vx: Number.NaN,
+      vy: Number.POSITIVE_INFINITY,
+      speed: Number.NaN,
+      facingAngle: Number.NaN,
+      angularVelocity: Number.NaN,
+      lookAngle: Number.NEGATIVE_INFINITY,
+      gait: 'walk' as const,
+      stridePhase: -2.0,
+      strideAmplitude: Number.NaN,
+      bodyLean: Number.NaN,
+      lateralLean: Number.NaN,
+    };
+    const zeroDtRes = stepPersonLocomotion(
+      {
+        x: Number.NaN,
+        y: Number.POSITIVE_INFINITY,
+        state: dirtyState,
+        desiredVx: 1,
+        desiredVy: 0,
+        accel: Number.NaN,
+        decel: Number.NaN,
+        maxTurnRate: Number.NaN,
+      },
+      0,
+    );
+    expect(Number.isFinite(zeroDtRes.x)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.y)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.vx)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.vy)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.speed)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.facingAngle)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.angularVelocity)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.lookAngle)).toBe(true);
+    expect(zeroDtRes.state.stridePhase).toBeGreaterThanOrEqual(0);
+    expect(zeroDtRes.state.stridePhase).toBeLessThan(twoPi);
+    expect(Number.isFinite(zeroDtRes.state.strideAmplitude)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.bodyLean)).toBe(true);
+    expect(Number.isFinite(zeroDtRes.state.lateralLean)).toBe(true);
+
+    // Positive dt with NaN accel/decel/maxTurnRate/maxSubstep and negative stridePhase
+    const negPhaseState = createLocomotionState(0);
+    negPhaseState.stridePhase = -2.0;
+    const stepRes = stepPersonLocomotion(
+      {
+        x: 6,
+        y: 9,
+        state: negPhaseState,
+        desiredVx: PLAYER_WALK_SPEED,
+        desiredVy: 0,
+        accel: Number.NaN,
+        decel: Number.NaN,
+        maxTurnRate: Number.NaN,
+        maxSubstep: Number.NaN,
+      },
+      1 / 60,
+    );
+    expect(Number.isFinite(stepRes.x)).toBe(true);
+    expect(Number.isFinite(stepRes.y)).toBe(true);
+    expect(Number.isFinite(stepRes.state.vx)).toBe(true);
+    expect(Number.isFinite(stepRes.state.vy)).toBe(true);
+    expect(Number.isFinite(stepRes.state.angularVelocity)).toBe(true);
+    expect(stepRes.state.stridePhase).toBeGreaterThanOrEqual(0);
+    expect(stepRes.state.stridePhase).toBeLessThan(twoPi);
+  });
 });

@@ -504,4 +504,45 @@ describe('characterMath — 360° projection & kinematics', () => {
     }
     expect(idleKeys.size).toBe(1);
   });
+
+  it('maintains C0 ankle and knee continuity across toe-off (u = stanceFrac ± 1e-4) in walk, jog, and sprint', () => {
+    const cases: Array<{ gait: GaitState; speed: number; stanceFrac: number }> = [
+      { gait: 'walk', speed: 2.0, stanceFrac: 0.6 },
+      { gait: 'jog', speed: 4.2, stanceFrac: 0.36 },
+      { gait: 'sprint', speed: 6.2, stanceFrac: 0.36 },
+    ];
+    const eps = 1e-4;
+
+    for (const { gait, speed, stanceFrac } of cases) {
+      const before = computeCharacterPose(
+        makeBaseInput({
+          facingAngle: -Math.PI / 4,
+          lookAngle: -Math.PI / 4,
+          gait,
+          speed,
+          stridePhase: (stanceFrac - eps) * Math.PI * 2,
+        }),
+      );
+      const after = computeCharacterPose(
+        makeBaseInput({
+          facingAngle: -Math.PI / 4,
+          lookAngle: -Math.PI / 4,
+          gait,
+          speed,
+          stridePhase: (stanceFrac + eps) * Math.PI * 2,
+        }),
+      );
+
+      const ankleJumpPx = Math.hypot(
+        after.legLeft.end.sx - before.legLeft.end.sx,
+        after.legLeft.end.sy - before.legLeft.end.sy,
+      );
+      const kneeJumpPx = Math.hypot(
+        after.legLeft.mid.sx - before.legLeft.mid.sx,
+        after.legLeft.mid.sy - before.legLeft.mid.sy,
+      );
+      expect(ankleJumpPx).toBeLessThan(0.05);
+      expect(kneeJumpPx).toBeLessThan(0.05);
+    }
+  });
 });

@@ -489,6 +489,7 @@ export class NpcManager {
       npc.decisionCounter += 1;
       npc.activity = 'idle';
       npc.seatFacing = undefined;
+      npc.targetFacingAngle = undefined;
       npc.activityTarget = undefined;
 
       if (shouldShelter) {
@@ -806,6 +807,7 @@ export class NpcManager {
       return;
     }
 
+    const maxSubstep = isEvadingCar ? 0.05 : effectiveDt > 0.1 ? 0.125 : 1 / 30;
     const res = stepPersonLocomotion(
       {
         x: npc.x,
@@ -816,7 +818,7 @@ export class NpcManager {
         accel: isEvadingCar ? 14 : NPC_ACCEL,
         decel: NPC_DECEL,
         maxTurnRate: NPC_MAX_TURN_RATE,
-        maxSubstep: 1 / 30,
+        maxSubstep,
         isSeated,
         desiredFacingAngle,
         lookTargetAngle,
@@ -856,6 +858,7 @@ export class NpcManager {
     );
 
     const maxSpeed = isEvadingCar ? 3.3 : baseSpeed;
+    const maxSubstep = isEvadingCar ? 0.05 : effectiveDt > 0.1 ? 0.125 : 1 / 30;
 
     const res = stepPersonLocomotion(
       {
@@ -867,7 +870,7 @@ export class NpcManager {
         accel: isEvadingCar ? 14 : NPC_ACCEL,
         decel: NPC_DECEL,
         maxTurnRate: NPC_MAX_TURN_RATE,
-        maxSubstep: 1 / 30,
+        maxSubstep,
         lookTargetAngle,
         getDesiredVelocity: isEvadingCar
           ? undefined

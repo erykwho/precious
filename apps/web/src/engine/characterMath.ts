@@ -560,12 +560,14 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
               ? lerp(0, -0.48, (t - 0.76) / 0.24)
               : 0) * moveBlend;
       } else {
-        // Swing phase: smooth forward recovery with toe clearance
+        // Swing phase: smooth forward recovery with toe clearance (C0-continuous from toe-off heelRise)
         const s = (cycleU - stanceFrac) / Math.max(1e-4, 1 - stanceFrac);
         const swingEase = 0.5 - 0.5 * Math.cos(Math.PI * s);
         footFwd = lerp(-halfStride, halfStride, swingEase);
+        const toeOffLift = 1.5 * moveBlend;
         const liftPeak = lerp(3.4, 6.2, runBlend) * moveBlend;
-        footLift = Math.pow(Math.sin(Math.PI * s), 0.85) * liftPeak;
+        const sinArc = Math.sin(Math.PI * s);
+        footLift = lerp(toeOffLift, 0, s) * (1 - sinArc) + Math.pow(sinArc, 0.85) * liftPeak;
         ankleZ = 1.0 + footLift;
         footPitch =
           (s < 0.35
@@ -619,7 +621,7 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
       heel: projBody(heelFwd, hipR, heelZ, facingAngle),
       toe: projBody(toeFwd, hipR, toeZ, facingAngle),
       groundShadow: projBody(effFootFwd + 0.6, hipR, 0.1, facingAngle),
-      lift: footLift,
+      lift: Math.max(footLift, effAnkleZ - 1.0),
       pitch: footPitch,
     };
 

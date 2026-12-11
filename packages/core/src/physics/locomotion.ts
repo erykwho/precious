@@ -160,16 +160,22 @@ export function selectGait(
   if (isSeated) {
     return 'seated';
   }
+  if (!Number.isFinite(speed)) {
+    return 'idle';
+  }
+  const safeAngVel = Number.isFinite(angularVelocity) ? angularVelocity : 0;
+  const safeWalkThreshold = Number.isFinite(walkThreshold) ? walkThreshold : 2.95;
+  const safeJogThreshold = Number.isFinite(jogThreshold) ? jogThreshold : 4.9;
   const idleExit = prevGait === 'idle' || prevGait === 'turn' ? 0.15 : 0.1;
   if (speed < idleExit) {
-    return Math.abs(angularVelocity) > 0.5 ? 'turn' : 'idle';
+    return Math.abs(safeAngVel) > 0.5 ? 'turn' : 'idle';
   }
-  const sprintEnter = prevGait === 'sprint' ? jogThreshold - 0.4 : jogThreshold;
+  const sprintEnter = prevGait === 'sprint' ? safeJogThreshold - 0.4 : safeJogThreshold;
   if (isSprinting && speed >= sprintEnter) {
     return 'sprint';
   }
   const jogEnter =
-    prevGait === 'jog' || prevGait === 'sprint' ? walkThreshold - 0.4 : walkThreshold;
+    prevGait === 'jog' || prevGait === 'sprint' ? safeWalkThreshold - 0.4 : safeWalkThreshold;
   if (speed >= jogEnter) {
     return 'jog';
   }
@@ -253,25 +259,7 @@ export function stepPersonLocomotion(
   input: PersonLocomotionInput,
   dt: number,
 ): PersonLocomotionResult {
-  if (!Number.isFinite(dt) || dt <= 0) {
-    return {
-      x: input.x,
-      y: input.y,
-      state: { ...input.state },
-      arrived: false,
-      collided: false,
-      distanceTraveled: 0,
-    };
-  }
-
-  const maxSub = input.maxSubstep ?? LOCOMOTION_FIXED_SUBSTEP;
-  const substeps = Math.min(
-    LOCOMOTION_MAX_SUBSTEPS,
-    Math.max(1, Math.ceil(dt / maxSub)),
-  );
-  const h = dt / substeps;
   const twoPi = Math.PI * 2;
-
   let x = Number.isFinite(input.x) ? input.x : 6;
   let y = Number.isFinite(input.y) ? input.y : 9;
   let vx = Number.isFinite(input.state.vx) ? input.state.vx : 0;
@@ -281,15 +269,57 @@ export function stepPersonLocomotion(
     ? input.state.angularVelocity
     : 0;
   let lookAngle = clampLookAngle(facingAngle, input.state.lookAngle);
-  let stridePhase = Number.isFinite(input.state.stridePhase) ? input.state.stridePhase : 0;
+  const rawPhase = Number.isFinite(input.state.stridePhase) ? input.state.stridePhase : 0;
+  let stridePhase = ((rawPhase % twoPi) + twoPi) % twoPi;
   let strideAmplitude = Number.isFinite(input.state.strideAmplitude)
     ? clamp(input.state.strideAmplitude, 0, 1)
     : 0;
-  let bodyLean = Number.isFinite(input.state.bodyLean) ? input.state.bodyLean : 0;
+  let bodyLean = Number.isFinite(input.state.bodyLean)
+    ? clamp(input.state.bodyLean, -1, 1)
+    : 0;
   let lateralLean = Number.isFinite(input.state.lateralLean)
     ? clamp(input.state.lateralLean, -1, 1)
     : 0;
   let gait: GaitState = input.state.gait ?? 'idle';
+
+  if (!Number.isFinite(dt) || dt <= 0) {
+    return {
+      x,
+      y,
+      state: {
+        vx,
+        vy,
+        speed: Math.hypot(vx, vy),
+        facingAngle,
+        angularVelocity,
+        lookAngle,
+        gait,
+        stridePhase,
+        strideAmplitude,
+        bodyLean,
+        lateralLean,
+      },
+      arrived: false,
+      collided: false,
+      distanceTraveled: 0,
+    };
+  }
+
+  const accel = Number.isFinite(input.accel) && input.accel > 0 ? input.accel : PLAYER_ACCEL;
+  const decel = Number.isFinite(input.decel) && input.decel > 0 ? input.decel : PLAYER_DECEL;
+  const maxTurnRate =
+    Number.isFinite(input.maxTurnRate) && input.maxTurnRate > 0
+      ? input.maxTurnRate
+      : PLAYER_MAX_TURN_RATE;
+  const maxSub =
+    input.maxSubstep !== undefined && Number.isFinite(input.maxSubstep) && input.maxSubstep > 0
+      ? input.maxSubstep
+      : LOCOMOTION_FIXED_SUBSTEP;
+  const substeps = Math.min(
+    LOCOMOTION_MAX_SUBSTEPS,
+    Math.max(1, Math.ceil(dt / maxSub)),
+  );
+  const h = dt / substeps;
 
   let arrived = false;
   let collided = false;
@@ -342,7 +372,7 @@ export function stepPersonLocomotion(
 
     // 2. Smooth 360-degree facingAngle
     const angleDiff = wrapAngle(targetBodyAngle - facingAngle);
-    const maxTurn = input.maxTurnRate * h;
+    const maxTurn = maxTurnRate * h;
     const stepAngle = clamp(angleDiff, -maxTurn, maxTurn);
     facingAngle = wrapAngle(facingAngle + stepAngle);
     angularVelocity = h > 0 ? stepAngle / h : 0;
@@ -354,7 +384,7 @@ export function stepPersonLocomotion(
     const dvLen = Math.hypot(dvx, dvy);
     const isAccelerating =
       effDesiredSpeed > curSpeed && vx * effDesiredVx + vy * effDesiredVy >= -1e-4;
-    const rate = isAccelerating ? input.accel : input.decel;
+    const rate = isAccelerating ? accel : decel;
     const maxDv = rate * h;
 
     if (dvLen <= maxDv) {
@@ -437,7 +467,7 @@ export function stepPersonLocomotion(
             : facingAngle;
     const clampedTargetLook = clampLookAngle(facingAngle, desiredHeadAngle);
     const lookDiff = wrapAngle(clampedTargetLook - lookAngle);
-    const maxLookTurn = input.maxTurnRate * 1.4 * h;
+    const maxLookTurn = maxTurnRate * 1.4 * h;
     lookAngle = clampLookAngle(facingAngle, lookAngle + clamp(lookDiff, -maxLookTurn, maxLookTurn));
 
     // 7. Biomechanical gait, displacement-coupled stridePhase, strideAmplitude, bodyLean & lateralLean
@@ -454,20 +484,28 @@ export function stepPersonLocomotion(
     const ds = Math.hypot(x - prevX, y - prevY);
     if (ds > 1e-4) {
       const strideLen = computeStrideLengthTiles(speed);
-      stridePhase = (stridePhase + (ds / strideLen) * twoPi) % twoPi;
+      stridePhase = (((stridePhase + (ds / strideLen) * twoPi) % twoPi) + twoPi) % twoPi;
     } else if (gait === 'turn') {
-      stridePhase = (stridePhase + Math.abs(stepAngle) * 1.4) % twoPi;
+      stridePhase = (((stridePhase + Math.abs(stepAngle) * 1.4) % twoPi) + twoPi) % twoPi;
     } else if (speed < 0.08) {
-      // Settle smoothly to nearest neutral stance (0 or PI, both have sin(phase) === 0)
-      const distToZero = stridePhase > Math.PI ? twoPi - stridePhase : -stridePhase;
-      const distToPi = Math.PI - stridePhase;
-      const targetPi = Math.abs(distToPi) < Math.abs(distToZero);
-      const delta = targetPi ? distToPi : distToZero;
-      const settleStep = 7.5 * h;
-      if (Math.abs(delta) <= settleStep) {
-        stridePhase = targetPi ? Math.PI : 0;
+      // Settle smoothly forward to the next neutral stance (0 or PI, both have sin(phase) === 0)
+      const eps = 1e-4;
+      if (stridePhase === 0 || twoPi - stridePhase <= eps) {
+        stridePhase = 0;
+      } else if (
+        stridePhase === Math.PI ||
+        (stridePhase < Math.PI && Math.PI - stridePhase <= eps)
+      ) {
+        stridePhase = Math.PI;
       } else {
-        stridePhase = (((stridePhase + Math.sign(delta) * settleStep) % twoPi) + twoPi) % twoPi;
+        const target = stridePhase < Math.PI ? Math.PI : twoPi;
+        const distForward = target - stridePhase;
+        const settleStep = 7.5 * h;
+        if (distForward <= settleStep) {
+          stridePhase = target === twoPi ? 0 : Math.PI;
+        } else {
+          stridePhase = (stridePhase + settleStep) % twoPi;
+        }
       }
     }
 
