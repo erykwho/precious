@@ -243,4 +243,104 @@ describe('vehicleMath — 360° 3D projection, wheels, archetypes & deterministi
     resetVehicleEffectsState(s1);
     expect(s1.particles.every((p) => !p.active)).toBe(true);
   });
+
+  it('maintains exact default parity and projects cleanly across 360° camera yaw & pitch including 90° top-down', () => {
+    const defaultYaw = Math.PI / 4;
+    const defaultPitch = Math.PI / 6;
+    const minPitch = (18 * Math.PI) / 180;
+    const maxPitch = Math.PI / 2;
+    const spec = VEHICLE_SPECS.player_sedan;
+
+    // Exact parity between omitted camera angles and explicit (DEFAULT_YAW, DEFAULT_PITCH)
+    const bImplicit = createVehicleBasis(0.6);
+    const bExplicit = createVehicleBasis(0.6, defaultYaw, defaultPitch);
+    expect(bExplicit.alongX).toBeCloseTo(bImplicit.alongX, 9);
+    expect(bExplicit.alongY).toBeCloseTo(bImplicit.alongY, 9);
+    expect(bExplicit.rightX).toBeCloseTo(bImplicit.rightX, 9);
+    expect(bExplicit.rightY).toBeCloseTo(bImplicit.rightY, 9);
+    expect(bExplicit.zScale).toBeCloseTo(1, 9);
+
+    // Heading 0 (+x) across 4 cardinal camera yaws:
+    // - yaw = 0: +x points directly screen right (+alongX, alongY = 0)
+    // - yaw = PI/2: +x points directly screen down (alongX = 0, +alongY)
+    // - yaw = PI: +x points directly screen left (-alongX, alongY = 0)
+    // - yaw = 3PI/2: +x points directly screen up (alongX = 0, -alongY)
+    const bYaw0 = createVehicleBasis(0, 0, defaultPitch);
+    expect(bYaw0.alongX).toBeGreaterThan(1.4);
+    expect(Math.abs(bYaw0.alongY)).toBeLessThan(1e-6);
+
+    const bYaw90 = createVehicleBasis(0, Math.PI / 2, defaultPitch);
+    expect(Math.abs(bYaw90.alongX)).toBeLessThan(1e-6);
+    expect(bYaw90.alongY).toBeGreaterThan(0.7);
+
+    const bYaw180 = createVehicleBasis(0, Math.PI, defaultPitch);
+    expect(bYaw180.alongX).toBeLessThan(-1.4);
+    expect(Math.abs(bYaw180.alongY)).toBeLessThan(1e-6);
+
+    const bYaw270 = createVehicleBasis(0, (3 * Math.PI) / 2, defaultPitch);
+    expect(Math.abs(bYaw270.alongX)).toBeLessThan(1e-6);
+    expect(bYaw270.alongY).toBeLessThan(-0.7);
+
+    // Full sweep across cardinal yaws & pitch extremes including pure 90° top-down
+    for (const camYaw of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+      for (const camPitch of [minPitch, defaultPitch, maxPitch]) {
+        const basis = createVehicleBasis(0.45, camYaw, camPitch);
+        const wheels = computeWheelTransforms(basis, spec, 0.3, 1.0, 0.1, -0.1);
+        for (const w of wheels) {
+          expect(Number.isFinite(w.screenX)).toBe(true);
+          expect(Number.isFinite(w.screenY)).toBe(true);
+          expect(w.wheelBasis.camYaw).toBeCloseTo(basis.camYaw, 6);
+          expect(w.wheelBasis.camPitch).toBeCloseTo(basis.camPitch, 6);
+        }
+        // Footprint corners remain non-degenerate (positive polygon area) even at 90° top-down
+        const c = getVehicleFootprintCorners(0, 0, 0.45, 'player_sedan', camYaw, camPitch);
+        const area =
+          Math.abs(
+            (c[0] * c[3] - c[2] * c[1]) +
+              (c[2] * c[5] - c[4] * c[3]) +
+              (c[4] * c[7] - c[6] * c[5]) +
+              (c[6] * c[1] - c[0] * c[7]),
+          ) * 0.5;
+        expect(area).toBeGreaterThan(100);
+
+        const car = makeCar({ heading: 0.45 });
+        const anchors = getPlayerCarLightAnchors(car, 50, 60, 0, camYaw, camPitch);
+        expect(Number.isFinite(anchors.beamAngle)).toBe(true);
+      }
+    }
+
+    // Pure 90° top-down: zScale === 0 so roof & base share exact ground footprint projection
+    const topBasis = createVehicleBasis(0, defaultYaw, maxPitch);
+    expect(topBasis.zScale).toBeCloseTo(0, 9);
+    const pBase = projectLocal3D(topBasis, spec.halfL, 0, 0, 0, 0, spec.halfL, spec.halfW);
+    const pRoof = projectLocal3D(topBasis, spec.halfL, 0, spec.roofZ, 0, 0, spec.halfL, spec.halfW);
+    expect(pRoof[0]).toBeCloseTo(pBase[0], 6);
+    expect(pRoof[1]).toBeCloseTo(pBase[1], 6);
+
+    // Tile-space particles stay near the car's tile coordinates
+    const fx = createVehicleEffectsState(99);
+    const car = makeCar({ x: 10.5, y: 20.5, inCar: true, speed: 4, surface: 'grass' });
+    for (let i = 0; i < 15; i += 1) {
+      stepVehicleEffects(
+        fx,
+        {
+          car,
+          carWorldX: 0,
+          carWorldY: 0,
+          carFuel: 80,
+          weatherKind: 'clear',
+          simSpeed: 1,
+          isAlive: true,
+        },
+        1 / 30,
+      );
+    }
+    const active = fx.particles.filter((p) => p.active);
+    expect(active.length).toBeGreaterThan(0);
+    for (const p of active) {
+      expect(Number.isFinite(p.tx)).toBe(true);
+      expect(Number.isFinite(p.ty)).toBe(true);
+      expect(Math.hypot(p.tx - car.x, p.ty - car.y)).toBeLessThan(3);
+    }
+  });
 });

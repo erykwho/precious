@@ -1,7 +1,14 @@
 import type { GaitState } from '@precious/core';
+import {
+  type CameraProjection,
+  DEFAULT_PITCH,
+  DEFAULT_PROJECTION,
+  DEFAULT_YAW,
+  MAX_PITCH,
+  createCameraProjection,
+} from './isoMath';
 
 export const MAX_LOOK_OFFSET_RAD = (65 * Math.PI) / 180;
-const ISO_SCALE = Math.SQRT1_2; // 1 / sqrt(2)
 const TWO_PI = Math.PI * 2;
 
 export type CharacterPartId =
@@ -45,11 +52,21 @@ export interface CharacterPoseInput {
   castShadowActive: boolean;
   speechMode: SpeechMode;
   socialBobPhase?: number;
+  /** Active camera yaw in radians (defaults to DEFAULT_YAW = π/4) */
+  camYaw?: number;
+  /** Active camera pitch in radians (defaults to DEFAULT_PITCH = π/6) */
+  camPitch?: number;
 }
 
 export interface CharacterPose {
   facingAngle: number;
   lookAngle: number;
+  camYaw: number;
+  camPitch: number;
+  sinPitch: number;
+  zScale: number;
+  /** Smooth 0..1 blend toward top-down crown silhouette as pitch approaches 90° */
+  topDownBlend: number;
   gait: GaitState;
   isSeated: boolean;
   isLying: boolean;
@@ -130,13 +147,27 @@ export function clampLookAngle(facingAngle: number, lookAngle: number): number {
   return wrapAngle(base + clampedDelta);
 }
 
+function resolveCharacterProjection(
+  camYaw?: number,
+  camPitch?: number,
+): CameraProjection {
+  if (
+    (camYaw === undefined || camYaw === DEFAULT_YAW) &&
+    (camPitch === undefined || camPitch === DEFAULT_PITCH)
+  ) {
+    return DEFAULT_PROJECTION;
+  }
+  return createCameraProjection(camYaw ?? DEFAULT_YAW, camPitch ?? DEFAULT_PITCH);
+}
+
 /**
- * Projects a 3D body-local point (fwd, right, up) into 2:1 isometric screen space.
+ * Projects a 3D body-local point (fwd, right, up) into orthographic screen space
+ * under the active camera projection (defaults to exact 2:1 isometric at yaw=45°, pitch=30°).
  * Angle convention (tile space):
- *   0      = SE (+x) -> screen (+32, +16)
- *   +PI/2  = SW (+y) -> screen (-32, +16)
- *   ±PI    = NW (-x) -> screen (-32, -16)
- *   -PI/2  = NE (-y) -> screen (+32, -16)
+ *   0      = +x (default SE -> screen down-right)
+ *   +PI/2  = +y (default SW -> screen down-left)
+ *   ±PI    = -x (default NW -> screen up-left)
+ *   -PI/2  = -y (default NE -> screen up-right)
  * Larger `depth` means closer to camera (drawn on top).
  */
 export function projectBodyPoint(
@@ -144,6 +175,8 @@ export function projectBodyPoint(
   right: number,
   up: number,
   angleRad: number,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
 ): ProjectedPoint {
   const f = safeFinite(fwd, 0);
   const r = safeFinite(right, 0);
@@ -155,10 +188,14 @@ export function projectBodyPoint(
   const tx = f * cosA - r * sinA;
   const ty = f * sinA + r * cosA;
 
+  const proj = resolveCharacterProjection(camYaw, camPitch);
+  const xRot = tx * proj.cosYaw - ty * proj.sinYaw;
+  const yRot = tx * proj.sinYaw + ty * proj.cosYaw;
+
   return {
-    sx: (tx - ty) * ISO_SCALE,
-    sy: (tx + ty) * ISO_SCALE * 0.5 - u,
-    depth: tx + ty,
+    sx: xRot,
+    sy: yRot * proj.sinPitch - u * proj.zScale,
+    depth: Math.SQRT2 * yRot,
   };
 }
 
@@ -171,8 +208,10 @@ function projectHeadOffset(
   right: number,
   up: number,
   lookAngle: number,
+  camYaw: number,
+  camPitch: number,
 ): ProjectedPoint {
-  const local = projectBodyPoint(fwd, right, up, lookAngle);
+  const local = projectBodyPoint(fwd, right, up, lookAngle, camYaw, camPitch);
   return {
     sx: origin.sx + local.sx,
     sy: origin.sy + local.sy,
@@ -181,11 +220,17 @@ function projectHeadOffset(
 }
 
 /**
- * Computes full 360° articulated character pose, joints, head visibility, and back-to-front drawOrder.
+ * Computes full 360° articulated character pose, joints, head visibility, and back-to-front drawOrder
+ * for any camera (camYaw, camPitch).
  */
 export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const facingAngle = wrapAngle(input.facingAngle);
   const lookAngle = clampLookAngle(facingAngle, input.lookAngle);
+  const proj = resolveCharacterProjection(input.camYaw, input.camPitch);
+  const camYaw = proj.yaw;
+  const camPitch = proj.pitch;
+  const topDownBlend = clamp((camPitch - 1.05) / (MAX_PITCH - 1.05), 0, 1);
+
   const isLying = input.posture === 'lying';
   const isSeated = !isLying && (input.posture === 'seated' || input.isSeated || input.gait === 'seated');
   const gait: GaitState = isLying ? 'idle' : isSeated ? 'seated' : input.gait;
@@ -193,34 +238,37 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const phase = ((rawPhase % TWO_PI) + TWO_PI) % TWO_PI;
   const bodyLean = clamp(safeFinite(input.bodyLean, 0), -1, 1);
 
+  const projBody = (fwd: number, right: number, up: number, ang: number): ProjectedPoint =>
+    projectBodyPoint(fwd, right, up, ang, camYaw, camPitch);
+
   if (isLying) {
     const cosF = Math.cos(facingAngle);
     const sinF = Math.sin(facingAngle);
-    const bodyFacingCam = (cosF + sinF) * ISO_SCALE;
-    const bodyScreenX = (cosF - sinF) * ISO_SCALE;
-    const pelvis = projectBodyPoint(-1.5, 0, 10.5, facingAngle);
-    const chest = projectBodyPoint(6.8, 0, 11.2, facingAngle);
-    const neck = projectBodyPoint(10.2, 0, 11.8, facingAngle);
-    const headCenter = projectBodyPoint(13.8, 0, 12.6, facingAngle);
-    const leftEye = projectHeadOffset(headCenter, 1.5, -1.7, 1.1, facingAngle);
-    const rightEye = projectHeadOffset(headCenter, 1.5, 1.7, 1.1, facingAngle);
-    const hairBack = projectHeadOffset(headCenter, -2.5, 0, 0.2, facingAngle);
-    const hairCrown = projectHeadOffset(headCenter, 0, 0, 2.2, facingAngle);
-    const hairFringe = projectHeadOffset(headCenter, 2.0, 0, 1.8, facingAngle);
+    const bodyFacingCam = cosF * proj.sinYaw + sinF * proj.cosYaw;
+    const bodyScreenX = cosF * proj.cosYaw - sinF * proj.sinYaw;
+    const pelvis = projBody(-1.5, 0, 10.5, facingAngle);
+    const chest = projBody(6.8, 0, 11.2, facingAngle);
+    const neck = projBody(10.2, 0, 11.8, facingAngle);
+    const headCenter = projBody(13.8, 0, 12.6, facingAngle);
+    const leftEye = projectHeadOffset(headCenter, 1.5, -1.7, 1.1, facingAngle, camYaw, camPitch);
+    const rightEye = projectHeadOffset(headCenter, 1.5, 1.7, 1.1, facingAngle, camYaw, camPitch);
+    const hairBack = projectHeadOffset(headCenter, -2.5, 0, 0.2, facingAngle, camYaw, camPitch);
+    const hairCrown = projectHeadOffset(headCenter, 0, 0, 2.2, facingAngle, camYaw, camPitch);
+    const hairFringe = projectHeadOffset(headCenter, 2.0, 0, 1.8, facingAngle, camYaw, camPitch);
 
-    const legLeftOrigin = projectBodyPoint(-1.5, -2.1, 10.5, facingAngle);
-    const legLeftMid = projectBodyPoint(-7.5, -2.1, 10.4, facingAngle);
-    const legLeftEnd = projectBodyPoint(-13.5, -2.2, 9.8, facingAngle);
-    const legRightOrigin = projectBodyPoint(-1.5, 2.1, 10.5, facingAngle);
-    const legRightMid = projectBodyPoint(-7.5, 2.1, 10.4, facingAngle);
-    const legRightEnd = projectBodyPoint(-13.5, 2.2, 9.8, facingAngle);
+    const legLeftOrigin = projBody(-1.5, -2.1, 10.5, facingAngle);
+    const legLeftMid = projBody(-7.5, -2.1, 10.4, facingAngle);
+    const legLeftEnd = projBody(-13.5, -2.2, 9.8, facingAngle);
+    const legRightOrigin = projBody(-1.5, 2.1, 10.5, facingAngle);
+    const legRightMid = projBody(-7.5, 2.1, 10.4, facingAngle);
+    const legRightEnd = projBody(-13.5, 2.2, 9.8, facingAngle);
 
-    const armLeftOrigin = projectBodyPoint(6.5, -4.5, 11.2, facingAngle);
-    const armLeftMid = projectBodyPoint(2.0, -5.0, 10.8, facingAngle);
-    const armLeftEnd = projectBodyPoint(-2.2, -4.2, 10.5, facingAngle);
-    const armRightOrigin = projectBodyPoint(6.5, 4.5, 11.2, facingAngle);
-    const armRightMid = projectBodyPoint(2.0, 5.0, 10.8, facingAngle);
-    const armRightEnd = projectBodyPoint(-2.2, 4.2, 10.5, facingAngle);
+    const armLeftOrigin = projBody(6.5, -4.5, 11.2, facingAngle);
+    const armLeftMid = projBody(2.0, -5.0, 10.8, facingAngle);
+    const armLeftEnd = projBody(-2.2, -4.2, 10.5, facingAngle);
+    const armRightOrigin = projBody(6.5, 4.5, 11.2, facingAngle);
+    const armRightMid = projBody(2.0, 5.0, 10.8, facingAngle);
+    const armRightEnd = projBody(-2.2, 4.2, 10.5, facingAngle);
 
     const legLeft: Limb2Seg = {
       origin: legLeftOrigin,
@@ -259,6 +307,11 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     return {
       facingAngle,
       lookAngle: facingAngle,
+      camYaw,
+      camPitch,
+      sinPitch: proj.sinPitch,
+      zScale: proj.zScale,
+      topDownBlend,
       gait,
       isSeated: false,
       isLying: true,
@@ -339,10 +392,10 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const cosL = Math.cos(lookAngle);
   const sinL = Math.sin(lookAngle);
 
-  const bodyFacingCam = (cosF + sinF) * ISO_SCALE;
-  const faceFacingCam = (cosL + sinL) * ISO_SCALE;
-  const bodyScreenX = (cosF - sinF) * ISO_SCALE;
-  const headScreenX = (cosL - sinL) * ISO_SCALE;
+  const bodyFacingCam = cosF * proj.sinYaw + sinF * proj.cosYaw;
+  const faceFacingCam = cosL * proj.sinYaw + sinL * proj.cosYaw;
+  const bodyScreenX = cosF * proj.cosYaw - sinF * proj.sinYaw;
+  const headScreenX = cosL * proj.cosYaw - sinL * proj.sinYaw;
 
   // Torso narrows slightly in side profile (|bodyScreenX| near 1)
   const torsoHalfW = 5.5 - 1.35 * Math.abs(bodyScreenX);
@@ -352,25 +405,25 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const baseNeckZ = 29.8 - seatDrop - deadSlump + bob;
   const baseHeadZ = 34.4 - seatDrop - deadSlump + bob;
 
-  const pelvis = projectBodyPoint(leanFwd * 0.2, 0, basePelvisZ, facingAngle);
-  const chest = projectBodyPoint(leanFwd * 0.72, 0, baseChestZ, facingAngle);
-  const neck = projectBodyPoint(leanFwd * 0.92, 0, baseNeckZ, facingAngle);
-  const headCenter = projectBodyPoint(leanFwd, 0, baseHeadZ, facingAngle);
+  const pelvis = projBody(leanFwd * 0.2, 0, basePelvisZ, facingAngle);
+  const chest = projBody(leanFwd * 0.72, 0, baseChestZ, facingAngle);
+  const neck = projBody(leanFwd * 0.92, 0, baseNeckZ, facingAngle);
+  const headCenter = projBody(leanFwd, 0, baseHeadZ, facingAngle);
 
   // Head facial & hair features projected with independent lookAngle
-  const leftEye = projectHeadOffset(headCenter, 4.4, -1.65, 0.35, lookAngle);
-  const rightEye = projectHeadOffset(headCenter, 4.4, 1.65, 0.35, lookAngle);
-  const hairBack = projectHeadOffset(headCenter, -2.1, 0, 1.4, lookAngle);
-  const hairCrown = projectHeadOffset(headCenter, -0.4, 0, 3.6, lookAngle);
-  const hairFringe = projectHeadOffset(headCenter, 2.7, 0, 2.8, lookAngle);
+  const leftEye = projectHeadOffset(headCenter, 4.4, -1.65, 0.35, lookAngle, camYaw, camPitch);
+  const rightEye = projectHeadOffset(headCenter, 4.4, 1.65, 0.35, lookAngle, camYaw, camPitch);
+  const hairBack = projectHeadOffset(headCenter, -2.1, 0, 1.4, lookAngle, camYaw, camPitch);
+  const hairCrown = projectHeadOffset(headCenter, -0.4, 0, 3.6, lookAngle, camYaw, camPitch);
+  const hairFringe = projectHeadOffset(headCenter, 2.7, 0, 2.8, lookAngle, camYaw, camPitch);
 
   // Legs (2-segment: hip -> knee -> ankle/shoe)
   const buildLeg = (sideSign: -1 | 1, legSin: number, legCos: number): Limb2Seg => {
     const hipR = sideSign * 2.55;
     if (isSeated) {
-      const origin = projectBodyPoint(0.5, hipR, 15.0 - seatDrop, facingAngle);
-      const mid = projectBodyPoint(5.2, hipR * 1.08, 8.6, facingAngle);
-      const end = projectBodyPoint(6.6, hipR * 1.06, 0.9, facingAngle);
+      const origin = projBody(0.5, hipR, 15.0 - seatDrop, facingAngle);
+      const mid = projBody(5.2, hipR * 1.08, 8.6, facingAngle);
+      const end = projBody(6.6, hipR * 1.06, 0.9, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
       return { origin, mid, end, depth };
     }
@@ -379,9 +432,9 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     const strideF = legSin * 4.6 * strideAmp;
     const kneeFwd = strideF * 0.62 + (strideAmp > 0 ? Math.max(0, legCos) * 2.2 * strideAmp : 0.4);
 
-    const origin = projectBodyPoint(leanFwd * 0.15, hipR, basePelvisZ, facingAngle);
-    const mid = projectBodyPoint(kneeFwd, hipR, 8.2 + footLift * 0.65 + bob * 0.5, facingAngle);
-    const end = projectBodyPoint(strideF, hipR, 1.1 + footLift, facingAngle);
+    const origin = projBody(leanFwd * 0.15, hipR, basePelvisZ, facingAngle);
+    const mid = projBody(kneeFwd, hipR, 8.2 + footLift * 0.65 + bob * 0.5, facingAngle);
+    const end = projBody(strideF, hipR, 1.1 + footLift, facingAngle);
     const depth = (origin.depth + mid.depth + end.depth) / 3;
     return { origin, mid, end, depth };
   };
@@ -393,40 +446,40 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   // Arms (2-segment: shoulder -> elbow -> hand)
   const buildArm = (sideSign: -1 | 1, armSin: number): Limb2Seg => {
     const shoulderR = sideSign * 5.0;
-    const origin = projectBodyPoint(leanFwd * 0.85, shoulderR, baseChestZ + 2.4, facingAngle);
+    const origin = projBody(leanFwd * 0.85, shoulderR, baseChestZ + 2.4, facingAngle);
 
     // Right arm holds umbrella when active
     if (sideSign === 1 && input.hasUmbrella) {
-      const mid = projectBodyPoint(leanFwd * 0.6 + 1.8, shoulderR + 0.6, baseChestZ - 3.6, facingAngle);
-      const end = projectBodyPoint(leanFwd * 0.5 + 3.4, shoulderR - 0.5, baseChestZ - 0.8, facingAngle);
+      const mid = projBody(leanFwd * 0.6 + 1.8, shoulderR + 0.6, baseChestZ - 3.6, facingAngle);
+      const end = projBody(leanFwd * 0.5 + 3.4, shoulderR - 0.5, baseChestZ - 0.8, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
       return { origin, mid, end, depth };
     }
 
     // Left arm carries shopping bag when visiting_shop and standing
     if (sideSign === -1 && input.hasShoppingBag && !isSeated) {
-      const mid = projectBodyPoint(leanFwd * 0.4 + 0.8, shoulderR - 0.5, baseChestZ - 5.2, facingAngle);
-      const end = projectBodyPoint(leanFwd * 0.3 + 1.5, shoulderR - 0.8, baseChestZ - 10.6, facingAngle);
+      const mid = projBody(leanFwd * 0.4 + 0.8, shoulderR - 0.5, baseChestZ - 5.2, facingAngle);
+      const end = projBody(leanFwd * 0.3 + 1.5, shoulderR - 0.8, baseChestZ - 10.6, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
       return { origin, mid, end, depth };
     }
 
     if (isSeated) {
-      const mid = projectBodyPoint(1.8, shoulderR * 1.02, baseChestZ - 4.4, facingAngle);
-      const end = projectBodyPoint(4.2, shoulderR * 0.72, baseChestZ - 8.2, facingAngle);
+      const mid = projBody(1.8, shoulderR * 1.02, baseChestZ - 4.4, facingAngle);
+      const end = projBody(4.2, shoulderR * 0.72, baseChestZ - 8.2, facingAngle);
       const depth = (origin.depth + mid.depth + end.depth) / 3;
       return { origin, mid, end, depth };
     }
 
     const swingF = armSin * 4.4 * armSwingAmp;
     const elbowBend = Math.max(0, armSin) * 1.2 * armSwingAmp + 0.6;
-    const mid = projectBodyPoint(
+    const mid = projBody(
       leanFwd * 0.5 + swingF * 0.52,
       shoulderR + sideSign * 0.35,
       baseChestZ - 4.2 + Math.abs(armSin) * 0.6 * armSwingAmp,
       facingAngle,
     );
-    const end = projectBodyPoint(
+    const end = projBody(
       leanFwd * 0.4 + swingF + elbowBend * 0.4,
       shoulderR + sideSign * 0.2,
       baseChestZ - 10.2 + Math.max(0, armSin) * 1.8 * armSwingAmp,
@@ -441,14 +494,14 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const armRight = buildArm(1, sinP);
 
   // Accessories
-  const bagAnchor = projectBodyPoint(
+  const bagAnchor = projBody(
     leanFwd * 0.3 + 1.5,
     -5.8,
     baseChestZ - 11.2,
     facingAngle,
   );
   const umbrellaHandle = armRight.end;
-  const umbrellaTop = projectBodyPoint(
+  const umbrellaTop = projBody(
     leanFwd * 0.4 + 1.2,
     1.2,
     46.5 - seatDrop + bob,
@@ -456,21 +509,21 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   );
 
   // Continuous 360° part depth sorting
-  // Torso sits at reference depth; back limbs sort behind, front limbs in front.
-  // Head sorts cleanly above torso (unless back-facing hair still stays on top of shoulders).
-  // Umbrella canopy always renders last so it roofs the character cleanly.
   const torsoDepth = (pelvis.depth + chest.depth) * 0.5;
+  // In high-pitch / top-down views, head & shoulders sit cleanly above legs/arms
+  const topDownHeadBoost = topDownBlend * 40;
+  const topDownTorsoBoost = topDownBlend * 15;
   const sortable: Array<{ id: CharacterPartId; depth: number; tie: number }> = [
     { id: 'leg_left', depth: legLeft.depth - 0.15, tie: 1 },
     { id: 'leg_right', depth: legRight.depth - 0.15, tie: 2 },
-    { id: 'arm_left', depth: armLeft.depth, tie: 3 },
-    { id: 'arm_right', depth: armRight.depth, tie: 4 },
-    { id: 'torso', depth: torsoDepth, tie: 5 },
-    { id: 'head', depth: Math.max(torsoDepth + 0.35, headCenter.depth), tie: 6 },
+    { id: 'arm_left', depth: armLeft.depth + topDownTorsoBoost * 0.5, tie: 3 },
+    { id: 'arm_right', depth: armRight.depth + topDownTorsoBoost * 0.5, tie: 4 },
+    { id: 'torso', depth: torsoDepth + topDownTorsoBoost, tie: 5 },
+    { id: 'head', depth: Math.max(torsoDepth + 0.35, headCenter.depth) + topDownHeadBoost, tie: 6 },
   ];
 
   if (input.hasShoppingBag && !isSeated) {
-    sortable.push({ id: 'bag', depth: armLeft.depth + 0.25, tie: 7 });
+    sortable.push({ id: 'bag', depth: armLeft.depth + 0.25 + topDownTorsoBoost * 0.5, tie: 7 });
   }
   if (input.hasUmbrella) {
     sortable.push({ id: 'umbrella', depth: 1000, tie: 8 });
@@ -485,6 +538,11 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   return {
     facingAngle,
     lookAngle,
+    camYaw,
+    camPitch,
+    sinPitch: proj.sinPitch,
+    zScale: proj.zScale,
+    topDownBlend,
     gait,
     isSeated,
     isLying: false,
@@ -521,15 +579,17 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
 }
 
 /**
- * Quantizes continuous character inputs into a compact string key so stationary
- * actors incur zero per-frame Graphics.clear() redraws.
- * - Yaw / Look: 5° bins (72 bins across 360°)
+ * Quantizes continuous character inputs (including camera yaw & pitch) into a compact string key
+ * so stationary actors incur zero per-frame Graphics.clear() redraws while camera orbits refresh immediately.
+ * - Facing / Look / CamYaw: 5° bins (72 bins across 360°)
+ * - CamPitch: ~3° bins (24 bins across [MIN_PITCH, MAX_PITCH])
  * - Stride: 16 bins (collapsed to 0 when idle or seated)
  * - Lean: 11 bins ([-5..+5])
  */
 export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   const facing = wrapAngle(input.facingAngle);
   const look = clampLookAngle(facing, input.lookAngle);
+  const proj = resolveCharacterProjection(input.camYaw, input.camPitch);
   const isLying = input.posture === 'lying';
   const isSeated = !isLying && (input.posture === 'seated' || input.isSeated || input.gait === 'seated');
   const gait: GaitState = isLying ? 'idle' : isSeated ? 'seated' : input.gait;
@@ -537,6 +597,8 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
   // 72 bins (5 degrees per bin), normalized to [0..71]
   const facingBin = ((Math.round((facing + Math.PI) * (36 / Math.PI)) % 72) + 72) % 72;
   const lookBin = ((Math.round((look + Math.PI) * (36 / Math.PI)) % 72) + 72) % 72;
+  const camYawBin = ((Math.round(proj.yaw * (36 / Math.PI)) % 72) + 72) % 72;
+  const camPitchBin = Math.round(proj.pitch * (60 / Math.PI));
 
   const rawPhase = safeFinite(input.stridePhase, 0);
   const wrappedPhase = ((rawPhase % TWO_PI) + TWO_PI) % TWO_PI;
@@ -560,5 +622,5 @@ export function computeCharacterPoseKey(input: CharacterPoseInput): string {
       ? Math.round((((safeFinite(input.socialBobPhase ?? 0, 0) % TWO_PI) + TWO_PI) % TWO_PI / TWO_PI) * 8) & 7
       : 0;
 
-  return `${facingBin}|${lookBin}|${strideBin}|${leanBin}|${gait}|${flags}|${input.speechMode}|${socialBin}`;
+  return `${facingBin}|${lookBin}|${camYawBin}|${camPitchBin}|${strideBin}|${leanBin}|${gait}|${flags}|${input.speechMode}|${socialBin}`;
 }

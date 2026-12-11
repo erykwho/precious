@@ -6,6 +6,14 @@ import type {
   VehicleSurface,
   WeatherKind,
 } from '@precious/core';
+import {
+  type CameraProjection,
+  DEFAULT_PITCH,
+  DEFAULT_PROJECTION,
+  DEFAULT_YAW,
+  HALF_TILE_W,
+  createCameraProjection,
+} from './isoMath';
 
 export type VehicleVisualKind = 'player_sedan' | ParkedVehicleKind;
 export type WheelSlot = 'FL' | 'FR' | 'RL' | 'RR';
@@ -13,6 +21,7 @@ export type VehicleParticleKind = 'exhaust' | 'dust' | 'spray' | 'drift';
 
 export const VEHICLE_EFFECTS_POOL_SIZE = 64;
 const TWO_PI = Math.PI * 2;
+const LOCAL_PX_TO_TILE = 1 / HALF_TILE_W;
 
 // Fixed world-space directional sun vector (normalized tile-space + vertical elevation)
 const SUN_LEN = Math.hypot(-0.55, -0.75, 0.72);
@@ -189,6 +198,10 @@ export interface VehicleBasis {
   heading: number;
   cosH: number;
   sinH: number;
+  camYaw: number;
+  camPitch: number;
+  sinPitch: number;
+  zScale: number;
   alongX: number;
   alongY: number;
   rightX: number;
@@ -236,6 +249,11 @@ export interface VehicleParticle {
   vx: number;
   vy: number;
   vz: number;
+  /** World tile-space position & velocity for camera-independent re-projection */
+  tx: number;
+  ty: number;
+  vtx: number;
+  vty: number;
   age: number;
   maxAge: number;
   radius: number;
@@ -291,27 +309,56 @@ export function cardinalFacingToHeading(facing: CardinalFacing): number {
   }
 }
 
+function resolveVehicleProjection(
+  camYaw?: number,
+  camPitch?: number,
+): CameraProjection {
+  if (
+    (camYaw === undefined || camYaw === DEFAULT_YAW) &&
+    (camPitch === undefined || camPitch === DEFAULT_PITCH)
+  ) {
+    return DEFAULT_PROJECTION;
+  }
+  return createCameraProjection(camYaw ?? DEFAULT_YAW, camPitch ?? DEFAULT_PITCH);
+}
+
 /**
- * Creates an isotropic 2:1 isometric projection basis for any 360° heading.
+ * Creates an orthographic projection basis for any 360° vehicle heading and camera (camYaw, camPitch).
+ * At (DEFAULT_YAW, DEFAULT_PITCH), produces exact 2:1 isometric parity.
  */
-export function createVehicleBasis(heading: number): VehicleBasis {
+export function createVehicleBasis(
+  heading: number,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
+): VehicleBasis {
   const h = safeNum(heading, 0);
   const cosH = Math.cos(h);
   const sinH = Math.sin(h);
+  const proj = resolveVehicleProjection(camYaw, camPitch);
+
+  const alongX = Math.SQRT2 * (cosH * proj.cosYaw - sinH * proj.sinYaw);
+  const alongY = Math.SQRT2 * (cosH * proj.sinYaw + sinH * proj.cosYaw) * proj.sinPitch;
+  const rightX = Math.SQRT2 * (-sinH * proj.cosYaw - cosH * proj.sinYaw);
+  const rightY = Math.SQRT2 * (-sinH * proj.sinYaw + cosH * proj.cosYaw) * proj.sinPitch;
+
   return {
     heading: h,
     cosH,
     sinH,
-    alongX: cosH - sinH,
-    alongY: (cosH + sinH) * 0.5,
-    rightX: -sinH - cosH,
-    rightY: (-sinH + cosH) * 0.5,
+    camYaw: proj.yaw,
+    camPitch: proj.pitch,
+    sinPitch: proj.sinPitch,
+    zScale: proj.zScale,
+    alongX,
+    alongY,
+    rightX,
+    rightY,
   };
 }
 
 /**
- * Projects a vehicle-local 3D point (l, w, z) into 2D isometric screen coordinates,
- * incorporating suspension pitch/roll and optional idle vibration.
+ * Projects a vehicle-local 3D point (l, w, z) into 2D orthographic screen coordinates,
+ * incorporating suspension pitch/roll, camera pitch zScale, and optional idle vibration.
  */
 export function projectLocal3D(
   basis: VehicleBasis,
@@ -333,7 +380,7 @@ export function projectLocal3D(
   const hW = Math.max(1, safeNum(halfW, 9));
   const jitter = safeNum(idleJitterZ, 0);
 
-  const zEff = sz + (sl / hL) * sp * 1.6 + (sw / hW) * sr * 1.8 + jitter;
+  const zEff = (sz + (sl / hL) * sp * 1.6 + (sw / hW) * sr * 1.8 + jitter) * basis.zScale;
   return [
     sl * basis.alongX + sw * basis.rightX,
     sl * basis.alongY + sw * basis.rightY - zEff,
@@ -405,7 +452,7 @@ export function computeWheelTransforms(
   const steer = clamp(safeNum(steeringAngle, 0), -0.75, 0.75);
   const spin = ((safeNum(wheelSpinPhase, 0) % TWO_PI) + TWO_PI) % TWO_PI;
   const frontHeading = basis.heading + steer;
-  const frontBasis = createVehicleBasis(frontHeading);
+  const frontBasis = createVehicleBasis(frontHeading, basis.camYaw, basis.camPitch);
   const rearBasis = basis;
 
   const build = (
@@ -478,9 +525,11 @@ export function getVehicleFootprintCorners(
   worldY: number,
   heading: number,
   kind: VehicleVisualKind,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
 ): [number, number, number, number, number, number, number, number] {
   const spec = VEHICLE_SPECS[kind];
-  const basis = createVehicleBasis(heading);
+  const basis = createVehicleBasis(heading, camYaw, camPitch);
   const wx = safeNum(worldX, 0);
   const wy = safeNum(worldY, 0);
   const l = spec.halfL;
@@ -500,16 +549,18 @@ export function getVehicleFootprintCorners(
 
 /**
  * Computes exact world-space light, reflection, tailpipe, and rear-wheel anchors for the player car
- * so M3 lightPool beams/halos and M4 exhaust/tire effects align pixel-for-pixel across all 360°.
+ * so M3 lightPool beams/halos and M4 exhaust/tire effects align pixel-for-pixel across all 360° & camera angles.
  */
 export function getPlayerCarLightAnchors(
   car: CarState,
   worldX: number,
   worldY: number,
   idleJitterZ = 0,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
 ): VehicleLightAnchors {
   const spec = VEHICLE_SPECS.player_sedan;
-  const basis = createVehicleBasis(car.heading);
+  const basis = createVehicleBasis(car.heading, camYaw, camPitch);
   const wx = safeNum(worldX, 0);
   const wy = safeNum(worldY, 0);
   const pitch = safeNum(car.pitch, 0);
@@ -572,6 +623,10 @@ export function createVehicleEffectsState(seed = DEFAULT_FX_SEED): VehicleEffect
       vx: 0,
       vy: 0,
       vz: 0,
+      tx: 0,
+      ty: 0,
+      vtx: 0,
+      vty: 0,
       age: 0,
       maxAge: 1,
       radius: 2,
@@ -617,6 +672,10 @@ function spawnParticle(
   vx: number,
   vy: number,
   vz: number,
+  tx: number,
+  ty: number,
+  vtx: number,
+  vty: number,
   maxAge: number,
   radius: number,
   color: number,
@@ -632,6 +691,10 @@ function spawnParticle(
   slot.vx = vx;
   slot.vy = vy;
   slot.vz = vz;
+  slot.tx = tx;
+  slot.ty = ty;
+  slot.vtx = vtx;
+  slot.vty = vty;
   slot.age = 0;
   slot.maxAge = maxAge;
   slot.radius = radius;
@@ -645,6 +708,7 @@ function isOffRoadSurface(surface: VehicleSurface): boolean {
 
 /**
  * Advances deterministic pooled vehicle particles (exhaust, off-road dust, wet spray, drift smoke).
+ * Tracks both legacy world-px and camera-independent tile-space (tx, ty, z) coordinates.
  * INV-SIM-01: strictly freezes when simSpeed === 0 or !isAlive or dtSeconds <= 0.
  */
 export function stepVehicleEffects(
@@ -669,18 +733,35 @@ export function stepVehicleEffects(
     }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
+    p.tx += p.vtx * dt;
+    p.ty += p.vty * dt;
     p.z = Math.max(0, p.z + p.vz * dt);
     // Gentle air drag
     const drag = Math.max(0, 1 - dt * 1.8);
     p.vx *= drag;
     p.vy *= drag;
+    p.vtx *= drag;
+    p.vty *= drag;
   }
 
   const { car } = input;
+  const spec = VEHICLE_SPECS.player_sedan;
   const absSpeed = Math.abs(safeNum(car.speed, 0));
   const absLat = Math.abs(safeNum(car.lateralVelocity, 0));
   const basis = createVehicleBasis(car.heading);
   const anchors = getPlayerCarLightAnchors(car, input.carWorldX, input.carWorldY, 0);
+
+  const carTx = safeNum(car.x, 0);
+  const carTy = safeNum(car.y, 0);
+  const localToTile = (l: number, w: number): [number, number] => [
+    carTx + (l * basis.cosH - w * basis.sinH) * LOCAL_PX_TO_TILE,
+    carTy + (l * basis.sinH + w * basis.cosH) * LOCAL_PX_TO_TILE,
+  ];
+  const tailpipeTile = localToTile(-spec.halfL - 1.2, -spec.halfW * 0.44);
+  const rearWheelTiles: readonly [[number, number], [number, number]] = [
+    localToTile(-spec.wheelBaseHalf, -spec.wheelTrackHalf),
+    localToTile(-spec.wheelBaseHalf, spec.wheelTrackHalf),
+  ];
 
   // 2. Exhaust puffs when engine running (driver inside & fuel > 0)
   if (car.inCar && safeNum(input.carFuel, 0) > 0) {
@@ -688,9 +769,13 @@ export function stepVehicleEffects(
     state.exhaustAccum += dt * exhaustRate;
     while (state.exhaustAccum >= 1) {
       state.exhaustAccum -= 1;
-      const jitterX = (nextFxRand(state) - 0.5) * 3.5;
-      const jitterY = (nextFxRand(state) - 0.5) * 2.0;
+      const j0 = nextFxRand(state) - 0.5;
+      const j1 = nextFxRand(state) - 0.5;
+      const jitterX = j0 * 3.5;
+      const jitterY = j1 * 2.0;
       const push = 9 + nextFxRand(state) * 7;
+      const vtx = (-basis.cosH * push + j0 * 3.0) * LOCAL_PX_TO_TILE;
+      const vty = (-basis.sinH * push + j1 * 3.0) * LOCAL_PX_TO_TILE;
       spawnParticle(
         state,
         'exhaust',
@@ -700,6 +785,10 @@ export function stepVehicleEffects(
         -basis.alongX * push + jitterX,
         -basis.alongY * push + jitterY,
         7 + nextFxRand(state) * 4,
+        tailpipeTile[0],
+        tailpipeTile[1],
+        vtx,
+        vty,
         0.75 + nextFxRand(state) * 0.45,
         2.4 + nextFxRand(state) * 1.4,
         0xcbd5e1,
@@ -713,17 +802,28 @@ export function stepVehicleEffects(
     state.dustAccum += dt * Math.min(14, absSpeed * 2.2);
     while (state.dustAccum >= 1) {
       state.dustAccum -= 1;
-      const wheel = anchors.rearWheelsWorld[nextFxRand(state) < 0.5 ? 0 : 1]!;
+      const wi = nextFxRand(state) < 0.5 ? 0 : 1;
+      const wheel = anchors.rearWheelsWorld[wi]!;
+      const wheelTile = rearWheelTiles[wi]!;
       const color = car.surface === 'sidewalk' ? 0xa8a29e : 0x92826c;
+      const pOff0 = nextFxRand(state) - 0.5;
+      const pOff1 = nextFxRand(state) - 0.5;
+      const push = 8 + nextFxRand(state) * 8;
+      const jv0 = nextFxRand(state) - 0.5;
+      const jv1 = nextFxRand(state) - 0.5;
       spawnParticle(
         state,
         'dust',
-        wheel[0] + (nextFxRand(state) - 0.5) * 4,
-        wheel[1] + (nextFxRand(state) - 0.5) * 2,
+        wheel[0] + pOff0 * 4,
+        wheel[1] + pOff1 * 2,
         1.0,
-        -basis.alongX * (8 + nextFxRand(state) * 8) + (nextFxRand(state) - 0.5) * 6,
-        -basis.alongY * (8 + nextFxRand(state) * 8) + (nextFxRand(state) - 0.5) * 3,
+        -basis.alongX * push + jv0 * 6,
+        -basis.alongY * push + jv1 * 3,
         4 + nextFxRand(state) * 4,
+        wheelTile[0] + pOff0 * 0.1,
+        wheelTile[1] + pOff1 * 0.1,
+        (-basis.cosH * push + jv0 * 5) * LOCAL_PX_TO_TILE,
+        (-basis.sinH * push + jv1 * 5) * LOCAL_PX_TO_TILE,
         0.55 + nextFxRand(state) * 0.35,
         2.6 + nextFxRand(state) * 1.8,
         color,
@@ -737,16 +837,27 @@ export function stepVehicleEffects(
     state.sprayAccum += dt * Math.min(18, absSpeed * 2.6);
     while (state.sprayAccum >= 1) {
       state.sprayAccum -= 1;
-      const wheel = anchors.rearWheelsWorld[nextFxRand(state) < 0.5 ? 0 : 1]!;
+      const wi = nextFxRand(state) < 0.5 ? 0 : 1;
+      const wheel = anchors.rearWheelsWorld[wi]!;
+      const wheelTile = rearWheelTiles[wi]!;
+      const pOff0 = nextFxRand(state) - 0.5;
+      const pOff1 = nextFxRand(state) - 0.5;
+      const push = 12 + nextFxRand(state) * 10;
+      const jv0 = nextFxRand(state) - 0.5;
+      const jv1 = nextFxRand(state) - 0.5;
       spawnParticle(
         state,
         'spray',
-        wheel[0] + (nextFxRand(state) - 0.5) * 3,
-        wheel[1] + (nextFxRand(state) - 0.5) * 2,
+        wheel[0] + pOff0 * 3,
+        wheel[1] + pOff1 * 2,
         1.2,
-        -basis.alongX * (12 + nextFxRand(state) * 10) + (nextFxRand(state) - 0.5) * 8,
-        -basis.alongY * (12 + nextFxRand(state) * 10) + (nextFxRand(state) - 0.5) * 4,
+        -basis.alongX * push + jv0 * 8,
+        -basis.alongY * push + jv1 * 4,
         5 + nextFxRand(state) * 5,
+        wheelTile[0] + pOff0 * 0.08,
+        wheelTile[1] + pOff1 * 0.08,
+        (-basis.cosH * push + jv0 * 6) * LOCAL_PX_TO_TILE,
+        (-basis.sinH * push + jv1 * 6) * LOCAL_PX_TO_TILE,
         0.38 + nextFxRand(state) * 0.24,
         2.0 + nextFxRand(state) * 1.4,
         0xbae6fd,
@@ -762,15 +873,25 @@ export function stepVehicleEffects(
       state.driftAccum -= 1;
       for (let wi = 0; wi < 2; wi += 1) {
         const wheel = anchors.rearWheelsWorld[wi]!;
+        const wheelTile = rearWheelTiles[wi]!;
+        const pOff0 = nextFxRand(state) - 0.5;
+        const pOff1 = nextFxRand(state) - 0.5;
+        const push = 5 + nextFxRand(state) * 6;
+        const jv0 = nextFxRand(state) - 0.5;
+        const jv1 = nextFxRand(state) - 0.5;
         spawnParticle(
           state,
           'drift',
-          wheel[0] + (nextFxRand(state) - 0.5) * 3,
-          wheel[1] + (nextFxRand(state) - 0.5) * 2,
+          wheel[0] + pOff0 * 3,
+          wheel[1] + pOff1 * 2,
           1.2,
-          -basis.alongX * (5 + nextFxRand(state) * 6) + (nextFxRand(state) - 0.5) * 7,
-          -basis.alongY * (5 + nextFxRand(state) * 6) + (nextFxRand(state) - 0.5) * 3.5,
+          -basis.alongX * push + jv0 * 7,
+          -basis.alongY * push + jv1 * 3.5,
           6 + nextFxRand(state) * 4,
+          wheelTile[0] + pOff0 * 0.08,
+          wheelTile[1] + pOff1 * 0.08,
+          (-basis.cosH * push + jv0 * 5) * LOCAL_PX_TO_TILE,
+          (-basis.sinH * push + jv1 * 5) * LOCAL_PX_TO_TILE,
           0.65 + nextFxRand(state) * 0.35,
           3.0 + nextFxRand(state) * 1.8,
           0xe2e8f0,

@@ -9,6 +9,7 @@ import {
   WeatherKind,
   formatClockTime,
 } from '@precious/core';
+import { CameraCompass } from './CameraCompass';
 import { MiniMap } from './MiniMap';
 
 interface HudProps {
@@ -16,6 +17,8 @@ interface HudProps {
   minimapVisible: boolean;
   showLogs: boolean;
   mapNavMode: boolean;
+  cameraYaw: number;
+  cameraPitch: number;
   onToggleMinimap: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
@@ -24,6 +27,9 @@ interface HudProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onRecenter: () => void;
+  onRotateCameraBy: (deltaYaw: number, deltaPitch: number) => void;
+  onSetCameraAngles: (yaw: number, pitch: number) => void;
+  onResetCameraView: () => void;
   onOpenWorldMap: () => void;
   onOpenInventory: () => void;
   onOpenSettings: () => void;
@@ -93,6 +99,8 @@ export function Hud({
   minimapVisible,
   showLogs,
   mapNavMode,
+  cameraYaw,
+  cameraPitch,
   onToggleMinimap,
   onSetSpeed,
   onCancelAction,
@@ -101,6 +109,9 @@ export function Hud({
   onZoomIn,
   onZoomOut,
   onRecenter,
+  onRotateCameraBy,
+  onSetCameraAngles,
+  onResetCameraView,
   onOpenWorldMap,
   onOpenInventory,
   onOpenSettings,
@@ -238,6 +249,14 @@ export function Hud({
         </div>
       </header>
 
+      <CameraCompass
+        yaw={cameraYaw}
+        pitch={cameraPitch}
+        onRotateBy={onRotateCameraBy}
+        onSetAngles={onSetCameraAngles}
+        onResetView={onResetCameraView}
+      />
+
       {bannerCity && (
         <div className="city-entry-banner" role="status" aria-live="polite">
           <span className="city-entry-title">{bannerCity.name}</span>
@@ -255,6 +274,7 @@ export function Hud({
 
       <MiniMap
         minimap={snapshot.minimap}
+        cameraYaw={cameraYaw}
         visible={minimapVisible}
         onToggleVisible={onToggleMinimap}
         onOpenWorldMap={onOpenWorldMap}

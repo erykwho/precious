@@ -21,12 +21,16 @@ export type BakedGroundTextures = Record<
   readonly [Texture, Texture, Texture, Texture]
 >;
 
+export const WALL_RECT_TEX_W = 128;
+export const WALL_RECT_TEX_H = 192;
+
 export type WallMaterialKind = 'stucco' | 'brick' | 'clapboard' | 'stone';
 export type WallEdgeMode = 'wall' | 'wall_cut' | 'window' | 'door_closed' | 'door_open';
 export type BakedWallTextures = Record<
   WallMaterialKind,
   Record<WallEdgeMode, { n: Texture; w: Texture }>
 >;
+export type BakedRectWallTextures = Record<WallMaterialKind, Record<WallEdgeMode, Texture>>;
 
 export type FlatRoofVariant = 'tar_dark' | 'tar_warm';
 export type BakedFlatRoofTextures = Record<FlatRoofVariant, Texture>;
@@ -57,6 +61,7 @@ export type BakedLightingTextures = Record<LightingTextureId, Texture>;
 export interface ProceduralMaterialAtlas {
   ground: BakedGroundTextures;
   walls: BakedWallTextures;
+  rectWalls: BakedRectWallTextures;
   flatRoofs: BakedFlatRoofTextures;
   props: BakedPropMaterials;
   lighting: BakedLightingTextures;
@@ -1120,6 +1125,363 @@ export function bakeWallMaterialTextures(): BakedWallTextures {
   return result;
 }
 
+/**
+ * Bakes a flat rectangular 128x192 neutral-luminance wall texture for arbitrary 360-degree
+ * affine projection. Horizontal t in [0..1] maps to x in [0..128], and canonical elevation
+ * elev in [0..96] (0..48 world px) maps to y = 192 - elev * 2 (bottom = ground, top = roof).
+ */
+function bakeSingleRectWallTexture(material: WallMaterialKind, mode: WallEdgeMode): Texture {
+  const surface = createBakingCanvas(WALL_RECT_TEX_W, WALL_RECT_TEX_H);
+  if (!surface) {
+    return Texture.WHITE;
+  }
+  const { canvas, ctx } = surface;
+
+  const isCut = mode === 'wall_cut';
+  const wallH = isCut ? 24 : 96; // canonical 2x elev units (12 or 48 world px)
+  const salt = 809 + material.length * 73;
+
+  const pt = (t: number, elev: number): [number, number] => [
+    t * WALL_RECT_TEX_W,
+    WALL_RECT_TEX_H - elev * 2,
+  ];
+
+  const drawWallRect = (t0: number, t1: number, e0: number, e1: number): void => {
+    const x = t0 * WALL_RECT_TEX_W;
+    const w = (t1 - t0) * WALL_RECT_TEX_W;
+    const yTop = WALL_RECT_TEX_H - e1 * 2;
+    const h = (e1 - e0) * 2;
+    ctx.beginPath();
+    ctx.rect(x, yTop, w, h);
+  };
+
+  ctx.save();
+  drawWallRect(0, 1, 0, wallH);
+  ctx.clip();
+
+  // Neutral high-value base gradient so sprite.tint applies both facadeColor & directional shading
+  const baseGrad = ctx.createLinearGradient(0, WALL_RECT_TEX_H - wallH * 2, 0, WALL_RECT_TEX_H);
+  baseGrad.addColorStop(0, rgbStr(240, 238, 235));
+  baseGrad.addColorStop(1, rgbStr(218, 215, 212));
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, WALL_RECT_TEX_W, WALL_RECT_TEX_H);
+
+  if (material === 'stucco') {
+    for (let e = 2; e < wallH; e += 4) {
+      for (let i = 0; i < 16; i += 1) {
+        const t = i / 16;
+        const n = hash01(i, e, salt) - 0.5;
+        const [px, py] = pt(t, e);
+        ctx.fillStyle = n > 0 ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)';
+        ctx.fillRect(px, py - 4, 9, 7);
+      }
+    }
+    drawWallRect(0, 1, 0, 13);
+    ctx.fillStyle = 'rgba(30,41,59,0.12)';
+    ctx.fill();
+    const [pl0, pl1] = pt(0, 13);
+    const [pr0, pr1] = pt(1, 13);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(pl0, pl1);
+    ctx.lineTo(pr0, pr1);
+    ctx.stroke();
+  } else if (material === 'brick') {
+    const courseH = 9.5;
+    const courses = Math.ceil((wallH - 12) / courseH);
+    const bricksPerRow = 3.5;
+
+    for (let r = 0; r < courses; r += 1) {
+      const e0 = 12 + r * courseH;
+      const e1 = Math.min(wallH, e0 + courseH);
+      const stagger = (r % 2) * (0.5 / bricksPerRow);
+      for (let c = -1; c <= 4; c += 1) {
+        const t0 = Math.max(0, c / bricksPerRow + stagger);
+        const t1 = Math.min(1, (c + 1) / bricksPerRow + stagger);
+        if (t1 <= t0) continue;
+        const jitter = (hash01(c + 10, r, salt + 19) - 0.5) * 26;
+        const v = clampByte(226 + jitter);
+        drawWallRect(t0, t1, e0, e1);
+        ctx.fillStyle = rgbStr(v, v - 4, v - 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(71,85,105,0.34)';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      }
+    }
+    drawWallRect(0, 1, 0, 12);
+    ctx.fillStyle = 'rgba(30,41,59,0.18)';
+    ctx.fill();
+    const [p0x, p0y] = pt(0, 12);
+    const [p1x, p1y] = pt(1, 12);
+    ctx.strokeStyle = 'rgba(255,255,255,0.30)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(p0x, p0y);
+    ctx.lineTo(p1x, p1y);
+    ctx.stroke();
+  } else if (material === 'clapboard') {
+    const plankH = 7.8;
+    const planks = Math.ceil((wallH - 14) / plankH);
+    for (let p = 0; p < planks; p += 1) {
+      const e0 = 14 + p * plankH;
+      const e1 = Math.min(wallH, e0 + plankH);
+      const jitter = (hash01(p, 2, salt + 37) - 0.5) * 14;
+      const v = clampByte(232 + jitter);
+      drawWallRect(0, 1, e0, e1);
+      ctx.fillStyle = rgbStr(v, v - 2, v - 5);
+      ctx.fill();
+
+      const [h0x, h0y] = pt(0, e1 - 0.6);
+      const [h1x, h1y] = pt(1, e1 - 0.6);
+      ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(h0x, h0y);
+      ctx.lineTo(h1x, h1y);
+      ctx.stroke();
+
+      const [s0x, s0y] = pt(0, e0 + 0.5);
+      const [s1x, s1y] = pt(1, e0 + 0.5);
+      ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(s0x, s0y);
+      ctx.lineTo(s1x, s1y);
+      ctx.stroke();
+    }
+
+    drawWallRect(0, 0.055, 14, wallH);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fill();
+    drawWallRect(0.945, 1, 14, wallH);
+    ctx.fillStyle = 'rgba(15,23,42,0.12)';
+    ctx.fill();
+
+    drawWallRect(0, 1, 0, 14);
+    ctx.fillStyle = 'rgba(51,65,85,0.20)';
+    ctx.fill();
+    for (let b = 1; b < 4; b += 1) {
+      const [fx0, fy0] = pt(b / 4, 0);
+      const [fx1, fy1] = pt(b / 4, 14);
+      ctx.strokeStyle = 'rgba(15,23,42,0.24)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(fx0, fy0);
+      ctx.lineTo(fx1, fy1);
+      ctx.stroke();
+    }
+  } else {
+    const courseH = 16;
+    const courses = Math.ceil((wallH - 14) / courseH);
+    for (let r = 0; r < courses; r += 1) {
+      const e0 = 14 + r * courseH;
+      const e1 = Math.min(wallH, e0 + courseH);
+      const split = r % 2 === 0 ? 0.5 : 0.32;
+      const spans: ReadonlyArray<[number, number]> =
+        r % 2 === 0 ? [[0, 0.5], [0.5, 1]] : [[0, split], [split, 0.82], [0.82, 1]];
+      for (let s = 0; s < spans.length; s += 1) {
+        const [t0, t1] = spans[s]!;
+        const jitter = (hash01(s, r, salt + 59) - 0.5) * 14;
+        const v = clampByte(228 + jitter);
+        drawWallRect(t0, t1, e0, e1);
+        ctx.fillStyle = rgbStr(v, v, v + 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(51,65,85,0.32)';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        const [c0x, c0y] = pt(t0 + 0.02, e1 - 1.2);
+        const [c1x, c1y] = pt(t1 - 0.02, e1 - 1.2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(c0x, c0y);
+        ctx.lineTo(c1x, c1y);
+        ctx.stroke();
+      }
+    }
+
+    for (let i = 0; i < 65; i += 1) {
+      const t = hash01(i, 7, salt);
+      const e = 14 + hash01(i, 8, salt) * (wallH - 16);
+      const [sx, sy] = pt(t, e);
+      ctx.fillStyle = (i & 1) === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)';
+      ctx.fillRect(sx, sy, 2.5, 2.5);
+    }
+
+    drawWallRect(0, 1, 0, 14);
+    ctx.fillStyle = 'rgba(30,41,59,0.20)';
+    ctx.fill();
+    if (!isCut) {
+      drawWallRect(0, 1, 86, 96);
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fill();
+      const [cn0x, cn0y] = pt(0, 86);
+      const [cn1x, cn1y] = pt(1, 86);
+      ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(cn0x, cn0y);
+      ctx.lineTo(cn1x, cn1y);
+      ctx.stroke();
+    }
+  }
+
+  // Base-wall ground AO (elev 0..22)
+  const aoSteps = 6;
+  for (let i = 0; i < aoSteps; i += 1) {
+    const e0 = (i / aoSteps) * 22;
+    const e1 = ((i + 1) / aoSteps) * 22;
+    const alpha = 0.32 * (1 - i / aoSteps) * (1 - i / aoSteps);
+    drawWallRect(0, 1, e0, e1);
+    ctx.fillStyle = `rgba(10,16,28,${alpha.toFixed(3)})`;
+    ctx.fill();
+  }
+
+  // Top eave shadow band or cutaway cap
+  if (!isCut) {
+    const eaveSteps = 5;
+    for (let i = 0; i < eaveSteps; i += 1) {
+      const e0 = 76 + (i / eaveSteps) * 20;
+      const e1 = 76 + ((i + 1) / eaveSteps) * 20;
+      const t = (i + 1) / eaveSteps;
+      const alpha = 0.30 * t * t;
+      drawWallRect(0, 1, e0, e1);
+      ctx.fillStyle = `rgba(10,16,28,${alpha.toFixed(3)})`;
+      ctx.fill();
+    }
+  } else {
+    drawWallRect(0, 1, 20.5, 24);
+    ctx.fillStyle = 'rgba(241,245,249,0.75)';
+    ctx.fill();
+    const [cap0x, cap0y] = pt(0, 23);
+    const [cap1x, cap1y] = pt(1, 23);
+    ctx.strokeStyle = 'rgba(51,65,85,0.85)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cap0x, cap0y);
+    ctx.lineTo(cap1x, cap1y);
+    ctx.stroke();
+  }
+
+  // Aperture rendering (aligned to exact same t and elev spans)
+  if (mode === 'window') {
+    drawWallRect(0.18, 0.82, 26, 68);
+    ctx.fillStyle = 'rgba(248,250,252,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(51,65,85,0.65)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    drawWallRect(0.22, 0.78, 30, 64);
+    const glassGrad = ctx.createLinearGradient(0, WALL_RECT_TEX_H - 64 * 2, 0, WALL_RECT_TEX_H - 30 * 2);
+    glassGrad.addColorStop(0, '#5b9bd5');
+    glassGrad.addColorStop(0.55, '#3b6ea5');
+    glassGrad.addColorStop(1, '#1e3a5f');
+    ctx.fillStyle = glassGrad;
+    ctx.fill();
+
+    const [r0x, r0y] = pt(0.28, 60);
+    const [r1x, r1y] = pt(0.52, 34);
+    ctx.strokeStyle = 'rgba(224,242,254,0.42)';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(r0x, r0y);
+    ctx.lineTo(r1x, r1y);
+    ctx.stroke();
+
+    const [mv0x, mv0y] = pt(0.5, 30);
+    const [mv1x, mv1y] = pt(0.5, 64);
+    const [mh0x, mh0y] = pt(0.22, 47);
+    const [mh1x, mh1y] = pt(0.78, 47);
+    ctx.strokeStyle = 'rgba(241,245,249,0.88)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(mv0x, mv0y);
+    ctx.lineTo(mv1x, mv1y);
+    ctx.moveTo(mh0x, mh0y);
+    ctx.lineTo(mh1x, mh1y);
+    ctx.stroke();
+
+    const [sl0x, sl0y] = pt(0.16, 25);
+    const [sl1x, sl1y] = pt(0.84, 25);
+    ctx.strokeStyle = 'rgba(15,23,42,0.38)';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(sl0x, sl0y);
+    ctx.lineTo(sl1x, sl1y);
+    ctx.stroke();
+  } else if (mode === 'door_closed') {
+    drawWallRect(0.16, 0.84, 0, 78);
+    ctx.fillStyle = 'rgba(71,85,105,0.85)';
+    ctx.fill();
+
+    drawWallRect(0.20, 0.80, 0, 74);
+    ctx.fillStyle = '#7f512b';
+    ctx.fill();
+
+    drawWallRect(0.27, 0.73, 40, 66);
+    ctx.strokeStyle = 'rgba(45,24,10,0.55)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    drawWallRect(0.27, 0.73, 8, 32);
+    ctx.stroke();
+
+    const [kx, ky] = pt(0.70, 34);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(kx, ky, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (mode === 'door_open') {
+    drawWallRect(0.16, 0.84, 0, 78);
+    ctx.fillStyle = 'rgba(71,85,105,0.85)';
+    ctx.fill();
+
+    drawWallRect(0.21, 0.79, 0, 73);
+    ctx.fillStyle = 'rgba(15,23,42,0.42)';
+    ctx.fill();
+
+    drawWallRect(0.21, 0.30, 0, 73);
+    ctx.fillStyle = '#5c381a';
+    ctx.fill();
+  }
+
+  // Subtle vertical corner edge strokes
+  ctx.strokeStyle = 'rgba(15,23,42,0.18)';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(1, WALL_RECT_TEX_H);
+  ctx.lineTo(1, WALL_RECT_TEX_H - wallH * 2);
+  ctx.moveTo(WALL_RECT_TEX_W - 1, WALL_RECT_TEX_H);
+  ctx.lineTo(WALL_RECT_TEX_W - 1, WALL_RECT_TEX_H - wallH * 2);
+  ctx.stroke();
+
+  ctx.restore();
+  return canvasToLinearTexture(canvas);
+}
+
+export function bakeRectWallMaterialTextures(): BakedRectWallTextures {
+  const materials: ReadonlyArray<WallMaterialKind> = ['stucco', 'brick', 'clapboard', 'stone'];
+  const modes: ReadonlyArray<WallEdgeMode> = [
+    'wall',
+    'wall_cut',
+    'window',
+    'door_closed',
+    'door_open',
+  ];
+  const result = {} as BakedRectWallTextures;
+  for (const mat of materials) {
+    const modeMap = {} as Record<WallEdgeMode, Texture>;
+    for (const mode of modes) {
+      modeMap[mode] = bakeSingleRectWallTexture(mat, mode);
+    }
+    result[mat] = modeMap;
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Weathered Commercial Flat Roof Textures (tar_dark, tar_warm — 128x64)
 // ---------------------------------------------------------------------------
@@ -2156,6 +2518,7 @@ export function bakeProceduralMaterialAtlas(): ProceduralMaterialAtlas {
   return {
     ground: bakeGroundMaterialSet(),
     walls: bakeWallMaterialTextures(),
+    rectWalls: bakeRectWallMaterialTextures(),
     flatRoofs: bakeFlatRoofTextures(),
     props: bakePropMaterialSet(),
     lighting: bakeLightingMaterialSet(),

@@ -9,7 +9,15 @@ import {
   WeatherKind,
 } from '@precious/core';
 import type { BakedPropMaterials } from '../assets/proceduralMaterials';
-import { HALF_TILE_H, HALF_TILE_W, tileToWorld } from './isoMath';
+import {
+  type CameraProjection,
+  DEFAULT_PROJECTION,
+  drawBox3D,
+  isNormalFacingCamera,
+  projectTileDelta,
+  tileDepth,
+  tileToWorld,
+} from './isoMath';
 import { cardinalFacingToHeading } from './vehicleMath';
 import { renderVehicle3D } from './vehicleRenderer';
 
@@ -19,7 +27,7 @@ function assertNever(value: never): never {
 
 /**
  * Projects tile-local coordinates (u, v) in [-0.5, +0.5] and vertical elevation z (px up)
- * into world-space pixels aligned with the 2:1 isometric grid.
+ * into world-space pixels under the active CameraProjection (defaults to 2:1 isometric).
  */
 export function isoLocal(
   cx: number,
@@ -27,8 +35,10 @@ export function isoLocal(
   u: number,
   v: number,
   z = 0,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): [number, number] {
-  return [cx + (u - v) * HALF_TILE_W, cy + (u + v) * HALF_TILE_H - z];
+  const d = projectTileDelta(u, v, z, proj);
+  return [cx + d.x, cy + d.y];
 }
 
 function drawIsoQuad(
@@ -40,11 +50,12 @@ function drawIsoQuad(
   u1: number,
   v1: number,
   z = 0,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): Graphics {
-  const p0 = isoLocal(cx, cy, u0, v0, z);
-  const p1 = isoLocal(cx, cy, u1, v0, z);
-  const p2 = isoLocal(cx, cy, u1, v1, z);
-  const p3 = isoLocal(cx, cy, u0, v1, z);
+  const p0 = isoLocal(cx, cy, u0, v0, z, proj);
+  const p1 = isoLocal(cx, cy, u1, v0, z, proj);
+  const p2 = isoLocal(cx, cy, u1, v1, z, proj);
+  const p3 = isoLocal(cx, cy, u0, v1, z, proj);
   return g.poly([...p0, ...p1, ...p2, ...p3]);
 }
 
@@ -61,19 +72,13 @@ export function drawIsoPrism(
   topColor: number,
   leftColor: number,
   rightColor: number,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): void {
-  drawIsoQuad(g, cx, cy, u0, v0, u1, v1, z1).fill(topColor);
-  const sw0 = isoLocal(cx, cy, u0, v1, z1);
-  const sw1 = isoLocal(cx, cy, u1, v1, z1);
-  const sw2 = isoLocal(cx, cy, u1, v1, z0);
-  const sw3 = isoLocal(cx, cy, u0, v1, z0);
-  g.poly([...sw0, ...sw1, ...sw2, ...sw3]).fill(leftColor);
-
-  const se0 = isoLocal(cx, cy, u1, v0, z1);
-  const se1 = isoLocal(cx, cy, u1, v1, z1);
-  const se2 = isoLocal(cx, cy, u1, v1, z0);
-  const se3 = isoLocal(cx, cy, u1, v0, z0);
-  g.poly([...se0, ...se1, ...se2, ...se3]).fill(rightColor);
+  drawBox3D(g, proj, cx, cy, u0, v0, u1, v1, z0, z1, {
+    top: topColor,
+    south: leftColor,
+    east: rightColor,
+  });
 }
 
 export function shadeHex(color: number, factor: number): number {
@@ -340,10 +345,12 @@ export function bakeChunkDecals(decals: ReadonlyArray<GroundDecal>): Graphics {
   return g;
 }
 
-function getStreetPropZIndex(prop: StreetProp): number {
-  const base = (prop.tx + prop.ty) * 10;
+export function getStreetPropZIndex(
+  prop: StreetProp,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): number {
   if (prop.kind === 'pond') {
-    return base + 0.5;
+    return tileDepth(prop.tx, prop.ty, proj, 0.5);
   }
   if (
     prop.kind === 'wood_fence' ||
@@ -351,7 +358,10 @@ function getStreetPropZIndex(prop: StreetProp): number {
     prop.kind === 'brick_wall' ||
     prop.kind === 'hedge'
   ) {
-    return prop.facing === 'N' || prop.facing === 'W' ? base - 1.5 : base + 7.5;
+    const b = drawFenceBounds(prop.facing);
+    const midU = (b.u0 + b.u1) * 0.5;
+    const midV = (b.v0 + b.v1) * 0.5;
+    return tileDepth(prop.tx + midU, prop.ty + midV, proj, 6.0);
   }
   if (
     prop.kind === 'streetlamp' ||
@@ -371,9 +381,9 @@ function getStreetPropZIndex(prop: StreetProp): number {
     prop.kind === 'atm' ||
     prop.kind === 'traffic_light'
   ) {
-    return base + 5.2;
+    return tileDepth(prop.tx, prop.ty, proj, 5.2);
   }
-  return base + 4.5;
+  return tileDepth(prop.tx, prop.ty, proj, 4.5);
 }
 
 function drawFenceBounds(facing: CardinalFacing): { u0: number; v0: number; u1: number; v1: number } {
@@ -457,17 +467,20 @@ export function renderAnimatedWaterPropOverlay(
   waterTime: number,
   palette: WaterPalette,
   weatherKind: WeatherKind,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): void {
   const g = prop.overlay;
   g.clear();
   const t = waterTime + prop.phase;
   const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
 
   if (prop.kind === 'pond') {
     // Sky-reflection sheen drifting gently across pond
     const driftX = Math.sin(t * 0.85) * 2.2;
-    const driftY = Math.cos(t * 0.65) * 0.8;
-    g.ellipse(-3 + driftX, -2 + driftY, 13, 5.4).fill({
+    const driftY = Math.cos(t * 0.65) * 0.8 * ryScale;
+    g.ellipse(-3 + driftX, -2 * ryScale + driftY, 13, 5.4 * ryScale).fill({
       color: palette.waterTint,
       alpha: palette.reflectionAlpha * 0.72,
     });
@@ -476,16 +489,16 @@ export function renderAnimatedWaterPropOverlay(
     for (let i = 0; i < 3; i += 1) {
       const caustPhase = t * 1.1 + i * 2.1;
       const sx = -11 + i * 9 + Math.sin(caustPhase) * 2.8;
-      const sy = -3 + (i % 2) * 3.2 + Math.cos(caustPhase * 0.8) * 1.1;
+      const sy = (-3 + (i % 2) * 3.2 + Math.cos(caustPhase * 0.8) * 1.1) * ryScale;
       const alpha = (0.20 + 0.16 * Math.sin(caustPhase * 1.4)) * (palette.reflectionAlpha / 0.42);
       g.moveTo(sx - 3.8, sy)
-        .quadraticCurveTo(sx, sy - 1.3, sx + 3.8, sy)
+        .quadraticCurveTo(sx, sy - 1.3 * ryScale, sx + 3.8, sy)
         .stroke({ color: palette.shimmerColor, width: 1.1, alpha: Math.max(0.05, alpha) });
     }
 
     // Subtle expanding ripple ring
     const rip = (t * 0.35) % 1;
-    g.ellipse(2, -1, 3 + rip * 11, 1.4 + rip * 5.2).stroke({
+    g.ellipse(2, -1 * ryScale, 3 + rip * 11, (1.4 + rip * 5.2) * ryScale).stroke({
       color: palette.foamColor,
       width: 0.9,
       alpha: (1 - rip) * 0.28,
@@ -495,8 +508,8 @@ export function renderAnimatedWaterPropOverlay(
       for (let r = 0; r < 2; r += 1) {
         const rp = (t * 1.4 + r * 0.5) % 1;
         const rx = r === 0 ? -7 : 8;
-        const ry = r === 0 ? 1.5 : -2.5;
-        g.ellipse(rx, ry, 1.5 + rp * 5.5, 0.7 + rp * 2.6).stroke({
+        const ry = (r === 0 ? 1.5 : -2.5) * ryScale;
+        g.ellipse(rx, ry, 1.5 + rp * 5.5, (0.7 + rp * 2.6) * ryScale).stroke({
           color: palette.foamColor,
           width: 0.85,
           alpha: (1 - rp) * 0.42,
@@ -508,18 +521,19 @@ export function renderAnimatedWaterPropOverlay(
 
   // 'fountain': shimmering basin reflection + concentric jet landing ripples + pulsing water arcs
   const pulse = 0.82 + 0.18 * Math.sin(t * 4.5);
-  g.ellipse(0, -3.2, 13.5, 6.2).fill({
+  const basinY = -3.2 * zs;
+  g.ellipse(0, basinY, 13.5, 6.2 * ryScale).fill({
     color: palette.waterTint,
     alpha: palette.reflectionAlpha * 0.75,
   });
 
-  // Concentric expanding ripples around jet landing points (-10, -5) and (+10, -5)
+  // Concentric expanding ripples around jet landing points
+  const landY = -5 * zs;
   for (const side of [-1, 1] as const) {
     const lx = side * 10;
-    const ly = -5;
     for (let k = 0; k < 2; k += 1) {
       const rp = (t * 1.25 + k * 0.5 + (side > 0 ? 0.25 : 0)) % 1;
-      g.ellipse(lx, ly, 1.4 + rp * 5.2, 0.7 + rp * 2.4).stroke({
+      g.ellipse(lx, landY, 1.4 + rp * 5.2, (0.7 + rp * 2.4) * ryScale).stroke({
         color: palette.foamColor,
         width: 0.9,
         alpha: (1 - rp) * 0.58,
@@ -527,18 +541,18 @@ export function renderAnimatedWaterPropOverlay(
     }
   }
 
-  // Animated water jet arcs from top spout (0, -24)
-  const apexY = -24.5 - Math.sin(t * 5.2) * 0.9;
+  // Animated water jet arcs from top spout
+  const apexY = (-24.5 - Math.sin(t * 5.2) * 0.9) * zs;
   g.moveTo(0, apexY)
-    .quadraticCurveTo(-7, apexY + 1.2, -10, -5)
+    .quadraticCurveTo(-7, apexY + 1.2 * zs, -10, landY)
     .moveTo(0, apexY)
-    .quadraticCurveTo(7, apexY + 1.2, 10, -5)
+    .quadraticCurveTo(7, apexY + 1.2 * zs, 10, landY)
     .stroke({ color: palette.shimmerColor, width: 1.6, alpha: 0.82 * pulse });
 
   // Sparkling crown foam & droplet highlights
   g.circle(0, apexY, 2.3 * pulse).fill({ color: palette.foamColor, alpha: 0.92 });
-  g.circle(-10, -5, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
-  g.circle(10, -5, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
+  g.circle(-10, landY, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
+  g.circle(10, landY, 1.6 * pulse).fill({ color: palette.foamColor, alpha: 0.72 });
 }
 
 export function drawAnimatedPuddleOverlay(
@@ -586,20 +600,51 @@ export function drawAnimatedPuddleOverlay(
   }
 }
 
+function facingToArmDelta(facing: CardinalFacing): [number, number] {
+  switch (facing) {
+    case 'N':
+      return [0, -0.34];
+    case 'S':
+      return [0, 0.34];
+    case 'W':
+      return [-0.34, 0];
+    case 'E':
+      return [0.34, 0];
+  }
+}
+
 /**
- * Builds a Y-sorted isometric PixiJS visual for any StreetPropKind.
- * Uses pre-baked 2x HiDPI canvas sprites for foliage & high-frequency street props when provided.
+ * Returns true if the street prop uses a radially symmetric pre-baked 2× HiDPI billboard sprite
+ * (trees & fire hydrant) which only needs position/zIndex/pitch-scale updates on camera orbit.
+ */
+export function isRadialBillboardStreetProp(kind: StreetPropKind): boolean {
+  return (
+    kind === 'park_tree' ||
+    kind === 'pine_tree' ||
+    kind === 'flowering_tree' ||
+    kind === 'fire_hydrant'
+  );
+}
+
+/**
+ * Builds a depth-sorted 360°/pitch-aware PixiJS visual for any StreetPropKind.
+ * Radially symmetric props (trees, fire hydrant) use pitch-scaled 2× HiDPI baked sprites;
+ * directional 3D props (bench, bus_stop, dumpster, streetlamp, traffic_light, fuel_pump,
+ * vending_machine, atm, fences, gazebo, etc.) render procedurally via CameraProjection & drawBox3D.
  */
 export function createStreetPropVisual(
   prop: StreetProp,
   propMaterials?: BakedPropMaterials,
   outWaterProps?: AnimatedWaterProp[],
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): Graphics | Container | Sprite {
-  const pos = tileToWorld(prop.tx, prop.ty);
-  const zIndex = getStreetPropZIndex(prop);
+  const pos = tileToWorld(prop.tx, prop.ty, 0, proj);
+  const zIndex = getStreetPropZIndex(prop, proj);
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
 
-  // Pre-baked 2x HiDPI textured sprites for trees & high-frequency street props
-  if (propMaterials) {
+  // Radially symmetric pre-baked 2× HiDPI sprites (trees & fire hydrant) with pitch scaling
+  if (propMaterials && isRadialBillboardStreetProp(prop.kind)) {
     let bakedTex: import('pixi.js').Texture | null = null;
     const anchorX = 0.5;
     let anchorY = 0.5;
@@ -613,20 +658,6 @@ export function createStreetPropVisual(
     } else if (prop.kind === 'flowering_tree') {
       bakedTex = propMaterials.flowering_tree[hash2(prop.tx, prop.ty, 29) & 1]!;
       anchorY = 58 / 72;
-    } else if (prop.kind === 'streetlamp') {
-      const armDir = prop.facing === 'W' || prop.facing === 'S' ? 'left' : 'right';
-      bakedTex = propMaterials.streetlamp[armDir];
-      anchorY = 56 / 64;
-    } else if (prop.kind === 'bench') {
-      const alongU = prop.facing === 'N' || prop.facing === 'S';
-      bakedTex = alongU ? propMaterials.bench.u : propMaterials.bench.v;
-      anchorY = 24 / 36;
-    } else if (prop.kind === 'bus_stop') {
-      bakedTex = propMaterials.bus_stop;
-      anchorY = 50 / 68;
-    } else if (prop.kind === 'dumpster') {
-      bakedTex = propMaterials.dumpster;
-      anchorY = 30 / 42;
     } else if (prop.kind === 'fire_hydrant') {
       bakedTex = propMaterials.fire_hydrant;
       anchorY = 18 / 24;
@@ -635,7 +666,9 @@ export function createStreetPropVisual(
     if (bakedTex) {
       const sprite = new Sprite(bakedTex);
       sprite.anchor.set(anchorX, anchorY);
-      sprite.scale.set(0.5);
+      // Trees keep full round crown footprint even at high pitch while foreshortening trunk height
+      const pitchScaleY = 0.5 * (0.48 + 0.52 * zs);
+      sprite.scale.set(0.5, pitchScaleY);
       sprite.position.set(pos.x, pos.y);
       sprite.zIndex = zIndex;
       return sprite;
@@ -650,21 +683,21 @@ export function createStreetPropVisual(
 
     const baseG = new Graphics();
     // Shoreline pebble/stone bank
-    baseG.ellipse(0, 0.5, 27.5, 13.8).fill(0x57534e);
-    baseG.ellipse(0, 0, 26, 13).fill(0x78716c);
+    baseG.ellipse(0, 0.5 * ryScale, 27.5, 13.8 * ryScale).fill(0x57534e);
+    baseG.ellipse(0, 0, 26, 13 * ryScale).fill(0x78716c);
     for (let i = 0; i < 14; i += 1) {
       const h = hash2(prop.tx, prop.ty, 131 + i);
-      const ang = (i / 14) * Math.PI * 2 + ((h & 15) / 16) * 0.25;
+      const ang = (i / 14) * Math.PI * 2 + ((h & 15) / 16) * 0.25 + proj.deltaYaw;
       const px = Math.cos(ang) * 24.5;
-      const py = Math.sin(ang) * 12.2;
+      const py = Math.sin(ang) * 12.2 * ryScale;
       const pr = 2.0 + ((h >>> 4) & 3) * 0.55;
-      baseG.ellipse(px, py, pr * 1.25, pr * 0.72).fill((h & 1) === 0 ? 0xa8a29e : 0x64748b);
+      baseG.ellipse(px, py, pr * 1.25, pr * 0.72 * ryScale).fill((h & 1) === 0 ? 0xa8a29e : 0x64748b);
     }
     // Shallow turquoise rim + soft shoreline foam ring + deep basin
-    baseG.ellipse(0, -0.4, 23.2, 11.4).fill(0x0ea5e9);
-    baseG.ellipse(0, -0.4, 22.4, 10.9).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.45 });
-    baseG.ellipse(0, -0.6, 20.5, 9.8).fill(0x0369a1);
-    baseG.ellipse(-1.5, -1, 15.5, 7.2).fill(0x075985);
+    baseG.ellipse(0, -0.4 * ryScale, 23.2, 11.4 * ryScale).fill(0x0ea5e9);
+    baseG.ellipse(0, -0.4 * ryScale, 22.4, 10.9 * ryScale).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.45 });
+    baseG.ellipse(0, -0.6 * ryScale, 20.5, 9.8 * ryScale).fill(0x0369a1);
+    baseG.ellipse(-1.5, -1 * ryScale, 15.5, 7.2 * ryScale).fill(0x075985);
 
     const waterOverlay = new Graphics();
     const waterDescriptor: AnimatedWaterProp = {
@@ -679,6 +712,7 @@ export function createStreetPropVisual(
       0,
       computeWaterPalette(0, 0, 0xf97316, 'clear'),
       'clear',
+      proj,
     );
     if (outWaterProps) {
       outWaterProps.push(waterDescriptor);
@@ -686,11 +720,13 @@ export function createStreetPropVisual(
 
     const topG = new Graphics();
     // Lily pads + lotus flower above animated ripples
-    topG.ellipse(7.5, 2.5, 3.8, 1.9).fill({ color: 0x020617, alpha: 0.2 });
-    topG.ellipse(7, 2, 3.6, 1.8).fill(0x22c55e).stroke({ color: 0x15803d, width: 0.6 });
-    topG.ellipse(-9, 3, 3.1, 1.6).fill(0x16a34a).stroke({ color: 0x14532d, width: 0.6 });
-    topG.circle(7.5, 1.4, 1.4).fill(0xf9a8d4);
-    topG.circle(7.5, 1.4, 0.6).fill(0xfef08a);
+    const lp1 = isoLocal(0, 0, 0.18, -0.04, 0, proj);
+    const lp2 = isoLocal(0, 0, -0.08, 0.2, 0, proj);
+    topG.ellipse(lp1[0] + 0.5, lp1[1] + 0.5, 3.8, 1.9 * ryScale).fill({ color: 0x020617, alpha: 0.2 });
+    topG.ellipse(lp1[0], lp1[1], 3.6, 1.8 * ryScale).fill(0x22c55e).stroke({ color: 0x15803d, width: 0.6 });
+    topG.ellipse(lp2[0], lp2[1], 3.1, 1.6 * ryScale).fill(0x16a34a).stroke({ color: 0x14532d, width: 0.6 });
+    topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 1.4).fill(0xf9a8d4);
+    topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 0.6).fill(0xfef08a);
 
     container.addChild(baseG, waterOverlay, topG);
     return container;
@@ -702,16 +738,18 @@ export function createStreetPropVisual(
     container.zIndex = zIndex;
 
     const baseG = new Graphics();
-    baseG.ellipse(0, 2.2, 22.5, 11.2).fill({ color: 0x020617, alpha: 0.30 });
-    baseG.ellipse(0, 0, 21, 10.5).fill(0x94a3b8);
-    baseG.ellipse(0, -2, 19.5, 9.5).fill(0xcbd5e1).stroke({ color: 0xe2e8f0, width: 0.9 });
-    baseG.ellipse(0, -2.5, 16.2, 7.7).fill(0x0369a1);
-    baseG.ellipse(0, -2.5, 15.8, 7.4).stroke({ color: 0xe0f2fe, width: 0.8, alpha: 0.35 });
+    baseG.ellipse(0, 2.2 * ryScale, 22.5, 11.2 * ryScale).fill({ color: 0x020617, alpha: 0.30 });
+    baseG.ellipse(0, 0, 21, 10.5 * ryScale).fill(0x94a3b8);
+    baseG.ellipse(0, -2 * zs, 19.5, 9.5 * ryScale).fill(0xcbd5e1).stroke({ color: 0xe2e8f0, width: 0.9 });
+    baseG.ellipse(0, -2.5 * zs, 16.2, 7.7 * ryScale).fill(0x0369a1);
+    baseG.ellipse(0, -2.5 * zs, 15.8, 7.4 * ryScale).stroke({ color: 0xe0f2fe, width: 0.8, alpha: 0.35 });
     // Central stone pedestal & upper bowl
-    baseG.rect(-3.6, -18, 7.2, 15).fill(0x94a3b8);
-    baseG.rect(-3.6, -18, 2.4, 15).fill(0xcbd5e1);
-    baseG.ellipse(0, -17, 9.2, 4.3).fill(0xcbd5e1).stroke({ color: 0x94a3b8, width: 0.8 });
-    baseG.ellipse(0, -18, 6.6, 3.0).fill(0x0ea5e9);
+    if (zs > 0.08) {
+      baseG.rect(-3.6, -18 * zs, 7.2, 15 * zs).fill(0x94a3b8);
+      baseG.rect(-3.6, -18 * zs, 2.4, 15 * zs).fill(0xcbd5e1);
+    }
+    baseG.ellipse(0, -17 * zs, 9.2, 4.3 * ryScale).fill(0xcbd5e1).stroke({ color: 0x94a3b8, width: 0.8 });
+    baseG.ellipse(0, -18 * zs, 6.6, 3.0 * ryScale).fill(0x0ea5e9);
 
     const waterOverlay = new Graphics();
     const waterDescriptor: AnimatedWaterProp = {
@@ -726,6 +764,7 @@ export function createStreetPropVisual(
       0,
       computeWaterPalette(0, 0, 0xf97316, 'clear'),
       'clear',
+      proj,
     );
     if (outWaterProps) {
       outWaterProps.push(waterDescriptor);
@@ -738,7 +777,7 @@ export function createStreetPropVisual(
   if (prop.kind === 'welcome_sign') {
     const container = new Container();
     container.position.set(pos.x, pos.y);
-    container.zIndex = getStreetPropZIndex(prop);
+    container.zIndex = zIndex;
 
     const sg = new Graphics();
     const targetCity =
@@ -756,21 +795,26 @@ export function createStreetPropVisual(
           ? 0xfcd34d
           : 0x86efac;
 
+    const signScaleZ = Math.max(0.32, zs);
     // Ground shadow & twin masonry/timber pillars
-    sg.ellipse(0, 2, 22, 7.5).fill({ color: 0x020617, alpha: 0.3 });
-    drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
-    drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c);
+    sg.ellipse(0, 2 * ryScale, 22, 7.5 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+    drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
+    drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
     // Small flowerbed bases
-    sg.ellipse(-17, 1, 5.5, 2.5).fill(0x166534);
-    sg.circle(-18, -0.5, 1.5).fill(0xf43f5e);
-    sg.ellipse(17, 1, 5.5, 2.5).fill(0x166534);
-    sg.circle(18, -0.5, 1.5).fill(0xfbbf24);
+    sg.ellipse(-17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
+    sg.circle(-18, -0.5 * zs, 1.5).fill(0xf43f5e);
+    sg.ellipse(17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
+    sg.circle(18, -0.5 * zs, 1.5).fill(0xfbbf24);
 
     // Horizontal monument signboard + decorative gable cap
-    sg.roundRect(-25, -36, 50, 19, 3)
+    const boardY = -36 * signScaleZ;
+    const boardH = 19 * Math.max(0.55, signScaleZ);
+    sg.roundRect(-25, boardY, 50, boardH, 3)
       .fill(headerColor)
       .stroke({ color: borderColor, width: 1.5 });
-    sg.poly([0, -42, 27, -35, -27, -35]).fill(shadeHex(headerColor, 0.72));
+    sg.poly([0, boardY - 6 * signScaleZ, 27, boardY + 1, -27, boardY + 1]).fill(
+      shadeHex(headerColor, 0.72),
+    );
 
     const cityDisplay =
       targetCity === 'porto_sol'
@@ -789,7 +833,7 @@ export function createStreetPropVisual(
       }),
     });
     subText.anchor.set(0.5, 0.5);
-    subText.position.set(0, -31);
+    subText.position.set(0, boardY + boardH * 0.28);
 
     const titleText = new Text({
       text: cityDisplay,
@@ -801,7 +845,7 @@ export function createStreetPropVisual(
       }),
     });
     titleText.anchor.set(0.5, 0.5);
-    titleText.position.set(0, -22.5);
+    titleText.position.set(0, boardY + boardH * 0.7);
 
     container.addChild(sg, subText, titleText);
     return container;
@@ -809,82 +853,147 @@ export function createStreetPropVisual(
 
   const g = new Graphics();
   g.position.set(pos.x, pos.y);
-  g.zIndex = getStreetPropZIndex(prop);
+  g.zIndex = zIndex;
 
   const kind: Exclude<StreetPropKind, 'welcome_sign' | 'pond' | 'fountain'> = prop.kind;
+  const southVisible = isNormalFacingCamera(0, 1, proj);
+  const northVisible = isNormalFacingCamera(0, -1, proj);
+  const eastVisible = isNormalFacingCamera(1, 0, proj);
+
   switch (kind) {
     case 'streetlamp': {
-      g.ellipse(0, 1, 7, 3.2).fill({ color: 0x020617, alpha: 0.3 });
-      g.ellipse(0, 0, 3.5, 1.8).fill(0x1e293b);
-      g.rect(-1.4, -44, 2.8, 44).fill(0x334155);
-      const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
-      g.moveTo(0, -43)
-        .lineTo(armDir * 8, -46)
+      g.ellipse(0, 1 * ryScale, 7, 3.2 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+      g.ellipse(0, 0, 3.5, 1.8 * ryScale).fill(0x1e293b);
+      const poleTop = isoLocal(0, 0, 0, 0, 44, proj);
+      const [armU, armV] = facingToArmDelta(prop.facing);
+      const armTip = isoLocal(0, 0, armU, armV, 46, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(poleTop[0], poleTop[1]).stroke({ color: 0x334155, width: 2.8 });
+        g.moveTo(-0.5, 0).lineTo(poleTop[0] - 0.5, poleTop[1]).stroke({ color: 0x64748b, width: 1.0 });
+      }
+      g.moveTo(poleTop[0], poleTop[1] + 1 * zs)
+        .lineTo(armTip[0], armTip[1])
         .stroke({ color: 0x334155, width: 2.2 });
-      g.circle(armDir * 9, -45, 5.5).fill({ color: 0xfef08a, alpha: 0.24 });
-      g.rect(armDir * 9 - 2.5, -46.5, 5, 3).fill(0xfde68a);
+      g.circle(armTip[0], armTip[1] + 1 * zs, 5.5).fill({ color: 0xfef08a, alpha: 0.24 });
+      g.ellipse(armTip[0], armTip[1], 3.0, Math.max(1.5, 2.2 * ryScale)).fill(0xfde68a);
       return g;
     }
 
     case 'lantern_post': {
-      g.ellipse(0, 1, 6, 2.8).fill({ color: 0x020617, alpha: 0.28 });
-      g.rect(-1.3, -32, 2.6, 32).fill(0x292524);
-      g.circle(0, -34, 6).fill({ color: 0xfef3c7, alpha: 0.25 });
-      g.poly([0, -39, 3.5, -35, 2.5, -31, -2.5, -31, -3.5, -35]).fill(0xfef3c7);
-      g.poly([0, -40, 4.2, -36, -4.2, -36]).fill(0x1c1917);
+      g.ellipse(0, 1 * ryScale, 6, 2.8 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      const top = isoLocal(0, 0, 0, 0, 32, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(top[0], top[1]).stroke({ color: 0x292524, width: 2.6 });
+      }
+      g.circle(top[0], top[1] - 2 * zs, 6).fill({ color: 0xfef3c7, alpha: 0.25 });
+      if (zs < 0.15) {
+        g.circle(top[0], top[1], 4.2)
+          .fill(0xfef3c7)
+          .stroke({ color: 0x1c1917, width: 1.4 });
+        g.circle(top[0], top[1], 1.8).fill(0x1c1917);
+      } else {
+        g.poly([
+          top[0],
+          top[1] - 7 * zs,
+          top[0] + 3.5,
+          top[1] - 3 * zs,
+          top[0] + 2.5,
+          top[1] + 1 * zs,
+          top[0] - 2.5,
+          top[1] + 1 * zs,
+          top[0] - 3.5,
+          top[1] - 3 * zs,
+        ]).fill(0xfef3c7);
+        g.poly([
+          top[0],
+          top[1] - 8 * zs,
+          top[0] + 4.2,
+          top[1] - 4 * zs,
+          top[0] - 4.2,
+          top[1] - 4 * zs,
+        ]).fill(0x1c1917);
+      }
       return g;
     }
 
     case 'fire_hydrant': {
-      g.ellipse(0, 1, 4.5, 2.2).fill({ color: 0x020617, alpha: 0.28 });
-      g.rect(-3, -10, 6, 10).fill(0xdc2626);
-      g.rect(-1.5, -10, 2, 10).fill(0xef4444);
-      g.circle(0, -10, 3.2).fill(0xb91c1c);
-      g.rect(-4.6, -8, 9.2, 2.4).fill(0x991b1b);
-      g.ellipse(0, 0, 4, 1.8).fill(0x7f1d1d);
+      g.ellipse(0, 1 * ryScale, 4.5, 2.2 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      const h = 10 * zs;
+      g.ellipse(0, 0, 4, 1.8 * ryScale).fill(0x7f1d1d);
+      if (h > 0.5) {
+        g.rect(-3, -h, 6, h).fill(0xdc2626);
+        g.rect(-1.5, -h, 2, h).fill(0xef4444);
+        g.rect(-4.6, -8 * zs, 9.2, Math.max(1.2, 2.4 * zs)).fill(0x991b1b);
+      }
+      g.circle(0, -h, 3.2).fill(0xb91c1c);
       return g;
     }
 
     case 'mailbox': {
-      g.ellipse(0, 1, 4.5, 2).fill({ color: 0x020617, alpha: 0.26 });
-      g.rect(-1.2, -15, 2.4, 15).fill(0x78350f);
-      g.roundRect(-4.5, -20, 9, 6, 2).fill(0x1d4ed8);
-      g.rect(-3.5, -19, 7, 1.5).fill(0x60a5fa);
-      g.rect(4.2, -19, 1.6, 4).fill(0xef4444);
+      g.ellipse(0, 1 * ryScale, 4.5, 2 * ryScale).fill({ color: 0x020617, alpha: 0.26 });
+      const postTop = isoLocal(0, 0, 0, 0, 15, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(postTop[0], postTop[1]).stroke({ color: 0x78350f, width: 2.4 });
+      }
+      drawIsoPrism(g, 0, 0, -0.1, -0.14, 0.1, 0.14, 14, 20, 0x3b82f6, 0x1d4ed8, 0x1e40af, proj);
+      if (eastVisible && zs > 0.08) {
+        const flagBase = isoLocal(0, 0, 0.11, 0, 16, proj);
+        const flagTip = isoLocal(0, 0, 0.11, 0, 20, proj);
+        g.moveTo(flagBase[0], flagBase[1]).lineTo(flagTip[0], flagTip[1]).stroke({ color: 0xef4444, width: 1.6 });
+      }
       return g;
     }
 
     case 'trash_bin': {
-      g.ellipse(0, 1, 5.5, 2.6).fill({ color: 0x020617, alpha: 0.28 });
-      drawIsoPrism(g, 0, 0, -0.16, -0.16, 0.16, 0.16, 0, 13, 0x475569, 0x334155, 0x1e293b);
-      drawIsoQuad(g, 0, 0, -0.11, -0.11, 0.11, 0.11, 13.2).fill(0x0f172a);
+      g.ellipse(0, 1 * ryScale, 5.5, 2.6 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      drawIsoPrism(g, 0, 0, -0.16, -0.16, 0.16, 0.16, 0, 13, 0x475569, 0x334155, 0x1e293b, proj);
+      drawIsoQuad(g, 0, 0, -0.11, -0.11, 0.11, 0.11, 13.2, proj).fill(0x0f172a);
       return g;
     }
 
     case 'dumpster': {
-      g.ellipse(0, 2, 16, 7.5).fill({ color: 0x020617, alpha: 0.34 });
-      drawIsoPrism(g, 0, 0, -0.36, -0.24, 0.36, 0.24, 0, 15, 0x1e293b, 0x166534, 0x14532d);
-      drawIsoQuad(g, 0, 0, -0.33, -0.21, 0.33, 0.21, 15.5).fill(0x0f172a);
+      g.ellipse(0, 2 * ryScale, 16, 7.5 * ryScale).fill({ color: 0x020617, alpha: 0.34 });
+      drawIsoPrism(g, 0, 0, -0.36, -0.24, 0.36, 0.24, 0, 15, 0x1e293b, 0x166534, 0x14532d, proj);
+      drawIsoQuad(g, 0, 0, -0.33, -0.21, 0.33, 0.21, 15.5, proj).fill(0x0f172a);
+      // Split lid seam
+      const s0 = isoLocal(0, 0, 0, -0.21, 15.6, proj);
+      const s1 = isoLocal(0, 0, 0, 0.21, 15.6, proj);
+      g.moveTo(s0[0], s0[1]).lineTo(s1[0], s1[1]).stroke({ color: 0x334155, width: 1.0 });
       return g;
     }
 
     case 'bench': {
-      g.ellipse(0, 1.5, 11, 4.8).fill({ color: 0x020617, alpha: 0.26 });
+      g.ellipse(0, 1.5 * ryScale, 11, 4.8 * ryScale).fill({ color: 0x020617, alpha: 0.26 });
       const alongU = prop.facing === 'N' || prop.facing === 'S';
+      // Cast-iron legs
+      const legCoords: ReadonlyArray<[number, number]> = alongU
+        ? [[-0.28, -0.09], [0.28, -0.09], [-0.28, 0.09], [0.28, 0.09]]
+        : [[-0.09, -0.28], [0.09, -0.28], [-0.09, 0.28], [0.09, 0.28]];
+      for (const [lu, lv] of legCoords) {
+        const lb = isoLocal(0, 0, lu, lv, 0, proj);
+        const lt = isoLocal(0, 0, lu, lv, 3.5, proj);
+        g.moveTo(lb[0], lb[1]).lineTo(lt[0], lt[1]).stroke({ color: 0x1e293b, width: 1.8 });
+      }
       if (alongU) {
-        drawIsoPrism(g, 0, 0, -0.34, -0.12, 0.34, 0.12, 3, 6.5, 0xb45309, 0x92400e, 0x78350f);
-        drawIsoPrism(g, 0, 0, -0.34, -0.14, 0.34, -0.06, 6.5, 12.5, 0xb45309, 0x92400e, 0x78350f);
+        const backV0 = prop.facing === 'N' ? 0.06 : -0.14;
+        const backV1 = prop.facing === 'N' ? 0.14 : -0.06;
+        // Backrest sits strictly above seat (z = 6.5..12.5 vs 3..6.5); draw lower seat first so
+        // steep/top-down views never overwrite the backrest with the seat.
+        drawIsoPrism(g, 0, 0, -0.34, -0.12, 0.34, 0.12, 3, 6.5, 0xb45309, 0x92400e, 0x78350f, proj);
+        drawIsoPrism(g, 0, 0, -0.34, backV0, 0.34, backV1, 6.5, 12.5, 0xb45309, 0x92400e, 0x78350f, proj);
       } else {
-        drawIsoPrism(g, 0, 0, -0.12, -0.34, 0.12, 0.34, 3, 6.5, 0xb45309, 0x92400e, 0x78350f);
-        drawIsoPrism(g, 0, 0, -0.14, -0.34, -0.06, 0.34, 6.5, 12.5, 0xb45309, 0x92400e, 0x78350f);
+        const backU0 = prop.facing === 'W' ? 0.06 : -0.14;
+        const backU1 = prop.facing === 'W' ? 0.14 : -0.06;
+        drawIsoPrism(g, 0, 0, -0.12, -0.34, 0.12, 0.34, 3, 6.5, 0xb45309, 0x92400e, 0x78350f, proj);
+        drawIsoPrism(g, 0, 0, backU0, -0.34, backU1, 0.34, 6.5, 12.5, 0xb45309, 0x92400e, 0x78350f, proj);
       }
       return g;
     }
 
     case 'bus_stop': {
-      g.ellipse(0, 2, 18, 9).fill({ color: 0x020617, alpha: 0.3 });
+      g.ellipse(0, 2 * ryScale, 18, 9 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
       // Concrete base pad
-      drawIsoQuad(g, 0, 0, -0.44, -0.38, 0.44, 0.38, 0).fill(0x94a3b8);
+      drawIsoQuad(g, 0, 0, -0.44, -0.38, 0.44, 0.38, 0, proj).fill(0x94a3b8);
       // Steel frame posts
       for (const [u, v] of [
         [-0.38, -0.3],
@@ -892,39 +1001,75 @@ export function createStreetPropVisual(
         [-0.38, 0.28],
         [0.38, 0.28],
       ] as const) {
-        const b = isoLocal(0, 0, u, v, 0);
-        const t = isoLocal(0, 0, u, v, 26);
+        const b = isoLocal(0, 0, u, v, 0, proj);
+        const t = isoLocal(0, 0, u, v, 26, proj);
         g.moveTo(b[0], b[1]).lineTo(t[0], t[1]).stroke({ color: 0x334155, width: 2 });
       }
-      // Glass rear panel
-      const g0 = isoLocal(0, 0, -0.38, -0.3, 3);
-      const g1 = isoLocal(0, 0, 0.38, -0.3, 3);
-      const g2 = isoLocal(0, 0, 0.38, -0.3, 24);
-      const g3 = isoLocal(0, 0, -0.38, -0.3, 24);
-      g.poly([...g0, ...g1, ...g2, ...g3]).fill({ color: 0x93c5fd, alpha: 0.45 });
-      // Bench inside shelter
-      drawIsoPrism(g, 0, 0, -0.26, -0.18, 0.26, 0.02, 2, 6, 0xb45309, 0x92400e, 0x78350f);
+      // Glass rear panel (drawn before bench if north is behind, or after if viewing from behind)
+      const drawGlassPanel = (): void => {
+        if (zs <= 0.08) return;
+        const g0 = isoLocal(0, 0, -0.38, -0.3, 3, proj);
+        const g1 = isoLocal(0, 0, 0.38, -0.3, 3, proj);
+        const g2 = isoLocal(0, 0, 0.38, -0.3, 24, proj);
+        const g3 = isoLocal(0, 0, -0.38, -0.3, 24, proj);
+        g.poly([...g0, ...g1, ...g2, ...g3]).fill({ color: 0x93c5fd, alpha: 0.45 });
+      };
+      if (southVisible) {
+        drawGlassPanel();
+        drawIsoPrism(g, 0, 0, -0.26, -0.18, 0.26, 0.02, 2, 6, 0xb45309, 0x92400e, 0x78350f, proj);
+      } else {
+        drawIsoPrism(g, 0, 0, -0.26, -0.18, 0.26, 0.02, 2, 6, 0xb45309, 0x92400e, 0x78350f, proj);
+        drawGlassPanel();
+      }
+      // Depth-sort bus sign pole relative to canopy roof
+      const drawBusSignPole = (): void => {
+        const spB = isoLocal(0, 0, 0.42, 0.32, 0, proj);
+        const spT = isoLocal(0, 0, 0.42, 0.32, 32, proj);
+        if (zs > 0.05) {
+          g.moveTo(spB[0], spB[1]).lineTo(spT[0], spT[1]).stroke({ color: 0x475569, width: 2 });
+        }
+        g.roundRect(spT[0] - 4, spT[1] - 3 * Math.max(0.4, zs), 8, 7 * Math.max(0.45, zs), 1.5).fill(0x2563eb);
+      };
+      const signInFront = tileDepth(0.42, 0.32, proj) >= tileDepth(0, 0, proj);
+      if (!signInFront) {
+        drawBusSignPole();
+      }
       // Blue canopy roof
-      drawIsoPrism(g, 0, 0, -0.44, -0.36, 0.44, 0.36, 25, 29, 0x3b82f6, 0x1d4ed8, 0x1e40af);
-      // Bus sign pole
-      const sp = isoLocal(0, 0, 0.42, 0.32, 0);
-      g.rect(sp[0] - 1, sp[1] - 32, 2, 32).fill(0x475569);
-      g.roundRect(sp[0] - 4, sp[1] - 35, 8, 7, 1.5).fill(0x2563eb);
+      drawIsoPrism(g, 0, 0, -0.44, -0.36, 0.44, 0.36, 25, 29, 0x3b82f6, 0x1d4ed8, 0x1e40af, proj);
+      if (signInFront) {
+        drawBusSignPole();
+      }
       return g;
     }
 
     case 'traffic_sign': {
-      g.ellipse(0, 1, 3.5, 1.6).fill({ color: 0x020617, alpha: 0.25 });
-      g.rect(-0.9, -25, 1.8, 25).fill(0x94a3b8);
+      g.ellipse(0, 1 * ryScale, 3.5, 1.6 * ryScale).fill({ color: 0x020617, alpha: 0.25 });
+      const top = isoLocal(0, 0, 0, 0, 26, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(top[0], top[1]).stroke({ color: 0x94a3b8, width: 1.8 });
+      }
       const isStop = prop.metadata?.signType !== 'warning';
+      const sy = Math.max(0.45, zs);
       if (isStop) {
         g.poly([
-          -2.4, -31, 2.4, -31, 5, -28.4, 5, -23.6, 2.4, -21, -2.4, -21, -5, -23.6, -5, -28.4,
+          top[0] - 2.4, top[1] - 5 * sy,
+          top[0] + 2.4, top[1] - 5 * sy,
+          top[0] + 5, top[1] - 2.4 * sy,
+          top[0] + 5, top[1] + 2.4 * sy,
+          top[0] + 2.4, top[1] + 5 * sy,
+          top[0] - 2.4, top[1] + 5 * sy,
+          top[0] - 5, top[1] + 2.4 * sy,
+          top[0] - 5, top[1] - 2.4 * sy,
         ])
           .fill(0xdc2626)
           .stroke({ color: 0xf8fafc, width: 1 });
       } else {
-        g.poly([0, -32, 5.2, -26.5, 0, -21, -5.2, -26.5])
+        g.poly([
+          top[0], top[1] - 5.5 * sy,
+          top[0] + 5.2, top[1],
+          top[0], top[1] + 5.5 * sy,
+          top[0] - 5.2, top[1],
+        ])
           .fill(0xfacc15)
           .stroke({ color: 0x1e293b, width: 1 });
       }
@@ -932,143 +1077,182 @@ export function createStreetPropVisual(
     }
 
     case 'power_pole': {
-      g.ellipse(0, 1, 6.5, 3).fill({ color: 0x020617, alpha: 0.3 });
-      g.rect(-2, -52, 4, 52).fill(0x78350f);
-      g.rect(-1.2, -52, 1.4, 52).fill(0x92400e);
-      // Crossarm & ceramic insulators
-      g.rect(-12, -46, 24, 2.6).fill(0x57534e);
-      for (const ix of [-10, 0, 10]) {
-        g.circle(ix, -47.5, 1.7).fill(0xe2e8f0);
+      g.ellipse(0, 1 * ryScale, 6.5, 3 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+      const top = isoLocal(0, 0, 0, 0, 52, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(top[0], top[1]).stroke({ color: 0x78350f, width: 4 });
+        g.moveTo(-0.7, 0).lineTo(top[0] - 0.7, top[1]).stroke({ color: 0x92400e, width: 1.4 });
+      }
+      // Crossarm oriented in tile space
+      const c0 = isoLocal(0, 0, -0.28, 0, 46, proj);
+      const c1 = isoLocal(0, 0, 0.28, 0, 46, proj);
+      g.moveTo(c0[0], c0[1]).lineTo(c1[0], c1[1]).stroke({ color: 0x57534e, width: 2.6 });
+      for (const iu of [-0.24, 0, 0.24]) {
+        const ip = isoLocal(0, 0, iu, 0, 47.5, proj);
+        g.circle(ip[0], ip[1], 1.7).fill(0xe2e8f0);
       }
       // Small transformer drum
-      g.roundRect(2, -41, 5.5, 8, 1.5).fill(0x475569);
+      const tr = isoLocal(0, 0, 0.08, 0.04, 38, proj);
+      g.roundRect(tr[0] - 2.5, tr[1] - 4 * Math.max(0.4, zs), 5.5, 8 * Math.max(0.4, zs), 1.5).fill(0x475569);
       return g;
     }
 
     case 'planter': {
-      g.ellipse(0, 1.5, 11, 5).fill({ color: 0x020617, alpha: 0.25 });
-      drawIsoPrism(g, 0, 0, -0.26, -0.26, 0.26, 0.26, 0, 8, 0x78350f, 0x94a3b8, 0x64748b);
-      g.circle(-3, -10, 5.5).fill(0x166534);
-      g.circle(3, -10.5, 5).fill(0x15803d);
-      g.circle(0, -13, 5.2).fill(0x22c55e);
-      g.circle(-2.5, -13, 1.7).fill(0xf43f5e);
-      g.circle(2.8, -12, 1.7).fill(0xfbbf24);
+      g.ellipse(0, 1.5 * ryScale, 11, 5 * ryScale).fill({ color: 0x020617, alpha: 0.25 });
+      drawIsoPrism(g, 0, 0, -0.26, -0.26, 0.26, 0.26, 0, 8, 0x78350f, 0x94a3b8, 0x64748b, proj);
+      const b1 = isoLocal(0, 0, -0.08, 0.04, 10, proj);
+      const b2 = isoLocal(0, 0, 0.08, -0.04, 10.5, proj);
+      const b3 = isoLocal(0, 0, 0, 0, 13, proj);
+      g.circle(b1[0], b1[1], 5.5).fill(0x166534);
+      g.circle(b2[0], b2[1], 5).fill(0x15803d);
+      g.circle(b3[0], b3[1], 5.2).fill(0x22c55e);
+      g.circle(b1[0] + 0.5, b1[1] - 2 * zs, 1.7).fill(0xf43f5e);
+      g.circle(b2[0] - 0.3, b2[1] - 1.5 * zs, 1.7).fill(0xfbbf24);
       return g;
     }
 
     case 'bike_rack': {
-      g.ellipse(0, 1, 11, 4.5).fill({ color: 0x020617, alpha: 0.24 });
-      const b0 = isoLocal(0, 0, -0.34, 0);
-      const b1 = isoLocal(0, 0, 0.34, 0);
+      g.ellipse(0, 1 * ryScale, 11, 4.5 * ryScale).fill({ color: 0x020617, alpha: 0.24 });
+      const b0 = isoLocal(0, 0, -0.34, 0, 0, proj);
+      const b1 = isoLocal(0, 0, 0.34, 0, 0, proj);
       g.moveTo(b0[0], b0[1]).lineTo(b1[0], b1[1]).stroke({ color: 0x334155, width: 2 });
       for (const u of [-0.22, 0, 0.22]) {
-        const p = isoLocal(0, 0, u, 0);
-        g.moveTo(p[0] - 2.5, p[1])
-          .lineTo(p[0] - 2.5, p[1] - 7.5)
-          .lineTo(p[0] + 2.5, p[1] - 7.5)
-          .lineTo(p[0] + 2.5, p[1])
+        const pL0 = isoLocal(0, 0, u, -0.08, 0, proj);
+        const pL1 = isoLocal(0, 0, u, -0.08, 7.5, proj);
+        const pR1 = isoLocal(0, 0, u, 0.08, 7.5, proj);
+        const pR0 = isoLocal(0, 0, u, 0.08, 0, proj);
+        g.moveTo(pL0[0], pL0[1])
+          .lineTo(pL1[0], pL1[1])
+          .lineTo(pR1[0], pR1[1])
+          .lineTo(pR0[0], pR0[1])
           .stroke({ color: 0x475569, width: 1.6 });
       }
       return g;
     }
 
     case 'bollard': {
-      g.ellipse(0, 1, 3.8, 1.8).fill({ color: 0x020617, alpha: 0.26 });
-      g.rect(-2, -11, 4, 11).fill(0x475569);
-      g.rect(-2, -9.5, 4, 2.5).fill(0xfacc15);
-      g.ellipse(0, -11, 2, 1).fill(0x64748b);
+      g.ellipse(0, 1 * ryScale, 3.8, 1.8 * ryScale).fill({ color: 0x020617, alpha: 0.26 });
+      const h = 11 * zs;
+      if (h > 0.4) {
+        g.rect(-2, -h, 4, h).fill(0x475569);
+        g.rect(-2, -9.5 * zs, 4, Math.max(1.0, 2.5 * zs)).fill(0xfacc15);
+      }
+      g.ellipse(0, -h, 2, 1 * ryScale).fill(0x64748b);
       return g;
     }
 
     case 'wood_fence': {
       const { u0, v0, u1, v1 } = drawFenceBounds(prop.facing);
-      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 14, 0xb45309, 0x92400e, 0x78350f);
+      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 14, 0xb45309, 0x92400e, 0x78350f, proj);
       return g;
     }
 
     case 'iron_fence': {
       const { u0, v0, u1, v1 } = drawFenceBounds(prop.facing);
-      const p0 = isoLocal(0, 0, u0, v0, 0);
-      const p1 = isoLocal(0, 0, u1, v1, 0);
-      const top0 = isoLocal(0, 0, u0, v0, 15);
-      const top1 = isoLocal(0, 0, u1, v1, 15);
+      const p0 = isoLocal(0, 0, u0, v0, 0, proj);
+      const p1 = isoLocal(0, 0, u1, v1, 0, proj);
+      const top0 = isoLocal(0, 0, u0, v0, 15, proj);
+      const top1 = isoLocal(0, 0, u1, v1, 15, proj);
       g.moveTo(p0[0], p0[1]).lineTo(p1[0], p1[1]).stroke({ color: 0x1e293b, width: 2 });
       g.moveTo(top0[0], top0[1]).lineTo(top1[0], top1[1]).stroke({ color: 0x334155, width: 1.8 });
-      for (let i = 0; i <= 5; i += 1) {
-        const t = i / 5;
-        const bx = p0[0] + (p1[0] - p0[0]) * t;
-        const by = p0[1] + (p1[1] - p0[1]) * t;
-        g.moveTo(bx, by).lineTo(bx, by - 16).stroke({ color: 0x1e293b, width: 1.3 });
+      if (zs > 0.05) {
+        const barH = 16 * zs;
+        for (let i = 0; i <= 5; i += 1) {
+          const t = i / 5;
+          const bx = p0[0] + (p1[0] - p0[0]) * t;
+          const by = p0[1] + (p1[1] - p0[1]) * t;
+          g.moveTo(bx, by).lineTo(bx, by - barH).stroke({ color: 0x1e293b, width: 1.3 });
+        }
       }
       return g;
     }
 
     case 'brick_wall': {
       const { u0, v0, u1, v1 } = drawFenceBounds(prop.facing);
-      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 14, 0xcbd5e1, 0x9a3412, 0x7c2d12);
+      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 14, 0xcbd5e1, 0x9a3412, 0x7c2d12, proj);
       return g;
     }
 
     case 'hedge': {
       const { u0, v0, u1, v1 } = drawFenceBounds(prop.facing);
-      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 12, 0x22c55e, 0x166534, 0x14532d);
+      drawIsoPrism(g, 0, 0, u0, v0, u1, v1, 0, 12, 0x22c55e, 0x166534, 0x14532d, proj);
       return g;
     }
 
     case 'gazebo': {
-      g.ellipse(0, 3, 24, 12).fill({ color: 0x020617, alpha: 0.3 });
+      g.ellipse(0, 3 * ryScale, 24, 12 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
       // Raised wood/stone deck
-      drawIsoPrism(g, 0, 0, -0.46, -0.46, 0.46, 0.46, 0, 5, 0xd6d3d1, 0xa8a29e, 0x78716c);
+      drawIsoPrism(g, 0, 0, -0.46, -0.46, 0.46, 0.46, 0, 5, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
       // 4 columns
-      for (const [u, v] of [
-        [-0.38, -0.38],
-        [0.38, -0.38],
-        [-0.38, 0.38],
-        [0.38, 0.38],
-      ] as const) {
-        const b = isoLocal(0, 0, u, v, 5);
-        const t = isoLocal(0, 0, u, v, 28);
-        g.moveTo(b[0], b[1]).lineTo(t[0], t[1]).stroke({ color: 0xf8fafc, width: 2.4 });
+      if (zs > 0.05) {
+        for (const [u, v] of [
+          [-0.38, -0.38],
+          [0.38, -0.38],
+          [-0.38, 0.38],
+          [0.38, 0.38],
+        ] as const) {
+          const b = isoLocal(0, 0, u, v, 5, proj);
+          const t = isoLocal(0, 0, u, v, 28, proj);
+          g.moveTo(b[0], b[1]).lineTo(t[0], t[1]).stroke({ color: 0xf8fafc, width: 2.4 });
+        }
       }
-      // Pitched gazebo roof
-      const r0 = isoLocal(0, 0, -0.5, -0.5, 28);
-      const r1 = isoLocal(0, 0, 0.5, -0.5, 28);
-      const r2 = isoLocal(0, 0, 0.5, 0.5, 28);
-      const r3 = isoLocal(0, 0, -0.5, 0.5, 28);
-      const apex: [number, number] = [0, -44];
-      g.poly([...r0, ...r1, ...apex]).fill(0xb45309);
-      g.poly([...r1, ...r2, ...apex]).fill(0x9a3412);
-      g.poly([...r2, ...r3, ...apex]).fill(0x7c2d12);
-      g.poly([...r3, ...r0, ...apex]).fill(0x92400e);
-      g.circle(apex[0], apex[1] - 1.5, 2.2).fill(0xfbbf24);
+      // Pitched gazebo roof — 4 facets depth-sorted by centroid camera depth
+      const r0 = isoLocal(0, 0, -0.5, -0.5, 28, proj);
+      const r1 = isoLocal(0, 0, 0.5, -0.5, 28, proj);
+      const r2 = isoLocal(0, 0, 0.5, 0.5, 28, proj);
+      const r3 = isoLocal(0, 0, -0.5, 0.5, 28, proj);
+      const apex = isoLocal(0, 0, 0, 0, 44, proj);
+      const facets = [
+        { pts: [...r0, ...r1, ...apex], color: 0xb45309, depth: tileDepth(0, -0.35, proj) },
+        { pts: [...r1, ...r2, ...apex], color: 0x9a3412, depth: tileDepth(0.35, 0, proj) },
+        { pts: [...r2, ...r3, ...apex], color: 0x7c2d12, depth: tileDepth(0, 0.35, proj) },
+        { pts: [...r3, ...r0, ...apex], color: 0x92400e, depth: tileDepth(-0.35, 0, proj) },
+      ];
+      facets.sort((a, b) => a.depth - b.depth);
+      for (const f of facets) {
+        g.poly(f.pts).fill(f.color);
+      }
+      g.circle(apex[0], apex[1] - 1.5 * zs, 2.2).fill(0xfbbf24);
       return g;
     }
 
     case 'park_tree': {
-      g.ellipse(0, 2, 16, 7.5).fill({ color: 0x020617, alpha: 0.28 });
-      g.rect(-3, -22, 6, 22).fill(0x78350f);
-      g.circle(-7, -26, 12).fill(0x14532d);
-      g.circle(7, -25, 11.5).fill(0x15803d);
-      g.circle(0, -33, 13.5).fill(0x16a34a);
-      g.circle(-3, -36, 9).fill(0x22c55e);
+      g.ellipse(0, 2 * ryScale, 16, 7.5 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      if (zs > 0.08) {
+        g.rect(-3, -22 * zs, 6, 22 * zs).fill(0x78350f);
+      }
+      g.circle(-7, -26 * zs, 12).fill(0x14532d);
+      g.circle(7, -25 * zs, 11.5).fill(0x15803d);
+      g.circle(0, -33 * zs, 13.5).fill(0x16a34a);
+      g.circle(-3, -36 * zs, 9).fill(0x22c55e);
       return g;
     }
 
     case 'pine_tree': {
-      g.ellipse(0, 2, 14, 6.5).fill({ color: 0x020617, alpha: 0.3 });
-      g.rect(-2.5, -14, 5, 14).fill(0x5c3a21);
-      g.poly([0, -28, 15, -10, -15, -10]).fill(0x064e3b);
-      g.poly([0, -38, 12.5, -20, -12.5, -20]).fill(0x065f46);
-      g.poly([0, -47, 9, -31, -9, -31]).fill(0x15803d);
+      g.ellipse(0, 2 * ryScale, 14, 6.5 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+      if (zs > 0.08) {
+        g.rect(-2.5, -14 * zs, 5, 14 * zs).fill(0x5c3a21);
+      }
+      if (zs < 0.22) {
+        g.circle(0, 0, 14).fill(0x064e3b);
+        g.circle(0, 0, 10).fill(0x065f46);
+        g.circle(0, 0, 6).fill(0x15803d);
+      } else {
+        g.poly([0, -28 * zs, 15, -10 * zs, -15, -10 * zs]).fill(0x064e3b);
+        g.poly([0, -38 * zs, 12.5, -20 * zs, -12.5, -20 * zs]).fill(0x065f46);
+        g.poly([0, -47 * zs, 9, -31 * zs, -9, -31 * zs]).fill(0x15803d);
+      }
       return g;
     }
 
     case 'flowering_tree': {
-      g.ellipse(0, 2, 15, 7).fill({ color: 0x020617, alpha: 0.26 });
-      g.rect(-2.6, -21, 5.2, 21).fill(0x78350f);
-      g.circle(-6, -25, 11).fill(0x15803d);
-      g.circle(6, -24, 10.5).fill(0x16a34a);
-      g.circle(0, -32, 12.5).fill(0x22c55e);
+      g.ellipse(0, 2 * ryScale, 15, 7 * ryScale).fill({ color: 0x020617, alpha: 0.26 });
+      if (zs > 0.08) {
+        g.rect(-2.6, -21 * zs, 5.2, 21 * zs).fill(0x78350f);
+      }
+      g.circle(-6, -25 * zs, 11).fill(0x15803d);
+      g.circle(6, -24 * zs, 10.5).fill(0x16a34a);
+      g.circle(0, -32 * zs, 12.5).fill(0x22c55e);
       for (const [bx, by, c] of [
         [-6, -29, 0xf472b6],
         [4, -34, 0xf9a8d4],
@@ -1077,176 +1261,209 @@ export function createStreetPropVisual(
         [-9, -22, 0xf9a8d4],
         [-2, -37, 0xfbbf24],
       ] as const) {
-        g.circle(bx, by, 2.3).fill(c);
+        g.circle(bx, by * zs, 2.3).fill(c);
       }
       return g;
     }
 
     case 'street_sign': {
-      g.ellipse(0, 1, 5.5, 2.5).fill({ color: 0x020617, alpha: 0.25 });
-      g.rect(-1.1, -34, 2.2, 34).fill(0x64748b);
-      g.circle(0, -35, 2).fill(0x94a3b8);
-      // Two crossed isometric green street-name blades
-      g.poly([-12, -31, 10, -25.5, 10, -21.5, -12, -27])
+      g.ellipse(0, 1 * ryScale, 5.5, 2.5 * ryScale).fill({ color: 0x020617, alpha: 0.25 });
+      const top = isoLocal(0, 0, 0, 0, 34, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(top[0], top[1]).stroke({ color: 0x64748b, width: 2.2 });
+      }
+      g.circle(top[0], top[1] - 1 * zs, 2).fill(0x94a3b8);
+      // Two crossed world-oriented green street-name blades
+      const bh = Math.max(2.0, 4.0 * zs);
+      const b1a = isoLocal(0, 0, -0.22, 0, 28, proj);
+      const b1b = isoLocal(0, 0, 0.22, 0, 28, proj);
+      g.poly([b1a[0], b1a[1] - bh * 0.5, b1b[0], b1b[1] - bh * 0.5, b1b[0], b1b[1] + bh * 0.5, b1a[0], b1a[1] + bh * 0.5])
         .fill(0x15803d)
         .stroke({ color: 0xf8fafc, width: 0.9 });
-      g.moveTo(-8, -28.2).lineTo(6, -24.7).stroke({ color: 0xf8fafc, width: 1.1, alpha: 0.85 });
-
-      g.poly([-10, -25.5, 12, -31, 12, -27, -10, -21.5])
+      const b2a = isoLocal(0, 0, 0, -0.22, 26, proj);
+      const b2b = isoLocal(0, 0, 0, 0.22, 26, proj);
+      g.poly([b2a[0], b2a[1] - bh * 0.5, b2b[0], b2b[1] - bh * 0.5, b2b[0], b2b[1] + bh * 0.5, b2a[0], b2a[1] + bh * 0.5])
         .fill(0x166534)
         .stroke({ color: 0xf8fafc, width: 0.9 });
-      g.moveTo(-6, -24.7).lineTo(8, -28.2).stroke({ color: 0xf8fafc, width: 1.1, alpha: 0.85 });
       return g;
     }
 
     case 'notice_board': {
-      g.ellipse(0, 2, 14, 5.5).fill({ color: 0x020617, alpha: 0.28 });
-      // Twin wooden posts
-      g.rect(-11, -28, 2.6, 28).fill(0x78350f);
-      g.rect(8.4, -28, 2.6, 28).fill(0x78350f);
-      // Framed corkboard
-      g.roundRect(-12.5, -28, 25, 16, 1.5)
-        .fill(0xb45309)
-        .stroke({ color: 0x78350f, width: 1.4 });
-      g.rect(-10.5, -26, 21, 12).fill(0xd97706);
-      // Small protective pitched shingle roof cap
-      g.poly([0, -34, 15, -27.5, -15, -27.5]).fill(0x57534e);
-      // Colorful pinned community flyers with tiny pushpins
-      const flyers: ReadonlyArray<[number, number, number, number, number, number]> = [
-        [-9, -24.5, 5.5, 4.5, 0xfef08a, 0xef4444],
-        [-2.5, -25, 5, 5.5, 0xf8fafc, 0x2563eb],
-        [4, -24.5, 5, 4.5, 0xbae6fd, 0xef4444],
-        [-8.5, -19, 5, 4, 0xfecdd3, 0x2563eb],
-        [2.5, -19, 6, 4, 0xbbf7d0, 0xef4444],
-      ];
-      for (const [fx, fy, fw, fh, fc, pin] of flyers) {
-        g.rect(fx, fy, fw, fh).fill(fc);
-        g.circle(fx + fw / 2, fy + 0.8, 0.9).fill(pin);
+      g.ellipse(0, 2 * ryScale, 14, 5.5 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      const pL0 = isoLocal(0, 0, -0.24, 0, 0, proj);
+      const pL1 = isoLocal(0, 0, -0.24, 0, 28, proj);
+      const pR0 = isoLocal(0, 0, 0.24, 0, 0, proj);
+      const pR1 = isoLocal(0, 0, 0.24, 0, 28, proj);
+      if (zs > 0.05) {
+        g.moveTo(pL0[0], pL0[1]).lineTo(pL1[0], pL1[1]).stroke({ color: 0x78350f, width: 2.6 });
+        g.moveTo(pR0[0], pR0[1]).lineTo(pR1[0], pR1[1]).stroke({ color: 0x78350f, width: 2.6 });
       }
+      // Framed 3D board box
+      drawIsoPrism(g, 0, 0, -0.26, -0.05, 0.26, 0.05, 12, 28, 0x57534e, 0xb45309, 0x78350f, proj);
+      if (southVisible && zs > 0.12) {
+        const c0 = isoLocal(0, 0, -0.22, 0.055, 14, proj);
+        const c1 = isoLocal(0, 0, 0.22, 0.055, 14, proj);
+        const c2 = isoLocal(0, 0, 0.22, 0.055, 26, proj);
+        const c3 = isoLocal(0, 0, -0.22, 0.055, 26, proj);
+        g.poly([...c0, ...c1, ...c2, ...c3]).fill(0xd97706);
+        const flyerColors = [0xfef08a, 0xf8fafc, 0xbae6fd, 0xfecdd3];
+        for (let i = 0; i < 4; i += 1) {
+          const fu = -0.15 + i * 0.1;
+          const fz = i % 2 === 0 ? 21 : 17;
+          const fp = isoLocal(0, 0, fu, 0.06, fz, proj);
+          g.rect(fp[0] - 2.2, fp[1] - 2, 4.4, 4 * zs).fill(flyerColors[i]!);
+        }
+      }
+      // Protective shingle cap
+      drawIsoPrism(g, 0, 0, -0.3, -0.1, 0.3, 0.1, 28, 31, 0x57534e, 0x44403c, 0x292524, proj);
       return g;
     }
 
     case 'fuel_pump': {
       // Concrete island curb
-      drawIsoPrism(g, 0, 0, -0.34, -0.22, 0.34, 0.22, 0, 3.5, 0xcbd5e1, 0x94a3b8, 0x64748b);
+      drawIsoPrism(g, 0, 0, -0.34, -0.22, 0.34, 0.22, 0, 3.5, 0xcbd5e1, 0x94a3b8, 0x64748b, proj);
       // Tall white fuel dispenser cabinet
-      drawIsoPrism(g, 0, 0, -0.2, -0.14, 0.2, 0.14, 3.5, 28, 0xdc2626, 0xf8fafc, 0xe2e8f0);
-      // Yellow/red brand stripe at top
-      const b0 = isoLocal(0, 0, -0.2, 0.14, 24);
-      const b1 = isoLocal(0, 0, 0.2, 0.14, 24);
-      const b2 = isoLocal(0, 0, 0.2, 0.14, 28);
-      const b3 = isoLocal(0, 0, -0.2, 0.14, 28);
-      g.poly([...b0, ...b1, ...b2, ...b3]).fill(0xdc2626);
-      const y0 = isoLocal(0, 0, -0.2, 0.14, 22.5);
-      const y1 = isoLocal(0, 0, 0.2, 0.14, 22.5);
-      g.moveTo(y0[0], y0[1]).lineTo(y1[0], y1[1]).stroke({ color: 0xfacc15, width: 1.8 });
-      // Dark digital price screen with green LED bar
-      const s0 = isoLocal(0, 0, -0.14, 0.145, 16);
-      const s1 = isoLocal(0, 0, 0.14, 0.145, 16);
-      const s2 = isoLocal(0, 0, 0.14, 0.145, 21);
-      const s3 = isoLocal(0, 0, -0.14, 0.145, 21);
-      g.poly([...s0, ...s1, ...s2, ...s3]).fill(0x0f172a);
-      const led0 = isoLocal(0, 0, -0.1, 0.15, 18.5);
-      const led1 = isoLocal(0, 0, 0.08, 0.15, 18.5);
-      g.moveTo(led0[0], led0[1]).lineTo(led1[0], led1[1]).stroke({ color: 0x22c55e, width: 1.5 });
-      // Curved black fuel hose + nozzle
-      const hTop = isoLocal(0, 0, 0.22, 0.02, 22);
-      const hCtrl = isoLocal(0, 0, 0.38, 0.05, 12);
-      const hBot = isoLocal(0, 0, 0.22, 0.05, 11);
-      g.moveTo(hTop[0], hTop[1])
-        .quadraticCurveTo(hCtrl[0], hCtrl[1], hBot[0], hBot[1])
-        .stroke({ color: 0x1e293b, width: 1.8 });
+      const drawFuelHose = (): void => {
+        const hTop = isoLocal(0, 0, 0.22, 0.02, 22, proj);
+        const hCtrl = isoLocal(0, 0, 0.38, 0.05, 12, proj);
+        const hBot = isoLocal(0, 0, 0.22, 0.05, 11, proj);
+        g.moveTo(hTop[0], hTop[1])
+          .quadraticCurveTo(hCtrl[0], hCtrl[1], hBot[0], hBot[1])
+          .stroke({ color: 0x1e293b, width: 1.8 });
+      };
+      if (!eastVisible) {
+        drawFuelHose();
+      }
+      drawIsoPrism(g, 0, 0, -0.2, -0.14, 0.2, 0.14, 3.5, 28, 0xdc2626, 0xf8fafc, 0xe2e8f0, proj);
+      if (zs > 0.1 && (southVisible || northVisible)) {
+        const faceV = southVisible ? 0.142 : -0.142;
+        const b0 = isoLocal(0, 0, -0.2, faceV, 24, proj);
+        const b1 = isoLocal(0, 0, 0.2, faceV, 24, proj);
+        const b2 = isoLocal(0, 0, 0.2, faceV, 28, proj);
+        const b3 = isoLocal(0, 0, -0.2, faceV, 28, proj);
+        g.poly([...b0, ...b1, ...b2, ...b3]).fill(0xdc2626);
+        const y0 = isoLocal(0, 0, -0.2, faceV, 22.5, proj);
+        const y1 = isoLocal(0, 0, 0.2, faceV, 22.5, proj);
+        g.moveTo(y0[0], y0[1]).lineTo(y1[0], y1[1]).stroke({ color: 0xfacc15, width: 1.8 });
+        // Digital price screen with green LED bar
+        const s0 = isoLocal(0, 0, -0.14, faceV, 16, proj);
+        const s1 = isoLocal(0, 0, 0.14, faceV, 16, proj);
+        const s2 = isoLocal(0, 0, 0.14, faceV, 21, proj);
+        const s3 = isoLocal(0, 0, -0.14, faceV, 21, proj);
+        g.poly([...s0, ...s1, ...s2, ...s3]).fill(0x0f172a);
+        const led0 = isoLocal(0, 0, -0.1, faceV, 18.5, proj);
+        const led1 = isoLocal(0, 0, 0.08, faceV, 18.5, proj);
+        g.moveTo(led0[0], led0[1]).lineTo(led1[0], led1[1]).stroke({ color: 0x22c55e, width: 1.5 });
+      }
+      if (eastVisible) {
+        drawFuelHose();
+      }
       return g;
     }
 
     case 'vending_machine': {
       // Crimson vending machine cabinet
-      drawIsoPrism(g, 0, 0, -0.22, -0.18, 0.22, 0.18, 0, 27, 0xef4444, 0xdc2626, 0x991b1b);
-      // Illuminated glass snack window on south face
-      const v0 = isoLocal(0, 0, -0.16, 0.185, 10);
-      const v1 = isoLocal(0, 0, 0.09, 0.185, 10);
-      const v2 = isoLocal(0, 0, 0.09, 0.185, 24);
-      const v3 = isoLocal(0, 0, -0.16, 0.185, 24);
-      g.poly([...v0, ...v1, ...v2, ...v3]).fill({ color: 0xbae6fd, alpha: 0.88 });
-      // 3 rows of colorful snack/drink items
-      const rowColors = [0xf59e0b, 0x22c55e, 0x38bdf8];
-      for (let r = 0; r < 3; r += 1) {
-        const rz = 21 - r * 4;
-        for (let c = 0; c < 3; c += 1) {
-          const rx = -0.11 + c * 0.075;
-          const pt = isoLocal(0, 0, rx, 0.19, rz);
-          g.circle(pt[0], pt[1], 1.5).fill(rowColors[(r + c) % rowColors.length]!);
+      drawIsoPrism(g, 0, 0, -0.22, -0.18, 0.22, 0.18, 0, 27, 0xef4444, 0xdc2626, 0x991b1b, proj);
+      if (southVisible && zs > 0.1) {
+        // Illuminated glass snack window on south face
+        const v0 = isoLocal(0, 0, -0.16, 0.185, 10, proj);
+        const v1 = isoLocal(0, 0, 0.09, 0.185, 10, proj);
+        const v2 = isoLocal(0, 0, 0.09, 0.185, 24, proj);
+        const v3 = isoLocal(0, 0, -0.16, 0.185, 24, proj);
+        g.poly([...v0, ...v1, ...v2, ...v3]).fill({ color: 0xbae6fd, alpha: 0.88 });
+        // 3 rows of colorful snack/drink items
+        const rowColors = [0xf59e0b, 0x22c55e, 0x38bdf8];
+        for (let r = 0; r < 3; r += 1) {
+          const rz = 21 - r * 4;
+          for (let c = 0; c < 3; c += 1) {
+            const rx = -0.11 + c * 0.075;
+            const pt = isoLocal(0, 0, rx, 0.19, rz, proj);
+            g.circle(pt[0], pt[1], 1.5).fill(rowColors[(r + c) % rowColors.length]!);
+          }
+        }
+        // Dark dispense tray at bottom
+        const d0 = isoLocal(0, 0, -0.15, 0.185, 3, proj);
+        const d1 = isoLocal(0, 0, 0.12, 0.185, 3, proj);
+        const d2 = isoLocal(0, 0, 0.12, 0.185, 7.5, proj);
+        const d3 = isoLocal(0, 0, -0.15, 0.185, 7.5, proj);
+        g.poly([...d0, ...d1, ...d2, ...d3]).fill(0x0f172a);
+        // Coin/keypad strip
+        const k0 = isoLocal(0, 0, 0.12, 0.188, 12, proj);
+        const k1 = isoLocal(0, 0, 0.18, 0.188, 12, proj);
+        const k2 = isoLocal(0, 0, 0.18, 0.188, 22, proj);
+        const k3 = isoLocal(0, 0, 0.12, 0.188, 22, proj);
+        g.poly([...k0, ...k1, ...k2, ...k3]).fill(0x1e293b);
+      } else if (northVisible && zs > 0.1) {
+        // Rear cooling vents
+        for (const vz of [6, 9, 12]) {
+          const a = isoLocal(0, 0, -0.14, -0.184, vz, proj);
+          const b = isoLocal(0, 0, 0.14, -0.184, vz, proj);
+          g.moveTo(a[0], a[1]).lineTo(b[0], b[1]).stroke({ color: 0x450a0a, width: 1.0, alpha: 0.55 });
         }
       }
-      // Dark dispense tray at bottom
-      const d0 = isoLocal(0, 0, -0.15, 0.185, 3);
-      const d1 = isoLocal(0, 0, 0.12, 0.185, 3);
-      const d2 = isoLocal(0, 0, 0.12, 0.185, 7.5);
-      const d3 = isoLocal(0, 0, -0.15, 0.185, 7.5);
-      g.poly([...d0, ...d1, ...d2, ...d3]).fill(0x0f172a);
-      // Coin/keypad strip
-      const k0 = isoLocal(0, 0, 0.12, 0.188, 12);
-      const k1 = isoLocal(0, 0, 0.18, 0.188, 12);
-      const k2 = isoLocal(0, 0, 0.18, 0.188, 22);
-      const k3 = isoLocal(0, 0, 0.12, 0.188, 22);
-      g.poly([...k0, ...k1, ...k2, ...k3]).fill(0x1e293b);
       return g;
     }
 
     case 'atm': {
       // Navy & slate bank ATM kiosk
-      drawIsoPrism(g, 0, 0, -0.2, -0.18, 0.2, 0.18, 0, 25, 0x2563eb, 0x1e3a8a, 0x0f172a);
-      // Glowing cyan screen
-      const sc0 = isoLocal(0, 0, -0.14, 0.185, 14);
-      const sc1 = isoLocal(0, 0, 0.14, 0.185, 14);
-      const sc2 = isoLocal(0, 0, 0.14, 0.185, 21.5);
-      const sc3 = isoLocal(0, 0, -0.14, 0.185, 21.5);
-      g.poly([...sc0, ...sc1, ...sc2, ...sc3]).fill(0x38bdf8);
-      // Silver keypad
-      const kp0 = isoLocal(0, 0, -0.12, 0.188, 9);
-      const kp1 = isoLocal(0, 0, 0.06, 0.188, 9);
-      const kp2 = isoLocal(0, 0, 0.06, 0.188, 12.5);
-      const kp3 = isoLocal(0, 0, -0.12, 0.188, 12.5);
-      g.poly([...kp0, ...kp1, ...kp2, ...kp3]).fill(0xcbd5e1);
-      // Green card slot indicator
-      const cs0 = isoLocal(0, 0, 0.1, 0.19, 10.5);
-      const cs1 = isoLocal(0, 0, 0.15, 0.19, 10.5);
-      g.moveTo(cs0[0], cs0[1]).lineTo(cs1[0], cs1[1]).stroke({ color: 0x22c55e, width: 1.8 });
+      drawIsoPrism(g, 0, 0, -0.2, -0.18, 0.2, 0.18, 0, 25, 0x2563eb, 0x1e3a8a, 0x0f172a, proj);
+      if (southVisible && zs > 0.1) {
+        // Glowing cyan screen
+        const sc0 = isoLocal(0, 0, -0.14, 0.185, 14, proj);
+        const sc1 = isoLocal(0, 0, 0.14, 0.185, 14, proj);
+        const sc2 = isoLocal(0, 0, 0.14, 0.185, 21.5, proj);
+        const sc3 = isoLocal(0, 0, -0.14, 0.185, 21.5, proj);
+        g.poly([...sc0, ...sc1, ...sc2, ...sc3]).fill(0x38bdf8);
+        // Silver keypad
+        const kp0 = isoLocal(0, 0, -0.12, 0.188, 9, proj);
+        const kp1 = isoLocal(0, 0, 0.06, 0.188, 9, proj);
+        const kp2 = isoLocal(0, 0, 0.06, 0.188, 12.5, proj);
+        const kp3 = isoLocal(0, 0, -0.12, 0.188, 12.5, proj);
+        g.poly([...kp0, ...kp1, ...kp2, ...kp3]).fill(0xcbd5e1);
+        // Green card slot indicator
+        const cs0 = isoLocal(0, 0, 0.1, 0.19, 10.5, proj);
+        const cs1 = isoLocal(0, 0, 0.15, 0.19, 10.5, proj);
+        g.moveTo(cs0[0], cs0[1]).lineTo(cs1[0], cs1[1]).stroke({ color: 0x22c55e, width: 1.8 });
+      }
       return g;
     }
 
     case 'water_fountain': {
       // Stone/steel drinking fountain pedestal
-      drawIsoPrism(g, 0, 0, -0.16, -0.16, 0.16, 0.16, 0, 14, 0xcbd5e1, 0x94a3b8, 0x64748b);
+      drawIsoPrism(g, 0, 0, -0.16, -0.16, 0.16, 0.16, 0, 14, 0xcbd5e1, 0x94a3b8, 0x64748b, proj);
       // Recessed chrome basin on top
-      const top = isoLocal(0, 0, 0, 0, 14.5);
-      g.ellipse(top[0], top[1], 7, 3.6).fill(0xe2e8f0).stroke({ color: 0x475569, width: 1 });
+      const top = isoLocal(0, 0, 0, 0, 14.5, proj);
+      g.ellipse(top[0], top[1], 7, 3.6 * ryScale).fill(0xe2e8f0).stroke({ color: 0x475569, width: 1 });
       // Tiny arched spout & cyan water drop
-      g.moveTo(top[0] - 4, top[1] - 1)
-        .quadraticCurveTo(top[0] - 1, top[1] - 6, top[0] + 2, top[1] - 1)
+      g.moveTo(top[0] - 4, top[1] - 1 * zs)
+        .quadraticCurveTo(top[0] - 1, top[1] - 6 * zs, top[0] + 2, top[1] - 1 * zs)
         .stroke({ color: 0x38bdf8, width: 1.4 });
       g.circle(top[0] + 2, top[1], 1.4).fill(0x0ea5e9);
       return g;
     }
 
     case 'traffic_light': {
-      // Steel traffic signal pole with cantilever arm and 3-lens vertical housing
-      g.ellipse(0, 1, 7, 3.2).fill({ color: 0x020617, alpha: 0.3 });
-      g.ellipse(0, 0, 3.8, 1.9).fill(0x1e293b);
-      g.rect(-1.5, -46, 3, 46).fill(0x334155);
-      g.rect(-1.5, -46, 1.1, 46).fill(0x64748b);
-      const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
-      const hx = armDir * 9;
-      g.moveTo(0, -44)
-        .lineTo(hx, -46)
+      // Steel traffic signal pole with world-oriented cantilever arm and 3-lens vertical housing
+      g.ellipse(0, 1 * ryScale, 7, 3.2 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+      g.ellipse(0, 0, 3.8, 1.9 * ryScale).fill(0x1e293b);
+      const poleTop = isoLocal(0, 0, 0, 0, 46, proj);
+      const [armU, armV] = facingToArmDelta(prop.facing);
+      const headPos = isoLocal(0, 0, armU, armV, 46, proj);
+      if (zs > 0.05) {
+        g.moveTo(0, 0).lineTo(poleTop[0], poleTop[1]).stroke({ color: 0x334155, width: 3 });
+        g.moveTo(-0.6, 0).lineTo(poleTop[0] - 0.6, poleTop[1]).stroke({ color: 0x64748b, width: 1.1 });
+      }
+      g.moveTo(poleTop[0], poleTop[1] + 2 * zs)
+        .lineTo(headPos[0], headPos[1])
         .stroke({ color: 0x334155, width: 2.4 });
-      g.roundRect(hx - 3.6, -49, 7.2, 16, 1.6)
+      const boxH = Math.max(6, 16 * zs);
+      g.roundRect(headPos[0] - 3.6, headPos[1] - 3 * zs, 7.2, boxH, 1.6)
         .fill(0x0f172a)
         .stroke({ color: 0x475569, width: 1 });
       // Dim unlit lens sockets (live emissive glows are drawn in IsometricRenderer lightingLayer)
-      g.circle(hx, -45.5, 1.8).fill(0x450a0a);
-      g.circle(hx, -41, 1.8).fill(0x422006);
-      g.circle(hx, -36.5, 1.8).fill(0x052e16);
+      g.circle(headPos[0], headPos[1] + boxH * 0.22 - 3 * zs, 1.6).fill(0x450a0a);
+      g.circle(headPos[0], headPos[1] + boxH * 0.5 - 3 * zs, 1.6).fill(0x422006);
+      g.circle(headPos[0], headPos[1] + boxH * 0.78 - 3 * zs, 1.6).fill(0x052e16);
       return g;
     }
   }
@@ -1254,14 +1471,17 @@ export function createStreetPropVisual(
 }
 
 /**
- * Builds a Y-sorted 3D-projected isometric PixiJS Graphics visual for any ParkedVehicleKind,
- * sharing the exact 360° chassis, wheel, and tinted-glass renderer with the player car.
+ * Re-renders an existing parked vehicle Graphics in-place under the active CameraProjection.
  */
-export function createParkedVehicleVisual(vehicle: ParkedVehicle): Graphics {
-  const g = new Graphics();
-  const pos = tileToWorld(vehicle.tx, vehicle.ty);
+export function updateParkedVehicleVisual(
+  g: Graphics,
+  vehicle: ParkedVehicle,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): void {
+  const pos = tileToWorld(vehicle.tx, vehicle.ty, 0, proj);
   g.position.set(pos.x, pos.y);
-  g.zIndex = (vehicle.tx + vehicle.ty) * 10 + 6.2;
+  g.zIndex = tileDepth(vehicle.tx, vehicle.ty, proj, 6.2);
+  g.clear();
 
   renderVehicle3D(g, {
     kind: vehicle.kind,
@@ -1275,7 +1495,20 @@ export function createParkedVehicleVisual(vehicle: ParkedVehicle): Graphics {
     headlightsOn: false,
     brakeLightsOn: false,
     reverseLightsOn: false,
+    camYaw: proj.yaw,
+    camPitch: proj.pitch,
   });
+}
 
+/**
+ * Builds a depth-sorted 3D-projected PixiJS Graphics visual for any ParkedVehicleKind,
+ * sharing the exact 360°/pitch chassis, wheel, and tinted-glass renderer with the player car.
+ */
+export function createParkedVehicleVisual(
+  vehicle: ParkedVehicle,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): Graphics {
+  const g = new Graphics();
+  updateParkedVehicleVisual(g, vehicle, proj);
   return g;
 }

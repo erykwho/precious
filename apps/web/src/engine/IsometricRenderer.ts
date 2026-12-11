@@ -11,13 +11,17 @@ import {
   BuildingFootprint,
   BuildingPalette,
   CHUNK_SIZE,
+  CardinalFacing,
   Chunk,
+  CityId,
   EdgeKind,
   GameSnapshot,
   NpcSnapshot,
+  ParkedVehicle,
   Poi,
   PoiKind,
   RoomKind,
+  StreetProp,
   TileKind,
   TrafficLightAxis,
   WORLD_SIZE_TILES,
@@ -31,6 +35,8 @@ import {
   tileKey,
 } from '@precious/core';
 import {
+  WALL_RECT_TEX_H,
+  WALL_RECT_TEX_W,
   drawGroundEdgeTransitions,
   hash01,
   hash2d,
@@ -77,22 +83,52 @@ import {
   type ParkedVehicleShadowCaster,
   type PropShadowCaster,
 } from './lightingSystem';
-import { HALF_TILE_H, HALF_TILE_W, tileToWorld, worldToTileFloat } from './isoMath';
+import {
+  DEFAULT_PITCH,
+  DEFAULT_PROJECTION,
+  DEFAULT_YAW,
+  HALF_TILE_H,
+  HALF_TILE_W,
+  clampPitch,
+  computeTwoFingerDelta,
+  computeWallAffineTransform,
+  createCameraProjection,
+  createTwoFingerMemory,
+  isNormalFacingCamera,
+  normalizeYaw,
+  projectTileDelta,
+  screenDeltaToTileDelta,
+  screenVectorToTileDirection,
+  shortestAngleDelta,
+  tileDepth,
+  tileToWorld,
+  worldToTileFloat,
+  type CameraProjection,
+  type TwoFingerGestureMemory,
+  type TwoFingerState,
+} from './isoMath';
 import {
   BUILDING_ARCHETYPE_THEME,
+  type BuildingGroundDetailsVisual,
   type RooftopFlagAnchor,
   bakeBuildingShadows,
   buildPitchedResidentialRoof,
   createBuildingGroundDetails,
   createEdgeStyleOverlay,
   decorateBuildingRoof,
+  drawBuildingGroundDetails,
   drawEdgeStateOverlay,
+  drawEdgeStyleOverlay,
   drawRooftopFlag,
-  getWindowLightWorldPos,
   resolveBuildingWallMaterial,
-  resolveFlatRoofVariant,
+  updateBuildingGroundDetailsZIndex,
 } from './buildingExteriorRenderer';
-import { FurnitureVisual, createFurnitureVisual, drawApplianceEffect } from './furnitureRenderer';
+import {
+  FurnitureVisual,
+  createFurnitureVisual,
+  drawApplianceEffect,
+  updateFurnitureVisual,
+} from './furnitureRenderer';
 import {
   AnimatedWaterProp,
   bakeChunkDecals,
@@ -100,9 +136,12 @@ import {
   createParkedVehicleVisual,
   createStreetPropVisual,
   drawAnimatedPuddleOverlay,
+  getStreetPropZIndex,
+  isRadialBillboardStreetProp,
   isoLocal,
   renderAnimatedWaterPropOverlay,
   shadeHex,
+  updateParkedVehicleVisual,
 } from './streetscapeRenderer';
 
 const MIN_ZOOM = 0.6;
@@ -239,6 +278,8 @@ interface DynamicEdgeRef {
   tx: number;
   ty: number;
   side: 'north' | 'west';
+  edgeKind: EdgeKind;
+  building: BuildingFootprint | null;
   sprite: Sprite;
   overlay: Graphics | null;
   stateOverlay: Graphics | null;
@@ -247,13 +288,27 @@ interface DynamicEdgeRef {
   material: WallMaterialKind;
   buildingId: string | null;
   facadeTint: number;
-  isExteriorFront: boolean;
-  isExteriorBack: boolean;
+  isExterior: boolean;
+  outNx: number;
+  outNy: number;
+  outSign: 1 | -1;
 }
 
 interface BuildingRoofRef {
   buildingId: string;
+  building: BuildingFootprint;
+  cityId: CityId;
+  minTx: number;
+  maxTx: number;
+  minTy: number;
+  maxTy: number;
+  anchorTx: number;
+  anchorTy: number;
+  builtOriginX: number;
+  builtOriginY: number;
   container: Container;
+  groundDetails: BuildingGroundDetailsVisual;
+  gardenGraphics: Graphics | null;
   alpha: number;
 }
 
@@ -264,6 +319,9 @@ interface StreetLightAnchor {
   y: number;
   headX: number;
   headY: number;
+  armU: number;
+  armV: number;
+  headHeight: number;
   kind: 'streetlamp' | 'lantern_post';
 }
 
@@ -271,6 +329,8 @@ interface WindowLightAnchor {
   tx: number;
   ty: number;
   side: 'north' | 'west';
+  outNx: number;
+  outNy: number;
   eKey: string;
   buildingId: string | null;
   isPlayerHome: boolean;
@@ -283,6 +343,8 @@ interface WindowLightAnchor {
 }
 
 interface SignLightAnchor {
+  signTx: number;
+  signTy: number;
   groundTx: number;
   groundTy: number;
   x: number;
@@ -306,6 +368,8 @@ interface TrafficLightAnchor {
   ty: number;
   x: number;
   y: number;
+  armU: number;
+  armV: number;
   lensX: number;
   lensRedY: number;
   lensYellowY: number;
@@ -318,6 +382,9 @@ interface KioskLightAnchor {
   ty: number;
   x: number;
   y: number;
+  localU: number;
+  localV: number;
+  localZ: number;
   screenX: number;
   screenY: number;
   color: number;
@@ -334,8 +401,9 @@ interface WindSwayProp {
 interface FloatingFeedbackSlot {
   active: boolean;
   text: Text;
-  baseX: number;
-  baseY: number;
+  tx: number;
+  ty: number;
+  overlapOffsetY: number;
   age: number;
   duration: number;
   risePx: number;
@@ -345,7 +413,13 @@ const MAX_FLOATING_FEEDBACK = 16;
 
 interface BuiltChunk {
   chunk: Chunk;
+  groundBounds: WorldBounds;
   worldBounds: WorldBounds;
+  lastProjectedYaw: number;
+  lastProjectedPitch: number;
+  lastGeomBinKey: string;
+  lastTier2Yaw: number;
+  lastTier2Pitch: number;
   outdoorGroundContainer: Container;
   interiorGroundContainer: Container;
   decalGraphics: Graphics;
@@ -353,10 +427,15 @@ interface BuiltChunk {
   depthItems: Array<Container | Sprite | Graphics | Text>;
   roofs: BuildingRoofRef[];
   roofByBuildingId: Map<string, BuildingRoofRef>;
-  interiorFloors: Map<string, { sprite: Sprite; buildingId: string | null; roomKind: RoomKind }>;
+  interiorFloors: Map<
+    string,
+    { tx: number; ty: number; sprite: Sprite; buildingId: string | null; roomKind: RoomKind }
+  >;
   edges: DynamicEdgeRef[];
   furniture: FurnitureVisual[];
+  streetPropEntries: Array<{ prop: StreetProp; visual: Container | Sprite | Graphics }>;
   streetPropVisuals: Map<string, { root: Container | Sprite | Graphics; interactive: boolean }>;
+  parkedVehicles: Array<{ vehicle: ParkedVehicle; graphics: Graphics }>;
   streetLights: StreetLightAnchor[];
   trafficLights: TrafficLightAnchor[];
   kioskLights: KioskLightAnchor[];
@@ -375,6 +454,66 @@ interface BuiltChunk {
   hasBuilding(buildingId: string): boolean;
 }
 
+function facingToLightArm(facing: CardinalFacing): [number, number] {
+  switch (facing) {
+    case 'N':
+      return [0, -0.34];
+    case 'S':
+      return [0, 0.34];
+    case 'W':
+      return [-0.34, 0];
+    case 'E':
+      return [0.34, 0];
+  }
+}
+
+function drawBuildingGarden(
+  gardenG: Graphics,
+  b: BuildingFootprint,
+  proj: CameraProjection,
+): void {
+  gardenG.clear();
+  if (!b.style || b.style.gardenStyle === 'lawn') {
+    return;
+  }
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
+  const doorPos = tileToWorld(b.doorTile.tx, b.doorTile.ty, 0, proj);
+  const leftYard = tileToWorld(b.minTx, b.maxTy + 1, 0, proj);
+  const rightYard = tileToWorld(b.maxTx, b.maxTy + 1, 0, proj);
+
+  if (b.style.gardenStyle === 'flowerbed') {
+    for (const [tx, ty, du, dv, c] of [
+      [b.minTx, b.maxTy + 1, -0.15, -0.05, 0xf43f5e],
+      [b.minTx, b.maxTy + 1, 0.08, 0.08, 0xfbbf24],
+      [b.maxTx, b.maxTy + 1, -0.1, -0.04, 0xa855f7],
+      [b.maxTx, b.maxTy + 1, 0.12, 0.1, 0xfb7185],
+    ] as const) {
+      const p = tileToWorld(tx + du, ty + dv, 0, proj);
+      gardenG.ellipse(p.x, p.y, 4, 2.2 * ryScale).fill(0x166534);
+      gardenG.circle(p.x, p.y - 1 * zs, 2.2).fill(c);
+    }
+  } else if (b.style.gardenStyle === 'hedges') {
+    gardenG.ellipse(leftYard.x, leftYard.y, 12, 5.5 * ryScale).fill(0x15803d);
+    gardenG.ellipse(leftYard.x, leftYard.y - 3 * zs, 10, 4.5 * ryScale).fill(0x22c55e);
+    gardenG.ellipse(rightYard.x, rightYard.y, 12, 5.5 * ryScale).fill(0x15803d);
+    gardenG.ellipse(rightYard.x, rightYard.y - 3 * zs, 10, 4.5 * ryScale).fill(0x22c55e);
+  } else if (b.style.gardenStyle === 'stone_path') {
+    gardenG.ellipse(doorPos.x, doorPos.y, 9, 4.5 * ryScale).fill({ color: 0xcbd5e1, alpha: 0.78 });
+    const step2 = tileToWorld(b.doorTile.tx - 0.12, b.doorTile.ty + 0.25, 0, proj);
+    gardenG.ellipse(step2.x, step2.y, 6, 3 * ryScale).fill({ color: 0x94a3b8, alpha: 0.7 });
+  } else if (b.style.gardenStyle === 'trees') {
+    gardenG.ellipse(leftYard.x, leftYard.y + 1 * ryScale, 9, 4 * ryScale).fill({ color: 0x020617, alpha: 0.25 });
+    if (zs > 0.08) {
+      gardenG.rect(leftYard.x - 2, leftYard.y - 12 * zs, 4, 12 * zs).fill(0x78350f);
+    }
+    gardenG.circle(leftYard.x, leftYard.y - 17 * zs, 10).fill(0x166534);
+    gardenG.circle(leftYard.x - 3, leftYard.y - 20 * zs, 7).fill(0x22c55e);
+  }
+
+  gardenG.zIndex = tileDepth((b.minTx + b.maxTx) * 0.5, b.maxTy + 1, proj, 4.2);
+}
+
 function findBuildingForTile(
   buildings: ReadonlyArray<BuildingFootprint>,
   tx: number,
@@ -391,7 +530,7 @@ function findBuildingForEdge(
   tx: number,
   ty: number,
   side: 'north' | 'west',
-): { building: BuildingFootprint | null; isExteriorFront: boolean; isExteriorBack: boolean } {
+): { building: BuildingFootprint | null; isExterior: boolean; outNx: number; outNy: number } {
   for (const b of buildings) {
     const inNorthSpan = side === 'north' && tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy + 1;
     const inWestSpan = side === 'west' && ty >= b.minTy && ty <= b.maxTy && tx >= b.minTx && tx <= b.maxTx + 1;
@@ -404,43 +543,43 @@ function findBuildingForEdge(
       const inSouth = rooms[tileKey(tx, ty)] !== undefined;
       if (inNorth || inSouth) {
         if (inNorth && !inSouth) {
-          return { building: b, isExteriorFront: true, isExteriorBack: false };
+          return { building: b, isExterior: true, outNx: 0, outNy: 1 };
         }
         if (!inNorth && inSouth) {
-          return { building: b, isExteriorFront: false, isExteriorBack: true };
+          return { building: b, isExterior: true, outNx: 0, outNy: -1 };
         }
-        return { building: b, isExteriorFront: false, isExteriorBack: false };
+        return { building: b, isExterior: false, outNx: 0, outNy: 0 };
       }
       // Fallback to bbox for buildings without room data
       if (ty === b.maxTy + 1) {
-        return { building: b, isExteriorFront: true, isExteriorBack: false };
+        return { building: b, isExterior: true, outNx: 0, outNy: 1 };
       }
       if (ty === b.minTy) {
-        return { building: b, isExteriorFront: false, isExteriorBack: true };
+        return { building: b, isExterior: true, outNx: 0, outNy: -1 };
       }
-      return { building: b, isExteriorFront: false, isExteriorBack: false };
+      return { building: b, isExterior: false, outNx: 0, outNy: 0 };
     }
 
     const inWest = rooms[tileKey(tx - 1, ty)] !== undefined;
     const inEast = rooms[tileKey(tx, ty)] !== undefined;
     if (inWest || inEast) {
       if (inWest && !inEast) {
-        return { building: b, isExteriorFront: true, isExteriorBack: false };
+        return { building: b, isExterior: true, outNx: 1, outNy: 0 };
       }
       if (!inWest && inEast) {
-        return { building: b, isExteriorFront: false, isExteriorBack: true };
+        return { building: b, isExterior: true, outNx: -1, outNy: 0 };
       }
-      return { building: b, isExteriorFront: false, isExteriorBack: false };
+      return { building: b, isExterior: false, outNx: 0, outNy: 0 };
     }
     if (tx === b.maxTx + 1) {
-      return { building: b, isExteriorFront: true, isExteriorBack: false };
+      return { building: b, isExterior: true, outNx: 1, outNy: 0 };
     }
     if (tx === b.minTx) {
-      return { building: b, isExteriorFront: false, isExteriorBack: true };
+      return { building: b, isExterior: true, outNx: -1, outNy: 0 };
     }
-    return { building: b, isExteriorFront: false, isExteriorBack: false };
+    return { building: b, isExterior: false, outNx: 0, outNy: 0 };
   }
-  return { building: null, isExteriorFront: false, isExteriorBack: false };
+  return { building: null, isExterior: false, outNx: 0, outNy: 0 };
 }
 
 interface ResidentNpcVisual {
@@ -456,11 +595,15 @@ export interface IsometricRendererCallbacks {
   onTileSteer?: (tx: number, ty: number) => void;
   onNpcTap?: (npcId: string) => void;
   onCarTap?: () => void;
+  onCameraChange?: (yaw: number, pitch: number) => void;
 }
 
 export class IsometricRenderer {
   private readonly app = new Application();
   private readonly worldContainer = new Container();
+  private readonly groundPlaneOuter = new Container();
+  private readonly groundPlaneRotate = new Container();
+  private readonly groundPlaneInner = new Container();
   private readonly groundLayer = new Container();
   private readonly decalLayer = new Container();
   private readonly waterDecalLayer = new Graphics();
@@ -537,8 +680,17 @@ export class IsometricRenderer {
   private initialized = false;
   private destroyed = false;
 
-  private camX = 0;
-  private camY = 0;
+  // Tile-space camera pivot & smooth free-angle (yaw, pitch) state
+  private camTx = 6;
+  private camTy = 9;
+  private camInitialized = false;
+  private yaw = DEFAULT_YAW;
+  private targetYaw = DEFAULT_YAW;
+  private pitch = DEFAULT_PITCH;
+  private targetPitch = DEFAULT_PITCH;
+  private projection: CameraProjection = DEFAULT_PROJECTION;
+  private lastNotifiedYaw = DEFAULT_YAW;
+  private lastNotifiedPitch = DEFAULT_PITCH;
   private zoom = 1.25;
   private followPlayer = true;
   private mapNavigationMode = false;
@@ -550,7 +702,11 @@ export class IsometricRenderer {
   private dragStart: { x: number; y: number } | null = null;
   private dragMoved = false;
   private lastPanPoint: { x: number; y: number } | null = null;
-  private lastPinchDist: number | null = null;
+  private lastTwoFinger: TwoFingerState | null = null;
+  private twoFingerMemory: TwoFingerGestureMemory = createTwoFingerMemory();
+  private isOrbitDragging = false;
+  private orbitPointerId: number | null = null;
+  private lastOrbitPoint: { x: number; y: number } | null = null;
   private isSteering = false;
   private holdClientPos: { x: number; y: number } | null = null;
   private holdElapsed = 0;
@@ -618,21 +774,31 @@ export class IsometricRenderer {
     this.npcContainer.visible = false;
     this.depthLayer.addChild(this.npcContainer);
 
-    this.worldContainer.addChild(this.groundLayer);
-    this.worldContainer.addChild(this.decalLayer);
-    this.worldContainer.addChild(this.waterDecalLayer);
-    this.worldContainer.addChild(this.wetReflectionPool.container);
-    this.worldContainer.addChild(this.shadowLayer);
-    this.worldContainer.addChild(this.interiorAoLayer);
-    this.worldContainer.addChild(this.rugLayer);
-    this.worldContainer.addChild(this.pathLayer);
-    this.worldContainer.addChild(this.highlightLayer);
+    // 3-level O(1) GPU ground-plane affine hierarchy:
+    // groundPlaneOuter (scale.y = sinPitch) -> groundPlaneRotate (rotation = deltaYaw) -> groundPlaneInner (scale.y = 2)
+    this.groundPlaneInner.scale.set(1, 2);
+    this.groundPlaneRotate.rotation = this.projection.deltaYaw;
+    this.groundPlaneOuter.scale.set(1, this.projection.sinPitch);
+    this.groundPlaneRotate.addChild(this.groundPlaneInner);
+    this.groundPlaneOuter.addChild(this.groundPlaneRotate);
+
+    this.atmosphere.init(this.atlas.materials.lighting);
+
+    this.groundPlaneInner.addChild(this.groundLayer);
+    this.groundPlaneInner.addChild(this.decalLayer);
+    this.groundPlaneInner.addChild(this.waterDecalLayer);
+    this.groundPlaneInner.addChild(this.wetReflectionPool.container);
+    this.groundPlaneInner.addChild(this.shadowLayer);
+    this.groundPlaneInner.addChild(this.interiorAoLayer);
+    this.groundPlaneInner.addChild(this.rugLayer);
+    this.groundPlaneInner.addChild(this.pathLayer);
+    this.groundPlaneInner.addChild(this.highlightLayer);
+    this.groundPlaneInner.addChild(this.atmosphere.cloudShadowLayer);
+
+    this.worldContainer.addChild(this.groundPlaneOuter);
     this.worldContainer.addChild(this.vehicleEffects.graphics);
     this.worldContainer.addChild(this.depthLayer);
     this.worldContainer.addChild(this.roofLayer);
-
-    this.atmosphere.init(this.atlas.materials.lighting);
-    this.worldContainer.addChild(this.atmosphere.cloudShadowLayer);
 
     // Pre-allocate zero-alloc floating feedback pool in world space (above roofs)
     this.feedbackPool.length = 0;
@@ -651,8 +817,9 @@ export class IsometricRenderer {
       this.feedbackPool.push({
         active: false,
         text,
-        baseX: 0,
-        baseY: 0,
+        tx: 0,
+        ty: 0,
+        overlapOffsetY: 0,
         age: 0,
         duration: 1.45,
         risePx: 28,
@@ -712,6 +879,65 @@ export class IsometricRenderer {
     this.followPlayer = true;
   }
 
+  public getCameraAngles(): { yaw: number; pitch: number } {
+    return { yaw: this.yaw, pitch: this.pitch };
+  }
+
+  public setCameraAngles(yaw: number, pitch: number, immediate = false): void {
+    this.targetYaw = normalizeYaw(yaw);
+    this.targetPitch = clampPitch(pitch);
+    if (immediate) {
+      this.yaw = this.targetYaw;
+      this.pitch = this.targetPitch;
+      this.syncProjection();
+      this.notifyCameraChangeIfNeeded(true);
+    }
+  }
+
+  public rotateCameraBy(deltaYaw: number, deltaPitch: number, immediate = false): void {
+    const nextYaw = normalizeYaw(
+      (immediate ? this.yaw : this.targetYaw) + (Number.isFinite(deltaYaw) ? deltaYaw : 0),
+    );
+    const nextPitch = clampPitch(
+      (immediate ? this.pitch : this.targetPitch) + (Number.isFinite(deltaPitch) ? deltaPitch : 0),
+    );
+    this.setCameraAngles(nextYaw, nextPitch, immediate);
+  }
+
+  public resetCameraView(): void {
+    this.setCameraAngles(DEFAULT_YAW, DEFAULT_PITCH, false);
+  }
+
+  public screenVectorToWorld(sx: number, sy: number): { dx: number; dy: number } {
+    return screenVectorToTileDirection(sx, sy, this.projection);
+  }
+
+  private syncProjection(): void {
+    if (
+      Math.abs(shortestAngleDelta(this.yaw, DEFAULT_YAW)) < 1e-6 &&
+      Math.abs(this.pitch - DEFAULT_PITCH) < 1e-6
+    ) {
+      this.yaw = DEFAULT_YAW;
+      this.pitch = DEFAULT_PITCH;
+      this.projection = DEFAULT_PROJECTION;
+    } else {
+      this.projection = createCameraProjection(this.yaw, this.pitch);
+    }
+  }
+
+  private notifyCameraChangeIfNeeded(force = false): void {
+    if (!this.callbacks.onCameraChange) {
+      return;
+    }
+    const yawDiff = Math.abs(shortestAngleDelta(this.lastNotifiedYaw, this.yaw));
+    const pitchDiff = Math.abs(this.lastNotifiedPitch - this.pitch);
+    if (force || yawDiff > 0.005 || pitchDiff > 0.005) {
+      this.lastNotifiedYaw = this.yaw;
+      this.lastNotifiedPitch = this.pitch;
+      this.callbacks.onCameraChange(this.yaw, this.pitch);
+    }
+  }
+
   public setMapNavigationMode(enabled: boolean): void {
     this.mapNavigationMode = enabled;
     this.isSteering = false;
@@ -751,6 +977,7 @@ export class IsometricRenderer {
       this.vehicleEffects.reset();
       this.lastSeed = snapshot.seed;
       this.followPlayer = true;
+      this.camInitialized = false;
     }
 
     const hour = snapshot.clock.hour + snapshot.clock.minute / 60;
@@ -761,6 +988,7 @@ export class IsometricRenderer {
 
     this.syncChunks(visibleChunks);
     this.updateCamera(snapshot, dtSeconds);
+    this.reprojectChunksIfNeeded();
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds, ambientGrade);
     this.renderWeather(snapshot, dtSeconds);
     this.renderAnimatedWater(snapshot, dtSeconds, ambientGrade);
@@ -774,7 +1002,7 @@ export class IsometricRenderer {
       shadowParams,
       snapshot,
       this.builtChunks.values(),
-      this.getViewBounds(280),
+      this.getGroundViewBounds(280),
     );
     renderInteriorWallAo(
       this.interiorAoLayer,
@@ -783,6 +1011,7 @@ export class IsometricRenderer {
       this.visibleTilesSet,
       this.exploredTilesSet,
       this.litRoomsSet,
+      this.projection,
     );
     this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(ambientGrade);
@@ -796,7 +1025,7 @@ export class IsometricRenderer {
       weatherKind,
       weatherIntensity,
       snapshot.visibility.currentBuildingId !== null,
-      this.getViewBounds(240),
+      this.getGroundViewBounds(240),
       this.app.screen.width,
       this.app.screen.height,
     );
@@ -813,13 +1042,37 @@ export class IsometricRenderer {
   }
 
   private getViewBounds(pad = 220): WorldBounds {
+    const camWorld = tileToWorld(this.camTx, this.camTy, 0, this.projection);
     const halfW = this.app.screen.width / (2 * this.zoom);
     const halfH = this.app.screen.height / (2 * this.zoom);
+    const roofPadY = 120 * this.projection.zScale;
     return {
-      minX: this.camX - halfW - pad,
-      maxX: this.camX + halfW + pad,
-      minY: this.camY - halfH - pad,
-      maxY: this.camY + halfH + pad,
+      minX: camWorld.x - halfW - pad,
+      maxX: camWorld.x + halfW + pad,
+      minY: camWorld.y - halfH - pad - roofPadY,
+      maxY: camWorld.y + halfH + pad + roofPadY,
+    };
+  }
+
+  /**
+   * Computes the visible bounding box in default-isometric groundPlaneInner coordinates
+   * by back-projecting the 4 viewport corners through the active camera projection.
+   */
+  private getGroundViewBounds(pad = 240): WorldBounds {
+    const view = this.getViewBounds(pad);
+    const c0 = worldToTileFloat(view.minX, view.minY, this.projection);
+    const c1 = worldToTileFloat(view.maxX, view.minY, this.projection);
+    const c2 = worldToTileFloat(view.maxX, view.maxY, this.projection);
+    const c3 = worldToTileFloat(view.minX, view.maxY, this.projection);
+    const g0 = tileToWorld(c0.x, c0.y, 0, DEFAULT_PROJECTION);
+    const g1 = tileToWorld(c1.x, c1.y, 0, DEFAULT_PROJECTION);
+    const g2 = tileToWorld(c2.x, c2.y, 0, DEFAULT_PROJECTION);
+    const g3 = tileToWorld(c3.x, c3.y, 0, DEFAULT_PROJECTION);
+    return {
+      minX: Math.min(g0.x, g1.x, g2.x, g3.x) - 64,
+      maxX: Math.max(g0.x, g1.x, g2.x, g3.x) + 64,
+      minY: Math.min(g0.y, g1.y, g2.y, g3.y) - 64,
+      maxY: Math.max(g0.y, g1.y, g2.y, g3.y) + 64,
     };
   }
 
@@ -898,7 +1151,7 @@ export class IsometricRenderer {
     const depthItems: Array<Container | Sprite | Graphics | Text> = [];
     const interiorFloors = new Map<
       string,
-      { sprite: Sprite; buildingId: string | null; roomKind: RoomKind }
+      { tx: number; ty: number; sprite: Sprite; buildingId: string | null; roomKind: RoomKind }
     >();
     const edges: DynamicEdgeRef[] = [];
     const rugItems: Array<Container | Sprite | Graphics> = [];
@@ -918,16 +1171,33 @@ export class IsometricRenderer {
     const originTx = chunk.cx * CHUNK_SIZE;
     const originTy = chunk.cy * CHUNK_SIZE;
 
-    // Precompute world-space bounding box of this 24x24 isometric chunk for O(1) frustum culling
-    const cNW = tileToWorld(originTx, originTy);
-    const cNE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy);
-    const cSE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy + CHUNK_SIZE - 1);
-    const cSW = tileToWorld(originTx, originTy + CHUNK_SIZE - 1);
-    const worldBounds: WorldBounds = {
+    // Precompute default-isometric ground-plane bounds for groundPlaneInner culling
+    const cNW = tileToWorld(originTx, originTy, 0, DEFAULT_PROJECTION);
+    const cNE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy, 0, DEFAULT_PROJECTION);
+    const cSE = tileToWorld(
+      originTx + CHUNK_SIZE - 1,
+      originTy + CHUNK_SIZE - 1,
+      0,
+      DEFAULT_PROJECTION,
+    );
+    const cSW = tileToWorld(originTx, originTy + CHUNK_SIZE - 1, 0, DEFAULT_PROJECTION);
+    const groundBounds: WorldBounds = {
       minX: Math.min(cNW.x, cNE.x, cSE.x, cSW.x) - 64,
       maxX: Math.max(cNW.x, cNE.x, cSE.x, cSW.x) + 64,
       minY: Math.min(cNW.y, cNE.y, cSE.y, cSW.y) - 96,
       maxY: Math.max(cNW.y, cNE.y, cSE.y, cSW.y) + 64,
+    };
+    // Compute worldBounds under active projection so chunks streamed while rotated are never falsely culled
+    const wNW = tileToWorld(originTx, originTy, 0, this.projection);
+    const wNE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy, 0, this.projection);
+    const wSE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy + CHUNK_SIZE - 1, 0, this.projection);
+    const wSW = tileToWorld(originTx, originTy + CHUNK_SIZE - 1, 0, this.projection);
+    const topPad = 96 * this.projection.zScale + 64;
+    const worldBounds: WorldBounds = {
+      minX: Math.min(wNW.x, wNE.x, wSE.x, wSW.x) - 64,
+      maxX: Math.max(wNW.x, wNE.x, wSE.x, wSW.x) + 64,
+      minY: Math.min(wNW.y, wNE.y, wSE.y, wSW.y) - topPad,
+      maxY: Math.max(wNW.y, wNE.y, wSE.y, wSW.y) + 64,
     };
 
     // 1. Floor sprites split into baked outdoorGroundContainer + dynamic FoW interiorGroundContainer
@@ -936,7 +1206,7 @@ export class IsometricRenderer {
         const tx = originTx + lx;
         const ty = originTy + ly;
         const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
-        const pos = tileToWorld(tx, ty);
+        const pos = tileToWorld(tx, ty, 0, DEFAULT_PROJECTION);
         const tKey = tileKey(tx, ty);
 
         const floorSprite = new Sprite(atlas.getFloor(kind, tx, ty));
@@ -951,6 +1221,8 @@ export class IsometricRenderer {
           interiorGroundContainer.addChild(floorSprite);
           const ownerBuilding = findBuildingForTile(chunk.buildings, tx, ty);
           interiorFloors.set(tKey, {
+            tx,
+            ty,
             sprite: floorSprite,
             buildingId: ownerBuilding?.id ?? null,
             roomKind,
@@ -1050,7 +1322,7 @@ export class IsometricRenderer {
     this.groundLayer.addChild(outdoorGroundContainer);
     if (outdoorGroundContainer.children.length > 0) {
       outdoorGroundContainer.cacheAsTexture({
-        resolution: 1,
+        resolution: 2,
         antialias: false,
         scaleMode: 'linear',
       });
@@ -1131,12 +1403,12 @@ export class IsometricRenderer {
     const streetLights: StreetLightAnchor[] = [];
     const waterProps: AnimatedWaterProp[] = [];
 
-    // 2. Edge walls, doors, and windows (multi-building aware + architectural material textures)
+    // 2. Edge walls, doors, and windows (multi-building aware + 360° affine rectangular wall sprites)
     for (const [tKey, tileEdges] of Object.entries(chunk.edges)) {
       const [sx, sy] = tKey.split(',');
       const tx = Number(sx);
       const ty = Number(sy);
-      const pos = tileToWorld(tx, ty);
+      const pos = tileToWorld(tx, ty, 0, this.projection);
 
       for (const side of ['north', 'west'] as const) {
         const edgeKind = tileEdges[side];
@@ -1148,21 +1420,27 @@ export class IsometricRenderer {
           ? (match.building.style?.facadeColor ?? FACADE_TINT[match.building.palette])
           : TINT_VISIBLE;
         const cityId = match.building?.cityId ?? getCityAtTile(tx, ty).id;
-        const isExterior = match.isExteriorFront || match.isExteriorBack;
-        const material = resolveBuildingWallMaterial(match.building, cityId, isExterior);
+        const material = resolveBuildingWallMaterial(match.building, cityId, match.isExterior);
 
-        const sprite = new Sprite(this.getEdgeTexture(edgeKind, side, false, material));
-        sprite.anchor.set(0.5, 80 / 96);
-        sprite.width = 64;
-        sprite.height = 96;
-        sprite.position.set(pos.x, pos.y);
-        sprite.zIndex = (tx + ty) * 10 - 2;
+        const sprite = new Sprite(this.getRectEdgeTexture(edgeKind, false, material));
+        sprite.anchor.set(0, 0);
         this.depthLayer.addChild(sprite);
         depthItems.push(sprite);
 
+        const outSign: 1 | -1 =
+          side === 'north' ? (match.outNy < 0 ? -1 : 1) : match.outNx < 0 ? -1 : 1;
+
         let overlay: Graphics | null = null;
-        if (match.building && match.isExteriorFront) {
-          overlay = createEdgeStyleOverlay(edgeKind, side, match.building, tx, ty);
+        if (match.building && match.isExterior) {
+          overlay = createEdgeStyleOverlay(
+            edgeKind,
+            side,
+            match.building,
+            tx,
+            ty,
+            this.projection,
+            outSign,
+          );
           if (overlay) {
             this.depthLayer.addChild(overlay);
             depthItems.push(overlay);
@@ -1173,38 +1451,48 @@ export class IsometricRenderer {
         if (edgeKind !== 'wall') {
           stateOverlay = new Graphics();
           stateOverlay.position.set(pos.x, pos.y);
-          stateOverlay.zIndex = (tx + ty) * 10 - 1.4;
           stateOverlay.visible = false;
           this.depthLayer.addChild(stateOverlay);
           depthItems.push(stateOverlay);
         }
 
-        if (edgeKind === 'window' && match.isExteriorFront && match.building) {
-          const intTx = side === 'west' ? tx - 1 : tx;
-          const intTy = side === 'north' ? ty - 1 : ty;
+        if (edgeKind === 'window' && match.isExterior && match.building) {
+          const intTx = side === 'west' ? tx - (match.outNx > 0 ? 1 : 0) : tx;
+          const intTy = side === 'north' ? ty - (match.outNy > 0 ? 1 : 0) : ty;
           const intRoom = chunk.rooms[tileKey(intTx, intTy)];
           const rKey = intRoom ? roomKey(match.building.id, intRoom) : null;
-          const { panePoly, spillX, spillY } = getWindowLightWorldPos(side, tx, ty);
+          const wlProj = IsometricRenderer.computeWindowLightProjection(
+            tx,
+            ty,
+            side,
+            match.outNx,
+            match.outNy,
+            this.projection,
+          );
           windowLights.push({
             tx,
             ty,
             side,
+            outNx: match.outNx,
+            outNy: match.outNy,
             eKey: edgeKey(tx, ty, side),
             buildingId: match.building.id,
             isPlayerHome: match.building.kind === 'player_home',
             isCommercial: !isResidentialBuildingKind(match.building.kind),
             rKey,
-            panePoly,
-            spillX,
-            spillY,
+            panePoly: wlProj.panePoly,
+            spillX: wlProj.spillX,
+            spillY: wlProj.spillY,
             lateNightHash: Math.abs((tx * 31 + ty * 17) % 100),
           });
         }
 
-        edges.push({
+        const edgeRef: DynamicEdgeRef = {
           tx,
           ty,
           side,
+          edgeKind,
+          building: match.building,
           sprite,
           overlay,
           stateOverlay,
@@ -1213,15 +1501,19 @@ export class IsometricRenderer {
           material,
           buildingId: match.building?.id ?? null,
           facadeTint,
-          isExteriorFront: match.isExteriorFront,
-          isExteriorBack: match.isExteriorBack,
-        });
+          isExterior: match.isExterior,
+          outNx: match.outNx,
+          outNy: match.outNy,
+          outSign,
+        };
+        IsometricRenderer.applyEdgeTransform(edgeRef, this.projection);
+        edges.push(edgeRef);
       }
     }
 
-    // 3. Furniture props inside buildings (25 kinds; floor-level rugs mount to rugLayer)
+    // 3. Furniture props inside buildings (all 25 kinds procedural 3D; floor-level rugs mount to rugLayer)
     for (const prop of chunk.furniture) {
-      const visual = createFurnitureVisual(prop, atlas, PROP_LABEL_STYLE);
+      const visual = createFurnitureVisual(prop, atlas, PROP_LABEL_STYLE, this.projection);
       if (visual.isFloorLevel) {
         this.rugLayer.addChild(visual.root);
         rugItems.push(visual.root);
@@ -1243,92 +1535,67 @@ export class IsometricRenderer {
     // 4. Independent 3D roof containers + garden decorations per building
     for (const b of chunk.buildings) {
       const roofContainer = new Container();
-      roofContainer.zIndex = (b.maxTx + b.maxTy) * 10;
+      const d0 = tileDepth(b.minTx, b.minTy, this.projection, 0);
+      const d1 = tileDepth(b.maxTx, b.minTy, this.projection, 0);
+      const d2 = tileDepth(b.maxTx, b.maxTy, this.projection, 0);
+      const d3 = tileDepth(b.minTx, b.maxTy, this.projection, 0);
+      roofContainer.zIndex = Math.max(d0, d1, d2, d3);
       const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
       const theme = BUILDING_ARCHETYPE_THEME[b.kind];
 
       if (theme.roofType === 'pitched_residential') {
-        const pitchedHandle = buildPitchedResidentialRoof(roofContainer, b, cityId, chunk.rooms);
-        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, pitchedHandle, rooftopFlags);
+        const pitchedHandle = buildPitchedResidentialRoof(
+          roofContainer,
+          b,
+          cityId,
+          chunk.rooms,
+          this.projection,
+        );
+        decorateBuildingRoof(
+          roofContainer,
+          b,
+          cityId,
+          chunk.rooms,
+          pitchedHandle,
+          rooftopFlags,
+          this.projection,
+        );
       } else {
-        // Commercial / civic weathered tar & gravel flat roof + 3D parapet & props
-        const flatRoofTex = atlas.getFlatRoof(resolveFlatRoofVariant(b.kind));
-        let hasInteriorRooms = false;
-        for (let ty = b.minTy; ty <= b.maxTy && !hasInteriorRooms; ty += 1) {
-          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-            if (chunk.rooms[tileKey(tx, ty)] !== undefined) {
-              hasInteriorRooms = true;
-              break;
-            }
-          }
-        }
-        for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
-          for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-            if (hasInteriorRooms && chunk.rooms[tileKey(tx, ty)] === undefined) {
-              continue;
-            }
-            const pos = tileToWorld(tx, ty);
-            const roofTile = new Sprite(flatRoofTex);
-            roofTile.anchor.set(0.5, 0.5);
-            roofTile.width = 64;
-            roofTile.height = 32;
-            roofTile.position.set(pos.x, pos.y - 44);
-            roofContainer.addChild(roofTile);
-          }
-        }
-        decorateBuildingRoof(roofContainer, b, cityId, chunk.rooms, undefined, rooftopFlags);
+        decorateBuildingRoof(
+          roofContainer,
+          b,
+          cityId,
+          chunk.rooms,
+          undefined,
+          rooftopFlags,
+          this.projection,
+        );
       }
 
       // Render garden variety (flowerbeds, hedges, stone path, ornamental trees) in front yard
+      let gardenGraphics: Graphics | null = null;
       if (b.style && b.style.gardenStyle !== 'lawn') {
-        const gardenG = new Graphics();
-        const doorPos = tileToWorld(b.doorTile.tx, b.doorTile.ty);
-        const leftYard = tileToWorld(b.minTx, b.maxTy + 1);
-        const rightYard = tileToWorld(b.maxTx, b.maxTy + 1);
-
-        if (b.style.gardenStyle === 'flowerbed') {
-          for (const [fx, fy, c] of [
-            [leftYard.x - 6, leftYard.y - 2, 0xf43f5e],
-            [leftYard.x + 2, leftYard.y + 2, 0xfbbf24],
-            [rightYard.x - 4, rightYard.y - 1, 0xa855f7],
-            [rightYard.x + 5, rightYard.y + 3, 0xfb7185],
-          ] as const) {
-            gardenG.circle(fx, fy, 4).fill(0x166534);
-            gardenG.circle(fx, fy - 1, 2.2).fill(c);
-          }
-        } else if (b.style.gardenStyle === 'hedges') {
-          gardenG.ellipse(leftYard.x, leftYard.y, 12, 5.5).fill(0x15803d);
-          gardenG.ellipse(leftYard.x, leftYard.y - 3, 10, 4.5).fill(0x22c55e);
-          gardenG.ellipse(rightYard.x, rightYard.y, 12, 5.5).fill(0x15803d);
-          gardenG.ellipse(rightYard.x, rightYard.y - 3, 10, 4.5).fill(0x22c55e);
-        } else if (b.style.gardenStyle === 'stone_path') {
-          gardenG.ellipse(doorPos.x, doorPos.y, 9, 4.5).fill({ color: 0xcbd5e1, alpha: 0.78 });
-          gardenG.ellipse(doorPos.x - 10, doorPos.y + 5, 6, 3).fill({ color: 0x94a3b8, alpha: 0.7 });
-        } else if (b.style.gardenStyle === 'trees') {
-          gardenG.ellipse(leftYard.x, leftYard.y + 1, 9, 4).fill({ color: 0x020617, alpha: 0.25 });
-          gardenG.rect(leftYard.x - 2, leftYard.y - 12, 4, 12).fill(0x78350f);
-          gardenG.circle(leftYard.x, leftYard.y - 17, 10).fill(0x166534);
-          gardenG.circle(leftYard.x - 3, leftYard.y - 20, 7).fill(0x22c55e);
-        }
-
-        gardenG.zIndex = (b.minTx + b.maxTy + 1) * 10 + 1;
-        this.depthLayer.addChild(gardenG);
-        depthItems.push(gardenG);
+        gardenGraphics = new Graphics();
+        drawBuildingGarden(gardenGraphics, b, this.projection);
+        this.depthLayer.addChild(gardenGraphics);
+        depthItems.push(gardenGraphics);
       }
 
-      const groundDetails = createBuildingGroundDetails(b);
-      this.depthLayer.addChild(groundDetails);
-      depthItems.push(groundDetails);
+      const groundDetails = createBuildingGroundDetails(b, this.projection);
+      this.depthLayer.addChild(groundDetails.stoop, groundDetails.downspout, groundDetails.meter);
+      depthItems.push(groundDetails.stoop, groundDetails.downspout, groundDetails.meter);
 
       if (!isResidentialBuildingKind(b.kind)) {
         const signTx = (b.minTx + b.maxTx) / 2;
         const signTy = b.kind === 'gas_station' ? b.maxTy + 1.55 : b.maxTy + 0.45;
-        const frontCenter = tileToWorld(signTx, signTy);
+        const frontCenter = tileToWorld(signTx, signTy, 46, this.projection);
         signLights.push({
+          signTx,
+          signTy,
           groundTx: Math.round(signTx),
           groundTy: Math.round(signTy + 0.7),
           x: frontCenter.x,
-          y: frontCenter.y - 46,
+          y: frontCenter.y,
           rx: 32,
           ry: 12,
           color: theme.signBorder,
@@ -1336,50 +1603,80 @@ export class IsometricRenderer {
         });
       }
 
+      const anchorTx = (b.minTx + b.maxTx) * 0.5;
+      const anchorTy = (b.minTy + b.maxTy) * 0.5;
+      const anchorWorld = tileToWorld(anchorTx, anchorTy, 0, this.projection);
+
       this.roofLayer.addChild(roofContainer);
-      const roofRef: BuildingRoofRef = { buildingId: b.id, container: roofContainer, alpha: 1 };
+      const roofRef: BuildingRoofRef = {
+        buildingId: b.id,
+        building: b,
+        cityId,
+        minTx: b.minTx,
+        maxTx: b.maxTx,
+        minTy: b.minTy,
+        maxTy: b.maxTy,
+        anchorTx,
+        anchorTy,
+        builtOriginX: anchorWorld.x,
+        builtOriginY: anchorWorld.y,
+        container: roofContainer,
+        groundDetails,
+        gardenGraphics,
+        alpha: 1,
+      };
       roofs.push(roofRef);
       roofByBuildingId.set(b.id, roofRef);
     }
 
-    // 5. Street props, perimeter fences/hedges, and park landmarks (Y-sorted in depthLayer)
+    // 5. Street props, perimeter fences/hedges, and park landmarks (depth-sorted in depthLayer)
+    const streetPropEntries: Array<{ prop: StreetProp; visual: Container | Sprite | Graphics }> = [];
     const streetPropVisuals = new Map<
       string,
       { root: Container | Sprite | Graphics; interactive: boolean }
     >();
     for (const prop of chunk.streetProps ?? []) {
-      const item = createStreetPropVisual(prop, atlas.materials.props, waterProps);
+      const item = createStreetPropVisual(prop, atlas.materials.props, waterProps, this.projection);
       this.depthLayer.addChild(item);
       depthItems.push(item);
+      streetPropEntries.push({ prop, visual: item });
       if (prop.interactive) {
         streetPropVisuals.set(prop.id, { root: item, interactive: true });
       }
       if (prop.kind === 'streetlamp') {
-        const pos = tileToWorld(prop.tx, prop.ty);
-        const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
+        const [armU, armV] = facingToLightArm(prop.facing);
+        const headDelta = projectTileDelta(armU, armV, 46, this.projection);
         streetLights.push({
           tx: prop.tx,
           ty: prop.ty,
           x: pos.x,
           y: pos.y,
-          headX: pos.x + armDir * 9,
-          headY: pos.y - 45,
+          headX: pos.x + headDelta.x,
+          headY: pos.y + headDelta.y,
+          armU,
+          armV,
+          headHeight: 46,
           kind: 'streetlamp',
         });
       } else if (prop.kind === 'lantern_post') {
-        const pos = tileToWorld(prop.tx, prop.ty);
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
         streetLights.push({
           tx: prop.tx,
           ty: prop.ty,
           x: pos.x,
           y: pos.y,
           headX: pos.x,
-          headY: pos.y - 34,
+          headY: pos.y - 34 * this.projection.zScale,
+          armU: 0,
+          armV: 0,
+          headHeight: 34,
           kind: 'lantern_post',
         });
       } else if (prop.kind === 'traffic_light') {
-        const pos = tileToWorld(prop.tx, prop.ty);
-        const armDir = prop.facing === 'W' || prop.facing === 'S' ? -1 : 1;
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
+        const [armU, armV] = facingToLightArm(prop.facing);
+        const armDelta = projectTileDelta(armU, armV, 0, this.projection);
         const axis: TrafficLightAxis =
           prop.metadata?.axis === 'ns' || prop.metadata?.axis === 'ew'
             ? prop.metadata.axis
@@ -1391,34 +1688,42 @@ export class IsometricRenderer {
           ty: prop.ty,
           x: pos.x,
           y: pos.y,
-          lensX: pos.x + armDir * 9,
-          lensRedY: pos.y - 45.5,
-          lensYellowY: pos.y - 41,
-          lensGreenY: pos.y - 36.5,
+          armU,
+          armV,
+          lensX: pos.x + armDelta.x,
+          lensRedY: pos.y + armDelta.y - 45.5 * this.projection.zScale,
+          lensYellowY: pos.y + armDelta.y - 41 * this.projection.zScale,
+          lensGreenY: pos.y + armDelta.y - 36.5 * this.projection.zScale,
           axis,
         });
       } else if (prop.kind === 'vending_machine') {
-        const pos = tileToWorld(prop.tx, prop.ty);
-        const scr = isoLocal(pos.x, pos.y, -0.03, 0.19, 17);
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
+        const delta = projectTileDelta(-0.03, 0.19, 17, this.projection);
         kioskLights.push({
           tx: prop.tx,
           ty: prop.ty,
           x: pos.x,
           y: pos.y,
-          screenX: scr[0],
-          screenY: scr[1],
+          localU: -0.03,
+          localV: 0.19,
+          localZ: 17,
+          screenX: pos.x + delta.x,
+          screenY: pos.y + delta.y,
           color: 0x7dd3fc,
         });
       } else if (prop.kind === 'atm') {
-        const pos = tileToWorld(prop.tx, prop.ty);
-        const scr = isoLocal(pos.x, pos.y, 0, 0.19, 17.5);
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
+        const delta = projectTileDelta(0, 0.19, 17.5, this.projection);
         kioskLights.push({
           tx: prop.tx,
           ty: prop.ty,
           x: pos.x,
           y: pos.y,
-          screenX: scr[0],
-          screenY: scr[1],
+          localU: 0,
+          localV: 0.19,
+          localZ: 17.5,
+          screenX: pos.x + delta.x,
+          screenY: pos.y + delta.y,
           color: 0x38bdf8,
         });
       } else if (
@@ -1427,7 +1732,7 @@ export class IsometricRenderer {
         prop.kind === 'flowering_tree' ||
         prop.kind === 'hedge'
       ) {
-        const pos = tileToWorld(prop.tx, prop.ty);
+        const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
         windSwayProps.push({
           target: item,
           x: pos.x,
@@ -1438,11 +1743,13 @@ export class IsometricRenderer {
       }
     }
 
-    // 6. Ambient parked vehicles (Y-sorted in depthLayer)
+    // 6. Ambient parked vehicles (depth-sorted in depthLayer)
+    const parkedVehicles: Array<{ vehicle: ParkedVehicle; graphics: Graphics }> = [];
     for (const vehicle of chunk.parkedVehicles ?? []) {
-      const item = createParkedVehicleVisual(vehicle);
+      const item = createParkedVehicleVisual(vehicle, this.projection);
       this.depthLayer.addChild(item);
       depthItems.push(item);
+      parkedVehicles.push({ vehicle, graphics: item });
     }
 
     const buildingShadowCasters = extractBuildingShadowCasters(chunk.buildings, chunk.rooms);
@@ -1450,9 +1757,17 @@ export class IsometricRenderer {
     const parkedVehicleCasters = extractParkedVehicleCasters(chunk.parkedVehicles);
     const interiorAoEdges = extractInteriorAoEdges(edges, chunk.rooms);
 
+    const geomBinKey = `${Math.round((this.projection.yaw * 36) / Math.PI)}:${Math.round((this.projection.pitch * 36) / Math.PI)}`;
+
     return {
       chunk,
+      groundBounds,
       worldBounds,
+      lastProjectedYaw: this.projection.yaw,
+      lastProjectedPitch: this.projection.pitch,
+      lastGeomBinKey: geomBinKey,
+      lastTier2Yaw: this.projection.yaw,
+      lastTier2Pitch: this.projection.pitch,
       outdoorGroundContainer,
       interiorGroundContainer,
       decalGraphics,
@@ -1463,7 +1778,9 @@ export class IsometricRenderer {
       interiorFloors,
       edges,
       furniture,
+      streetPropEntries,
       streetPropVisuals,
+      parkedVehicles,
       streetLights,
       trafficLights,
       kioskLights,
@@ -1485,14 +1802,12 @@ export class IsometricRenderer {
     };
   }
 
-  private getEdgeTexture(
+  private getRectEdgeTexture(
     kind: EdgeKind,
-    side: 'north' | 'west',
     cutaway: boolean,
     material: WallMaterialKind,
-  ) {
+  ): Texture {
     const atlas = this.atlas!;
-    const s = side === 'north' ? 'n' : 'w';
     let mode: WallEdgeMode = 'wall';
     if (cutaway && (kind === 'wall' || kind === 'window')) {
       mode = 'wall_cut';
@@ -1503,7 +1818,380 @@ export class IsometricRenderer {
     } else if (kind === 'window') {
       mode = 'window';
     }
-    return atlas.getWall(material, mode, s);
+    return atlas.getRectWall(material, mode);
+  }
+
+  private static applyEdgeTransform(ref: DynamicEdgeRef, proj: CameraProjection): void {
+    const startTx = ref.tx - 0.5;
+    const startTy = ref.side === 'north' ? ref.ty - 0.5 : ref.ty + 0.5;
+    const endTx = ref.side === 'north' ? ref.tx + 0.5 : ref.tx - 0.5;
+    const endTy = ref.ty - 0.5;
+
+    const tf = computeWallAffineTransform(
+      startTx,
+      startTy,
+      endTx,
+      endTy,
+      48,
+      WALL_RECT_TEX_W,
+      WALL_RECT_TEX_H,
+      proj,
+    );
+
+    const midTx = ref.side === 'west' ? ref.tx - 0.5 : ref.tx;
+    const midTy = ref.side === 'north' ? ref.ty - 0.5 : ref.ty;
+    const baseZ = tileDepth(midTx, midTy, proj, 6);
+
+    ref.sprite.position.set(tf.x, tf.y);
+    ref.sprite.rotation = 0;
+    ref.sprite.skew.set(0, tf.skewY);
+    ref.sprite.scale.set(tf.scaleX, tf.scaleY);
+    ref.sprite.zIndex = baseZ;
+
+    const tilePos = tileToWorld(ref.tx, ref.ty, 0, proj);
+    if (ref.overlay) {
+      ref.overlay.position.set(tilePos.x, tilePos.y);
+      ref.overlay.zIndex = baseZ + 0.01;
+    }
+    if (ref.stateOverlay) {
+      ref.stateOverlay.position.set(tilePos.x, tilePos.y);
+      ref.stateOverlay.zIndex = baseZ + 0.02;
+    }
+  }
+
+  private static computeWindowLightProjection(
+    tx: number,
+    ty: number,
+    side: 'north' | 'west',
+    outNx: number,
+    outNy: number,
+    proj: CameraProjection,
+  ): { panePoly: number[]; spillX: number; spillY: number } {
+    const startTx = side === 'north' ? tx - 0.5 + 0.22 : tx - 0.5;
+    const startTy = side === 'north' ? ty - 0.5 : ty + 0.5 - 0.22;
+    const endTx = side === 'north' ? tx - 0.5 + 0.78 : tx - 0.5;
+    const endTy = side === 'north' ? ty - 0.5 : ty + 0.5 - 0.78;
+    const b0 = tileToWorld(startTx, startTy, 15, proj);
+    const b1 = tileToWorld(endTx, endTy, 15, proj);
+    const t1 = tileToWorld(endTx, endTy, 32, proj);
+    const t0 = tileToWorld(startTx, startTy, 32, proj);
+    const midTx = (side === 'west' ? tx - 0.5 : tx) + outNx * 0.42;
+    const midTy = (side === 'north' ? ty - 0.5 : ty) + outNy * 0.42;
+    const spill = tileToWorld(midTx, midTy, 0, proj);
+    return {
+      panePoly: [b0.x, b0.y, b1.x, b1.y, t1.x, t1.y, t0.x, t0.y],
+      spillX: spill.x,
+      spillY: spill.y,
+    };
+  }
+
+  private reprojectChunksIfNeeded(): void {
+    const proj = this.projection;
+    const yaw = proj.yaw;
+    const pitch = proj.pitch;
+    const geomBinKey = `${Math.round((yaw * 36) / Math.PI)}:${Math.round((pitch * 36) / Math.PI)}`;
+    const cameraSettled =
+      Math.abs(shortestAngleDelta(this.yaw, this.targetYaw)) < 1e-4 &&
+      Math.abs(this.pitch - this.targetPitch) < 1e-4;
+    const isActivelyDragging = this.isOrbitDragging || this.activePointers.size >= 2;
+    const atlas = this.atlas;
+    const pitchScaleY = 0.5 * (0.48 + 0.52 * proj.zScale);
+    const labelOffsetY = 26 * Math.max(0.35, proj.zScale);
+
+    for (const built of this.builtChunks.values()) {
+      const needsTier1 = built.lastProjectedYaw !== yaw || built.lastProjectedPitch !== pitch;
+      const needsSettleFlush =
+        !needsTier1 &&
+        !isActivelyDragging &&
+        cameraSettled &&
+        (built.lastTier2Yaw !== yaw || built.lastTier2Pitch !== pitch);
+      if (!needsTier1 && !needsSettleFlush) {
+        continue;
+      }
+
+      if (needsTier1) {
+        built.lastProjectedYaw = yaw;
+        built.lastProjectedPitch = pitch;
+
+        const originTx = built.chunk.cx * CHUNK_SIZE;
+        const originTy = built.chunk.cy * CHUNK_SIZE;
+        const cNW = tileToWorld(originTx, originTy, 0, proj);
+        const cNE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy, 0, proj);
+        const cSE = tileToWorld(originTx + CHUNK_SIZE - 1, originTy + CHUNK_SIZE - 1, 0, proj);
+        const cSW = tileToWorld(originTx, originTy + CHUNK_SIZE - 1, 0, proj);
+        const topPad = 96 * proj.zScale + 64;
+        built.worldBounds.minX = Math.min(cNW.x, cNE.x, cSE.x, cSW.x) - 64;
+        built.worldBounds.maxX = Math.max(cNW.x, cNE.x, cSE.x, cSW.x) + 64;
+        built.worldBounds.minY = Math.min(cNW.y, cNE.y, cSE.y, cSW.y) - topPad;
+        built.worldBounds.maxY = Math.max(cNW.y, cNE.y, cSE.y, cSW.y) + 64;
+
+        // Tier 1 (O(1) transforms every angle tick): walls, roofs/details/gardens, lights, furniture, street props, parked cars
+        for (let i = 0; i < built.edges.length; i += 1) {
+          IsometricRenderer.applyEdgeTransform(built.edges[i]!, proj);
+        }
+
+        for (let i = 0; i < built.roofs.length; i += 1) {
+          const roof = built.roofs[i]!;
+          const curAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
+          const dx = curAnchor.x - roof.builtOriginX;
+          const dy = curAnchor.y - roof.builtOriginY;
+          roof.container.position.set(dx, dy);
+          const d0 = tileDepth(roof.minTx, roof.minTy, proj, 0);
+          const d1 = tileDepth(roof.maxTx, roof.minTy, proj, 0);
+          const d2 = tileDepth(roof.maxTx, roof.maxTy, proj, 0);
+          const d3 = tileDepth(roof.minTx, roof.maxTy, proj, 0);
+          roof.container.zIndex = Math.max(d0, d1, d2, d3);
+
+          roof.groundDetails.stoop.position.set(dx, dy);
+          roof.groundDetails.downspout.position.set(dx, dy);
+          roof.groundDetails.meter.position.set(dx, dy);
+          updateBuildingGroundDetailsZIndex(roof.groundDetails, roof.building, proj);
+
+          if (roof.gardenGraphics) {
+            roof.gardenGraphics.position.set(dx, dy);
+            roof.gardenGraphics.zIndex = tileDepth(
+              (roof.minTx + roof.maxTx) * 0.5,
+              roof.maxTy + 1,
+              proj,
+              4.2,
+            );
+          }
+        }
+
+        for (let i = 0; i < built.windowLights.length; i += 1) {
+          const wl = built.windowLights[i]!;
+          const wlProj = IsometricRenderer.computeWindowLightProjection(
+            wl.tx,
+            wl.ty,
+            wl.side,
+            wl.outNx,
+            wl.outNy,
+            proj,
+          );
+          wl.panePoly = wlProj.panePoly;
+          wl.spillX = wlProj.spillX;
+          wl.spillY = wlProj.spillY;
+        }
+
+        for (let i = 0; i < built.signLights.length; i += 1) {
+          const sg = built.signLights[i]!;
+          const p = tileToWorld(sg.signTx, sg.signTy, 46, proj);
+          sg.x = p.x;
+          sg.y = p.y;
+        }
+
+        for (let i = 0; i < built.streetLights.length; i += 1) {
+          const sl = built.streetLights[i]!;
+          const p = tileToWorld(sl.tx, sl.ty, 0, proj);
+          const headDelta = projectTileDelta(sl.armU, sl.armV, sl.headHeight, proj);
+          sl.x = p.x;
+          sl.y = p.y;
+          sl.headX = p.x + headDelta.x;
+          sl.headY = p.y + headDelta.y;
+        }
+
+        for (let i = 0; i < built.trafficLights.length; i += 1) {
+          const tl = built.trafficLights[i]!;
+          const p = tileToWorld(tl.tx, tl.ty, 0, proj);
+          const armDelta = projectTileDelta(tl.armU, tl.armV, 0, proj);
+          tl.x = p.x;
+          tl.y = p.y;
+          tl.lensX = p.x + armDelta.x;
+          tl.lensRedY = p.y + armDelta.y - 45.5 * proj.zScale;
+          tl.lensYellowY = p.y + armDelta.y - 41 * proj.zScale;
+          tl.lensGreenY = p.y + armDelta.y - 36.5 * proj.zScale;
+        }
+
+        for (let i = 0; i < built.kioskLights.length; i += 1) {
+          const kl = built.kioskLights[i]!;
+          const p = tileToWorld(kl.tx, kl.ty, 0, proj);
+          const delta = projectTileDelta(kl.localU, kl.localV, kl.localZ, proj);
+          kl.x = p.x;
+          kl.y = p.y;
+          kl.screenX = p.x + delta.x;
+          kl.screenY = p.y + delta.y;
+        }
+
+        // O(1) repositioning + zIndex for all non-floor interior furniture
+        for (let i = 0; i < built.furniture.length; i += 1) {
+          const visual = built.furniture[i]!;
+          if (visual.isFloorLevel) {
+            continue;
+          }
+          const pos = tileToWorld(visual.prop.tx, visual.prop.ty, 0, proj);
+          visual.root.position.set(pos.x, pos.y);
+          visual.root.zIndex = tileDepth(visual.prop.tx, visual.prop.ty, proj, 4);
+          if (visual.label) {
+            visual.label.position.set(pos.x, pos.y - labelOffsetY);
+            visual.label.zIndex = tileDepth(visual.prop.tx, visual.prop.ty, proj, 8);
+          }
+          if (visual.effectOverlay) {
+            visual.effectOverlay.position.set(pos.x, pos.y);
+            visual.effectOverlay.zIndex = tileDepth(visual.prop.tx, visual.prop.ty, proj, 4.5);
+          }
+        }
+
+        // O(1) repositioning + zIndex for all street props (both radial billboards & directional 3D props)
+        for (let i = 0; i < built.streetPropEntries.length; i += 1) {
+          const entry = built.streetPropEntries[i]!;
+          const p = tileToWorld(entry.prop.tx, entry.prop.ty, 0, proj);
+          entry.visual.position.set(p.x, p.y);
+          entry.visual.zIndex = getStreetPropZIndex(entry.prop, proj);
+          if (isRadialBillboardStreetProp(entry.prop.kind) && entry.visual instanceof Sprite) {
+            entry.visual.scale.set(0.5, pitchScaleY);
+          }
+        }
+
+        // O(1) repositioning + zIndex for all parked vehicles
+        for (let i = 0; i < built.parkedVehicles.length; i += 1) {
+          const pv = built.parkedVehicles[i]!;
+          const p = tileToWorld(pv.vehicle.tx, pv.vehicle.ty, 0, proj);
+          pv.graphics.position.set(p.x, p.y);
+          pv.graphics.zIndex = tileDepth(pv.vehicle.tx, pv.vehicle.ty, proj, 6.2);
+        }
+      }
+
+      // Tier 2 (quantized ~5° bins during motion + 1 exact-angle settle flush at rest)
+      const needsTier2 = built.lastGeomBinKey !== geomBinKey || needsSettleFlush;
+      if (!needsTier2) {
+        continue;
+      }
+      built.lastGeomBinKey = geomBinKey;
+      built.lastTier2Yaw = yaw;
+      built.lastTier2Pitch = pitch;
+
+      // 2a. Redraw exterior edge style overlays & invalidate state overlays for active projection
+      for (let i = 0; i < built.edges.length; i += 1) {
+        const ref = built.edges[i]!;
+        if (ref.overlay && ref.building) {
+          drawEdgeStyleOverlay(ref.overlay, ref.edgeKind, ref.side, ref.building, proj, ref.outSign);
+        }
+        if (ref.stateOverlay) {
+          ref.lastStateKey = '';
+        }
+      }
+
+      // 2b. Rebuild 3D roofs, rooftop flags, building ground details, and gardens
+      built.rooftopFlags.length = 0;
+      for (let i = 0; i < built.roofs.length; i += 1) {
+        const roof = built.roofs[i]!;
+        const oldChildren = roof.container.removeChildren();
+        for (let c = 0; c < oldChildren.length; c += 1) {
+          oldChildren[c]!.destroy({ children: true });
+        }
+        const rebuiltAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
+        roof.builtOriginX = rebuiltAnchor.x;
+        roof.builtOriginY = rebuiltAnchor.y;
+        roof.container.position.set(0, 0);
+        roof.groundDetails.stoop.position.set(0, 0);
+        roof.groundDetails.downspout.position.set(0, 0);
+        roof.groundDetails.meter.position.set(0, 0);
+        if (roof.gardenGraphics) {
+          roof.gardenGraphics.position.set(0, 0);
+        }
+
+        const theme = BUILDING_ARCHETYPE_THEME[roof.building.kind];
+        if (theme.roofType === 'pitched_residential') {
+          const pitchedHandle = buildPitchedResidentialRoof(
+            roof.container,
+            roof.building,
+            roof.cityId,
+            built.chunk.rooms,
+            proj,
+          );
+          decorateBuildingRoof(
+            roof.container,
+            roof.building,
+            roof.cityId,
+            built.chunk.rooms,
+            pitchedHandle,
+            built.rooftopFlags,
+            proj,
+          );
+        } else {
+          decorateBuildingRoof(
+            roof.container,
+            roof.building,
+            roof.cityId,
+            built.chunk.rooms,
+            undefined,
+            built.rooftopFlags,
+            proj,
+          );
+        }
+        drawBuildingGroundDetails(roof.groundDetails, roof.building, proj);
+        if (roof.gardenGraphics) {
+          drawBuildingGarden(roof.gardenGraphics, roof.building, proj);
+        }
+      }
+
+      // 2c. Re-project interior furniture in-place
+      for (let i = 0; i < built.furniture.length; i += 1) {
+        updateFurnitureVisual(built.furniture[i]!, proj);
+      }
+
+      // 2d. Rebuild directional 3D street props (bench, bus_stop, dumpster, fences, gazebo, streetlamp, etc.)
+      built.waterProps.length = 0;
+      built.windSwayProps.length = 0;
+      for (let i = 0; i < built.streetPropEntries.length; i += 1) {
+        const entry = built.streetPropEntries[i]!;
+        const { prop } = entry;
+        if (isRadialBillboardStreetProp(prop.kind) && entry.visual instanceof Sprite) {
+          if (
+            prop.kind === 'park_tree' ||
+            prop.kind === 'pine_tree' ||
+            prop.kind === 'flowering_tree'
+          ) {
+            const p = tileToWorld(prop.tx, prop.ty, 0, proj);
+            built.windSwayProps.push({
+              target: entry.visual,
+              x: p.x,
+              y: p.y,
+              phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
+              strength: 1.0,
+            });
+          }
+          continue;
+        }
+        const oldVisual = entry.visual;
+        const depthIdx = built.depthItems.indexOf(oldVisual);
+        this.depthLayer.removeChild(oldVisual);
+        oldVisual.destroy({ children: true });
+
+        const nextVisual = createStreetPropVisual(
+          prop,
+          atlas?.materials.props,
+          built.waterProps,
+          proj,
+        );
+        this.depthLayer.addChild(nextVisual);
+        entry.visual = nextVisual;
+        if (depthIdx >= 0) {
+          built.depthItems[depthIdx] = nextVisual;
+        } else {
+          built.depthItems.push(nextVisual);
+        }
+        if (prop.interactive) {
+          built.streetPropVisuals.set(prop.id, { root: nextVisual, interactive: true });
+        }
+        if (prop.kind === 'hedge') {
+          const p = tileToWorld(prop.tx, prop.ty, 0, proj);
+          built.windSwayProps.push({
+            target: nextVisual,
+            x: p.x,
+            y: p.y,
+            phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
+            strength: 0.45,
+          });
+        }
+      }
+
+      // 2e. Re-render parked vehicles in-place
+      for (let i = 0; i < built.parkedVehicles.length; i += 1) {
+        const pv = built.parkedVehicles[i]!;
+        updateParkedVehicleVisual(pv.graphics, pv.vehicle, proj);
+      }
+    }
   }
 
   private updateHouseVisibilityAndCutaway(
@@ -1531,9 +2219,11 @@ export class IsometricRenderer {
     const closedCurtainsSet = this.closedCurtainsSet;
     const searchedSet = this.searchedContainersSet;
 
-    const playerDepth = snapshot.player.x + snapshot.player.y;
+    const proj = this.projection;
+    const playerDepth = tileDepth(snapshot.player.x, snapshot.player.y, proj, 0);
     const dimTint = ambientGrade.nightFactor > 0.25 ? TINT_VISIBLE_DIM_NIGHT : TINT_VISIBLE_DIM;
     const viewBounds = this.getViewBounds(220);
+    const hasVerticalWalls = proj.zScale >= 1e-3;
 
     for (const built of this.builtChunks.values()) {
       const inView = IsometricRenderer.intersectsView(built.worldBounds, viewBounds);
@@ -1583,17 +2273,18 @@ export class IsometricRenderer {
         }
       }
 
-      // 3. Edges: live door/lock/window/curtain state, per-building cutaway, frustum culling, and material tint
+      // 3. Edges: live door/lock/window/curtain state, camera-aware 4-sided cutaway, frustum culling, and material tint
       for (const ref of built.edges) {
         const insideThisBuilding =
           activeBuildingId !== null && ref.buildingId === activeBuildingId;
 
         if (
-          !insideThisBuilding &&
-          (ref.sprite.x < viewBounds.minX ||
-            ref.sprite.x > viewBounds.maxX ||
-            ref.sprite.y < viewBounds.minY ||
-            ref.sprite.y > viewBounds.maxY)
+          !hasVerticalWalls ||
+          (!insideThisBuilding &&
+            (ref.sprite.x < viewBounds.minX ||
+              ref.sprite.x > viewBounds.maxX ||
+              ref.sprite.y < viewBounds.minY ||
+              ref.sprite.y > viewBounds.maxY))
         ) {
           ref.sprite.visible = false;
           if (ref.overlay) ref.overlay.visible = false;
@@ -1604,34 +2295,38 @@ export class IsometricRenderer {
         const currentEdge =
           built.chunk.edges[tileKey(ref.tx, ref.ty)]?.[ref.side] ?? 'none';
         const eKey = edgeKey(ref.tx, ref.ty, ref.side);
-        const edgeDepth = ref.tx + ref.ty;
+        const midTx = ref.side === 'west' ? ref.tx - 0.5 : ref.tx;
+        const midTy = ref.side === 'north' ? ref.ty - 0.5 : ref.ty;
+        const edgeDepth = tileDepth(midTx, midTy, proj, 0);
 
+        const isExteriorFacingCam =
+          ref.isExterior && isNormalFacingCamera(ref.outNx, ref.outNy, proj, 0.05);
         const isInteriorFrontWall =
           insideThisBuilding &&
-          !ref.isExteriorBack &&
-          !ref.isExteriorFront &&
+          !ref.isExterior &&
           edgeDepth > playerDepth &&
           Math.abs(ref.tx - snapshot.player.tileX) <= 2 &&
           Math.abs(ref.ty - snapshot.player.tileY) <= 2;
 
-        const shouldCutaway = (insideThisBuilding && ref.isExteriorFront) || isInteriorFrontWall;
+        const shouldCutaway = (insideThisBuilding && isExteriorFacingCam) || isInteriorFrontWall;
         const texKey = `${currentEdge}:${shouldCutaway ? 1 : 0}`;
         if (texKey !== ref.lastTexKey) {
           ref.lastTexKey = texKey;
-          ref.sprite.texture = this.getEdgeTexture(currentEdge, ref.side, shouldCutaway, ref.material);
-          ref.sprite.width = 64;
-          ref.sprite.height = 96;
+          ref.sprite.texture = this.getRectEdgeTexture(currentEdge, shouldCutaway, ref.material);
         }
 
         const isLocked = currentEdge === 'door_locked' || lockedDoorsSet.has(eKey);
         const isHomeLock = lockedDoorsSet.has(eKey);
         const isWindowOpen = currentEdge === 'window' && openWindowsSet.has(eKey);
         const isCurtainClosed = currentEdge === 'window' && closedCurtainsSet.has(eKey);
-        const effectiveTint = isLocked ? shadeHex(ref.facadeTint, 0.78) : ref.facadeTint;
+        // World-anchored directional face shade (north-edge 0.86, west-edge 1.0 matching legacy)
+        const dirShade = ref.side === 'north' ? 0.86 : 1.0;
+        const baseShadedTint = dirShade < 1 ? shadeHex(ref.facadeTint, dirShade) : ref.facadeTint;
+        const effectiveTint = isLocked ? shadeHex(baseShadedTint, 0.78) : baseShadedTint;
 
         if (!insideThisBuilding) {
           // Closed/neighbor building: render only exterior facade walls (mobile GPU optimization)
-          ref.sprite.visible = ref.isExteriorFront || ref.isExteriorBack;
+          ref.sprite.visible = ref.isExterior;
           ref.sprite.tint = effectiveTint;
           ref.sprite.alpha = 1;
         } else {
@@ -1644,38 +2339,39 @@ export class IsometricRenderer {
           const isVis = visibleSet.has(ownKey) || visibleSet.has(neighborKey);
           const isExp = exploredSet.has(ownKey) || exploredSet.has(neighborKey);
 
-          const isExterior = ref.isExteriorFront || ref.isExteriorBack;
-          ref.sprite.visible = isVis || isExp || isExterior;
+          ref.sprite.visible = isVis || isExp || ref.isExterior;
           if (shouldCutaway) {
-            ref.sprite.tint = shadeHex(ref.facadeTint, 0.78);
+            ref.sprite.tint = shadeHex(baseShadedTint, 0.78);
             ref.sprite.alpha = 0.86;
           } else if (isVis) {
             ref.sprite.tint = effectiveTint;
             ref.sprite.alpha = 1;
-          } else if (isExp || isExterior) {
-            ref.sprite.tint = TINT_EXPLORED;
+          } else if (isExp || ref.isExterior) {
+            ref.sprite.tint = shadeHex(TINT_EXPLORED, dirShade);
             ref.sprite.alpha = 1;
           } else {
-            ref.sprite.tint = TINT_UNSEEN;
+            ref.sprite.tint = shadeHex(TINT_UNSEEN, dirShade);
             ref.sprite.alpha = 1;
           }
         }
 
         if (ref.overlay) {
-          if (shouldCutaway) {
-            ref.overlay.visible = false;
-          } else if (!insideThisBuilding) {
-            ref.overlay.visible = ref.sprite.visible && currentEdge !== 'door_open';
-            ref.overlay.alpha = 1;
-          } else {
-            ref.overlay.visible = ref.sprite.visible && currentEdge !== 'door_open';
-            ref.overlay.alpha = ref.sprite.alpha;
-          }
+          const showStyleOverlay =
+            !shouldCutaway &&
+            isExteriorFacingCam &&
+            ref.sprite.visible &&
+            currentEdge !== 'door_open';
+          ref.overlay.visible = showStyleOverlay;
+          ref.overlay.alpha = insideThisBuilding ? ref.sprite.alpha : 1;
         }
 
         if (ref.stateOverlay) {
           const hasState = isLocked || isWindowOpen || isCurtainClosed;
-          const visibleState = !shouldCutaway && ref.sprite.visible && hasState;
+          const visibleState =
+            !shouldCutaway &&
+            ref.sprite.visible &&
+            hasState &&
+            (!ref.isExterior || insideThisBuilding || isExteriorFacingCam);
           let breezeBin = 0;
           if (visibleState && isWindowOpen) {
             const wKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
@@ -1689,13 +2385,19 @@ export class IsometricRenderer {
             : `${isLocked ? 1 : 0}${isHomeLock ? 1 : 0}0${isCurtainClosed ? 1 : 0}`;
           if (stateKey !== ref.lastStateKey) {
             ref.lastStateKey = stateKey;
-            drawEdgeStateOverlay(ref.stateOverlay, ref.side, {
-              isLocked,
-              isHomeLock,
-              isWindowOpen,
-              isCurtainClosed,
-              breezeSway: breezeBin / 6,
-            });
+            drawEdgeStateOverlay(
+              ref.stateOverlay,
+              ref.side,
+              {
+                isLocked,
+                isHomeLock,
+                isWindowOpen,
+                isCurtainClosed,
+                breezeSway: breezeBin / 6,
+              },
+              proj,
+              ref.outSign,
+            );
           }
           ref.stateOverlay.visible = visibleState;
           ref.stateOverlay.alpha = ref.sprite.alpha;
@@ -1738,6 +2440,7 @@ export class IsometricRenderer {
                 item.prop.kind,
                 this.simEffectTime,
                 hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2,
+                proj,
               );
             } else {
               item.effectOverlay.visible = false;
@@ -1797,21 +2500,22 @@ export class IsometricRenderer {
     );
 
     const viewBounds = this.getViewBounds(96);
+    const groundViewBounds = this.getGroundViewBounds(96);
     this.waterDecalLayer.clear();
     const wetness = ambientGrade.wetness;
 
     for (const built of this.builtChunks.values()) {
-      if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+      if (!IsometricRenderer.intersectsView(built.groundBounds, groundViewBounds)) {
         continue;
       }
 
       for (let i = 0; i < built.puddles.length; i += 1) {
         const p = built.puddles[i]!;
         if (
-          p.x < viewBounds.minX ||
-          p.x > viewBounds.maxX ||
-          p.y < viewBounds.minY ||
-          p.y > viewBounds.maxY
+          p.x < groundViewBounds.minX ||
+          p.x > groundViewBounds.maxX ||
+          p.y < groundViewBounds.minY ||
+          p.y > groundViewBounds.maxY
         ) {
           continue;
         }
@@ -1832,10 +2536,10 @@ export class IsometricRenderer {
         for (let i = 0; i < built.rainPuddles.length; i += 1) {
           const rp = built.rainPuddles[i]!;
           if (
-            rp.x < viewBounds.minX ||
-            rp.x > viewBounds.maxX ||
-            rp.y < viewBounds.minY ||
-            rp.y > viewBounds.maxY
+            rp.x < groundViewBounds.minX ||
+            rp.x > groundViewBounds.maxX ||
+            rp.y < groundViewBounds.minY ||
+            rp.y > groundViewBounds.maxY
           ) {
             continue;
           }
@@ -1860,25 +2564,27 @@ export class IsometricRenderer {
 
       for (let i = 0; i < built.waterProps.length; i += 1) {
         const wp = built.waterProps[i]!;
+        const wx = wp.overlay.parent ? wp.overlay.parent.x : wp.x;
+        const wy = wp.overlay.parent ? wp.overlay.parent.y : wp.y;
         if (
-          wp.x < viewBounds.minX ||
-          wp.x > viewBounds.maxX ||
-          wp.y < viewBounds.minY ||
-          wp.y > viewBounds.maxY
+          wx < viewBounds.minX ||
+          wx > viewBounds.maxX ||
+          wy < viewBounds.minY ||
+          wy > viewBounds.maxY
         ) {
           continue;
         }
-        renderAnimatedWaterPropOverlay(wp, this.waterTime, palette, weatherKind);
+        renderAnimatedWaterPropOverlay(wp, this.waterTime, palette, weatherKind, this.projection);
       }
     }
 
     // World-space outdoor open-sky rain splash ripples (never on roofs or building interiors!)
     if (weatherKind === 'rain' || weatherKind === 'storm') {
       const isStorm = weatherKind === 'storm';
-      const c0 = worldToTileFloat(viewBounds.minX, viewBounds.minY);
-      const c1 = worldToTileFloat(viewBounds.maxX, viewBounds.minY);
-      const c2 = worldToTileFloat(viewBounds.maxX, viewBounds.maxY);
-      const c3 = worldToTileFloat(viewBounds.minX, viewBounds.maxY);
+      const c0 = worldToTileFloat(viewBounds.minX, viewBounds.minY, this.projection);
+      const c1 = worldToTileFloat(viewBounds.maxX, viewBounds.minY, this.projection);
+      const c2 = worldToTileFloat(viewBounds.maxX, viewBounds.maxY, this.projection);
+      const c3 = worldToTileFloat(viewBounds.minX, viewBounds.maxY, this.projection);
       const minTx = Math.max(0, Math.floor(Math.min(c0.x, c1.x, c2.x, c3.x)));
       const maxTx = Math.min(WORLD_SIZE_TILES - 1, Math.ceil(Math.max(c0.x, c1.x, c2.x, c3.x)));
       const minTy = Math.max(0, Math.floor(Math.min(c0.y, c1.y, c2.y, c3.y)));
@@ -2009,7 +2715,9 @@ export class IsometricRenderer {
     dtSeconds: number,
     castShadowActive: boolean,
   ): void {
-    const pos = tileToWorld(snapshot.player.x, snapshot.player.y);
+    const proj = this.projection;
+    const zOverlayScale = Math.max(0.35, proj.zScale);
+    const pos = tileToWorld(snapshot.player.x, snapshot.player.y, 0, proj);
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
     const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
     const isPlayerOutdoors =
@@ -2043,13 +2751,15 @@ export class IsometricRenderer {
           isDead: snapshot.status === 'dead',
           castShadowActive: castShadowActive && isPlayerOutdoors,
           speechMode: 'none',
+          camYaw: proj.yaw,
+          camPitch: proj.pitch,
         },
         { castShadowActive: castShadowActive && isPlayerOutdoors },
       );
     }
 
     this.playerContainer.position.set(pos.x, pos.y);
-    this.playerContainer.zIndex = (snapshot.player.x + snapshot.player.y) * 10 + 6;
+    this.playerContainer.zIndex = tileDepth(snapshot.player.x, snapshot.player.y, proj, 6);
 
     this.renderCar(snapshot, dtSeconds);
 
@@ -2060,7 +2770,7 @@ export class IsometricRenderer {
       const barW = 34;
       const barH = 5;
       const bx = -barW / 2;
-      const by = playerPosture === 'lying' ? -36 : playerPosture === 'seated' ? -48 : -56;
+      const by = (playerPosture === 'lying' ? -36 : playerPosture === 'seated' ? -48 : -56) * zOverlayScale;
       this.playerOverlay.roundRect(bx, by, barW, barH, 2.5).fill({ color: 0x0f172a, alpha: 0.85 });
       this.playerOverlay
         .roundRect(bx + 1, by + 1, Math.max(2, (barW - 2) * progress), barH - 2, 2)
@@ -2070,7 +2780,7 @@ export class IsometricRenderer {
     // Active random event NPC (articulated 360°, oriented dynamically toward player)
     const eventNpc = snapshot.activeEvent?.npc;
     if (eventNpc) {
-      const npcPos = tileToWorld(eventNpc.tx, eventNpc.ty);
+      const npcPos = tileToWorld(eventNpc.tx, eventNpc.ty, 0, proj);
       const faceToPlayer = Math.atan2(
         snapshot.player.y - eventNpc.ty,
         snapshot.player.x - eventNpc.tx,
@@ -2090,6 +2800,8 @@ export class IsometricRenderer {
           isDead: false,
           castShadowActive,
           speechMode: 'none',
+          camYaw: proj.yaw,
+          camPitch: proj.pitch,
         },
         { castShadowActive },
       );
@@ -2097,15 +2809,16 @@ export class IsometricRenderer {
       const pulse = Math.sin(this.animTime * 8) * 2.5;
       this.npcContainer.visible = true;
       this.npcContainer.position.set(npcPos.x, npcPos.y);
-      this.npcContainer.zIndex = (eventNpc.tx + eventNpc.ty) * 10 + 6;
+      this.npcContainer.zIndex = tileDepth(eventNpc.tx, eventNpc.ty, proj, 6);
 
+      const badgeY = -56 * zOverlayScale;
       this.npcOverlay.clear();
       this.npcOverlay
-        .circle(0, -56 + pulse, 8)
+        .circle(0, badgeY + pulse, 8)
         .fill(0xef4444)
         .stroke({ color: 0xffffff, width: 1.5 });
-      this.npcOverlay.rect(-1.2, -60 + pulse, 2.4, 5).fill(0xffffff);
-      this.npcOverlay.circle(0, -52.5 + pulse, 1.3).fill(0xffffff);
+      this.npcOverlay.rect(-1.2, badgeY - 4 + pulse, 2.4, 5).fill(0xffffff);
+      this.npcOverlay.circle(0, badgeY + 3.5 + pulse, 1.3).fill(0xffffff);
     } else {
       this.npcContainer.visible = false;
     }
@@ -2117,6 +2830,8 @@ export class IsometricRenderer {
     this.lastNpcs = snapshot.npcs;
     const activeIds = this.activeNpcIdsSet;
     activeIds.clear();
+    const proj = this.projection;
+    const zOverlayScale = Math.max(0.35, proj.zScale);
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
     const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
 
@@ -2130,7 +2845,7 @@ export class IsometricRenderer {
         const firstName = npc.name.split(' ')[0] ?? npc.name;
         const label = new Text({ text: firstName, style: PROP_LABEL_STYLE });
         label.anchor.set(0.5, 1);
-        label.position.set(0, -45);
+        label.position.set(0, -45 * zOverlayScale);
         container.addChild(body, label);
         this.depthLayer.addChild(container);
         const appearance: CharacterAppearance = {
@@ -2156,7 +2871,7 @@ export class IsometricRenderer {
             ? 'plaza_social'
             : 'none';
 
-      visual.label.position.set(0, isSitting ? -39 : hasUmbrella ? -52 : -45);
+      visual.label.position.set(0, (isSitting ? -39 : hasUmbrella ? -52 : -45) * zOverlayScale);
       updateArticulatedCharacter(
         visual.characterState,
         visual.appearance,
@@ -2174,13 +2889,15 @@ export class IsometricRenderer {
           speechMode,
           socialBobPhase:
             speechMode === 'plaza_social' ? this.animTime * 3.2 + (npc.tileX + npc.tileY) : 0,
+          camYaw: proj.yaw,
+          camPitch: proj.pitch,
         },
         { castShadowActive },
       );
 
-      const pos = tileToWorld(npc.x, npc.y);
+      const pos = tileToWorld(npc.x, npc.y, 0, proj);
       visual.container.position.set(pos.x, pos.y);
-      visual.container.zIndex = (npc.x + npc.y) * 10 + 6;
+      visual.container.zIndex = tileDepth(npc.x, npc.y, proj, 6);
       visual.container.visible = true;
     }
 
@@ -2196,16 +2913,56 @@ export class IsometricRenderer {
   private updateCamera(snapshot: GameSnapshot, dtSeconds: number): void {
     const viewW = this.app.screen.width;
     const viewH = this.app.screen.height;
+    const clampedDt = Math.max(0, Math.min(dtSeconds, 0.25));
 
-    if (this.followPlayer) {
-      const target = tileToWorld(snapshot.player.x, snapshot.player.y);
-      const camAlpha = 1 - Math.exp(-8 * Math.max(0, Math.min(dtSeconds, 0.25)));
-      this.camX += (target.x - this.camX) * camAlpha;
-      this.camY += (target.y - this.camY) * camAlpha;
+    if (!this.camInitialized) {
+      this.camTx = snapshot.player.x;
+      this.camTy = snapshot.player.y;
+      this.camInitialized = true;
+    } else if (this.followPlayer) {
+      const camAlpha = 1 - Math.exp(-8 * clampedDt);
+      this.camTx += (snapshot.player.x - this.camTx) * camAlpha;
+      this.camTy += (snapshot.player.y - this.camTy) * camAlpha;
     }
 
-    const camOffX = Math.round(viewW / 2 - this.camX * this.zoom);
-    const camOffY = Math.round(viewH / 2 - this.camY * this.zoom);
+    // Smooth shortest-arc yaw and clamped pitch damping
+    const angleAlpha = 1 - Math.exp(-12 * clampedDt);
+    const dYaw = shortestAngleDelta(this.yaw, this.targetYaw);
+    const dPitch = this.targetPitch - this.pitch;
+    let anglesChanged = false;
+
+    if (Math.abs(dYaw) > 1e-4) {
+      this.yaw = normalizeYaw(this.yaw + dYaw * angleAlpha);
+      anglesChanged = true;
+    } else if (this.yaw !== this.targetYaw) {
+      this.yaw = this.targetYaw;
+      anglesChanged = true;
+    }
+
+    if (Math.abs(dPitch) > 1e-4) {
+      this.pitch = clampPitch(this.pitch + dPitch * angleAlpha);
+      anglesChanged = true;
+    } else if (this.pitch !== this.targetPitch) {
+      this.pitch = this.targetPitch;
+      anglesChanged = true;
+    }
+
+    if (anglesChanged) {
+      this.syncProjection();
+      const settled = this.yaw === this.targetYaw && this.pitch === this.targetPitch;
+      const forceNotify =
+        settled && (this.lastNotifiedYaw !== this.yaw || this.lastNotifiedPitch !== this.pitch);
+      this.notifyCameraChangeIfNeeded(forceNotify);
+    }
+
+    // O(1) GPU ground-plane affine transform
+    this.groundPlaneOuter.scale.set(1, this.projection.sinPitch);
+    this.groundPlaneRotate.rotation = this.projection.deltaYaw;
+    this.groundPlaneInner.scale.set(1, 2);
+
+    const camWorld = tileToWorld(this.camTx, this.camTy, 0, this.projection);
+    const camOffX = Math.round(viewW / 2 - camWorld.x * this.zoom);
+    const camOffY = Math.round(viewH / 2 - camWorld.y * this.zoom);
     this.worldContainer.scale.set(this.zoom);
     this.worldContainer.position.set(camOffX, camOffY);
     this.lightPool.container.scale.set(this.zoom);
@@ -2264,7 +3021,11 @@ export class IsometricRenderer {
       activeBuildingId !== null && (hasLitRooms || hasActiveAppliances)
         ? this.visibleTilesSet
         : null;
+    const proj = this.projection;
+    const pitchRatio = proj.sinPitch * 2;
+    const zScale = proj.zScale;
     const viewBounds = this.getViewBounds(240);
+    const groundViewBounds = this.getGroundViewBounds(240);
 
     // 1. Streetlamps & lantern_posts (frustum culled, soft volumetric + ground pool + wet reflection)
     if (e > 0.02) {
@@ -2283,21 +3044,39 @@ export class IsometricRenderer {
             continue;
           }
           if (sl.kind === 'streetlamp') {
-            // Wider warm 2:1 isometric ground pool spilling onto sidewalk and asphalt
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 210, 105, 0xf59e0b, 0.34 * e);
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 96, 48, 0xfde68a, 0.26 * e);
-            // Soft downward volumetric light cone
+            // Pitch-scaled warm ground pool spilling onto sidewalk and asphalt
             this.lightPool.emit(
-              tex.light_cone_down,
-              sl.headX,
-              sl.headY,
-              78,
-              Math.max(40, sl.y - sl.headY + 12),
-              0xfef08a,
-              0.20 * e,
-              0.5,
-              0.04,
+              tex.light_radial_soft,
+              sl.x,
+              sl.y,
+              210,
+              105 * pitchRatio,
+              0xf59e0b,
+              0.34 * e,
             );
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              sl.x,
+              sl.y,
+              96,
+              48 * pitchRatio,
+              0xfde68a,
+              0.26 * e,
+            );
+            // Soft downward volumetric light cone (scales with pitch zScale)
+            if (zScale > 0.08) {
+              this.lightPool.emit(
+                tex.light_cone_down,
+                sl.headX,
+                sl.headY,
+                78,
+                Math.max(40, sl.y - sl.headY + 12) * zScale,
+                0xfef08a,
+                0.20 * e * Math.min(1, zScale),
+                0.5,
+                0.04,
+              );
+            }
             // Tighter bulb halo so nearby house roofs do not catch stray glow bleed
             this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 24, 24, 0xfffbeb, 0.48 * e);
             if (
@@ -2305,10 +3084,11 @@ export class IsometricRenderer {
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.1 + sl.tx * 0.7 + sl.ty);
+              const gp = tileToWorld(sl.tx, sl.ty, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                sl.x,
-                sl.y + 4,
+                gp.x,
+                gp.y + 4,
                 42,
                 104,
                 0xf59e0b,
@@ -2318,29 +3098,48 @@ export class IsometricRenderer {
               );
             }
           } else {
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 140, 70, 0xfb923c, 0.30 * e);
-            this.lightPool.emit(tex.light_radial_soft, sl.x, sl.y, 68, 34, 0xfef3c7, 0.24 * e);
             this.lightPool.emit(
-              tex.light_cone_down,
-              sl.headX,
-              sl.headY,
-              52,
-              Math.max(30, sl.y - sl.headY + 10),
-              0xfef3c7,
-              0.17 * e,
-              0.5,
-              0.04,
+              tex.light_radial_soft,
+              sl.x,
+              sl.y,
+              140,
+              70 * pitchRatio,
+              0xfb923c,
+              0.30 * e,
             );
+            this.lightPool.emit(
+              tex.light_radial_soft,
+              sl.x,
+              sl.y,
+              68,
+              34 * pitchRatio,
+              0xfef3c7,
+              0.24 * e,
+            );
+            if (zScale > 0.08) {
+              this.lightPool.emit(
+                tex.light_cone_down,
+                sl.headX,
+                sl.headY,
+                52,
+                Math.max(30, sl.y - sl.headY + 10) * zScale,
+                0xfef3c7,
+                0.17 * e * Math.min(1, zScale),
+                0.5,
+                0.04,
+              );
+            }
             this.lightPool.emit(tex.light_radial_soft, sl.headX, sl.headY, 20, 20, 0xfef3c7, 0.44 * e);
             if (
               wetStrength > 0.02 &&
               (this.getOutdoorTileFlags(sl.tx, sl.ty) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.9 + sl.tx + sl.ty * 0.6);
+              const gp = tileToWorld(sl.tx, sl.ty, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                sl.x,
-                sl.y + 4,
+                gp.x,
+                gp.y + 4,
                 32,
                 82,
                 0xfb923c,
@@ -2375,7 +3174,7 @@ export class IsometricRenderer {
         }
       }
 
-      // 2. Exterior lit building windows (crisp pane quad + soft window spill + wet reflection)
+      // 2. Exterior lit building windows (4-sided camera-facing + crisp pane quad + pitch-scaled spill + wet reflection)
       const isLateNight = hour >= 23 || hour < 5;
       for (const built of this.builtChunks.values()) {
         if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
@@ -2384,6 +3183,9 @@ export class IsometricRenderer {
         for (let i = 0; i < built.windowLights.length; i += 1) {
           const wl = built.windowLights[i]!;
           if (activeBuildingId !== null && wl.buildingId === activeBuildingId) {
+            continue;
+          }
+          if (!isNormalFacingCamera(wl.outNx, wl.outNy, proj, 0.05)) {
             continue;
           }
           if (
@@ -2406,39 +3208,48 @@ export class IsometricRenderer {
             continue;
           }
           if (closedCurtainsSet.has(wl.eKey)) {
-            paneG.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.14 * e });
+            if (zScale > 0.05) {
+              paneG.poly(wl.panePoly).fill({ color: 0xf59e0b, alpha: 0.14 * e });
+            }
           } else {
             const winTint = wl.isCommercial ? 0xffe4a3 : 0xffc86b;
-            paneG.poly(wl.panePoly).fill({ color: winTint, alpha: 0.48 * e });
+            if (zScale > 0.05) {
+              paneG.poly(wl.panePoly).fill({ color: winTint, alpha: 0.48 * e });
+              const paneCx = (wl.panePoly[0]! + wl.panePoly[4]!) * 0.5;
+              const paneCy = (wl.panePoly[1]! + wl.panePoly[5]!) * 0.5;
+              this.lightPool.emit(
+                tex.light_radial_soft,
+                paneCx,
+                paneCy,
+                26,
+                20 * Math.max(0.35, zScale),
+                winTint,
+                0.20 * e,
+              );
+            }
             this.lightPool.emit(
               tex.light_window_spill,
               wl.spillX,
               wl.spillY,
               76,
-              38,
+              38 * pitchRatio,
               0xf59e0b,
               0.27 * e,
             );
-            const paneCx = (wl.panePoly[0]! + wl.panePoly[4]!) * 0.5;
-            const paneCy = (wl.panePoly[1]! + wl.panePoly[5]!) * 0.5;
-            this.lightPool.emit(
-              tex.light_radial_soft,
-              paneCx,
-              paneCy,
-              26,
-              20,
-              winTint,
-              0.20 * e,
-            );
+            const outdoorTx = wl.tx + (wl.outNx < 0 ? -1 : 0);
+            const outdoorTy = wl.ty + (wl.outNy < 0 ? -1 : 0);
             if (
               wetStrength > 0.02 &&
-              (this.getOutdoorTileFlags(wl.tx, wl.ty) & OUTDOOR_WET_PAVED) !== 0
+              (this.getOutdoorTileFlags(outdoorTx, outdoorTy) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 3.0 + wl.lateNightHash);
+              const midTx = (wl.side === 'west' ? wl.tx - 0.5 : wl.tx) + wl.outNx * 0.42;
+              const midTy = (wl.side === 'north' ? wl.ty - 0.5 : wl.ty) + wl.outNy * 0.42;
+              const gp = tileToWorld(midTx, midTy, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                wl.spillX,
-                wl.spillY + 3,
+                gp.x,
+                gp.y + 3,
                 28,
                 64,
                 0xfde68a,
@@ -2484,10 +3295,11 @@ export class IsometricRenderer {
               (this.getOutdoorTileFlags(sg.groundTx, sg.groundTy) & OUTDOOR_WET_PAVED) !== 0
             ) {
               const shimmer = 0.86 + 0.14 * Math.sin(this.waterTime * 2.7 + sg.groundTx);
+              const gp = tileToWorld(sg.signTx, sg.signTy, 0, DEFAULT_PROJECTION);
               this.wetReflectionPool.emit(
                 tex.light_wet_reflection,
-                sg.x,
-                sg.y + 46,
+                gp.x,
+                gp.y,
                 40,
                 78,
                 sg.color,
@@ -2515,15 +3327,24 @@ export class IsometricRenderer {
             continue;
           }
           this.lightPool.emit(tex.light_radial_soft, kl.screenX, kl.screenY, 34, 28, kl.color, 0.44 * e);
-          this.lightPool.emit(tex.light_radial_soft, kl.x + 4, kl.y + 6, 62, 32, kl.color, 0.2 * e);
+          this.lightPool.emit(
+            tex.light_radial_soft,
+            kl.x + 4,
+            kl.y + 6,
+            62,
+            32 * pitchRatio,
+            kl.color,
+            0.2 * e,
+          );
           if (
             wetStrength > 0.02 &&
             (this.getOutdoorTileFlags(kl.tx, kl.ty) & OUTDOOR_WET_PAVED) !== 0
           ) {
+            const gp = tileToWorld(kl.tx, kl.ty, 0, DEFAULT_PROJECTION);
             this.wetReflectionPool.emit(
               tex.light_wet_reflection,
-              kl.x + 4,
-              kl.y + 10,
+              gp.x + 4,
+              gp.y + 10,
               24,
               54,
               kl.color,
@@ -2558,15 +3379,24 @@ export class IsometricRenderer {
         paneG.circle(tl.lensX, lensY, 2.2).fill({ color, alpha: 0.95 });
         this.lightPool.emit(tex.light_radial_soft, tl.lensX, lensY, 28, 28, color, 0.36 + 0.44 * e);
         if (e > 0.05) {
-          this.lightPool.emit(tex.light_radial_soft, tl.x, tl.y, 74, 37, color, 0.14 * e);
+          this.lightPool.emit(
+            tex.light_radial_soft,
+            tl.x,
+            tl.y,
+            74,
+            37 * pitchRatio,
+            color,
+            0.14 * e,
+          );
           if (
             wetStrength > 0.02 &&
             (this.getOutdoorTileFlags(tl.tx, tl.ty) & OUTDOOR_WET_PAVED) !== 0
           ) {
+            const gp = tileToWorld(tl.tx, tl.ty, 0, DEFAULT_PROJECTION);
             this.wetReflectionPool.emit(
               tex.light_wet_reflection,
-              tl.x,
-              tl.y + 4,
+              gp.x,
+              gp.y + 4,
               26,
               64,
               color,
@@ -2600,23 +3430,23 @@ export class IsometricRenderer {
             const rKind = built.chunk.rooms[tKey];
             const isRoomLit = rKind ? litRoomsSet.has(roomKey(activeBuildingId, rKind)) : false;
             if (isIndividuallyActive || isRoomLit) {
-              const p = tileToWorld(item.prop.tx, item.prop.ty);
+              const p = tileToWorld(item.prop.tx, item.prop.ty, 6, proj);
               const mult = isIndividuallyActive && isRoomLit ? 1.18 : 1.0;
               this.lightPool.emit(
                 tex.light_radial_soft,
                 p.x,
-                p.y - 6,
+                p.y,
                 136,
-                68,
+                68 * pitchRatio,
                 0xf59e0b,
                 Math.min(0.42, 0.22 * indoorBoost * mult),
               );
               this.lightPool.emit(
                 tex.light_radial_soft,
                 p.x,
-                p.y - 6,
+                p.y,
                 54,
-                27,
+                27 * pitchRatio,
                 0xfef3c7,
                 Math.min(0.42, 0.3 * indoorBoost * mult),
               );
@@ -2627,46 +3457,46 @@ export class IsometricRenderer {
               0.72 +
               0.16 * Math.sin(this.simEffectTime * 7.3 + seedPhase) +
               0.12 * Math.sin(this.simEffectTime * 19.1 + seedPhase * 2.1);
-            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            const p = tileToWorld(item.prop.tx, item.prop.ty, 12, proj);
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 12,
+              p.y,
               104,
-              52,
+              52 * pitchRatio,
               0x38bdf8,
               0.24 * flicker * indoorBoost,
             );
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 12,
+              p.y,
               44,
-              24,
+              24 * pitchRatio,
               0xe0f2fe,
               0.3 * flicker * indoorBoost,
             );
           } else if (item.prop.kind === 'stove' && isIndividuallyActive) {
             const seedPhase = hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2;
             const pulse = 0.78 + 0.22 * Math.sin(this.simEffectTime * 5.2 + seedPhase);
-            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            const p = tileToWorld(item.prop.tx, item.prop.ty, 14, proj);
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 14,
+              p.y,
               72,
-              36,
+              36 * pitchRatio,
               0xf97316,
               0.22 * pulse * indoorBoost,
             );
           } else if (item.prop.kind === 'coffee_machine' && isIndividuallyActive) {
-            const p = tileToWorld(item.prop.tx, item.prop.ty);
+            const p = tileToWorld(item.prop.tx, item.prop.ty, 14, proj);
             this.lightPool.emit(
               tex.light_radial_soft,
               p.x,
-              p.y - 14,
+              p.y,
               34,
-              18,
+              18 * pitchRatio,
               0xf59e0b,
               0.12 * indoorBoost,
             );
@@ -2678,12 +3508,13 @@ export class IsometricRenderer {
               continue;
             }
             if (litRoomsSet.has(roomKey(activeBuildingId, entry.roomKind))) {
+              const fp = tileToWorld(entry.tx, entry.ty, 0, proj);
               this.lightPool.emit(
                 tex.light_radial_soft,
-                entry.sprite.x,
-                entry.sprite.y,
+                fp.x,
+                fp.y,
                 74,
-                37,
+                37 * pitchRatio,
                 0xfde68a,
                 0.11 * indoorBoost,
               );
@@ -2698,8 +3529,15 @@ export class IsometricRenderer {
     const car = snapshot.car;
     const carHeadlightStrength = car.headlightsOn ? Math.max(0.28, e) : 0;
     if (carHeadlightStrength > 0.04 || car.brakeLightsOn || car.reverseLightsOn) {
-      const carPos = tileToWorld(car.x, car.y);
-      const anchors = getPlayerCarLightAnchors(car, carPos.x, carPos.y, this.lastCarIdleJitterZ);
+      const carPos = tileToWorld(car.x, car.y, 0, proj);
+      const anchors = getPlayerCarLightAnchors(
+        car,
+        carPos.x,
+        carPos.y,
+        this.lastCarIdleJitterZ,
+        proj.yaw,
+        proj.pitch,
+      );
       const beamAngle = anchors.beamAngle;
 
       if (carHeadlightStrength > 0.04) {
@@ -2753,11 +3591,16 @@ export class IsometricRenderer {
           (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
             0
         ) {
-          const frontRoad = anchors.frontRoad;
+          const gp = tileToWorld(
+            car.x + Math.cos(car.heading) * 0.9,
+            car.y + Math.sin(car.heading) * 0.9,
+            0,
+            DEFAULT_PROJECTION,
+          );
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
-            frontRoad[0],
-            frontRoad[1],
+            gp.x,
+            gp.y,
             44,
             72,
             0xfef08a,
@@ -2782,11 +3625,16 @@ export class IsometricRenderer {
           (this.getOutdoorTileFlags(Math.floor(car.x), Math.floor(car.y)) & OUTDOOR_WET_PAVED) !==
             0
         ) {
-          const rearRoad = anchors.rearRoad;
+          const gp = tileToWorld(
+            car.x - Math.cos(car.heading) * 0.9,
+            car.y - Math.sin(car.heading) * 0.9,
+            0,
+            DEFAULT_PROJECTION,
+          );
           this.wetReflectionPool.emit(
             tex.light_wet_reflection,
-            rearRoad[0],
-            rearRoad[1],
+            gp.x,
+            gp.y,
             34,
             58,
             tailColor,
@@ -2809,7 +3657,7 @@ export class IsometricRenderer {
       const skySheenAlpha = 0.14 * wetStrength * (1 - ambientGrade.nightFactor * 0.55);
       if (skySheenAlpha > 0.015) {
         for (const built of this.builtChunks.values()) {
-          if (!IsometricRenderer.intersectsView(built.worldBounds, viewBounds)) {
+          if (!IsometricRenderer.intersectsView(built.groundBounds, groundViewBounds)) {
             continue;
           }
           const originTx = built.chunk.cx * CHUNK_SIZE;
@@ -2828,12 +3676,12 @@ export class IsometricRenderer {
               if ((this.getOutdoorTileFlags(tx, ty) & OUTDOOR_WET_PAVED) === 0) {
                 continue;
               }
-              const pos = tileToWorld(tx, ty);
+              const pos = tileToWorld(tx, ty, 0, DEFAULT_PROJECTION);
               if (
-                pos.x < viewBounds.minX ||
-                pos.x > viewBounds.maxX ||
-                pos.y < viewBounds.minY ||
-                pos.y > viewBounds.maxY
+                pos.x < groundViewBounds.minX ||
+                pos.x > groundViewBounds.maxX ||
+                pos.y < groundViewBounds.minY ||
+                pos.y > groundViewBounds.maxY
               ) {
                 continue;
               }
@@ -2936,7 +3784,7 @@ export class IsometricRenderer {
     const sy = clientY - rect.top;
     const wx = (sx - this.worldContainer.position.x) / this.zoom;
     const wy = (sy - this.worldContainer.position.y) / this.zoom;
-    const exact = worldToTileFloat(wx, wy);
+    const exact = worldToTileFloat(wx, wy, this.projection);
     return { tx: exact.x, ty: exact.y };
   }
 
@@ -2960,7 +3808,12 @@ export class IsometricRenderer {
   }
 
   private updateHoldSteering(dtSeconds: number): void {
-    if (this.mapNavigationMode || this.activePointers.size !== 1 || !this.holdClientPos) {
+    if (
+      this.mapNavigationMode ||
+      this.isOrbitDragging ||
+      this.activePointers.size !== 1 ||
+      !this.holdClientPos
+    ) {
       return;
     }
 
@@ -2976,8 +3829,43 @@ export class IsometricRenderer {
     }
   }
 
+  private getCurrentTwoFingerState(): TwoFingerState | null {
+    const pts = Array.from(this.activePointers.values());
+    if (pts.length < 2) {
+      return null;
+    }
+    return {
+      p0: { x: pts[0]!.x, y: pts[0]!.y },
+      p1: { x: pts[1]!.x, y: pts[1]!.y },
+    };
+  }
+
+  private readonly handleContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
   private readonly handlePointerDown = (e: PointerEvent) => {
     this.app.canvas.setPointerCapture(e.pointerId);
+
+    // Desktop orbit drag: Right-click (2), Middle-click (1), or Alt + Left-click (0)
+    if (
+      e.pointerType === 'mouse' &&
+      (e.button === 2 || e.button === 1 || (e.button === 0 && e.altKey))
+    ) {
+      if (this.activePointers.delete(e.pointerId) && this.activePointers.size === 0) {
+        this.dragStart = null;
+        this.lastPanPoint = null;
+        this.lastSteerTile = null;
+        this.dragMoved = false;
+      }
+      this.isOrbitDragging = true;
+      this.orbitPointerId = e.pointerId;
+      this.lastOrbitPoint = { x: e.clientX, y: e.clientY };
+      this.isSteering = false;
+      this.holdClientPos = null;
+      return;
+    }
+
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (this.activePointers.size === 1) {
@@ -2988,29 +3876,66 @@ export class IsometricRenderer {
       this.dragMoved = false;
       this.isSteering = false;
       this.lastSteerTile = null;
-      this.lastPinchDist = null;
+      this.lastTwoFinger = null;
+      this.twoFingerMemory = createTwoFingerMemory();
     } else if (this.activePointers.size === 2) {
       this.dragMoved = true;
       this.isSteering = false;
       this.holdClientPos = null;
       this.lastSteerTile = null;
-      this.lastPinchDist = this.computePinchDistance();
+      this.lastTwoFinger = this.getCurrentTwoFingerState();
+      this.twoFingerMemory = createTwoFingerMemory();
     }
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
+    if (this.isOrbitDragging && e.pointerId === this.orbitPointerId) {
+      if (e.pointerType === 'mouse' && e.buttons === 0) {
+        this.isOrbitDragging = false;
+        this.orbitPointerId = null;
+        this.lastOrbitPoint = null;
+        return;
+      }
+      if (this.lastOrbitPoint) {
+        const dx = e.clientX - this.lastOrbitPoint.x;
+        const dy = e.clientY - this.lastOrbitPoint.y;
+        this.rotateCameraBy(dx * 0.007, dy * 0.005, true);
+        this.lastOrbitPoint = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
+
     if (!this.activePointers.has(e.pointerId)) {
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) {
+        this.dragStart = null;
+        this.lastPanPoint = null;
+        this.holdClientPos = null;
+        this.holdElapsed = 0;
+        this.isSteering = false;
+        this.lastSteerTile = null;
+        this.dragMoved = false;
+      }
       return;
     }
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (this.activePointers.size === 2) {
-      const dist = this.computePinchDistance();
-      if (this.lastPinchDist && this.lastPinchDist > 0 && dist > 0) {
-        const factor = dist / this.lastPinchDist;
-        this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * factor));
+      const curr = this.getCurrentTwoFingerState();
+      if (curr && this.lastTwoFinger) {
+        const res = computeTwoFingerDelta(this.lastTwoFinger, curr, this.twoFingerMemory);
+        this.twoFingerMemory = res.memory;
+        if (res.zoomFactor !== 1) {
+          this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * res.zoomFactor));
+        }
+        if (res.deltaYaw !== 0 || res.deltaPitch !== 0) {
+          this.rotateCameraBy(res.deltaYaw, res.deltaPitch, true);
+        }
       }
-      this.lastPinchDist = dist;
+      this.lastTwoFinger = curr;
       return;
     }
 
@@ -3026,8 +3951,9 @@ export class IsometricRenderer {
         if (this.dragMoved) {
           const dx = e.clientX - this.lastPanPoint.x;
           const dy = e.clientY - this.lastPanPoint.y;
-          this.camX -= dx / this.zoom;
-          this.camY -= dy / this.zoom;
+          const tileDelta = screenDeltaToTileDelta(dx / this.zoom, dy / this.zoom, this.projection);
+          this.camTx = Math.max(-2, Math.min(WORLD_SIZE_TILES + 2, this.camTx - tileDelta.dTx));
+          this.camTy = Math.max(-2, Math.min(WORLD_SIZE_TILES + 2, this.camTy - tileDelta.dTy));
         }
       } else {
         if (totalDist > TAP_THRESHOLD_PX) {
@@ -3054,14 +3980,20 @@ export class IsometricRenderer {
     const wx = (sx - this.worldContainer.position.x) / this.zoom;
     const wy = (sy - this.worldContainer.position.y) / this.zoom;
 
+    const proj = this.projection;
+    const zScale = proj.zScale;
+    const topReach = Math.max(18, 54 * zScale);
+    const botReach = Math.max(18, 12 * zScale + 6);
+
     let closest: NpcSnapshot | null = null;
     let bestDist = Infinity;
 
     for (const npc of this.lastNpcs) {
-      const pos = tileToWorld(npc.x, npc.y);
+      const pos = tileToWorld(npc.x, npc.y, 0, proj);
       const dx = Math.abs(wx - pos.x);
-      if (dx <= 22 && wy >= pos.y - 54 && wy <= pos.y + 12) {
-        const centerY = npc.activity === 'sitting' ? pos.y - 16 : pos.y - 22;
+      if (dx <= 22 && wy >= pos.y - topReach && wy <= pos.y + botReach) {
+        const centerY =
+          npc.activity === 'sitting' ? pos.y - 16 * zScale : pos.y - 22 * zScale;
         const d = Math.hypot(wx - pos.x, wy - centerY);
         if (d < bestDist) {
           bestDist = d;
@@ -3101,11 +4033,13 @@ export class IsometricRenderer {
       }
       for (let i = 0; i < built.windSwayProps.length; i += 1) {
         const p = built.windSwayProps[i]!;
+        const px = p.target.x;
+        const py = p.target.y;
         if (
-          p.x < viewBounds.minX ||
-          p.x > viewBounds.maxX ||
-          p.y < viewBounds.minY ||
-          p.y > viewBounds.maxY
+          px < viewBounds.minX ||
+          px > viewBounds.maxX ||
+          py < viewBounds.minY ||
+          py > viewBounds.maxY
         ) {
           continue;
         }
@@ -3113,15 +4047,17 @@ export class IsometricRenderer {
       }
       for (let i = 0; i < built.rooftopFlags.length; i += 1) {
         const f = built.rooftopFlags[i]!;
+        const fx = f.x + (f.graphics.parent?.x ?? 0);
+        const fy = f.y + (f.graphics.parent?.y ?? 0);
         if (
-          f.x < viewBounds.minX ||
-          f.x > viewBounds.maxX ||
-          f.y < viewBounds.minY ||
-          f.y > viewBounds.maxY
+          fx < viewBounds.minX ||
+          fx > viewBounds.maxX ||
+          fy < viewBounds.minY ||
+          fy > viewBounds.maxY
         ) {
           continue;
         }
-        drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase);
+        drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase, this.projection);
       }
     }
   }
@@ -3137,6 +4073,8 @@ export class IsometricRenderer {
   }
 
   private updateFloatingFeedback(snapshot: GameSnapshot, dtSeconds: number): void {
+    const proj = this.projection;
+    const zOverlayScale = Math.max(0.35, proj.zScale);
     const events = snapshot.worldFeedbackEvents ?? [];
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i]!;
@@ -3166,14 +4104,13 @@ export class IsometricRenderer {
         continue;
       }
 
-      const pos = tileToWorld(ev.x, ev.y);
       let overlapCount = 0;
       for (let s = 0; s < this.feedbackPool.length; s += 1) {
         const other = this.feedbackPool[s]!;
         if (
           other.active &&
           other !== target &&
-          Math.abs(other.baseX - pos.x) < 20 &&
+          Math.hypot(other.tx - ev.x, other.ty - ev.y) < 0.8 &&
           other.age < 0.45
         ) {
           overlapCount += 1;
@@ -3193,15 +4130,17 @@ export class IsometricRenderer {
                 ? 0xfef08a
                 : 0xf8fafc;
 
+      const pos = tileToWorld(ev.x, ev.y, 0, proj);
       target.active = true;
-      target.baseX = pos.x;
-      target.baseY = pos.y - 44 - overlapCount * 14;
+      target.tx = ev.x;
+      target.ty = ev.y;
+      target.overlapOffsetY = overlapCount * 14;
       target.age = 0;
       target.duration = 1.45;
       target.risePx = 28;
       target.text.text = ev.text;
       target.text.style.fill = color;
-      target.text.position.set(target.baseX, target.baseY);
+      target.text.position.set(pos.x, pos.y - 44 * zOverlayScale - target.overlapOffsetY);
       target.text.alpha = 0;
       target.text.scale.set(0.8);
       target.text.visible = true;
@@ -3223,7 +4162,11 @@ export class IsometricRenderer {
       }
       const t = Math.min(1, slot.age / slot.duration);
       const easeOut = 1 - (1 - t) * (1 - t);
-      slot.text.position.set(slot.baseX, slot.baseY - easeOut * slot.risePx);
+      const pos = tileToWorld(slot.tx, slot.ty, 0, proj);
+      slot.text.position.set(
+        pos.x,
+        pos.y - 44 * zOverlayScale - slot.overlapOffsetY - easeOut * slot.risePx,
+      );
       const scale = t < 0.14 ? 0.78 + (t / 0.14) * 0.28 : 1.06 - Math.min(0.06, (t - 0.14) * 0.2);
       slot.text.scale.set(scale);
       slot.text.alpha = t < 0.12 ? t / 0.12 : t > 0.72 ? (1 - t) / 0.28 : 1.0;
@@ -3232,10 +4175,11 @@ export class IsometricRenderer {
 
   private renderCar(snapshot: GameSnapshot, dtSeconds: number): void {
     const car = snapshot.car;
-    const pos = tileToWorld(car.x, car.y);
+    const proj = this.projection;
+    const pos = tileToWorld(car.x, car.y, 0, proj);
     this.lastCarPos = { x: pos.x, y: pos.y, inCar: car.inCar };
     this.carContainer.position.set(pos.x, pos.y);
-    this.carContainer.zIndex = (car.x + car.y) * 10 + 6.5;
+    this.carContainer.zIndex = tileDepth(car.x, car.y, proj, 6.05);
 
     // INV-SIM-01: vehicle idle vibration & particle clocks advance strictly while running & alive
     const simRunning = snapshot.speed > 0 && snapshot.status === 'alive';
@@ -3254,7 +4198,12 @@ export class IsometricRenderer {
 
     // Strictly obey core car.headlightsOn (never force headlights on for parked cars at dusk)
     const headlightsOn = Boolean(car.headlightsOn);
-    renderPlayerCar3D(this.carGraphics, car, { headlightsOn, idleJitterZ });
+    renderPlayerCar3D(this.carGraphics, car, {
+      headlightsOn,
+      idleJitterZ,
+      camYaw: proj.yaw,
+      camPitch: proj.pitch,
+    });
 
     const hornTimer = car.hornTimer ?? 0;
     if (hornTimer > 0) {
@@ -3262,9 +4211,9 @@ export class IsometricRenderer {
     } else {
       this.lastHornMaxTimer = 0;
     }
-    drawCarHornRipple(this.carHornOverlay, hornTimer, this.lastHornMaxTimer, car.heading);
+    drawCarHornRipple(this.carHornOverlay, hornTimer, this.lastHornMaxTimer, car.heading, proj);
 
-    this.vehicleEffects.update(snapshot, dtSeconds);
+    this.vehicleEffects.update(snapshot, dtSeconds, proj);
   }
 
   private isParkedCarTapped(clientX: number, clientY: number): boolean {
@@ -3276,11 +4225,32 @@ export class IsometricRenderer {
     const sy = clientY - rect.top;
     const wx = (sx - this.worldContainer.position.x) / this.zoom;
     const wy = (sy - this.worldContainer.position.y) / this.zoom;
-    return Math.hypot(wx - this.lastCarPos.x, wy - (this.lastCarPos.y - 8)) <= 28;
+    const hitOffsetY = 8 * this.projection.zScale;
+    const hitRadius = Math.max(18, 28);
+    return Math.hypot(wx - this.lastCarPos.x, wy - (this.lastCarPos.y - hitOffsetY)) <= hitRadius;
   }
 
   private readonly handlePointerUp = (e: PointerEvent) => {
-    const wasSingleTap = this.activePointers.size === 1 && !this.dragMoved && !this.isSteering;
+    if (e.type === 'lostpointercapture' && e.pointerType === 'mouse' && e.buttons !== 0) {
+      return;
+    }
+    if (this.isOrbitDragging && e.pointerId === this.orbitPointerId) {
+      this.isOrbitDragging = false;
+      this.orbitPointerId = null;
+      this.lastOrbitPoint = null;
+      return;
+    }
+
+    const wasTracked = this.activePointers.has(e.pointerId);
+    if (!wasTracked) {
+      return;
+    }
+
+    const wasSingleTap =
+      e.type === 'pointerup' &&
+      this.activePointers.size === 1 &&
+      !this.dragMoved &&
+      !this.isSteering;
     this.activePointers.delete(e.pointerId);
 
     if (wasSingleTap && !this.mapNavigationMode) {
@@ -3306,13 +4276,22 @@ export class IsometricRenderer {
       this.holdElapsed = 0;
       this.isSteering = false;
       this.lastSteerTile = null;
-      this.lastPinchDist = null;
+      this.lastTwoFinger = null;
+      this.twoFingerMemory = createTwoFingerMemory();
       this.dragMoved = false;
     } else if (this.activePointers.size === 1) {
       const remaining = Array.from(this.activePointers.values())[0]!;
+      this.dragStart = { ...remaining };
       this.lastPanPoint = { ...remaining };
-      this.holdClientPos = { ...remaining };
-      this.lastPinchDist = null;
+      this.holdClientPos = null;
+      this.holdElapsed = 0;
+      this.isSteering = false;
+      this.lastSteerTile = null;
+      this.lastTwoFinger = null;
+      this.twoFingerMemory = createTwoFingerMemory();
+    } else if (this.activePointers.size === 2) {
+      this.lastTwoFinger = this.getCurrentTwoFingerState();
+      this.twoFingerMemory = createTwoFingerMemory();
     }
   };
 
@@ -3322,20 +4301,31 @@ export class IsometricRenderer {
     this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * factor));
   };
 
-  private computePinchDistance(): number {
-    const pts = Array.from(this.activePointers.values());
-    if (pts.length < 2) {
-      return 0;
-    }
-    return Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
-  }
+  private readonly handleWindowBlur = () => {
+    this.isOrbitDragging = false;
+    this.orbitPointerId = null;
+    this.lastOrbitPoint = null;
+    this.activePointers.clear();
+    this.dragStart = null;
+    this.lastPanPoint = null;
+    this.holdClientPos = null;
+    this.holdElapsed = 0;
+    this.isSteering = false;
+    this.lastSteerTile = null;
+    this.lastTwoFinger = null;
+    this.twoFingerMemory = createTwoFingerMemory();
+    this.dragMoved = false;
+  };
 
   private bindInputEvents(canvas: HTMLCanvasElement): void {
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     canvas.addEventListener('pointermove', this.handlePointerMove);
     canvas.addEventListener('pointerup', this.handlePointerUp);
     canvas.addEventListener('pointercancel', this.handlePointerUp);
+    canvas.addEventListener('lostpointercapture', this.handlePointerUp);
     canvas.addEventListener('wheel', this.handleWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.handleContextMenu);
+    window.addEventListener('blur', this.handleWindowBlur);
   }
 
   private unbindInputEvents(canvas: HTMLCanvasElement): void {
@@ -3343,6 +4333,9 @@ export class IsometricRenderer {
     canvas.removeEventListener('pointermove', this.handlePointerMove);
     canvas.removeEventListener('pointerup', this.handlePointerUp);
     canvas.removeEventListener('pointercancel', this.handlePointerUp);
+    canvas.removeEventListener('lostpointercapture', this.handlePointerUp);
     canvas.removeEventListener('wheel', this.handleWheel);
+    canvas.removeEventListener('contextmenu', this.handleContextMenu);
+    window.removeEventListener('blur', this.handleWindowBlur);
   }
 }

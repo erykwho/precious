@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.0.3';
+export const APP_VERSION = '2.1.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.1.0',
+    date: '11/12/2026',
+    title: 'Rotação Livre do Mapa em 360° e Inclinação Vertical da Câmera',
+    highlights: [
+      'Visão isométrica 2:1 mantida como padrão (45° / 30°), agora com liberdade total para girar o mapa em 360° (esquerda/direita) e inclinar verticalmente de 18° (perspectiva baixa de rua) até 90° (visão aérea de topo), mantendo prédios, telhados, interiores com cutaway, móveis, iluminação, personagens e carros alinhados em qualquer ângulo.',
+      'Controles 100% mobile-first: gestos com 2 dedos direto no mapa (girar com torção e inclinar arrastando na vertical junto ao zoom) e nova Bússola com Orbit Pad expansível no canto superior esquerdo (toque curto em passos, segurar para giro contínuo, atalhos Iso/Topo e botão ↺ de retorno imediato à visão isométrica).',
+      'Mini Mapa sincronizado à orientação da câmera com indicador giratório de Norte (N) e movimento a pé (WASD/Setas) sempre relativo à tela.',
+      'Controles de câmera no desktop: arrastar com botão direito, botão do meio ou Alt + botão esquerdo para orbitar, Z/X (ou ,/.) para girar, R/F (ou PageUp/PageDown) para inclinar e Home ou 0 para voltar à visão isométrica.',
+    ],
+  },
   {
     version: '2.0.3',
     date: '10/12/2026',

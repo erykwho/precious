@@ -207,4 +207,104 @@ describe('characterMath — 360° projection & kinematics', () => {
     const umbrellaSeated = computeCharacterPose(makeBaseInput({ isSeated: true, hasUmbrella: true }));
     expect(umbrellaSeated.umbrellaTop.sy).toBeGreaterThan(umbrellaStanding.umbrellaTop.sy + 4);
   });
+
+  it('maintains exact parity at default camera and rotates/tilts cleanly across 360° yaw & top-down pitch', () => {
+    const defaultYaw = Math.PI / 4;
+    const defaultPitch = Math.PI / 6;
+    const minPitch = (18 * Math.PI) / 180;
+    const maxPitch = Math.PI / 2;
+
+    // Exact parity between omitted camera angles and explicit (DEFAULT_YAW, DEFAULT_PITCH)
+    const implicitPose = computeCharacterPose(makeBaseInput({ facingAngle: 0.7, lookAngle: 0.9 }));
+    const explicitPose = computeCharacterPose(
+      makeBaseInput({ facingAngle: 0.7, lookAngle: 0.9, camYaw: defaultYaw, camPitch: defaultPitch }),
+    );
+    expect(explicitPose.headCenter.sx).toBeCloseTo(implicitPose.headCenter.sx, 9);
+    expect(explicitPose.headCenter.sy).toBeCloseTo(implicitPose.headCenter.sy, 9);
+    expect(explicitPose.bodyFacingCam).toBeCloseTo(implicitPose.bodyFacingCam, 9);
+    expect(explicitPose.zScale).toBeCloseTo(1, 9);
+    expect(explicitPose.topDownBlend).toBe(0);
+
+    // Character facing +y (PI/2):
+    // - At camYaw = 0 (camera looking from +y), bodyFacingCam === +1 (facing camera)
+    // - At camYaw = PI (camera looking from -y), bodyFacingCam === -1 (facing away)
+    // - At camYaw = PI/2 (camera looking from +x), bodyScreenX === -1 (screen left profile)
+    // - At camYaw = 3PI/2 (camera looking from -x), bodyScreenX === +1 (screen right profile)
+    const facingSouthAtYaw0 = computeCharacterPose(
+      makeBaseInput({ facingAngle: Math.PI / 2, lookAngle: Math.PI / 2, camYaw: 0, camPitch: defaultPitch }),
+    );
+    expect(facingSouthAtYaw0.bodyFacingCam).toBeCloseTo(1, 6);
+
+    const facingSouthAtYaw180 = computeCharacterPose(
+      makeBaseInput({ facingAngle: Math.PI / 2, lookAngle: Math.PI / 2, camYaw: Math.PI, camPitch: defaultPitch }),
+    );
+    expect(facingSouthAtYaw180.bodyFacingCam).toBeCloseTo(-1, 6);
+
+    const facingSouthAtYaw90 = computeCharacterPose(
+      makeBaseInput({ facingAngle: Math.PI / 2, lookAngle: Math.PI / 2, camYaw: Math.PI / 2, camPitch: defaultPitch }),
+    );
+    expect(facingSouthAtYaw90.bodyScreenX).toBeCloseTo(-1, 6);
+
+    const facingSouthAtYaw270 = computeCharacterPose(
+      makeBaseInput({ facingAngle: Math.PI / 2, lookAngle: Math.PI / 2, camYaw: (3 * Math.PI) / 2, camPitch: defaultPitch }),
+    );
+    expect(facingSouthAtYaw270.bodyScreenX).toBeCloseTo(1, 6);
+
+    // Pitch sweep including MIN_PITCH, DEFAULT_PITCH, and pure 90° top-down (MAX_PITCH)
+    for (const camYaw of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+      for (const camPitch of [minPitch, defaultPitch, maxPitch]) {
+        const pose = computeCharacterPose(
+          makeBaseInput({
+            facingAngle: 0.3,
+            lookAngle: 0.5,
+            gait: 'walk',
+            stridePhase: 1.2,
+            hasUmbrella: true,
+            camYaw,
+            camPitch,
+          }),
+        );
+        expect(Number.isFinite(pose.headCenter.sx)).toBe(true);
+        expect(Number.isFinite(pose.headCenter.sy)).toBe(true);
+        expect(Number.isFinite(pose.torsoHalfW)).toBe(true);
+        expect(pose.torsoHalfW).toBeGreaterThan(2);
+      }
+    }
+
+    // Pure 90° top-down: zScale === 0, topDownBlend === 1, head sorts above torso/limbs, shoulders remain non-degenerate
+    const topDown = computeCharacterPose(
+      makeBaseInput({ facingAngle: 0, lookAngle: 0, camYaw: defaultYaw, camPitch: maxPitch }),
+    );
+    expect(topDown.zScale).toBeCloseTo(0, 9);
+    expect(topDown.topDownBlend).toBeCloseTo(1, 6);
+    expect(topDown.drawOrder.indexOf('head')).toBeGreaterThan(topDown.drawOrder.indexOf('torso'));
+    const shoulderSpan = Math.hypot(
+      topDown.armRight.origin.sx - topDown.armLeft.origin.sx,
+      topDown.armRight.origin.sy - topDown.armLeft.origin.sy,
+    );
+    expect(shoulderSpan).toBeGreaterThan(8);
+
+    // Pose key updates when camera yaw or pitch changes
+    const kDefault = computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw, camPitch: defaultPitch }));
+    const kRotated = computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw + 0.5, camPitch: defaultPitch }));
+    const kTilted = computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw, camPitch: maxPitch }));
+    expect(kRotated).not.toBe(kDefault);
+    expect(kTilted).not.toBe(kDefault);
+
+    // Smooth pitch damping near 90° must not hit a stale cache from 85.35°
+    const pitch8535 = (85.35 * Math.PI) / 180;
+    const k8535 = computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw, camPitch: pitch8535 }));
+    const k90 = computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw, camPitch: maxPitch }));
+    expect(k90).not.toBe(k8535);
+
+    // Continuous pitch sweep across [MIN_PITCH, MAX_PITCH] stays bounded (<= 32 distinct bins)
+    const distinctPitchKeys = new Set<string>();
+    for (let deg = 18; deg <= 90; deg += 0.5) {
+      distinctPitchKeys.add(
+        computeCharacterPoseKey(makeBaseInput({ camYaw: defaultYaw, camPitch: (deg * Math.PI) / 180 })),
+      );
+    }
+    expect(distinctPitchKeys.size).toBeGreaterThanOrEqual(20);
+    expect(distinctPitchKeys.size).toBeLessThanOrEqual(32);
+  });
 });
