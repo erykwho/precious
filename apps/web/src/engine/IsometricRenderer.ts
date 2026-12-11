@@ -59,6 +59,7 @@ import {
 import {
   VehicleEffectsRenderer,
   drawCarHornRipple,
+  invalidatePlayerCarRenderCache,
   renderPlayerCar3D,
 } from './vehicleRenderer';
 import {
@@ -131,10 +132,17 @@ import {
 } from './buildingExteriorRenderer';
 import {
   computeBuildingRoofZIndex,
+  computeInteriorAoDirtyKey,
   computeLightConeHeight,
+  computeShadowLayerDirtyKey,
   computeTrafficLightLensYs,
+  computeWaterLayerDirtyKey,
+  computeWeatherOverlayDirtyKey,
+  hashStringList,
   nextHadMultiTouchState,
   pruneSeenFeedbackIds,
+  resolveChunkDepthCullingTransition,
+  resolveChunkTier2Rebuild,
   shouldAllowSinglePointerSteer,
 } from './rendererHelpers';
 import {
@@ -156,6 +164,7 @@ import {
   renderAnimatedWaterPropOverlay,
   shadeHex,
   updateParkedVehicleVisual,
+  updateStreetPropVisualInPlace,
 } from './streetscapeRenderer';
 
 const MIN_ZOOM = 0.6;
@@ -322,6 +331,8 @@ interface BuildingRoofRef {
   builtOriginY: number;
   container: Container;
   attachments: BuildingDepthAttachment[];
+  signText: Text | null;
+  furnitureProjDirty: boolean;
   groundDetails: BuildingGroundDetailsVisual;
   gardenGraphics: Graphics | null;
   alpha: number;
@@ -430,6 +441,8 @@ interface BuiltChunk {
   chunk: Chunk;
   groundBounds: WorldBounds;
   worldBounds: WorldBounds;
+  wasInView: boolean;
+  tier2Dirty: boolean;
   lastProjectedYaw: number;
   lastProjectedPitch: number;
   lastGeomBinKey: string;
@@ -449,7 +462,11 @@ interface BuiltChunk {
   >;
   edges: DynamicEdgeRef[];
   furniture: FurnitureVisual[];
-  streetPropEntries: Array<{ prop: StreetProp; visual: Container | Sprite | Graphics }>;
+  streetPropEntries: Array<{
+    prop: StreetProp;
+    visual: Container | Sprite | Graphics;
+    depthItemIndex: number;
+  }>;
   streetPropVisuals: Map<string, { root: Container | Sprite | Graphics; interactive: boolean }>;
   parkedVehicles: Array<{ vehicle: ParkedVehicle; graphics: Graphics }>;
   streetLights: StreetLightAnchor[];
@@ -632,7 +649,6 @@ export class IsometricRenderer {
   private readonly pathLayer = new Graphics();
   private readonly highlightLayer = new Graphics();
   private readonly depthLayer = new Container();
-  private readonly roofLayer = new Container();
   private readonly ambientGradeSprite = new Sprite(Texture.WHITE);
   private readonly lightPool = new LightSpritePool(160, true);
   private readonly vignetteSprite = new Sprite(Texture.WHITE);
@@ -646,6 +662,12 @@ export class IsometricRenderer {
   private simEffectTime = 0;
   private lastHornMaxTimer = 0;
   private lastCarIdleJitterZ = 0;
+  private builtChunksVersion = 0;
+  private lastShadowLayerKey = '';
+  private lastInteriorAoKey = '';
+  private lastWaterLayerKey = '';
+  private lastWeatherLayerKey = '';
+  private hornOverlayHasContent = false;
 
   // Pre-allocated reusable Sets (zero per-frame Set allocations)
   private readonly activeChunkKeysSet = new Set<string>();
@@ -779,7 +801,6 @@ export class IsometricRenderer {
 
     this.depthLayer.sortableChildren = true;
     this.rugLayer.sortableChildren = true;
-    this.roofLayer.sortableChildren = true;
 
     this.playerContainer.addChild(this.playerBody);
     this.playerContainer.addChild(this.playerOverlay);
@@ -822,7 +843,6 @@ export class IsometricRenderer {
     this.worldContainer.addChild(this.wetReflectionPool.container);
     this.worldContainer.addChild(this.vehicleEffects.graphics);
     this.worldContainer.addChild(this.depthLayer);
-    this.worldContainer.addChild(this.roofLayer);
 
     // Pre-allocate zero-alloc floating feedback pool in world space (above roofs)
     this.feedbackPool.length = 0;
@@ -994,6 +1014,12 @@ export class IsometricRenderer {
       this.lastNpcs = [];
       this.playerCharState.lastPoseKey = '';
       this.hostileNpcCharState.lastPoseKey = '';
+      invalidatePlayerCarRenderCache(this.carGraphics);
+      this.lastShadowLayerKey = '';
+      this.lastInteriorAoKey = '';
+      this.lastWaterLayerKey = '';
+      this.lastWeatherLayerKey = '';
+      this.hornOverlayHasContent = false;
       this.vehicleAnimTime = 0;
       this.simEffectTime = 0;
       this.lastHornMaxTimer = 0;
@@ -1013,7 +1039,7 @@ export class IsometricRenderer {
 
     this.syncChunks(visibleChunks);
     this.updateCamera(snapshot, dtSeconds);
-    this.reprojectChunksIfNeeded();
+    this.reprojectChunksIfNeeded(snapshot.visibility.currentBuildingId);
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds, ambientGrade);
     this.renderWeather(snapshot, dtSeconds);
     this.renderAnimatedWater(snapshot, dtSeconds, ambientGrade);
@@ -1022,22 +1048,86 @@ export class IsometricRenderer {
     this.renderProximityHighlight(snapshot);
     this.renderActors(snapshot, dtSeconds, shadowParams.active);
     this.updateFloatingFeedback(snapshot, dtSeconds);
-    renderDynamicShadows(
-      this.shadowLayer,
-      shadowParams,
-      snapshot,
-      this.builtChunkList,
-      this.getGroundViewBounds(280),
-    );
-    renderInteriorWallAo(
-      this.interiorAoLayer,
-      snapshot,
-      this.builtChunkList,
-      this.visibleTilesSet,
-      this.exploredTilesSet,
-      this.litRoomsSet,
-      this.projection,
-    );
+
+    const shadowViewBounds = this.getGroundViewBounds(280);
+    let npcsHash = 2166136261;
+    const snapNpcs = snapshot.npcs ?? [];
+    for (let i = 0; i < snapNpcs.length; i += 1) {
+      const n = snapNpcs[i]!;
+      if (n.activity === 'at_home') continue;
+      npcsHash ^= Math.round(n.x * 25);
+      npcsHash = Math.imul(npcsHash, 16777619);
+      npcsHash ^= Math.round(n.y * 25);
+      npcsHash = Math.imul(npcsHash, 16777619);
+    }
+    const evNpc = snapshot.activeEvent?.npc;
+    const shadowKey = computeShadowLayerDirtyKey({
+      active: shadowParams.active,
+      dxPerUnit: shadowParams.dxPerUnit,
+      dyPerUnit: shadowParams.dyPerUnit,
+      alpha: shadowParams.alpha,
+      color: shadowParams.color,
+      activeBuildingId: snapshot.visibility.currentBuildingId,
+      chunksVersion: this.builtChunksVersion,
+      viewMinX: shadowViewBounds.minX,
+      viewMaxX: shadowViewBounds.maxX,
+      viewMinY: shadowViewBounds.minY,
+      viewMaxY: shadowViewBounds.maxY,
+      playerX: snapshot.player.x,
+      playerY: snapshot.player.y,
+      playerInCar: snapshot.car.inCar,
+      carX: snapshot.car.x,
+      carY: snapshot.car.y,
+      carHeading: snapshot.car.heading,
+      npcsHash: npcsHash >>> 0,
+      eventNpcKey: evNpc ? `${evNpc.tx},${evNpc.ty}` : '',
+    });
+    if (shadowKey !== this.lastShadowLayerKey) {
+      this.lastShadowLayerKey = shadowKey;
+      if (shadowKey === 'inactive') {
+        this.shadowLayer.clear();
+      } else {
+        renderDynamicShadows(
+          this.shadowLayer,
+          shadowParams,
+          snapshot,
+          this.builtChunkList,
+          shadowViewBounds,
+        );
+      }
+    }
+
+    const activeBuildingId = snapshot.visibility.currentBuildingId;
+    const interiorAoKey = computeInteriorAoDirtyKey({
+      activeBuildingId,
+      chunksVersion: this.builtChunksVersion,
+      playerX: snapshot.player.x,
+      playerY: snapshot.player.y,
+      playerTileX: snapshot.player.tileX,
+      playerTileY: snapshot.player.tileY,
+      camYaw: this.projection.yaw,
+      camPitch: this.projection.pitch,
+      visibleHash: activeBuildingId !== null ? hashStringList(snapshot.visibility.visibleTiles) : 0,
+      exploredCount: snapshot.visibility.exploredTiles.length,
+      litRoomsHash: activeBuildingId !== null ? hashStringList(snapshot.litRooms) : 0,
+      openDoorsHash: activeBuildingId !== null ? hashStringList(snapshot.openDoors) : 0,
+    });
+    if (interiorAoKey !== this.lastInteriorAoKey) {
+      this.lastInteriorAoKey = interiorAoKey;
+      if (interiorAoKey === 'none') {
+        this.interiorAoLayer.clear();
+      } else {
+        renderInteriorWallAo(
+          this.interiorAoLayer,
+          snapshot,
+          this.builtChunkList,
+          this.visibleTilesSet,
+          this.exploredTilesSet,
+          this.litRoomsSet,
+          this.projection,
+        );
+      }
+    }
     this.updateHoldSteering(dtSeconds);
     this.renderDayNightOverlay(ambientGrade);
     this.renderWorldLighting(snapshot, hour, weatherKind, ambientGrade);
@@ -1110,6 +1200,7 @@ export class IsometricRenderer {
     for (const built of this.builtChunks.values()) {
       this.builtChunkList.push(built);
     }
+    this.builtChunksVersion += 1;
   }
 
   private clearAllChunks(): void {
@@ -1118,6 +1209,10 @@ export class IsometricRenderer {
     }
     this.builtChunks.clear();
     this.builtChunkList.length = 0;
+    this.builtChunksVersion += 1;
+    this.lastShadowLayerKey = '';
+    this.lastInteriorAoKey = '';
+    this.lastWaterLayerKey = '';
   }
 
   private destroyBuiltChunk(built: BuiltChunk): void {
@@ -1629,6 +1724,7 @@ export class IsometricRenderer {
       const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
       const theme = BUILDING_ARCHETYPE_THEME[b.kind];
       const attachments: BuildingDepthAttachment[] = [];
+      let signText: Text | null = null;
 
       if (theme.roofType === 'pitched_residential') {
         const pitchedHandle = buildPitchedResidentialRoof(
@@ -1638,7 +1734,7 @@ export class IsometricRenderer {
           chunk.rooms,
           this.projection,
         );
-        decorateBuildingRoof(
+        signText = decorateBuildingRoof(
           roofContainer,
           b,
           cityId,
@@ -1649,7 +1745,7 @@ export class IsometricRenderer {
           attachments,
         );
       } else {
-        decorateBuildingRoof(
+        signText = decorateBuildingRoof(
           roofContainer,
           b,
           cityId,
@@ -1714,6 +1810,8 @@ export class IsometricRenderer {
         builtOriginY: anchorWorld.y,
         container: roofContainer,
         attachments,
+        signText,
+        furnitureProjDirty: false,
         groundDetails,
         gardenGraphics,
         alpha: 1,
@@ -1723,7 +1821,11 @@ export class IsometricRenderer {
     }
 
     // 5. Street props, perimeter fences/hedges, and park landmarks (depth-sorted in depthLayer)
-    const streetPropEntries: Array<{ prop: StreetProp; visual: Container | Sprite | Graphics }> = [];
+    const streetPropEntries: Array<{
+      prop: StreetProp;
+      visual: Container | Sprite | Graphics;
+      depthItemIndex: number;
+    }> = [];
     const streetPropVisuals = new Map<
       string,
       { root: Container | Sprite | Graphics; interactive: boolean }
@@ -1731,8 +1833,9 @@ export class IsometricRenderer {
     for (const prop of chunk.streetProps ?? []) {
       const item = createStreetPropVisual(prop, atlas.materials.props, waterProps, this.projection);
       this.depthLayer.addChild(item);
+      const depthItemIndex = depthItems.length;
       depthItems.push(item);
-      streetPropEntries.push({ prop, visual: item });
+      streetPropEntries.push({ prop, visual: item, depthItemIndex });
       if (prop.interactive) {
         streetPropVisuals.set(prop.id, { root: item, interactive: true });
       }
@@ -1857,6 +1960,8 @@ export class IsometricRenderer {
       chunk,
       groundBounds,
       worldBounds,
+      wasInView: true,
+      tier2Dirty: false,
       lastProjectedYaw: this.projection.yaw,
       lastProjectedPitch: this.projection.pitch,
       lastGeomBinKey: geomBinKey,
@@ -1980,7 +2085,7 @@ export class IsometricRenderer {
     };
   }
 
-  private reprojectChunksIfNeeded(): void {
+  private reprojectChunksIfNeeded(activeBuildingId: string | null): void {
     const proj = this.projection;
     const yaw = proj.yaw;
     const pitch = proj.pitch;
@@ -1992,15 +2097,28 @@ export class IsometricRenderer {
     const atlas = this.atlas;
     const pitchScaleY = 0.5 * (0.48 + 0.52 * proj.zScale);
     const labelOffsetY = 26 * Math.max(0.35, proj.zScale);
+    const viewBounds = this.getViewBounds(220);
 
     for (const built of this.builtChunks.values()) {
+      const activeRoof =
+        activeBuildingId !== null ? built.roofByBuildingId.get(activeBuildingId) : undefined;
+      if (activeRoof && activeRoof.furnitureProjDirty) {
+        activeRoof.furnitureProjDirty = false;
+        for (let i = 0; i < built.furniture.length; i += 1) {
+          const item = built.furniture[i]!;
+          if (item.prop.buildingId === activeBuildingId) {
+            updateFurnitureVisual(item, proj);
+          }
+        }
+      }
+
       const needsTier1 = built.lastProjectedYaw !== yaw || built.lastProjectedPitch !== pitch;
       const needsSettleFlush =
         !needsTier1 &&
         !isActivelyDragging &&
         cameraSettled &&
         (built.lastTier2Yaw !== yaw || built.lastTier2Pitch !== pitch);
-      if (!needsTier1 && !needsSettleFlush) {
+      if (!needsTier1 && !needsSettleFlush && !built.tier2Dirty) {
         continue;
       }
 
@@ -2155,8 +2273,17 @@ export class IsometricRenderer {
       }
 
       // Tier 2 (quantized ~5° bins during motion + 1 exact-angle settle flush at rest)
-      const needsTier2 = built.lastGeomBinKey !== geomBinKey || needsSettleFlush;
-      if (!needsTier2) {
+      const chunkInView =
+        IsometricRenderer.intersectsView(built.worldBounds, viewBounds) ||
+        (activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId));
+      const tier2Decision = resolveChunkTier2Rebuild(
+        chunkInView,
+        built.tier2Dirty,
+        built.lastGeomBinKey !== geomBinKey,
+        needsSettleFlush,
+      );
+      built.tier2Dirty = tier2Decision.nextTier2Dirty;
+      if (!tier2Decision.runNow) {
         continue;
       }
       built.lastGeomBinKey = geomBinKey;
@@ -2178,6 +2305,10 @@ export class IsometricRenderer {
       built.rooftopFlags.length = 0;
       for (let i = 0; i < built.roofs.length; i += 1) {
         const roof = built.roofs[i]!;
+        // Detach reusable signboard Text before destroying old roof/attachment children (RND-04)
+        if (roof.signText && roof.signText.parent) {
+          roof.signText.parent.removeChild(roof.signText);
+        }
         const oldChildren = roof.container.removeChildren();
         for (let c = 0; c < oldChildren.length; c += 1) {
           oldChildren[c]!.destroy({ children: true });
@@ -2209,7 +2340,7 @@ export class IsometricRenderer {
             built.chunk.rooms,
             proj,
           );
-          decorateBuildingRoof(
+          roof.signText = decorateBuildingRoof(
             roof.container,
             roof.building,
             roof.cityId,
@@ -2218,9 +2349,10 @@ export class IsometricRenderer {
             built.rooftopFlags,
             proj,
             roof.attachments,
+            roof.signText,
           );
         } else {
-          decorateBuildingRoof(
+          roof.signText = decorateBuildingRoof(
             roof.container,
             roof.building,
             roof.cityId,
@@ -2229,6 +2361,7 @@ export class IsometricRenderer {
             built.rooftopFlags,
             proj,
             roof.attachments,
+            roof.signText,
           );
         }
         for (let a = 0; a < roof.attachments.length; a += 1) {
@@ -2243,12 +2376,21 @@ export class IsometricRenderer {
         }
       }
 
-      // 2c. Re-project interior furniture in-place
-      for (let i = 0; i < built.furniture.length; i += 1) {
-        updateFurnitureVisual(built.furniture[i]!, proj);
+      // 2c. Re-project only active building's interior furniture now; defer inactive buildings until entered (RND-04)
+      for (let i = 0; i < built.roofs.length; i += 1) {
+        const roof = built.roofs[i]!;
+        roof.furnitureProjDirty = roof.buildingId !== activeBuildingId;
+      }
+      if (activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId)) {
+        for (let i = 0; i < built.furniture.length; i += 1) {
+          const item = built.furniture[i]!;
+          if (item.prop.buildingId === activeBuildingId) {
+            updateFurnitureVisual(item, proj);
+          }
+        }
       }
 
-      // 2d. Rebuild directional 3D street props (bench, bus_stop, dumpster, fences, gazebo, streetlamp, etc.)
+      // 2d. Update directional 3D street props in-place (zero indexOf, zero destroy/recreate, zero Text re-rasterization)
       built.waterProps.length = 0;
       built.windSwayProps.length = 0;
       for (let i = 0; i < built.streetPropEntries.length; i += 1) {
@@ -2271,37 +2413,51 @@ export class IsometricRenderer {
           }
           continue;
         }
-        const oldVisual = entry.visual;
-        const depthIdx = built.depthItems.indexOf(oldVisual);
-        this.depthLayer.removeChild(oldVisual);
-        oldVisual.destroy({ children: true });
-
-        const nextVisual = createStreetPropVisual(
+        const updatedInPlace = updateStreetPropVisualInPlace(
+          entry.visual,
           prop,
-          atlas?.materials.props,
           built.waterProps,
           proj,
         );
-        this.depthLayer.addChild(nextVisual);
-        entry.visual = nextVisual;
-        if (depthIdx >= 0) {
-          built.depthItems[depthIdx] = nextVisual;
-        } else {
-          built.depthItems.push(nextVisual);
-        }
-        if (prop.interactive) {
-          built.streetPropVisuals.set(prop.id, { root: nextVisual, interactive: true });
+        let activeVisual = entry.visual;
+        if (!updatedInPlace) {
+          const oldVisual = entry.visual;
+          this.depthLayer.removeChild(oldVisual);
+          oldVisual.destroy({ children: true });
+
+          const nextVisual = createStreetPropVisual(
+            prop,
+            atlas?.materials.props,
+            built.waterProps,
+            proj,
+          );
+          nextVisual.visible = built.wasInView;
+          this.depthLayer.addChild(nextVisual);
+          entry.visual = nextVisual;
+          activeVisual = nextVisual;
+          if (entry.depthItemIndex >= 0 && entry.depthItemIndex < built.depthItems.length) {
+            built.depthItems[entry.depthItemIndex] = nextVisual;
+          } else {
+            entry.depthItemIndex = built.depthItems.length;
+            built.depthItems.push(nextVisual);
+          }
+          if (prop.interactive) {
+            built.streetPropVisuals.set(prop.id, { root: nextVisual, interactive: true });
+          }
         }
         if (prop.kind === 'hedge') {
           const p = tileToWorld(prop.tx, prop.ty, 0, proj);
           built.windSwayProps.push({
-            target: nextVisual,
+            target: activeVisual,
             x: p.x,
             y: p.y,
             phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
             strength: 0.45,
           });
         }
+      }
+      if (built.waterProps.length > 0) {
+        this.lastWaterLayerKey = '';
       }
 
       // 2e. Re-render parked vehicles in-place
@@ -2368,6 +2524,25 @@ export class IsometricRenderer {
           } else {
             att.container.visible = inView || chunkHasActiveBuilding;
           }
+        }
+      }
+
+      const cullingTransition = resolveChunkDepthCullingTransition(
+        built.wasInView,
+        inView,
+        chunkHasActiveBuilding,
+      );
+      if (cullingTransition === 'hide') {
+        built.wasInView = false;
+        for (let i = 0; i < built.depthItems.length; i += 1) {
+          built.depthItems[i]!.visible = false;
+        }
+      } else if (cullingTransition === 'show') {
+        built.wasInView = true;
+        // Restore outdoor depth items; edges and interior furniture immediately receive exact
+        // cutaway/FoW/active-building visibility in Steps 3 and 4 below.
+        for (let i = 0; i < built.depthItems.length; i += 1) {
+          built.depthItems[i]!.visible = true;
         }
       }
 
@@ -2564,13 +2739,17 @@ export class IsometricRenderer {
             const shouldAnimate = item.prop.kind === 'lamp' ? isLampLit : isApplianceActive;
             if (shouldAnimate) {
               item.effectOverlay.visible = true;
-              drawApplianceEffect(
-                item.effectOverlay,
-                item.prop.kind,
-                this.simEffectTime,
-                hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2,
-                proj,
-              );
+              const effectKey = `${Math.round(this.simEffectTime * 30)}|${Math.round(proj.yaw * 180)}|${Math.round(proj.pitch * 180)}`;
+              if (item.lastEffectKey !== effectKey) {
+                item.lastEffectKey = effectKey;
+                drawApplianceEffect(
+                  item.effectOverlay,
+                  item.prop.kind,
+                  this.simEffectTime,
+                  hash01(item.prop.tx, item.prop.ty, 0x4150504c) * Math.PI * 2,
+                  proj,
+                );
+              }
             } else {
               item.effectOverlay.visible = false;
             }
@@ -2630,8 +2809,32 @@ export class IsometricRenderer {
 
     const viewBounds = this.getViewBounds(96);
     const groundViewBounds = this.getGroundViewBounds(96);
-    this.waterDecalLayer.clear();
     const wetness = ambientGrade.wetness;
+    const waterKey = computeWaterLayerDirtyKey({
+      waterTime: this.waterTime,
+      weatherKind,
+      weatherIntensity,
+      weatherTime: this.weatherTime,
+      wetness,
+      paletteBase: palette.waterTint,
+      paletteHighlight: palette.shimmerColor,
+      chunksVersion: this.builtChunksVersion,
+      gMinX: groundViewBounds.minX,
+      gMaxX: groundViewBounds.maxX,
+      gMinY: groundViewBounds.minY,
+      gMaxY: groundViewBounds.maxY,
+      vMinX: viewBounds.minX,
+      vMaxX: viewBounds.maxX,
+      vMinY: viewBounds.minY,
+      vMaxY: viewBounds.maxY,
+      camYaw: this.projection.yaw,
+      camPitch: this.projection.pitch,
+    });
+    if (waterKey === this.lastWaterLayerKey) {
+      return;
+    }
+    this.lastWaterLayerKey = waterKey;
+    this.waterDecalLayer.clear();
 
     for (const built of this.builtChunks.values()) {
       if (!IsometricRenderer.intersectsView(built.groundBounds, groundViewBounds)) {
@@ -3831,22 +4034,39 @@ export class IsometricRenderer {
 
   private renderWeather(snapshot: GameSnapshot, dtSeconds: number): void {
     const g = this.weatherLayer;
-    g.clear();
-
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
-    if (weatherKind !== 'rain' && weatherKind !== 'storm') {
-      return;
-    }
 
     // INV-SIM-01: rain animation pauses cleanly when speed === 0 or player is dead
-    if (snapshot.speed > 0 && snapshot.status === 'alive') {
+    if (
+      (weatherKind === 'rain' || weatherKind === 'storm') &&
+      snapshot.speed > 0 &&
+      snapshot.status === 'alive'
+    ) {
       this.weatherTime += dtSeconds * Math.min(snapshot.speed, 2);
     }
 
     const w = this.app.screen.width;
     const h = this.app.screen.height;
+    const isIndoors = snapshot.visibility.currentBuildingId !== null;
+    const weatherKey = computeWeatherOverlayDirtyKey(
+      weatherKind,
+      this.weatherTime,
+      w,
+      h,
+      isIndoors,
+    );
+    if (weatherKey === this.lastWeatherLayerKey) {
+      return;
+    }
+    this.lastWeatherLayerKey = weatherKey;
+    g.clear();
+
+    if (weatherKind !== 'rain' && weatherKind !== 'storm') {
+      return;
+    }
+
     const isStorm = weatherKind === 'storm';
-    const indoorDim = snapshot.visibility.currentBuildingId !== null ? 0.42 : 1.0;
+    const indoorDim = isIndoors ? 0.42 : 1.0;
 
     // 2-layer pooled isometric rain streaks (distant fine mist layer + crisp foreground streaks)
     const bgCount = isStorm ? 180 : 160;
@@ -4187,6 +4407,7 @@ export class IsometricRenderer {
         }
         p.target.skew.x = Math.sin(this.simEffectTime * freq + p.phase) * amp * p.strength;
       }
+      const flagKey = `${Math.round(this.simEffectTime * 30)}|${weatherKind}|${Math.round(this.projection.yaw * 180)}|${Math.round(this.projection.pitch * 180)}`;
       for (let i = 0; i < built.rooftopFlags.length; i += 1) {
         const f = built.rooftopFlags[i]!;
         const fx = f.x + (f.graphics.parent?.x ?? 0);
@@ -4199,6 +4420,10 @@ export class IsometricRenderer {
         ) {
           continue;
         }
+        if (f.lastFlagKey === flagKey) {
+          continue;
+        }
+        f.lastFlagKey = flagKey;
         drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase, this.projection);
       }
     }
@@ -4354,10 +4579,15 @@ export class IsometricRenderer {
     const hornTimer = car.hornTimer ?? 0;
     if (hornTimer > 0) {
       this.lastHornMaxTimer = Math.max(this.lastHornMaxTimer, hornTimer);
+      drawCarHornRipple(this.carHornOverlay, hornTimer, this.lastHornMaxTimer, car.heading, proj);
+      this.hornOverlayHasContent = true;
     } else {
       this.lastHornMaxTimer = 0;
+      if (this.hornOverlayHasContent) {
+        this.carHornOverlay.clear();
+        this.hornOverlayHasContent = false;
+      }
     }
-    drawCarHornRipple(this.carHornOverlay, hornTimer, this.lastHornMaxTimer, car.heading, proj);
 
     this.vehicleEffects.update(snapshot, dtSeconds, proj);
   }

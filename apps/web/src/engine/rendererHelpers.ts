@@ -113,3 +113,191 @@ export function computeBuildingRoofZIndex(
   const c3 = tileDepth(minTx - 0.5, maxTy + 0.5, proj, 0);
   return Math.max(c0, c1, c2, c3) + 12;
 }
+
+/**
+ * Resolves the depthItems visibility transition for a chunk on each frame (RND-03).
+ * Off-screen chunks without the active building transition `true -> false` -> `'hide'`;
+ * entering view or holding the active building transitions `false -> true` -> `'show'`.
+ */
+export function resolveChunkDepthCullingTransition(
+  wasInView: boolean,
+  inView: boolean,
+  hasActiveBuilding: boolean,
+): 'hide' | 'show' | 'noop' {
+  const shouldBeVisible = inView || hasActiveBuilding;
+  if (!shouldBeVisible) {
+    return wasInView ? 'hide' : 'noop';
+  }
+  return wasInView ? 'noop' : 'show';
+}
+
+/**
+ * Decides whether a chunk should execute its Tier-2 projection rebuild now or defer it
+ * until the chunk enters view (RND-04).
+ */
+export function resolveChunkTier2Rebuild(
+  inView: boolean,
+  tier2Dirty: boolean,
+  geomBinChanged: boolean,
+  needsSettleFlush: boolean,
+): { runNow: boolean; nextTier2Dirty: boolean } {
+  const needsRebuild = tier2Dirty || geomBinChanged || needsSettleFlush;
+  if (!needsRebuild) {
+    return { runNow: false, nextTier2Dirty: false };
+  }
+  if (!inView) {
+    return { runNow: false, nextTier2Dirty: true };
+  }
+  return { runNow: true, nextTier2Dirty: false };
+}
+
+/**
+ * Fast, zero-allocation deterministic hash for string arrays (e.g. visibleTiles, litRooms, openDoors)
+ * used in dirty-key guards so any tile/light/door change immediately invalidates cached overlays.
+ */
+export function hashStringList(items?: ReadonlyArray<string>): number {
+  if (!items || items.length === 0) {
+    return 0;
+  }
+  let h = 2166136261 ^ items.length;
+  for (let i = 0; i < items.length; i += 1) {
+    const s = items[i]!;
+    for (let j = 0; j < s.length; j += 1) {
+      h ^= s.charCodeAt(j);
+      h = Math.imul(h, 16777619);
+    }
+    h ^= 0x7f;
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Dirty key for screen-space rain/storm weather overlay (RND-08).
+ * Returns `'clear'` when weather is dry so callers only clear once on wet->dry transition.
+ */
+export function computeWeatherOverlayDirtyKey(
+  weatherKind: string,
+  weatherTime: number,
+  screenW: number,
+  screenH: number,
+  isIndoors: boolean,
+): string {
+  if (weatherKind !== 'rain' && weatherKind !== 'storm') {
+    return 'clear';
+  }
+  const timeBin = Math.round((Number.isFinite(weatherTime) ? weatherTime : 0) * 60);
+  return `${weatherKind}|${timeBin}|${Math.round(screenW)}x${Math.round(screenH)}|${isIndoors ? 1 : 0}`;
+}
+
+export interface ShadowLayerDirtyKeyInput {
+  active: boolean;
+  dxPerUnit: number;
+  dyPerUnit: number;
+  alpha: number;
+  color: number;
+  activeBuildingId: string | null;
+  chunksVersion: number;
+  viewMinX: number;
+  viewMaxX: number;
+  viewMinY: number;
+  viewMaxY: number;
+  playerX: number;
+  playerY: number;
+  playerInCar: boolean;
+  carX: number;
+  carY: number;
+  carHeading: number;
+  npcsHash: number;
+  eventNpcKey: string;
+}
+
+/**
+ * Dirty key for dynamic cast shadows (`shadowLayer`) so stationary/paused frames skip
+ * Graphics.clear() and full shadow polygon tessellation (RND-08).
+ */
+export function computeShadowLayerDirtyKey(input: ShadowLayerDirtyKeyInput): string {
+  if (!input.active) {
+    return 'inactive';
+  }
+  const dx = Math.round(input.dxPerUnit * 50);
+  const dy = Math.round(input.dyPerUnit * 50);
+  const alpha = Math.round(input.alpha * 200);
+  const vMinX = Math.round(input.viewMinX / 16);
+  const vMaxX = Math.round(input.viewMaxX / 16);
+  const vMinY = Math.round(input.viewMinY / 16);
+  const vMaxY = Math.round(input.viewMaxY / 16);
+  const px = Math.round(input.playerX * 25);
+  const py = Math.round(input.playerY * 25);
+  const cx = Math.round(input.carX * 25);
+  const cy = Math.round(input.carY * 25);
+  const ch = Math.round(input.carHeading * 30);
+  return `${dx}|${dy}|${alpha}|${input.color}|${input.activeBuildingId ?? ''}|${input.chunksVersion}|${vMinX},${vMaxX},${vMinY},${vMaxY}|${px},${py},${input.playerInCar ? 1 : 0}|${cx},${cy},${ch}|${input.npcsHash}|${input.eventNpcKey}`;
+}
+
+export interface InteriorAoDirtyKeyInput {
+  activeBuildingId: string | null;
+  chunksVersion: number;
+  playerX: number;
+  playerY: number;
+  playerTileX: number;
+  playerTileY: number;
+  camYaw: number;
+  camPitch: number;
+  visibleHash: number;
+  exploredCount: number;
+  litRoomsHash: number;
+  openDoorsHash: number;
+}
+
+/**
+ * Dirty key for interior wall-floor contact AO (`interiorAoLayer`, RND-08).
+ * Returns `'none'` when outdoors so callers only clear once when leaving a building.
+ */
+export function computeInteriorAoDirtyKey(input: InteriorAoDirtyKeyInput): string {
+  if (input.activeBuildingId === null) {
+    return 'none';
+  }
+  const px = Math.round(input.playerX * 20);
+  const py = Math.round(input.playerY * 20);
+  const yaw = Math.round(input.camYaw * 180);
+  const pitch = Math.round(input.camPitch * 180);
+  return `${input.activeBuildingId}|${input.chunksVersion}|${input.playerTileX},${input.playerTileY},${px},${py}|${yaw},${pitch}|${input.visibleHash}|${input.exploredCount}|${input.litRoomsHash}|${input.openDoorsHash}`;
+}
+
+export interface WaterLayerDirtyKeyInput {
+  waterTime: number;
+  weatherKind: string;
+  weatherIntensity: number;
+  weatherTime: number;
+  wetness: number;
+  paletteBase: number;
+  paletteHighlight: number;
+  chunksVersion: number;
+  gMinX: number;
+  gMaxX: number;
+  gMinY: number;
+  gMaxY: number;
+  vMinX: number;
+  vMaxX: number;
+  vMinY: number;
+  vMaxY: number;
+  camYaw: number;
+  camPitch: number;
+}
+
+/**
+ * Dirty key for animated water decals & water props (`waterDecalLayer` + `renderAnimatedWaterPropOverlay`, RND-08).
+ */
+export function computeWaterLayerDirtyKey(input: WaterLayerDirtyKeyInput): string {
+  const wt = Math.round((Number.isFinite(input.waterTime) ? input.waterTime : 0) * 30);
+  const isWet = input.weatherKind === 'rain' || input.weatherKind === 'storm';
+  const rTime = isWet ? Math.round((Number.isFinite(input.weatherTime) ? input.weatherTime : 0) * 60) : 0;
+  const wi = Math.round(input.weatherIntensity * 100);
+  const wet = Math.round(input.wetness * 100);
+  const gb = `${Math.round(input.gMinX / 16)},${Math.round(input.gMaxX / 16)},${Math.round(input.gMinY / 16)},${Math.round(input.gMaxY / 16)}`;
+  const vb = `${Math.round(input.vMinX / 16)},${Math.round(input.vMaxX / 16)},${Math.round(input.vMinY / 16)},${Math.round(input.vMaxY / 16)}`;
+  const cam = `${Math.round(input.camYaw * 180)},${Math.round(input.camPitch * 180)}`;
+  return `${wt}|${input.weatherKind}|${wi}|${rTime}|${wet}|${input.paletteBase}|${input.paletteHighlight}|${input.chunksVersion}|${gb}|${vb}|${cam}`;
+}
+

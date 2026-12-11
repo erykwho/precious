@@ -750,14 +750,95 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
   }
 }
 
+export interface PlayerCarRenderKeyInput {
+  heading: number;
+  steeringAngle: number;
+  wheelSpinPhase: number;
+  pitch: number;
+  roll: number;
+  idleJitterZ: number;
+  headlightsOn: boolean;
+  brakeLightsOn: boolean;
+  reverseLightsOn: boolean;
+  camYaw?: number;
+  camPitch?: number;
+}
+
+const TWO_PI = Math.PI * 2;
+
+function wrapAngleRad(angle: number): number {
+  const safe = Number.isFinite(angle) ? angle : 0;
+  return ((safe % TWO_PI) + TWO_PI) % TWO_PI;
+}
+
 /**
- * Convenience wrapper for rendering the player's multi-DOF sedan.
+ * Quantizes player car visual state + camera orientation into a compact cache key so
+ * stationary or paused cars skip Graphics.clear() and full 3D tessellation (RND-08).
+ */
+export function computePlayerCarRenderKey(input: PlayerCarRenderKeyInput): string {
+  const headingBin = Math.round(wrapAngleRad(input.heading) * 60);
+  const steerBin = Math.round((Number.isFinite(input.steeringAngle) ? input.steeringAngle : 0) * 30);
+  const spinBin = Math.round(wrapAngleRad(input.wheelSpinPhase) * 16);
+  const pitchBin = Math.round((Number.isFinite(input.pitch) ? input.pitch : 0) * 100);
+  const rollBin = Math.round((Number.isFinite(input.roll) ? input.roll : 0) * 100);
+  const jitterBin = Math.round((Number.isFinite(input.idleJitterZ) ? input.idleJitterZ : 0) * 40);
+  const flags =
+    (input.headlightsOn ? 1 : 0) |
+    (input.brakeLightsOn ? 2 : 0) |
+    (input.reverseLightsOn ? 4 : 0);
+  const camYawBin = Math.round(
+    wrapAngleRad(input.camYaw ?? DEFAULT_PROJECTION.yaw) * 180,
+  );
+  const camPitchBin = Math.round(
+    (Number.isFinite(input.camPitch) ? input.camPitch! : DEFAULT_PROJECTION.pitch) * 180,
+  );
+  return `${headingBin}|${steerBin}|${spinBin}|${pitchBin}|${rollBin}|${jitterBin}|${flags}|${camYawBin}|${camPitchBin}`;
+}
+
+const playerCarRenderKeyCache = new WeakMap<Graphics, string>();
+
+/**
+ * Clears the cached dirty-key for a player car Graphics instance (e.g. on seed reset).
+ */
+export function invalidatePlayerCarRenderCache(g: Graphics): void {
+  playerCarRenderKeyCache.delete(g);
+}
+
+/**
+ * Convenience wrapper for rendering the player's multi-DOF sedan with quantized dirty-key caching.
+ * Returns true if redrawn, false on cache hit (skipping Graphics.clear() & full tessellation).
  */
 export function renderPlayerCar3D(
   g: Graphics,
   car: CarState,
-  options: { headlightsOn?: boolean; idleJitterZ: number; camYaw?: number; camPitch?: number },
-): void {
+  options: {
+    headlightsOn?: boolean;
+    idleJitterZ: number;
+    camYaw?: number;
+    camPitch?: number;
+    forceRedraw?: boolean;
+  },
+): boolean {
+  const headlightsOn = options.headlightsOn ?? Boolean(car.headlightsOn);
+  const renderKey = computePlayerCarRenderKey({
+    heading: car.heading,
+    steeringAngle: car.steeringAngle,
+    wheelSpinPhase: car.wheelSpinPhase,
+    pitch: car.pitch,
+    roll: car.roll,
+    idleJitterZ: options.idleJitterZ,
+    headlightsOn,
+    brakeLightsOn: car.brakeLightsOn,
+    reverseLightsOn: car.reverseLightsOn,
+    camYaw: options.camYaw,
+    camPitch: options.camPitch,
+  });
+
+  if (!options.forceRedraw && playerCarRenderKeyCache.get(g) === renderKey) {
+    return false;
+  }
+  playerCarRenderKeyCache.set(g, renderKey);
+
   g.clear();
   renderVehicle3D(g, {
     kind: 'player_sedan',
@@ -768,12 +849,13 @@ export function renderPlayerCar3D(
     pitch: car.pitch,
     roll: car.roll,
     idleJitterZ: options.idleJitterZ,
-    headlightsOn: options.headlightsOn ?? Boolean(car.headlightsOn),
+    headlightsOn,
     brakeLightsOn: car.brakeLightsOn,
     reverseLightsOn: car.reverseLightsOn,
     camYaw: options.camYaw,
     camPitch: options.camPitch,
   });
+  return true;
 }
 
 /**
@@ -822,6 +904,8 @@ export function drawCarHornRipple(
 export class VehicleEffectsRenderer {
   public readonly graphics = new Graphics();
   private readonly state: VehicleEffectsState = createVehicleEffectsState();
+  private hasDrawnParticles = false;
+  private lastPausedKey = '';
 
   public update(
     snapshot: GameSnapshot,
@@ -846,9 +930,38 @@ export class VehicleEffectsRenderer {
       dtSeconds,
     );
 
-    const g = this.graphics;
-    g.clear();
     const particles = this.state.particles;
+    let hasActive = false;
+    for (let i = 0; i < particles.length; i += 1) {
+      if (particles[i]!.active) {
+        hasActive = true;
+        break;
+      }
+    }
+
+    const g = this.graphics;
+    if (!hasActive) {
+      if (this.hasDrawnParticles) {
+        g.clear();
+        this.hasDrawnParticles = false;
+      }
+      this.lastPausedKey = '';
+      return;
+    }
+
+    // When paused/dead, particles are frozen in tile-space; only redraw if camera yaw/pitch changed
+    const isFrozen = snapshot.speed === 0 || snapshot.status !== 'alive';
+    if (isFrozen) {
+      const pausedKey = `${Math.round(proj.yaw * 180)}|${Math.round(proj.pitch * 180)}`;
+      if (this.hasDrawnParticles && pausedKey === this.lastPausedKey) {
+        return;
+      }
+      this.lastPausedKey = pausedKey;
+    } else {
+      this.lastPausedKey = '';
+    }
+
+    g.clear();
     for (let i = 0; i < particles.length; i += 1) {
       const p = particles[i]!;
       if (!p.active) continue;
@@ -859,14 +972,19 @@ export class VehicleEffectsRenderer {
       const screen = tileToWorld(p.tx, p.ty, p.z, proj);
       g.circle(screen.x, screen.y, r).fill({ color: p.color, alpha: fade });
     }
+    this.hasDrawnParticles = true;
   }
 
   public reset(seed?: number): void {
     resetVehicleEffectsState(this.state, seed);
     this.graphics.clear();
+    this.hasDrawnParticles = false;
+    this.lastPausedKey = '';
   }
 
   public clearReferences(): void {
     resetVehicleEffectsState(this.state);
+    this.hasDrawnParticles = false;
+    this.lastPausedKey = '';
   }
 }
