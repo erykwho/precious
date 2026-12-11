@@ -470,6 +470,103 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     expect(Number.isFinite(car2.x)).toBe(true);
     expect(Number.isFinite(car2.y)).toBe(true);
   });
+
+  it('keeps single-frame traffic displacement <= 1.5 tiles in Porto Sol across 30fps natural seeds and 20fps endpoint transitions', () => {
+    const world = new WorldMap('porto-sol-jump-regression');
+    const fixed = world.getFixedWorldData();
+    const census = buildCityPopulationCensus(hashSeed('porto-sol-jump-regression'), fixed.buildings);
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 9999 };
+
+    // 1. Natural Porto Sol traffic at 30fps across multiple seeds (including seed 21)
+    const testSeeds = [0, 5, 10, 14, 18, 21, 25, 29];
+    const dt30 = 1 / 30;
+    let maxNaturalJump = 0;
+
+    for (const seedNum of testSeeds) {
+      const tm = new TrafficManager(`porto-seed-${seedNum}`);
+      tm.seedInitialTraffic(world, census.residents, 200, 25, 280, 280, 12, clearWeather);
+      let prev = new Map(tm.getSnapshots().map((v) => [v.id, v]));
+
+      for (let k = 0; k < 450; k += 1) {
+        tm.step(world, dt30, {
+          elapsedMinutes: k * dt30 * (0.4 / 60),
+          hour: 12,
+          weather: clearWeather,
+          playerX: 200,
+          playerY: 25,
+          playerInCar: false,
+          carX: 280,
+          carY: 280,
+          carHeading: 0,
+          carSpeed: 0,
+          pedestrians: [],
+          residents: census.residents,
+        });
+        const next = new Map<string, ReturnType<TrafficManager['getSnapshots']>[number]>();
+        for (const v of tm.getSnapshots()) {
+          const p = prev.get(v.id);
+          if (p) {
+            const jump = Math.hypot(v.x - p.x, v.y - p.y);
+            if (jump > maxNaturalJump) {
+              maxNaturalJump = jump;
+            }
+          }
+          next.set(v.id, v);
+        }
+        prev = next;
+      }
+    }
+
+    expect(maxNaturalJump).toBeLessThanOrEqual(1.5);
+
+    // 2. Direct porto_sol_cross (dir = -1) approach at 30fps and 20fps
+    const network = getRoadLaneNetwork();
+    const portoCrossIdx = network.findIndex((sp) => sp.id === 'porto_sol_cross');
+    expect(portoCrossIdx).toBeGreaterThanOrEqual(0);
+
+    for (const dt of [1 / 30, 0.05]) {
+      const tm = new TrafficManager(`porto-cross-direct-${dt}`);
+      const carId = tm.spawnVehicleOnSpline(
+        portoCrossIdx,
+        -1,
+        5.5,
+        census.residents,
+        12,
+        clearWeather,
+      );
+      expect(carId).not.toBeNull();
+      let prevSnap = tm.getSnapshots().find((v) => v.id === carId)!;
+      let maxDirectJump = 0;
+
+      for (let k = 0; k < 120; k += 1) {
+        tm.step(world, dt, {
+          elapsedMinutes: 600 + k * dt * (0.4 / 60),
+          hour: 12,
+          weather: clearWeather,
+          playerX: 200,
+          playerY: 25,
+          playerInCar: false,
+          carX: 280,
+          carY: 280,
+          carHeading: 0,
+          carSpeed: 0,
+          pedestrians: [],
+          residents: census.residents,
+        });
+        const curSnap = tm.getSnapshots().find((v) => v.id === carId);
+        if (!curSnap) {
+          break;
+        }
+        const jump = Math.hypot(curSnap.x - prevSnap.x, curSnap.y - prevSnap.y);
+        if (jump > maxDirectJump) {
+          maxDirectJump = jump;
+        }
+        prevSnap = curSnap;
+      }
+
+      expect(maxDirectJump).toBeLessThanOrEqual(1.5);
+    }
+  });
 });
 
 describe('M1 Polish Verifications (carNav snap radius & forest Chebyshev spacing)', () => {

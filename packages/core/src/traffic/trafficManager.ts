@@ -519,9 +519,6 @@ export class TrafficManager {
       if (v.deadlockBypassTimer > 0) {
         v.deadlockBypassTimer = Math.max(0, v.deadlockBypassTimer - dt);
       }
-      if (v.turnBlendTimer > 0) {
-        v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
-      }
 
       const sample = this.sampleScratch;
       evaluateRoadSplineInto(spline, v.s, sample);
@@ -777,14 +774,14 @@ export class TrafficManager {
         }
       }
 
-      // Handle spline endpoints cleanly with alignment filtering (reject U-turns)
+      // Handle spline endpoints cleanly with alignment and proximity filtering (reject U-turns and far snaps)
       const activeSpline = network[v.splineIndex]!;
       if (!transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
         let bestEndLink: SplineJunctionLink | null = null;
         let bestAlignDot = -Infinity;
         for (let jIdx = 0; jIdx < activeSpline.junctions.length; jIdx += 1) {
           const l = activeSpline.junctions[jIdx]!;
-          if (Math.abs(l.fromS - v.s) > 5.0) {
+          if (Math.abs(l.fromS - v.s) > 2.5) {
             continue;
           }
           const targetSpline = network[l.toSplineIndex];
@@ -795,7 +792,27 @@ export class TrafficManager {
           const toFx = this.linkSampleScratch.tx * l.toDir;
           const toFy = this.linkSampleScratch.ty * l.toDir;
           const alignDot = fx * toFx + fy * toFy;
-          if (alignDot >= -0.25 && alignDot > bestAlignDot) {
+          if (alignDot < -0.25) {
+            continue;
+          }
+          const toRx = -toFy;
+          const toRy = toFx;
+          const endTargetX = clamp(
+            this.linkSampleScratch.x + toRx * TRAFFIC_LANE_OFFSET,
+            1.0,
+            WORLD_SIZE_TILES - 2.0,
+          );
+          const endTargetY = clamp(
+            this.linkSampleScratch.y + toRy * TRAFFIC_LANE_OFFSET,
+            1.0,
+            WORLD_SIZE_TILES - 2.0,
+          );
+          const targetDistSq =
+            (endTargetX - v.x) * (endTargetX - v.x) + (endTargetY - v.y) * (endTargetY - v.y);
+          if (targetDistSq > 3.5 * 3.5) {
+            continue;
+          }
+          if (alignDot > bestAlignDot) {
             bestAlignDot = alignDot;
             bestEndLink = l;
           }
@@ -833,10 +850,32 @@ export class TrafficManager {
         WORLD_SIZE_TILES - 2.0,
       );
 
-      // Smoothly blend position across junction/endpoint transitions to avoid visual snapping
-      const posAlpha = v.turnBlendTimer > 0 ? 1 - Math.exp(-12 * dt) : 1.0;
-      v.x += (targetX - v.x) * posAlpha;
-      v.y += (targetY - v.y) * posAlpha;
+      // Smoothly blend position across junction/endpoint transitions with bounded per-frame displacement
+      if (v.turnBlendTimer > 0) {
+        const posAlpha = 1 - Math.exp(-12 * dt);
+        let stepX = (targetX - v.x) * posAlpha;
+        let stepY = (targetY - v.y) * posAlpha;
+        const maxStep = Math.min(1.0, Math.max(v.speed, 6.0) * dt * 1.5);
+        const stepLenSq = stepX * stepX + stepY * stepY;
+        if (stepLenSq > maxStep * maxStep) {
+          const scale = maxStep / Math.sqrt(stepLenSq);
+          stepX *= scale;
+          stepY *= scale;
+        }
+        v.x += stepX;
+        v.y += stepY;
+        v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
+        if (v.turnBlendTimer === 0 && v.speed * dt < maxStep * 0.9) {
+          const remX = targetX - v.x;
+          const remY = targetY - v.y;
+          if (remX * remX + remY * remY > maxStep * maxStep) {
+            v.turnBlendTimer = dt;
+          }
+        }
+      } else {
+        v.x = targetX;
+        v.y = targetY;
+      }
 
       const prevHeading = v.heading;
       const desiredHeading = Math.atan2(nextFy, nextFx);
@@ -1109,7 +1148,7 @@ export class TrafficManager {
       headlightsOn,
       stoppedTimer: 0,
       deadlockBypassTimer: 0,
-      junctionCooldown: 1.0,
+      junctionCooldown: 0,
       turnBlendTimer: 0,
     });
 
