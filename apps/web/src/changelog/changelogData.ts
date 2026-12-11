@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.6';
+export const APP_VERSION = '2.5.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.5.0',
+    date: '11/12/2026',
+    title: 'Saúde, Qualidade, Desgaste e Reparo do Carro',
+    highlights: [
+      'Nova dinâmica de saúde e qualidade do carro (0–100%): Excelente, Bom, Desgastado, Crítico e Quebrado.',
+      'Batidas contra obstáculos ou carros de tráfego causam dano proporcional à velocidade do impacto; uso contínuo, dirigir fora da estrada (grama/calçada), tempestades e drift com freio de mão aceleram o desgaste mecânico.',
+      'Carros desgastados ou críticos perdem velocidade, aceleração e resposta de direção, consomem mais combustível e soltam fumaça pelo capô; em 0% (Quebrado) o motor desliga até ser reparado.',
+      'Conserto completo nos postos (Posto Sol e Posto da Serra) e Reparo de Emergência disponível em qualquer lugar quando <= 20% (gratuito se sem saldo, garantindo zero soft-lock), além de controle no Modo Dev.',
+    ],
+  },
   {
     version: '2.4.6',
     date: '11/12/2026',

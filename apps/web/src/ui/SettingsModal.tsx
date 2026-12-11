@@ -6,6 +6,7 @@ interface SettingsModalProps {
   showLogs: boolean;
   devMode: boolean;
   devInfiniteFuel: boolean;
+  carHealth: number;
   needs: Needs | null;
   isAlive: boolean;
   relationshipsCount: number;
@@ -18,6 +19,7 @@ interface SettingsModalProps {
   onDevAddMoney: (amount: number) => void;
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
   onDevSetInfiniteFuel: (enabled: boolean) => void;
+  onDevSetCarHealth: (value: number) => void;
   onOpenWorldMap: () => void;
   onOpenRelationships: () => void;
   onOpenMemorial: () => void;
@@ -47,6 +49,7 @@ export function SettingsModal({
   showLogs,
   devMode,
   devInfiniteFuel,
+  carHealth,
   needs,
   isAlive,
   relationshipsCount,
@@ -59,6 +62,7 @@ export function SettingsModal({
   onDevAddMoney,
   onDevSetNeed,
   onDevSetInfiniteFuel,
+  onDevSetCarHealth,
   onOpenWorldMap,
   onOpenRelationships,
   onOpenMemorial,
@@ -202,6 +206,36 @@ export function SettingsModal({
                     {devInfiniteFuel ? 'Ativo' : 'Inativo'}
                   </span>
                 </button>
+                <div className="dev-need-card" style={{ marginTop: 8 }}>
+                  <div className="dev-need-top">
+                    <span>🚗 Saúde do Carro</span>
+                    <span className="dev-need-pct">{Math.round(carHealth)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    className="dev-slider"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round(carHealth)}
+                    disabled={!isAlive}
+                    aria-label="Ajustar Saúde do Carro"
+                    onChange={(e) => onDevSetCarHealth(Number(e.target.value))}
+                  />
+                  <div className="dev-chip-row">
+                    {DEV_NEED_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`dev-chip-btn ${Math.round(carHealth) === preset ? 'active' : ''}`}
+                        disabled={!isAlive}
+                        onClick={() => onDevSetCarHealth(preset)}
+                      >
+                        {preset}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               <div className="dev-subsection">

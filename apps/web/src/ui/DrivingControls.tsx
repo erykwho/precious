@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export interface DrivingControlsProps {
   car: CarState;
   carFuel: number;
+  carHealth: number;
   onControlsChange: (input: Partial<VehicleControlInput>) => void;
   onToggleHeadlights: () => void;
   onHonkHorn: () => void;
@@ -18,6 +19,7 @@ type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
 export function DrivingControls({
   car,
   carFuel,
+  carHealth,
   onControlsChange,
   onToggleHeadlights,
   onHonkHorn,
@@ -41,7 +43,7 @@ export function DrivingControls({
     onControlsChangeRef.current({ throttle, brake, steer, handbrake });
   }, []);
 
-  const outOfFuel = carFuel <= 0;
+  const outOfFuel = carFuel <= 0 || carHealth <= 0;
 
   useEffect(() => {
     const pointers = activePointersRef.current;

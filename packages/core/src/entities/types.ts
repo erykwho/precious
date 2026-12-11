@@ -68,6 +68,8 @@ export type WorldInteractionKind =
   | 'car_trunk'
   | 'car_refuel'
   | 'car_emergency_fuel'
+  | 'car_repair'
+  | 'car_emergency_repair'
   | 'bench_rest'
   | 'water_drink'
   | 'notice_read'
@@ -319,6 +321,8 @@ export interface GameSnapshot {
   closedCurtains: string[];
   litRooms: string[];
   carFuel: number;
+  carHealth: number;
+  carQuality: 'excelente' | 'bom' | 'desgastado' | 'critico' | 'quebrado';
   devInfiniteFuel: boolean;
   searchedContainers: string[];
   carTrunkStock: InventorySlot[];

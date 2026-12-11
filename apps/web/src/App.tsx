@@ -168,6 +168,20 @@ export function App() {
     [persistEngine, publishSnapshot],
   );
 
+  const handleDevSetCarHealth = useCallback(
+    (value: number) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devSetCarHealth(value)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
   const handleDevSetNeed = useCallback(
     (need: DevNeedKey, value: number) => {
       const engine = engineRef.current;
@@ -1135,6 +1149,7 @@ export function App() {
           <DrivingControls
             car={snapshot.car}
             carFuel={snapshot.carFuel}
+            carHealth={snapshot.carHealth}
             onControlsChange={handleVehicleControls}
             onToggleHeadlights={handleToggleCarHeadlights}
             onHonkHorn={handleHonkCarHorn}
@@ -1167,6 +1182,7 @@ export function App() {
             showLogs={showLogs}
             devMode={devMode}
             devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
+            carHealth={snapshot?.carHealth ?? 100}
             needs={snapshot?.player.needs ?? null}
             isAlive={snapshot?.status === 'alive'}
             relationshipsCount={snapshot?.relationships.length ?? 0}
@@ -1179,6 +1195,7 @@ export function App() {
             onDevAddMoney={handleDevAddMoney}
             onDevSetNeed={handleDevSetNeed}
             onDevSetInfiniteFuel={handleDevSetInfiniteFuel}
+            onDevSetCarHealth={handleDevSetCarHealth}
             onOpenWorldMap={handleOpenWorldMap}
             onOpenRelationships={handleOpenRelationships}
             onOpenMemorial={() => setMemorialOpen(true)}
