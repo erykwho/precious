@@ -232,6 +232,26 @@ class SpatialPointGrid {
     return true;
   }
 
+  public isFarEnoughChebyshev(tx: number, ty: number, minChebyshevDist: number): boolean {
+    const r = Math.ceil(minChebyshevDist / this.cellSize);
+    const cx = Math.floor(tx / this.cellSize);
+    const cy = Math.floor(ty / this.cellSize);
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const bucket = this.cells.get(this.cellKey(cx + dx, cy + dy));
+        if (!bucket) {
+          continue;
+        }
+        for (const p of bucket) {
+          if (Math.max(Math.abs(p.tx - tx), Math.abs(p.ty - ty)) < minChebyshevDist) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   public add(tx: number, ty: number): void {
     const cx = Math.floor(tx / this.cellSize);
     const cy = Math.floor(ty / this.cellSize);
@@ -1563,8 +1583,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         if (isNearRoadOrWater(tx, ty, 1)) {
           continue;
         }
-        // Solid canopy trees (~18% density, spaced >= 2 Manhattan tiles so paths always weave through)
-        if (roll < 220 && forestTreeGrid.isFarEnough(tx, ty, 2)) {
+        // Solid canopy trees spaced >= 2 Chebyshev tiles (no 8-neighbor adjacency, zero 1-tile diamond pockets)
+        if (roll < 220 && forestTreeGrid.isFarEnoughChebyshev(tx, ty, 2)) {
           const speciesRoll = (h >>> 10) % 100;
           let treeKind: StreetPropKind;
           let label: string;
@@ -1612,7 +1632,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         if (isNearRoadOrWater(tx, ty, 2)) {
           continue;
         }
-        if (roll < 22 && forestTreeGrid.isFarEnough(tx, ty, 3)) {
+        if (roll < 22 && forestTreeGrid.isFarEnoughChebyshev(tx, ty, 3)) {
           const speciesRoll = (h >>> 10) % 4;
           const treeKind: StreetPropKind =
             speciesRoll === 0

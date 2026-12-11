@@ -6,7 +6,7 @@ import { NpcSnapshot } from '../npcs/npcManager.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
-import { CityId, EdgeSide, PoiKind, TileCoord } from '../world/types.js';
+import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, TileCoord } from '../world/types.js';
 
 export interface Needs {
   /** [0, 100] */
@@ -260,6 +260,38 @@ export interface WorldFeedbackEvent {
   maxTtl: number;
 }
 
+export interface CityPopulationSummary {
+  cityId: CityId;
+  totalResidents: number;
+  activePedestrians: number;
+  activeDrivers: number;
+}
+
+export interface TrafficDriverAppearance {
+  skinHex: number;
+  hairHex: number;
+  shirtHex: number;
+}
+
+export interface TrafficVehicleSnapshot {
+  id: string;
+  kind: ParkedVehicleKind;
+  color: number;
+  driverPersonaId: string;
+  driverName: string;
+  driverAppearance: TrafficDriverAppearance;
+  x: number;
+  y: number;
+  heading: number;
+  speed: number;
+  steeringAngle: number;
+  wheelSpinPhase: number;
+  pitch: number;
+  roll: number;
+  headlightsOn: boolean;
+  brakeLightsOn: boolean;
+}
+
 export interface GameSnapshot {
   seed: string;
   status: LifeStatus;
@@ -274,6 +306,8 @@ export interface GameSnapshot {
   visibility: VisibilitySnapshot;
   minimap: MinimapSnapshot;
   npcs: NpcSnapshot[];
+  trafficVehicles: TrafficVehicleSnapshot[];
+  cityPopulations: CityPopulationSummary[];
   activeDialogue: ActiveDialogue | null;
   activeEvent: ActiveRandomEvent | null;
   summary: LifeSummary | null;
@@ -288,6 +322,7 @@ export interface GameSnapshot {
   searchedContainers: string[];
   carTrunkStock: InventorySlot[];
   currentCityId: CityId;
+  currentContainingCityId: CityId | null;
   nearbyInteractions: WorldInteractionOption[];
   activeShopKind: ShopKind | null;
   activeNotice: ActiveNotice | null;

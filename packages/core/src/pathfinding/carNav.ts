@@ -105,7 +105,7 @@ export function findCarPath(
     return [];
   }
 
-  const resolvedGoal = findNearestRoadTile(getTile, blockedTiles, goal.tx, goal.ty, 8);
+  const resolvedGoal = findNearestRoadTile(getTile, blockedTiles, goal.tx, goal.ty, 24);
   if (!resolvedGoal) {
     return [];
   }

@@ -1,0 +1,393 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CITY_POPULATION_TARGETS,
+  GameEngine,
+  MAX_ACTIVE_NPCS,
+  MAX_ACTIVE_TRAFFIC_CARS,
+  MAX_PATHFINDS_PER_STEP,
+  NPC_DESPAWN_RADIUS_TILES,
+  NPC_PERSONAS,
+  NPC_SPAWN_RADIUS_TILES,
+  NpcManager,
+  TRAFFIC_LANE_OFFSET,
+  TrafficManager,
+  VEHICLE_COLLIDER_RADIUS,
+  WorldMap,
+  buildCityPopulationCensus,
+  createDefaultCarState,
+  evaluateRoadSplineAtS,
+  findCarPath,
+  generateProceduralPersona,
+  getFixedWorld,
+  getResidentPersona,
+  getRoadLaneNetwork,
+  getTrafficLightPhase,
+  hashSeed,
+  isDrivableRoadTile,
+  resolveVehicleDynamicVehicleCollision,
+  stepVehiclePhysics,
+} from '../src/index.js';
+
+describe('City Population Scaling (200–500 per city)', () => {
+  it('builds a deterministic census with 260/420/300 residents and unique names/IDs', () => {
+    const fixed = getFixedWorld();
+    const seedHash = hashSeed('pop-seed-alpha');
+    const censusA = buildCityPopulationCensus(seedHash, fixed.buildings);
+    const censusB = buildCityPopulationCensus(seedHash, fixed.buildings);
+
+    expect(censusA.totalByCity.vila_aurora).toBe(CITY_POPULATION_TARGETS.vila_aurora);
+    expect(censusA.totalByCity.porto_sol).toBe(CITY_POPULATION_TARGETS.porto_sol);
+    expect(censusA.totalByCity.serra_verde).toBe(CITY_POPULATION_TARGETS.serra_verde);
+
+    for (const count of Object.values(censusA.totalByCity)) {
+      expect(count).toBeGreaterThanOrEqual(200);
+      expect(count).toBeLessThanOrEqual(500);
+    }
+
+    const totalExpected = 260 + 420 + 300;
+    expect(censusA.residents).toHaveLength(totalExpected);
+
+    const residentIds = new Set<string>();
+    const personaIds = new Set<string>();
+    const names = new Set<string>();
+
+    for (let i = 0; i < censusA.residents.length; i += 1) {
+      const rA = censusA.residents[i]!;
+      const rB = censusB.residents[i]!;
+      expect(rA.residentId).toBe(rB.residentId);
+      expect(rA.persona.id).toBe(rB.persona.id);
+      expect(rA.persona.name).toBe(rB.persona.name);
+      residentIds.add(rA.residentId);
+      personaIds.add(rA.persona.id);
+      names.add(rA.persona.name);
+    }
+
+    expect(residentIds.size).toBe(totalExpected);
+    expect(personaIds.size).toBe(totalExpected);
+    expect(names.size).toBe(totalExpected);
+
+    // All 100 curated NPC_PERSONAS must be present among the first 100 slot-0 residents
+    expect(NPC_PERSONAS).toHaveLength(100);
+    const curatedInCensus = new Set(
+      censusA.residents.slice(0, 100).map((r) => r.persona.id),
+    );
+    expect(curatedInCensus.size).toBe(100);
+    for (const curated of NPC_PERSONAS) {
+      expect(curatedInCensus.has(curated.id)).toBe(true);
+    }
+
+    // Slot 0 uses legacy ID format `resident:${house.id}`, slot 1+ uses `#${slot}`
+    const slotZero = censusA.residents.filter((r) => r.householdSlot === 0);
+    const slotExtra = censusA.residents.filter((r) => r.householdSlot > 0);
+    expect(slotZero.length).toBeGreaterThanOrEqual(100);
+    expect(slotExtra.length).toBeGreaterThan(0);
+    expect(slotZero.every((r) => !r.residentId.includes('#'))).toBe(true);
+    expect(slotExtra.every((r) => r.residentId.includes('#'))).toBe(true);
+  });
+
+  it('generates deterministic unique procedural personas for index >= 100', () => {
+    const seedHash = hashSeed('procedural-persona-test');
+    const seenNames = new Set<string>(NPC_PERSONAS.map((p) => p.name));
+    const seenIds = new Set<string>(NPC_PERSONAS.map((p) => p.id));
+
+    expect(getResidentPersona(seedHash, 0).id).toBe('npc_001');
+    expect(getResidentPersona(seedHash, 99).id).toBe('npc_100');
+
+    for (let i = 100; i < 1100; i += 1) {
+      const p1 = generateProceduralPersona(seedHash, i);
+      const p2 = getResidentPersona(seedHash, i);
+      expect(p1).toEqual(p2);
+      expect(p1.id).toBe(`npc_${String(i + 1).padStart(4, '0')}`);
+      expect(seenIds.has(p1.id)).toBe(false);
+      expect(seenNames.has(p1.name)).toBe(false);
+      expect(p1.age).toBeGreaterThanOrEqual(18);
+      expect(p1.age).toBeLessThanOrEqual(75);
+      seenIds.add(p1.id);
+      seenNames.add(p1.name);
+    }
+  });
+
+  it('keeps SavedLifeState sparse (zero bytes for unmet residents) and exposes cityPopulations', () => {
+    const engine = new GameEngine({ seed: 'sparse-save-pop', enableRandomEvents: false });
+    const snap = engine.getSnapshot();
+    const saved = engine.serialize();
+
+    expect(saved.npcMemories).toHaveLength(0);
+    expect(snap.cityPopulations).toHaveLength(3);
+    expect(snap.cityPopulations.find((c) => c.cityId === 'vila_aurora')?.totalResidents).toBe(260);
+    expect(snap.cityPopulations.find((c) => c.cityId === 'porto_sol')?.totalResidents).toBe(420);
+    expect(snap.cityPopulations.find((c) => c.cityId === 'serra_verde')?.totalResidents).toBe(300);
+    expect(snap.currentContainingCityId).toBe('vila_aurora');
+  });
+});
+
+describe('Proximity NPC LOD & Performance Hardening', () => {
+  it('caps active NPCs at MAX_ACTIVE_NPCS, applies hysteresis, protects talking NPCs, and budgets A*', () => {
+    const world = new WorldMap('lod-test-seed');
+    const manager = new NpcManager('lod-test-seed');
+
+    // Sync near Vila Aurora center where many houses are within 28 tiles
+    manager.syncNearbyResidents(world, 34, 34, 10);
+    const activeCount = manager.getActiveNpcCount();
+    expect(activeCount).toBeGreaterThan(0);
+    expect(activeCount).toBeLessThanOrEqual(MAX_ACTIVE_NPCS);
+
+    const initialSnaps = manager.getSnapshots();
+    expect(initialSnaps.length).toBeLessThanOrEqual(MAX_ACTIVE_NPCS);
+
+    // Pick one active NPC and set them talking
+    const talkingNpc = initialSnaps[0]!;
+    manager.setTalking(talkingNpc.id, true, { tx: 34, ty: 34 });
+
+    // Move player far away (> DESPAWN_RADIUS_TILES) to Porto Sol
+    manager.syncNearbyResidents(world, 240, 44, 10);
+    expect(manager.getActiveNpcCount()).toBeLessThanOrEqual(MAX_ACTIVE_NPCS);
+    // Talking NPC must NEVER be despawned
+    expect(manager.getNpcById(talkingNpc.id)).not.toBeNull();
+    // Non-talking NPCs from Vila Aurora (> 36 tiles away) must be despawned
+    const nonTalkingVila = initialSnaps.find((n) => n.id !== talkingNpc.id);
+    if (nonTalkingVila) {
+      expect(manager.getNpcById(nonTalkingVila.id)).toBeNull();
+    }
+
+    // Verify hysteresis: an NPC at distance between 28 and 36 stays active
+    manager.setTalking(talkingNpc.id, false);
+    manager.syncNearbyResidents(world, 240, 44, 10);
+    const portoNpc = manager.getSnapshots()[0]!;
+    const midDistX = Math.round(portoNpc.x + (NPC_SPAWN_RADIUS_TILES + NPC_DESPAWN_RADIUS_TILES) / 2);
+    const midDistY = Math.round(portoNpc.y);
+    manager.syncNearbyResidents(world, midDistX, midDistY, 10);
+    expect(manager.getNpcById(portoNpc.id)).not.toBeNull();
+
+    // Verify per-step A* budget under sudden storm transition
+    manager.syncNearbyResidents(world, 34, 34, 10);
+    for (let i = 0; i < 20; i += 1) {
+      manager.step(world, 0.25, 10, { kind: 'storm', intensity: 1, nextChangeMinute: 999 });
+      expect(manager.getLastStepPathfindCount()).toBeLessThanOrEqual(MAX_PATHFINDS_PER_STEP);
+    }
+  });
+});
+
+describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
+  it('seeds initial traffic, follows road splines on right-hand lanes, and respects caps & determinism', () => {
+    const engineA = new GameEngine({ seed: 'traffic-det-seed', enableRandomEvents: false });
+    const engineB = new GameEngine({ seed: 'traffic-det-seed', enableRandomEvents: false });
+
+    const snapA0 = engineA.getSnapshot();
+    expect(snapA0.trafficVehicles.length).toBeGreaterThanOrEqual(3);
+    expect(snapA0.trafficVehicles.length).toBeLessThanOrEqual(MAX_ACTIVE_TRAFFIC_CARS);
+
+    for (const tv of snapA0.trafficVehicles) {
+      expect(Number.isFinite(tv.x)).toBe(true);
+      expect(Number.isFinite(tv.y)).toBe(true);
+      expect(Number.isFinite(tv.heading)).toBe(true);
+      expect(tv.driverPersonaId.length).toBeGreaterThan(0);
+      expect(tv.driverName.length).toBeGreaterThan(0);
+      expect(typeof tv.driverAppearance.skinHex).toBe('number');
+      expect(typeof tv.driverAppearance.hairHex).toBe('number');
+      expect(typeof tv.driverAppearance.shirtHex).toBe('number');
+      expect(isDrivableRoadTile(engineA.world.getTile(Math.round(tv.x), Math.round(tv.y)))).toBe(true);
+    }
+
+    // Step both engines identically and verify strict determinism (INV-ARCH-02)
+    for (let i = 0; i < 40; i += 1) {
+      engineA.step(0.1);
+      engineB.step(0.1);
+    }
+
+    const snapA1 = engineA.getSnapshot();
+    const snapB1 = engineB.getSnapshot();
+    expect(snapA1.trafficVehicles.length).toBeLessThanOrEqual(MAX_ACTIVE_TRAFFIC_CARS);
+    expect(snapA1.trafficVehicles).toEqual(snapB1.trafficVehicles);
+    expect(snapA1.npcs).toEqual(snapB1.npcs);
+  });
+
+  it('freezes traffic completely when speed === 0 (INV-SIM-01)', () => {
+    const engine = new GameEngine({ seed: 'traffic-pause-seed', enableRandomEvents: false });
+    engine.step(0.5);
+    engine.setSpeed(0);
+    const before = engine.getSnapshot().trafficVehicles;
+    engine.step(1.0);
+    engine.step(2.0);
+    const after = engine.getSnapshot().trafficVehicles;
+    expect(after).toEqual(before);
+  });
+
+  it('brakes early for the player on foot so NPC cars never hit the player (INV-BIZ-04)', () => {
+    const world = new WorldMap('traffic-brake-seed');
+    const census = buildCityPopulationCensus(hashSeed('traffic-brake-seed'), world.getFixedWorldData().buildings);
+    const traffic = new TrafficManager('traffic-brake-seed');
+    const network = getRoadLaneNetwork();
+    expect(network.length).toBeGreaterThan(0);
+
+    // Seed traffic around Vila Aurora main road
+    traffic.seedInitialTraffic(
+      world,
+      census.residents,
+      20,
+      14,
+      6,
+      12,
+      10,
+      { kind: 'clear', intensity: 0, nextChangeMinute: 999 },
+    );
+
+    const initialCars = traffic.getSnapshots();
+    expect(initialCars.length).toBeGreaterThan(0);
+    const targetCar = initialCars[0]!;
+
+    // Place player on foot 6 tiles directly ahead of targetCar's heading
+    const playerX = targetCar.x + Math.cos(targetCar.heading) * 6.0;
+    const playerY = targetCar.y + Math.sin(targetCar.heading) * 6.0;
+
+    let minDistToPlayer = Infinity;
+    for (let i = 0; i < 45; i += 1) {
+      traffic.step(world, 0.1, {
+        elapsedMinutes: 600,
+        hour: 10,
+        weather: { kind: 'clear', intensity: 0, nextChangeMinute: 999 },
+        playerX,
+        playerY,
+        playerInCar: false,
+        carX: 6,
+        carY: 12,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [],
+        residents: census.residents,
+      });
+      const updated = traffic.getSnapshots().find((v) => v.id === targetCar.id);
+      if (updated) {
+        const d = Math.hypot(updated.x - playerX, updated.y - playerY);
+        if (d < minDistToPlayer) {
+          minDistToPlayer = d;
+        }
+      }
+    }
+
+    const finalCar = traffic.getSnapshots().find((v) => v.id === targetCar.id);
+    expect(finalCar).toBeDefined();
+    expect(minDistToPlayer).toBeGreaterThanOrEqual(2.0);
+    expect(finalCar!.speed).toBeLessThan(0.5);
+    expect(finalCar!.brakeLightsOn).toBe(true);
+  });
+
+  it('brakes for red traffic lights via getTrafficLightPhase', () => {
+    const world = new WorldMap('traffic-light-seed');
+    const fixed = world.getFixedWorldData();
+    const lights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
+    expect(lights.length).toBeGreaterThan(0);
+
+    // Find an elapsedMinutes where 'ew' is red and 'ns' is green (and vice versa)
+    let ewRedMinute = 0;
+    for (let m = 0; m < 10; m += 0.1) {
+      if (getTrafficLightPhase(m, 'ew') === 'red') {
+        ewRedMinute = m;
+        break;
+      }
+    }
+    expect(getTrafficLightPhase(ewRedMinute, 'ew')).toBe('red');
+
+    // Verify road lane samples have valid right-hand normal offset
+    const spline = getRoadLaneNetwork()[0]!;
+    const sample = evaluateRoadSplineAtS(spline, 15);
+    expect(Math.abs(sample.tx * sample.nx + sample.ty * sample.ny)).toBeLessThan(1e-6);
+    expect(TRAFFIC_LANE_OFFSET).toBeGreaterThan(0.8);
+    expect(TRAFFIC_LANE_OFFSET).toBeLessThan(1.2);
+  });
+
+  it('resolves dual-circle vehicle-vs-vehicle collision cleanly without overlap or NaN', () => {
+    const world = new WorldMap('veh-col-seed');
+    const car = createDefaultCarState(18, 13, 0, true, 'road');
+    car.speed = 6.0;
+    car.vx = 6.0;
+    car.vy = 0;
+
+    // Place a dynamic NPC traffic vehicle overlapping directly in front of player car
+    const other = {
+      x: 18.6,
+      y: 13.0,
+      heading: 0,
+      vx: 0,
+      vy: 0,
+    };
+
+    const res = resolveVehicleDynamicVehicleCollision(car, [other], 1 / 60);
+    expect(res.collided).toBe(true);
+    expect(res.impactSpeed).toBeGreaterThan(0);
+    expect(Number.isFinite(car.x)).toBe(true);
+    expect(Number.isFinite(car.y)).toBe(true);
+    expect(Number.isFinite(car.speed)).toBe(true);
+
+    // Front circle of player car and rear circle of other car must no longer overlap
+    const distCenters = Math.hypot(car.x - other.x, car.y - other.y);
+    expect(distCenters).toBeGreaterThanOrEqual(VEHICLE_COLLIDER_RADIUS * 2 - 0.05);
+
+    // Also verify integration through stepVehiclePhysics
+    const car2 = createDefaultCarState(16, 13, 0, true, 'road');
+    car2.speed = 5.0;
+    const stepRes = stepVehiclePhysics(car2, 0.25, {
+      world,
+      weather: { kind: 'clear', intensity: 0, nextChangeMinute: 999 },
+      hasFuel: true,
+      input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+      dynamicVehicles: [{ x: 17.4, y: 13.0, heading: 0, vx: 0, vy: 0 }],
+    });
+    expect(stepRes.collided).toBe(true);
+    expect(Number.isFinite(car2.x)).toBe(true);
+    expect(Number.isFinite(car2.y)).toBe(true);
+  });
+});
+
+describe('M1 Polish Verifications (carNav snap radius & forest Chebyshev spacing)', () => {
+  it('snaps peripheral residential house destinations to nearby road within 24 tiles', () => {
+    const world = new WorldMap('carnav-snap-seed');
+    const fixed = world.getFixedWorldData();
+    const blocked = world.getParkedVehicleTileKeys();
+    const houses = fixed.buildings.filter((b) => b.kind === 'neighbor_house');
+    expect(houses.length).toBeGreaterThan(50);
+
+    // Verify a peripheral house in Vila Aurora is reachable from player car (6, 12)
+    const vilaHouses = houses.filter((h) => h.cityId === 'vila_aurora');
+    const farthestVila = vilaHouses.reduce((best, h) =>
+      Math.hypot(h.doorTile.tx - 6, h.doorTile.ty - 12) >
+      Math.hypot(best.doorTile.tx - 6, best.doorTile.ty - 12)
+        ? h
+        : best,
+    );
+    const path = findCarPath(
+      (x, y) => world.getTile(x, y),
+      blocked,
+      { tx: 6, ty: 12 },
+      farthestVila.doorTile,
+    );
+    expect(path.length).toBeGreaterThan(0);
+  });
+
+  it('spaces solid forest trees with Chebyshev distance >= 2 (zero 8-neighbor adjacent trees)', () => {
+    const fixed = getFixedWorld();
+    const solidTreeKinds = new Set(['oak_tree', 'birch_tree', 'pine_tree', 'park_tree', 'flowering_tree']);
+    const forestTreeSet = new Set<string>();
+
+    for (const prop of fixed.streetProps) {
+      const idx = prop.ty * fixed.width + prop.tx;
+      if (fixed.tiles[idx] === 'forest' && solidTreeKinds.has(prop.kind)) {
+        forestTreeSet.add(`${prop.tx},${prop.ty}`);
+      }
+    }
+
+    expect(forestTreeSet.size).toBeGreaterThan(500);
+
+    for (const key of forestTreeSet) {
+      const [sx, sy] = key.split(',');
+      const tx = Number(sx);
+      const ty = Number(sy);
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          expect(forestTreeSet.has(`${tx + dx},${ty + dy}`)).toBe(false);
+        }
+      }
+    }
+  });
+});

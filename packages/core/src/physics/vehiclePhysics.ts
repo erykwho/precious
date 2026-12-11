@@ -7,7 +7,12 @@ import { vectorToFacingDirection } from '../vision/visibility.js';
 import type { WeatherState } from '../weather/weatherSystem.js';
 import type { WorldMap } from '../world/chunkGenerator.js';
 import { TileCoord, TileKind, WORLD_SIZE_TILES } from '../world/types.js';
-import { isVehicleBlockedTile, resolveVehicleWorldCollision } from './collision.js';
+import {
+  DynamicVehicleCollider,
+  isVehicleBlockedTile,
+  resolveVehicleDynamicVehicleCollision,
+  resolveVehicleWorldCollision,
+} from './collision.js';
 
 export const VEHICLE_PHYSICS_MAX_SUBSTEP = 1 / 60;
 export const VEHICLE_MAX_SUBSTEPS = 16;
@@ -43,6 +48,7 @@ export interface VehicleStepContext {
   hasFuel: boolean;
   input: VehicleControlInput;
   maxForwardSpeedOverride?: number;
+  dynamicVehicles?: ReadonlyArray<DynamicVehicleCollider>;
 }
 
 export interface VehicleStepResult {
@@ -371,12 +377,26 @@ export function stepVehiclePhysics(
     car.x += car.vx * h;
     car.y += car.vy * h;
 
-    // 5. Dual-circle collision resolution
+    // 5. Dual-circle collision resolution (world + dynamic NPC traffic vehicles)
     const col = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h);
     if (col.collided) {
       anyCollided = true;
       if (col.impactSpeed > maxImpact) {
         maxImpact = col.impactSpeed;
+      }
+    }
+    if (ctx.dynamicVehicles && ctx.dynamicVehicles.length > 0) {
+      const dynCol = resolveVehicleDynamicVehicleCollision(car, ctx.dynamicVehicles, h);
+      if (dynCol.collided) {
+        anyCollided = true;
+        if (dynCol.impactSpeed > maxImpact) {
+          maxImpact = dynCol.impactSpeed;
+        }
+        // Ensure dynamic push-out never pushes the car into a solid wall/building
+        const postWorldCol = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h);
+        if (postWorldCol.collided && postWorldCol.impactSpeed > maxImpact) {
+          maxImpact = postWorldCol.impactSpeed;
+        }
       }
     }
     totalDistance += Math.hypot(car.x - prevX, car.y - prevY);
