@@ -257,11 +257,12 @@ export function isTileInSmoothRoadCorridor(tx: number, ty: number): boolean {
     const mask = new Uint8Array(WORLD_SIZE_TILES * WORLD_SIZE_TILES);
     const roads = getSampledRoads();
     for (const road of roads) {
-      const r = road.roadClass === 'urban' ? road.halfWidth + 2.9 : road.halfWidth + 1.65;
-      const rInt = Math.ceil(r);
       for (const pt of road.points) {
         const cx = Math.round(pt.x);
         const cy = Math.round(pt.y);
+        const inCity = road.roadClass === 'urban' || getCityContainingTile(cx, cy) !== null;
+        const r = inCity ? road.halfWidth + 3.8 : road.halfWidth + 2.2;
+        const rInt = Math.ceil(r);
         for (let dy = -rInt; dy <= rInt; dy += 1) {
           for (let dx = -rInt; dx <= rInt; dx += 1) {
             const x = cx + dx;
@@ -281,20 +282,53 @@ export function isTileInSmoothRoadCorridor(tx: number, ty: number): boolean {
 }
 
 /**
- * Builds a closed polygon ribbon of constant tile-space halfWidth along a smooth polyline,
- * projected into DEFAULT_PROJECTION groundPlaneInner coordinates.
+ * Deterministic multi-harmonic organic edge distortion in tile units so sidewalk and shoulder
+ * edges have natural variety instead of rigid straight or overly uniform geometric lines.
+ */
+export function computeOrganicEdgeJitter(
+  x: number,
+  y: number,
+  side: 1 | -1,
+  amplitude: number,
+): number {
+  if (amplitude <= 0) {
+    return 0;
+  }
+  const phase = side > 0 ? 0.0 : 2.17;
+  const wave =
+    Math.sin(x * 0.42 + y * 0.31 + phase) * 0.52 +
+    Math.cos(x * 0.89 - y * 0.67 + phase * 1.3) * 0.3 +
+    Math.sin((x + y) * 1.45 - phase * 0.7) * 0.18;
+  return wave * amplitude;
+}
+
+interface RibbonOptions {
+  organicAmp?: number;
+  clipContext?: {
+    roadId: string;
+    roads: ReadonlyArray<SampledRoad>;
+    minHalfWidth: number;
+  };
+}
+
+/**
+ * Builds a closed polygon ribbon along a smooth polyline, projected into DEFAULT_PROJECTION
+ * groundPlaneInner coordinates, with optional organic edge variation and acute-intersection clipping.
  */
 function buildRibbonPolygon(
   points: ReadonlyArray<RoadSplinePoint>,
   halfWidthTiles: number,
   capStart: boolean,
   capEnd: boolean,
+  options?: RibbonOptions,
 ): number[] {
   const n = points.length;
   if (n < 2) {
     return [];
   }
 
+  const organicAmp = options?.organicAmp ?? 0;
+  const clipCtx = options?.clipContext;
   const leftPts: number[] = [];
   const rightPts: number[] = [];
 
@@ -310,15 +344,29 @@ function buildRibbonPolygon(
     const nx = -ty / len;
     const ny = tx / len;
 
+    let leftW = halfWidthTiles + computeOrganicEdgeJitter(curr.x, curr.y, 1, organicAmp);
+    let rightW = halfWidthTiles + computeOrganicEdgeJitter(curr.x, curr.y, -1, organicAmp);
+
+    if (clipCtx) {
+      const lProbe = { x: curr.x + nx * leftW, y: curr.y + ny * leftW };
+      if (isInsideOtherRoad(lProbe, clipCtx.roadId, clipCtx.roads)) {
+        leftW = Math.min(leftW, clipCtx.minHalfWidth);
+      }
+      const rProbe = { x: curr.x - nx * rightW, y: curr.y - ny * rightW };
+      if (isInsideOtherRoad(rProbe, clipCtx.roadId, clipCtx.roads)) {
+        rightW = Math.min(rightW, clipCtx.minHalfWidth);
+      }
+    }
+
     const lWorld = tileToWorld(
-      curr.x + nx * halfWidthTiles,
-      curr.y + ny * halfWidthTiles,
+      curr.x + nx * leftW,
+      curr.y + ny * leftW,
       0,
       DEFAULT_PROJECTION,
     );
     const rWorld = tileToWorld(
-      curr.x - nx * halfWidthTiles,
-      curr.y - ny * halfWidthTiles,
+      curr.x - nx * rightW,
+      curr.y - ny * rightW,
       0,
       DEFAULT_PROJECTION,
     );
@@ -488,26 +536,151 @@ export function buildSmoothRoadNetwork(): SmoothRoadNetwork {
       const underlay = new Graphics();
       const surface = new Graphics();
 
-      // --- UNDERLAY PASS: Sidewalks/curbs (urban) OR gravel shoulders + bridge coping (highway) ---
+      // Helper to render urban concrete sidewalks with organic outer edge & intersection wedge clipping
+      const clipContext = {
+        roadId: road.id,
+        roads,
+        minHalfWidth: road.halfWidth + 0.35,
+      };
+      const renderUrbanSidewalkRun = (
+        run: ReadonlyArray<RoadSplinePoint>,
+        capS: boolean,
+        capE: boolean,
+      ): void => {
+        const shadowPoly = buildRibbonPolygon(run, road.halfWidth + 2.34, capS, capE, {
+          organicAmp: 0.22,
+          clipContext,
+        });
+        if (shadowPoly.length >= 6) {
+          underlay.poly(shadowPoly).fill({ color: 0x0f172a, alpha: 0.16 });
+        }
+        const sidewalkPoly = buildRibbonPolygon(run, road.halfWidth + 2.2, capS, capE, {
+          organicAmp: 0.2,
+          clipContext,
+        });
+        if (sidewalkPoly.length >= 6) {
+          underlay.poly(sidewalkPoly).fill({ color: 0x8d9cad, alpha: 1 });
+        }
+        const innerWalkPoly = buildRibbonPolygon(run, road.halfWidth + 2.04, capS, capE, {
+          organicAmp: 0.14,
+          clipContext,
+        });
+        if (innerWalkPoly.length >= 6) {
+          underlay.poly(innerWalkPoly).fill({ color: 0x9aa8b8, alpha: 0.55 });
+        }
+
+        // Perpendicular concrete sidewalk expansion joints
+        let hasExpansionJoints = false;
+        let accumDist = 0;
+        const jointSpacing = 1.65;
+        const innerR = road.halfWidth + 0.55;
+        const outerR = road.halfWidth + 2.02;
+        const midR = (innerR + outerR) * 0.5;
+        for (let i = 1; i < run.length; i += 1) {
+          const p0 = run[i - 1]!;
+          const p1 = run[i]!;
+          const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+          accumDist += segLen;
+          if (accumDist >= jointSpacing) {
+            accumDist -= jointSpacing;
+            const nx = -(p1.y - p0.y) / (segLen || 1);
+            const ny = (p1.x - p0.x) / (segLen || 1);
+            for (const side of [-1, 1] as const) {
+              const innerPt = { x: p1.x + nx * innerR * side, y: p1.y + ny * innerR * side };
+              const midPt = { x: p1.x + nx * midR * side, y: p1.y + ny * midR * side };
+              if (
+                isBridgeOrWaterPoint(midPt, worldTiles) ||
+                isInsideOtherRoad(innerPt, road.id, roads) ||
+                isInsideOtherRoad(midPt, road.id, roads)
+              ) {
+                continue;
+              }
+              const jitteredOuter =
+                outerR + computeOrganicEdgeJitter(p1.x, p1.y, side, 0.14);
+              const a = tileToWorld(innerPt.x, innerPt.y, 0, DEFAULT_PROJECTION);
+              const b = tileToWorld(
+                p1.x + nx * jitteredOuter * side,
+                p1.y + ny * jitteredOuter * side,
+                0,
+                DEFAULT_PROJECTION,
+              );
+              underlay.moveTo(a.x, a.y).lineTo(b.x, b.y);
+              hasExpansionJoints = true;
+            }
+          }
+        }
+        if (hasExpansionJoints) {
+          underlay.stroke({ color: 0x475569, width: 1, alpha: 0.24 });
+        }
+
+        const curbPoly = buildRibbonPolygon(run, road.halfWidth + 0.5, capS, capE, {
+          organicAmp: 0.04,
+          clipContext,
+        });
+        if (curbPoly.length >= 6) {
+          underlay.poly(curbPoly).fill({ color: 0xcbd5e1, alpha: 0.94 });
+        }
+        const gutterPoly = buildRibbonPolygon(run, road.halfWidth + 0.36, capS, capE);
+        if (gutterPoly.length >= 6) {
+          underlay.poly(gutterPoly).fill({ color: 0x1e293b, alpha: 0.72 });
+        }
+      };
+
+      // --- UNDERLAY PASS: Sidewalks/curbs (urban & in-city highway spans) OR organic gravel shoulders + bridge coping (rural highway) ---
       if (isHighway) {
         const landRuns = extractSubRuns(segPts, worldTiles, false);
         const bridgeRuns = extractSubRuns(segPts, worldTiles, true);
 
         for (const run of landRuns) {
-          const capS = isFirst && run[0] === segPts[0];
-          const capE = isLast && run[run.length - 1] === segPts[segPts.length - 1];
-
-          const embankShadow = buildRibbonPolygon(run, road.halfWidth + 1.35, capS, capE);
-          if (embankShadow.length >= 6) {
-            underlay.poly(embankShadow).fill({ color: 0x0f172a, alpha: 0.14 });
-          }
-          const gravelOuter = buildRibbonPolygon(run, road.halfWidth + 1.15, capS, capE);
-          if (gravelOuter.length >= 6) {
-            underlay.poly(gravelOuter).fill({ color: 0x7c7465, alpha: 0.92 });
-          }
-          const gravelInner = buildRibbonPolygon(run, road.halfWidth + 0.72, capS, capE);
-          if (gravelInner.length >= 6) {
-            underlay.poly(gravelInner).fill({ color: 0x6b6355, alpha: 0.85 });
+          // Split highway land runs into in-city (urban sidewalk) vs rural (organic gravel shoulder)
+          let idx = 0;
+          while (idx < run.length) {
+            const firstPt = run[idx]!;
+            const inCitySpan = getCityContainingTile(Math.round(firstPt.x), Math.round(firstPt.y)) !== null;
+            const sub: RoadSplinePoint[] = [];
+            if (idx > 0) {
+              sub.push(run[idx - 1]!);
+            }
+            while (
+              idx < run.length &&
+              (getCityContainingTile(Math.round(run[idx]!.x), Math.round(run[idx]!.y)) !== null) === inCitySpan
+            ) {
+              sub.push(run[idx]!);
+              idx += 1;
+            }
+            if (idx < run.length) {
+              sub.push(run[idx]!);
+            }
+            if (sub.length < 2) {
+              continue;
+            }
+            const capS = isFirst && sub[0] === segPts[0];
+            const capE = isLast && sub[sub.length - 1] === segPts[segPts.length - 1];
+            if (inCitySpan) {
+              renderUrbanSidewalkRun(sub, capS, capE);
+            } else {
+              const embankShadow = buildRibbonPolygon(sub, road.halfWidth + 1.42, capS, capE, {
+                organicAmp: 0.3,
+                clipContext,
+              });
+              if (embankShadow.length >= 6) {
+                underlay.poly(embankShadow).fill({ color: 0x0f172a, alpha: 0.14 });
+              }
+              const gravelOuter = buildRibbonPolygon(sub, road.halfWidth + 1.2, capS, capE, {
+                organicAmp: 0.28,
+                clipContext,
+              });
+              if (gravelOuter.length >= 6) {
+                underlay.poly(gravelOuter).fill({ color: 0x7c7465, alpha: 0.92 });
+              }
+              const gravelInner = buildRibbonPolygon(sub, road.halfWidth + 0.74, capS, capE, {
+                organicAmp: 0.16,
+                clipContext,
+              });
+              if (gravelInner.length >= 6) {
+                underlay.poly(gravelInner).fill({ color: 0x6b6355, alpha: 0.85 });
+              }
+            }
           }
         }
 
@@ -527,70 +700,7 @@ export function buildSmoothRoadNetwork(): SmoothRoadNetwork {
           }
         }
       } else {
-        // Urban avenues: concrete sidewalks, expansion joints, raised curbs, dark gutters
-        const shadowPoly = buildRibbonPolygon(segPts, road.halfWidth + 2.3, isFirst, isLast);
-        if (shadowPoly.length >= 6) {
-          underlay.poly(shadowPoly).fill({ color: 0x0f172a, alpha: 0.16 });
-        }
-        const sidewalkPoly = buildRibbonPolygon(segPts, road.halfWidth + 2.18, isFirst, isLast);
-        if (sidewalkPoly.length >= 6) {
-          underlay.poly(sidewalkPoly).fill({ color: 0x8d9cad, alpha: 1 });
-        }
-        const innerWalkPoly = buildRibbonPolygon(segPts, road.halfWidth + 2.06, isFirst, isLast);
-        if (innerWalkPoly.length >= 6) {
-          underlay.poly(innerWalkPoly).fill({ color: 0x9aa8b8, alpha: 0.55 });
-        }
-
-        // Perpendicular concrete sidewalk expansion joints
-        let hasExpansionJoints = false;
-        let accumDist = 0;
-        const jointSpacing = 1.6;
-        const innerR = road.halfWidth + 0.55;
-        const outerR = road.halfWidth + 2.12;
-        const midR = (innerR + outerR) * 0.5;
-        for (let i = 1; i < segPts.length; i += 1) {
-          const p0 = segPts[i - 1]!;
-          const p1 = segPts[i]!;
-          const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-          accumDist += segLen;
-          if (accumDist >= jointSpacing) {
-            accumDist -= jointSpacing;
-            const nx = -(p1.y - p0.y) / (segLen || 1);
-            const ny = (p1.x - p0.x) / (segLen || 1);
-            for (const side of [-1, 1] as const) {
-              const innerPt = { x: p1.x + nx * innerR * side, y: p1.y + ny * innerR * side };
-              const midPt = { x: p1.x + nx * midR * side, y: p1.y + ny * midR * side };
-              if (
-                isBridgeOrWaterPoint(midPt, worldTiles) ||
-                isInsideOtherRoad(innerPt, road.id, roads) ||
-                isInsideOtherRoad(midPt, road.id, roads)
-              ) {
-                continue;
-              }
-              const a = tileToWorld(innerPt.x, innerPt.y, 0, DEFAULT_PROJECTION);
-              const b = tileToWorld(
-                p1.x + nx * outerR * side,
-                p1.y + ny * outerR * side,
-                0,
-                DEFAULT_PROJECTION,
-              );
-              underlay.moveTo(a.x, a.y).lineTo(b.x, b.y);
-              hasExpansionJoints = true;
-            }
-          }
-        }
-        if (hasExpansionJoints) {
-          underlay.stroke({ color: 0x475569, width: 1, alpha: 0.24 });
-        }
-
-        const curbPoly = buildRibbonPolygon(segPts, road.halfWidth + 0.5, isFirst, isLast);
-        if (curbPoly.length >= 6) {
-          underlay.poly(curbPoly).fill({ color: 0xcbd5e1, alpha: 0.94 });
-        }
-        const gutterPoly = buildRibbonPolygon(segPts, road.halfWidth + 0.36, isFirst, isLast);
-        if (gutterPoly.length >= 6) {
-          underlay.poly(gutterPoly).fill({ color: 0x1e293b, alpha: 0.72 });
-        }
+        renderUrbanSidewalkRun(segPts, isFirst, isLast);
       }
 
       // --- SURFACE PASS: Asphalt, bridge deck wearing course, shoulder lines, dashed centerlines ---

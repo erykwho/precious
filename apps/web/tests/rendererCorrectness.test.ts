@@ -29,7 +29,10 @@ import {
   type ViewBounds,
 } from '../src/engine/lightingSystem';
 import type { CastShadowParams } from '../src/engine/lightingMath';
-import { computeCrosswalkStripeQuads } from '../src/engine/smoothRoadRenderer';
+import {
+  computeCrosswalkStripeQuads,
+  computeOrganicEdgeJitter,
+} from '../src/engine/smoothRoadRenderer';
 
 vi.mock('pixi.js', () => {
   class MockContainer {
@@ -568,6 +571,25 @@ describe('M2 Renderer Correctness Regression Suite', () => {
         const dotWithTangent = Math.abs((edgeDx / edgeLen) * ux + (edgeDy / edgeLen) * uy);
         expect(dotWithTangent).toBeCloseTo(1, 5);
       }
+    });
+
+    it('produces deterministic, bounded, non-uniform organic edge distortion for sidewalks and shoulders', () => {
+      const amp = 0.24;
+      const samples = new Set<number>();
+      for (let i = 0; i < 20; i += 1) {
+        const left = computeOrganicEdgeJitter(10 + i * 1.5, 22 + i * 0.7, 1, amp);
+        const right = computeOrganicEdgeJitter(10 + i * 1.5, 22 + i * 0.7, -1, amp);
+        // Deterministic repeat
+        expect(computeOrganicEdgeJitter(10 + i * 1.5, 22 + i * 0.7, 1, amp)).toBe(left);
+        // Strictly bounded within [-amp, +amp]
+        expect(Math.abs(left)).toBeLessThanOrEqual(amp + 1e-9);
+        expect(Math.abs(right)).toBeLessThanOrEqual(amp + 1e-9);
+        // Left and right sides have independent organic variety
+        expect(left).not.toBe(right);
+        samples.add(Math.round(left * 1000));
+      }
+      expect(samples.size).toBeGreaterThan(10);
+      expect(computeOrganicEdgeJitter(5, 5, 1, 0)).toBe(0);
     });
   });
 });

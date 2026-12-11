@@ -799,7 +799,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   // =========================================================================
 
   // 2.5a. Posto Sol (Vila Aurora) forecourt paving & fuel pumps
-  for (let ty = 17; ty <= 19; ty += 1) {
+  for (let ty = 14; ty <= 16; ty += 1) {
     for (let tx = 41; tx <= 47; tx += 1) {
       if (!groundPavedTiles.has(tx, ty)) {
         decals.push({ kind: 'plaza_paving', tx, ty });
@@ -807,11 +807,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       }
     }
   }
-  tryAddProp('fuel_pump', 42, 18, 'S', 'Bomba de Combustível 1', {
-    metadata: { stationId: 'gas_station:42,14', pumpNumber: 1, fuelPrice: 2 },
+  tryAddProp('fuel_pump', 42, 15, 'S', 'Bomba de Combustível 1', {
+    metadata: { stationId: 'gas_station:42,11', pumpNumber: 1, fuelPrice: 2 },
   });
-  tryAddProp('fuel_pump', 46, 18, 'S', 'Bomba de Combustível 2', {
-    metadata: { stationId: 'gas_station:42,14', pumpNumber: 2, fuelPrice: 2 },
+  tryAddProp('fuel_pump', 46, 15, 'S', 'Bomba de Combustível 2', {
+    metadata: { stationId: 'gas_station:42,11', pumpNumber: 2, fuelPrice: 2 },
   });
 
   // 2.5a-bis. Posto da Serra (Southern/Eastern Highway) forecourt paving & fuel pumps
