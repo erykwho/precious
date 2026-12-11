@@ -73,6 +73,20 @@ import {
   smoothPath,
 } from '../pathfinding/astar.js';
 import { findCarPath } from '../pathfinding/carNav.js';
+import {
+  CAR_COLLISION_COOLDOWN_SECONDS,
+  CAR_EMERGENCY_REPAIR_FEE,
+  CAR_EMERGENCY_REPAIR_TARGET,
+  CAR_EMERGENCY_REPAIR_THRESHOLD,
+  MAX_CAR_HEALTH,
+  clampCarHealth,
+  computeCarRepairCost,
+  computeCollisionDamage,
+  computeDrivingWear,
+  getCarConditionModifiers,
+  getCarQualityLabel,
+  getCarQualityTier,
+} from '../physics/carCondition.js';
 import { isVehicleBlockedTile, resolvePersonWorldCollision } from '../physics/collision.js';
 import {
   LOW_ENERGY_SPRINT_THRESHOLD,
@@ -271,6 +285,8 @@ export class GameEngine {
   private worldFeedbackEvents: WorldFeedbackEvent[];
   private nextFeedbackId: number;
   private carFuel: number;
+  private carHealth: number;
+  private carCollisionCooldown: number;
   private devInfiniteFuel: boolean;
   private searchedContainers: Set<string>;
   private carTrunkStock: InventorySlot[];
@@ -368,6 +384,8 @@ export class GameEngine {
     this.worldFeedbackEvents = [];
     this.nextFeedbackId = 1;
     this.carFuel = MAX_CAR_FUEL;
+    this.carHealth = MAX_CAR_HEALTH;
+    this.carCollisionCooldown = 0;
     this.devInfiniteFuel = false;
     this.searchedContainers = new Set<string>();
     this.carTrunkStock = createStarterCarTrunkStock();
@@ -457,6 +475,10 @@ export class GameEngine {
       typeof saved.carFuel === 'number' && Number.isFinite(saved.carFuel)
         ? Math.max(0, Math.min(MAX_CAR_FUEL, saved.carFuel))
         : MAX_CAR_FUEL;
+    engine.carHealth =
+      typeof saved.carHealth === 'number' && Number.isFinite(saved.carHealth)
+        ? clampCarHealth(saved.carHealth)
+        : MAX_CAR_HEALTH;
     engine.devInfiniteFuel = saved.devInfiniteFuel === true;
     if (engine.devInfiniteFuel) {
       engine.carFuel = MAX_CAR_FUEL;
@@ -703,6 +725,7 @@ export class GameEngine {
       closedCurtains: Array.from(this.closedCurtains),
       litRooms: Array.from(this.litRooms),
       carFuel: this.carFuel,
+      carHealth: this.carHealth,
       devInfiniteFuel: this.devInfiniteFuel,
       lastAtmBonusDay: this.lastAtmBonusDay,
       searchedContainers: Array.from(this.searchedContainers),
@@ -850,6 +873,8 @@ export class GameEngine {
       closedCurtains: Array.from(this.closedCurtains),
       litRooms: Array.from(this.litRooms),
       carFuel: this.devInfiniteFuel ? MAX_CAR_FUEL : Math.round(this.carFuel),
+      carHealth: Math.round(this.carHealth),
+      carQuality: getCarQualityTier(this.carHealth),
       devInfiniteFuel: this.devInfiniteFuel,
       searchedContainers: Array.from(this.searchedContainers),
       carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
@@ -1355,6 +1380,10 @@ export class GameEngine {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
         return false;
       }
+      if (this.carHealth <= 0) {
+        this.pushLog('O carro está quebrado! Faça um reparo de emergência ou saia do veículo.');
+        return false;
+      }
       const carPath = findCarPath(
         (x, y) => this.world.getTile(x, y),
         this.getBlockedRoadTileKeys(),
@@ -1510,6 +1539,10 @@ export class GameEngine {
       this.vehicleInput = createNeutralVehicleInput();
       if (!this.devInfiniteFuel && this.carFuel <= 0) {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
+        return false;
+      }
+      if (this.carHealth <= 0) {
+        this.pushLog('O carro está quebrado! Faça um reparo de emergência ou saia do veículo.');
         return false;
       }
       const carPath = findCarPath(
@@ -2633,10 +2666,18 @@ export class GameEngine {
       controlInput = this.vehicleInput;
     }
 
+    const hadHealth = this.carHealth > 0;
+    const prevTier = getCarQualityTier(this.carHealth);
+    const cond = getCarConditionModifiers(this.carHealth);
+    if (this.carCollisionCooldown > 0) {
+      this.carCollisionCooldown = Math.max(0, this.carCollisionCooldown - effectiveDt);
+    }
+
     const stepRes = stepVehiclePhysics(this.car, effectiveDt, {
       world: this.world,
       weather: this.weather,
       hasFuel: this.devInfiniteFuel || this.carFuel > 0,
+      carHealth: this.carHealth,
       input: controlInput,
       maxForwardSpeedOverride:
         this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
@@ -2659,13 +2700,16 @@ export class GameEngine {
     this.player.facingDir = this.car.facingDir;
     this.player.gait = 'seated';
 
-    // Continuous fuel deduction (skipped when Developer Mode infinite fuel is active)
+    // Continuous fuel deduction scaled by car condition (skipped when Developer Mode infinite fuel is active)
     if (this.devInfiniteFuel) {
       this.carFuel = MAX_CAR_FUEL;
     } else if (stepRes.distanceTraveled > 0 && this.carFuel > 0) {
       this.carFuel = Math.max(
         0,
-        Math.round((this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE) * 100) / 100,
+        Math.round(
+          (this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE * cond.fuelConsumptionMult) *
+            100,
+        ) / 100,
       );
       if (hadFuel && this.carFuel <= 0) {
         this.player.path = [];
@@ -2673,6 +2717,53 @@ export class GameEngine {
           'O combustível acabou! Abasteça no Posto Sol ou use o galão de emergência.',
         );
       }
+    }
+
+    // Car health: collision damage + continuous mechanical wear (surface, weather, handbrake)
+    if (stepRes.collided && this.carCollisionCooldown <= 0) {
+      const dmg = computeCollisionDamage(stepRes.impactSpeed);
+      if (dmg > 0) {
+        this.carHealth = clampCarHealth(Math.round((this.carHealth - dmg) * 100) / 100);
+        this.carCollisionCooldown = CAR_COLLISION_COOLDOWN_SECONDS;
+        this.emitWorldFeedback(
+          'info',
+          '💥',
+          `-${Math.round(dmg)}% carro`,
+          this.car.x,
+          this.car.y,
+          1.6,
+        );
+        this.pushLog(
+          `Batida com o carro (-${Math.round(dmg)}% de saúde, condição: ${getCarQualityLabel(getCarQualityTier(this.carHealth))}).`,
+        );
+      }
+    }
+
+    if (this.carHealth > 0 && (stepRes.distanceTraveled > 0 || controlInput.handbrake)) {
+      const wear = computeDrivingWear(
+        stepRes.distanceTraveled,
+        this.car.surface,
+        this.weather.kind,
+        controlInput.handbrake,
+        effectiveDt,
+        Math.abs(this.car.speed),
+      );
+      if (wear > 0) {
+        this.carHealth = clampCarHealth(Math.round((this.carHealth - wear) * 1000) / 1000);
+      }
+    }
+
+    const nextTier = getCarQualityTier(this.carHealth);
+    if (hadHealth && this.carHealth <= 0) {
+      this.player.path = [];
+      this.emitWorldFeedback('info', '🔧', 'Carro quebrado!', this.car.x, this.car.y, 2.0);
+      this.pushLog(
+        'O carro quebrou! Use o reparo de emergência ou conserte no posto para voltar a dirigir.',
+      );
+    } else if (nextTier !== prevTier && (nextTier === 'desgastado' || nextTier === 'critico')) {
+      this.pushLog(
+        `Qualidade do carro caiu para ${getCarQualityLabel(nextTier)} (${Math.round(this.carHealth)}%).`,
+      );
     }
 
     const tileChanged = this.car.tileX !== prevTileX || this.car.tileY !== prevTileY;
@@ -3050,6 +3141,20 @@ export class GameEngine {
               disabled: needed <= 0 || this.player.needs.money < cost,
               detail: needed > 0 ? `Encher tanque (${Math.round(this.carFuel)}% → 100%)` : 'Tanque já está cheio',
             });
+            const repairCost = computeCarRepairCost(this.carHealth);
+            if (repairCost > 0) {
+              options.push({
+                id: `car:repair:${prop.id}`,
+                kind: 'car_repair',
+                label: `Consertar Carro ($${repairCost})`,
+                icon: '🔧',
+                targetTx: prop.tx,
+                targetTy: prop.ty,
+                priority: 94,
+                disabled: this.player.needs.money < repairCost,
+                detail: `Restaura saúde do carro (${Math.round(this.carHealth)}% → 100%)`,
+              });
+            }
             foundPump = true;
           }
         }
@@ -3066,6 +3171,21 @@ export class GameEngine {
           targetTy: this.car.tileY,
           priority: 96,
           detail: `Reabastece até ${EMERGENCY_FUEL_AMOUNT}% para chegar ao Posto Sol`,
+        });
+      }
+
+      if (this.carHealth <= CAR_EMERGENCY_REPAIR_THRESHOLD) {
+        const fee =
+          this.player.needs.money >= CAR_EMERGENCY_REPAIR_FEE ? CAR_EMERGENCY_REPAIR_FEE : 0;
+        options.push({
+          id: 'car:emergency_repair',
+          kind: 'car_emergency_repair',
+          label: fee > 0 ? `Reparo Emergência ($${fee})` : 'Reparo Emergência (Grátis)',
+          icon: '🛠️',
+          targetTx: this.car.tileX,
+          targetTy: this.car.tileY,
+          priority: 97,
+          detail: `Repara o carro até ${CAR_EMERGENCY_REPAIR_TARGET}% para seguir até o posto`,
         });
       }
 
@@ -3587,6 +3707,19 @@ export class GameEngine {
             priority: 88,
             disabled: needed <= 0 || this.player.needs.money < cost,
           });
+          const repairCost = computeCarRepairCost(this.carHealth);
+          if (repairCost > 0) {
+            options.push({
+              id: `car:repair:${prop.id}`,
+              kind: 'car_repair',
+              label: `Consertar Carro ($${repairCost})`,
+              icon: '🔧',
+              targetTx: prop.tx,
+              targetTy: prop.ty,
+              priority: 87,
+              disabled: this.player.needs.money < repairCost,
+            });
+          }
           break;
         }
         case 'bus_stop': {
@@ -3677,6 +3810,19 @@ export class GameEngine {
           targetTx: this.car.tileX,
           targetTy: this.car.tileY,
           priority: 94,
+        });
+      }
+      if (this.carHealth <= CAR_EMERGENCY_REPAIR_THRESHOLD) {
+        const fee =
+          this.player.needs.money >= CAR_EMERGENCY_REPAIR_FEE ? CAR_EMERGENCY_REPAIR_FEE : 0;
+        options.push({
+          id: 'car:emergency_repair',
+          kind: 'car_emergency_repair',
+          label: fee > 0 ? `Reparo Emergência ($${fee})` : 'Reparo Emergência (Grátis)',
+          icon: '🛠️',
+          targetTx: this.car.tileX,
+          targetTy: this.car.tileY,
+          priority: 95,
         });
       }
     }
@@ -4038,6 +4184,46 @@ export class GameEngine {
         return true;
       }
 
+      case 'car_repair': {
+        const cost = computeCarRepairCost(this.carHealth);
+        if (cost <= 0) {
+          this.pushLog('O carro já está em excelente estado (100%).');
+          return false;
+        }
+        if (this.player.needs.money < cost) {
+          this.pushLog(`Sem dinheiro suficiente ($${cost}) para consertar o carro.`);
+          return false;
+        }
+        this.player.needs.money = Math.max(0, this.player.needs.money - cost);
+        this.carHealth = MAX_CAR_HEALTH;
+        this.emitWorldFeedback('info', '🔧', 'Carro 100%!', this.car.x, this.car.y, 1.8);
+        this.pushLog(`Carro consertado até 100% (Excelente) por $${cost}.`);
+        return true;
+      }
+
+      case 'car_emergency_repair': {
+        const fee =
+          this.player.needs.money >= CAR_EMERGENCY_REPAIR_FEE ? CAR_EMERGENCY_REPAIR_FEE : 0;
+        if (fee > 0) {
+          this.player.needs.money = Math.max(0, this.player.needs.money - fee);
+        }
+        this.carHealth = Math.max(this.carHealth, CAR_EMERGENCY_REPAIR_TARGET);
+        this.emitWorldFeedback(
+          'info',
+          '🛠️',
+          `Reparo ${Math.round(this.carHealth)}%`,
+          this.car.x,
+          this.car.y,
+          1.8,
+        );
+        this.pushLog(
+          fee > 0
+            ? `Reparo de emergência realizado (-$${fee}). Saúde do carro em ${Math.round(this.carHealth)}%.`
+            : `Assistência rodoviária gratuita! Saúde do carro em ${Math.round(this.carHealth)}%.`,
+        );
+        return true;
+      }
+
       case 'car_headlights': {
         this.toggleCarHeadlights();
         return true;
@@ -4286,6 +4472,17 @@ export class GameEngine {
         ? '[DEV] Combustível infinito ativado (tanque cheio).'
         : '[DEV] Combustível infinito desativado.',
     );
+    return true;
+  }
+
+  /**
+   * Developer mode helper: sets car health clamped to [0, 100] while alive (INV-BIZ-04, INV-BIZ-15).
+   */
+  public devSetCarHealth(value: number): boolean {
+    if (this.status === 'dead' || !Number.isFinite(value)) {
+      return false;
+    }
+    this.carHealth = clampCarHealth(value);
     return true;
   }
 

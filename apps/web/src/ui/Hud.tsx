@@ -197,6 +197,18 @@ export function Hud({
   const nearCar = car.inCar || Math.hypot(player.x - car.x, player.y - car.y) <= 2.6;
   const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
   const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
+  const carHealthPct = Math.max(0, Math.min(100, Math.round(snapshot.carHealth ?? 100)));
+  const carHealthSeverity = carHealthPct <= 25 ? 'critical' : carHealthPct <= 50 ? 'low' : '';
+  const carQualityLabel =
+    snapshot.carQuality === 'quebrado'
+      ? 'Quebrado'
+      : snapshot.carQuality === 'critico'
+        ? 'Crítico'
+        : snapshot.carQuality === 'desgastado'
+          ? 'Desgastado'
+          : snapshot.carQuality === 'bom'
+            ? 'Bom'
+            : 'Excelente';
 
   const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
   const weatherInfo = WEATHER_BADGE_MAP[weatherKind];
@@ -374,14 +386,21 @@ export function Hud({
 
         {nearCar && !mapNavMode && (
           <div
-            className={`fuel-pill ${snapshot.devInfiniteFuel ? '' : fuelSeverity}`}
+            className={`fuel-pill ${
+              carHealthSeverity === 'critical' || (!snapshot.devInfiniteFuel && fuelSeverity === 'critical')
+                ? 'critical'
+                : carHealthSeverity === 'low' || (!snapshot.devInfiniteFuel && fuelSeverity === 'low')
+                  ? 'low'
+                  : ''
+            }`}
             aria-label={
               snapshot.devInfiniteFuel
-                ? 'Combustível do carro: Infinito'
-                : `Combustível do carro: ${fuelPct}%`
+                ? `Combustível infinito, saúde do carro ${carHealthPct}% (${carQualityLabel})`
+                : `Combustível ${fuelPct}%, saúde do carro ${carHealthPct}% (${carQualityLabel})`
             }
           >
-            ⛽ Combustível: <strong>{snapshot.devInfiniteFuel ? '∞' : `${fuelPct}%`}</strong>
+            ⛽ <strong>{snapshot.devInfiniteFuel ? '∞' : `${fuelPct}%`}</strong> · 🔧{' '}
+            <strong>{carHealthPct}%</strong> ({carQualityLabel})
             {car.headlightsOn ? ' · 💡' : ''}
           </div>
         )}

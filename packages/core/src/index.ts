@@ -19,6 +19,7 @@ export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
 export * from './pathfinding/carNav.js';
 export * from './physics/collision.js';
+export * from './physics/carCondition.js';
 export * from './physics/vehiclePhysics.js';
 export * from './physics/locomotion.js';
 export * from './clock/clock.js';

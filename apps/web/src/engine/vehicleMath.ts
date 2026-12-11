@@ -276,6 +276,7 @@ export interface VehicleEffectsStepInput {
   carWorldX: number;
   carWorldY: number;
   carFuel: number;
+  carHealth?: number;
   weatherKind: WeatherKind;
   simSpeed: GameSpeed;
   isAlive: boolean;
@@ -791,8 +792,11 @@ export function stepVehicleEffects(
     localToTile(-spec.wheelBaseHalf, spec.wheelTrackHalf),
   ];
 
-  // 2. Exhaust puffs when engine running (driver inside & fuel > 0)
-  if (car.inCar && safeNum(input.carFuel, 0) > 0) {
+  const hoodTile = localToTile(spec.halfL * 0.65, 0);
+  const carHealthVal = safeNum(input.carHealth ?? 100, 100);
+
+  // 2. Exhaust puffs when engine running (driver inside & fuel > 0 & carHealth > 0)
+  if (car.inCar && safeNum(input.carFuel, 0) > 0 && carHealthVal > 0) {
     const exhaustRate = absSpeed < 0.5 ? 3.5 : 7.0;
     state.exhaustAccum += dt * exhaustRate;
     while (state.exhaustAccum >= 1) {
@@ -821,6 +825,36 @@ export function stepVehicleEffects(
         2.4 + nextFxRand(state) * 1.4,
         0xcbd5e1,
         0.34,
+      );
+    }
+  }
+
+  // 2b. Hood smoke when car condition is worn (< 50%), critical (< 35%), or broken (0%)
+  if (carHealthVal < 50) {
+    const isCritical = carHealthVal < 35;
+    const smokeRate = carHealthVal <= 0 ? 7.5 : isCritical ? 5.2 : 2.6;
+    state.exhaustAccum += dt * smokeRate;
+    while (state.exhaustAccum >= 1) {
+      state.exhaustAccum -= 1;
+      const j0 = nextFxRand(state) - 0.5;
+      const j1 = nextFxRand(state) - 0.5;
+      spawnParticle(
+        state,
+        'exhaust',
+        input.carWorldX + basis.alongX * spec.halfL * 0.65,
+        input.carWorldY + basis.alongY * spec.halfL * 0.65,
+        8.5,
+        j0 * 6,
+        j1 * 4,
+        14 + nextFxRand(state) * 6,
+        hoodTile[0],
+        hoodTile[1],
+        j0 * 0.2,
+        j1 * 0.2,
+        0.95 + nextFxRand(state) * 0.55,
+        isCritical ? 3.8 + nextFxRand(state) * 2.0 : 2.6 + nextFxRand(state) * 1.4,
+        carHealthVal <= 0 ? 0x1e293b : isCritical ? 0x475569 : 0x94a3b8,
+        carHealthVal <= 0 ? 0.58 : isCritical ? 0.46 : 0.3,
       );
     }
   }

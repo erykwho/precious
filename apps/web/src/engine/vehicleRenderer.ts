@@ -1112,6 +1112,7 @@ export class VehicleEffectsRenderer {
         carWorldX: pos.x,
         carWorldY: pos.y,
         carFuel: snapshot.carFuel,
+        carHealth: snapshot.carHealth,
         weatherKind,
         simSpeed: snapshot.speed,
         isAlive: snapshot.status === 'alive',

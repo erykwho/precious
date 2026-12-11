@@ -184,6 +184,19 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - **Comportamento Viário Realista**: velocidade adaptada à classe da via (`highway` vs `urban`), frenagem IDM-lite atrás de outros veículos, parada em sinais vermelhos (`getTrafficLightPhase`), cedência ao carro do jogador e a pedestres à frente, faróis automáticos à noite/chuva/tempestade (`headlightsOn`), luzes de freio (`brakeLightsOn`) e recuperação determinística contra travamentos em cruzamentos.
   - **Congelamento na Pausa e Renderização com Motorista Visível**: toda movimentação de tráfego congela em `speed === 0`, `status === 'dead'`, `activeEvent !== null` ou `activeDialogue !== null` (`INV-SIM-01`). Na camada `apps/web`, veículos de tráfego e o carro do jogador (quando `inCar === true`) exibem o motorista 3D sentado na cabine atrás de vidros translúcidos, com faróis/lanternas via `lightPool`, sombras dinâmicas e pooling/frustum culling sem alocações por frame.
 
+### INV-BIZ-15: Saúde, Qualidade, Desgaste e Reparo do Carro (`v2.5.0`)
+- **Estado, Qualidade e Modificadores (`packages/core/src/physics/carCondition.ts`)**:
+  - `carHealth` varia deterministicamente em `[0, 100]` (padrão `100`, persistido em `SavedLifeState.carHealth` com retrocompatibilidade v1 e exposto em `GameSnapshot.carHealth` + `GameSnapshot.carQuality`).
+  - Níveis determinísticos de qualidade (`CarQualityTier`): `excelente` (`85..100`), `bom` (`60..84`), `desgastado` (`35..59`), `critico` (`1..34`) e `quebrado` (`0`).
+  - Quedas de qualidade reduzem progressivamente velocidade máxima, aceleração e resposta de direção em `stepVehiclePhysics()` e aumentam o consumo de combustível (`1.0x` → `1.35x`). Em `carHealth <= 0` (`quebrado`), o motor desliga (`canDrive === false`), impedindo aceleração e piloto automático até o reparo.
+- **Fontes de Dano e Desgaste**:
+  - **Batidas**: colisões estáticas ou veículo×veículo com `impactSpeed >= 1.2` tiles/s aplicam dano proporcional (`[1, 28]%`) com cooldown de `0.4s`, feedback flutuante e log.
+  - **Uso, Terreno, Clima e Freio de Mão**: desgaste base de `0.035%/tile` no asfalto, amplificado fora da estrada (`2.0×` calçada, `3.2×` grama/parque), em chuva/tempestade (`1.15×`/`1.35×`) e em drift com freio de mão acima de `3.5` tiles/s.
+- **Manutenção, Anti-Soft-Lock e Modo Dev**:
+  - Postos de combustível (`fuel_pump`) oferecem `car_repair` (`$1/ponto`, mínimo `$4`) restaurando `carHealth` para `100%`.
+  - Quando `carHealth <= 20%`, `car_emergency_repair` fica disponível em qualquer local (dentro ou ao lado do carro), restaurando até `35%` por `$12` (ou gratuito se saldo insuficiente), garantindo ausência de soft-lock.
+  - No Modo Dev, `GameEngine.devSetCarHealth(value)` ajusta `carHealth` clamped em `[0, 100]` (bloqueado em `status === 'dead'` por `INV-BIZ-04`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -244,6 +257,8 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-11 | PR 60 (`v2.4.4`) | Folga contínua obrigatória entre edificações e splines rodoviárias em `fixedWorld.ts` (`Posto Sol` reposicionado para `(42..46, 11..13)` com pátio em `14..16` e `canPlaceHouse` validando distância euclidiana contra `FIXED_ROAD_SPLINES`, garantindo zero sobreposição); suavização orgânica determinística (`computeOrganicEdgeJitter`) nas bordas de calçadas/acostamentos, calçadas urbanas contínuas nos trechos urbanos de rodovias, recorte de cunhas em cruzamentos em Y e caminhos/pátios arredondados sem formas rigidamente quadradas em `smoothRoadRenderer.ts` e `IsometricRenderer.ts`. |
 | 2026-12-11 | PR 61 (`v2.4.5`) | Removido `outdoorGroundContainer.cacheAsTexture({ resolution: 2 })` em `IsometricRenderer.ts`, que alocava RenderTargets gigantes por chunk `24×24` sob `groundPlaneInner` (`scaleY=2`) e estourava `MAX_TEXTURE_SIZE`/VRAM ao dirigir pelo mapa `288×288`, causando chão externo preto; solo externo agora usa batching nativo do PixiJS v8. |
 | 2026-12-11 | PR 62 (`v2.4.6`) | Adicionado terreno contínuo de horizonte (`worldBackdrop` em `groundPlaneInner` + `backgroundColor` verde-floresta) em `IsometricRenderer.ts` e raio dinâmico de chunks visíveis (`computeVisibleChunkRadius` clamped em `[1, 3]` centrado na câmera via `GameEngine.getVisibleChunks(radius, centerTx, centerTy)`), eliminando o vazio preto à distância em zoom out e ângulos rasos (`INV-ARCH-05`). |
+| 2026-12-11 | PR 63 (`v2.5.0`) | Adicionada dinâmica de **Saúde e Qualidade do Carro (`INV-BIZ-15`)**: `carCondition.ts`, dano por batidas estáticas/tráfego, desgaste contínuo por uso/off-road/clima/freio de mão, impacto na velocidade/aceleração/direção/consumo, motor quebrado em `0%`, reparo em postos (`car_repair`), reparo de emergência anti-soft-lock (`car_emergency_repair`), fumaça no capô (`vehicleMath.ts`), HUD, `DrivingControls` e slider no Modo Dev (`devSetCarHealth`). |
+
 
 
 

@@ -13,6 +13,7 @@ import {
   resolveVehicleDynamicVehicleCollision,
   resolveVehicleWorldCollision,
 } from './collision.js';
+import { getCarConditionModifiers } from './carCondition.js';
 
 export const VEHICLE_PHYSICS_MAX_SUBSTEP = 1 / 60;
 export const VEHICLE_MAX_SUBSTEPS = 16;
@@ -46,6 +47,7 @@ export interface VehicleStepContext {
   world: WorldMap;
   weather: WeatherState;
   hasFuel: boolean;
+  carHealth?: number;
   input: VehicleControlInput;
   maxForwardSpeedOverride?: number;
   dynamicVehicles?: ReadonlyArray<DynamicVehicleCollider>;
@@ -258,12 +260,15 @@ export function stepVehiclePhysics(
     car.surface = tileKindToVehicleSurface(ctx.world.getTile(sampleTx, sampleTy));
     const traction = getVehicleTraction(car.surface, ctx.weather);
 
+    const cond = getCarConditionModifiers(ctx.carHealth ?? 100);
+    const canEngineDrive = ctx.hasFuel && cond.canDrive;
+
     // 1. Steering angle with speed-sensitive damping (manual mode) & self-centering
     const speedFactor =
       car.controlMode === 'manual' ? 1 / (1 + Math.abs(car.speed) * 0.065) : 1.0;
     const targetSteer = input.steer * VEHICLE_MAX_STEER_RAD * speedFactor;
     if (Math.abs(input.steer) < 0.05) {
-      const maxReturn = VEHICLE_STEER_RETURN_RATE * h;
+      const maxReturn = VEHICLE_STEER_RETURN_RATE * cond.steerResponseMult * h;
       if (Math.abs(car.steeringAngle) <= maxReturn) {
         car.steeringAngle = 0;
       } else {
@@ -271,26 +276,29 @@ export function stepVehiclePhysics(
       }
     } else {
       const steerDelta = targetSteer - car.steeringAngle;
-      const maxStep = VEHICLE_STEER_RATE * h;
+      const maxStep = VEHICLE_STEER_RATE * cond.steerResponseMult * h;
       car.steeringAngle += clamp(steerDelta, -maxStep, maxStep);
     }
     car.steeringAngle = clamp(car.steeringAngle, -VEHICLE_MAX_STEER_RAD, VEHICLE_MAX_STEER_RAD);
 
     // 2. Longitudinal acceleration, braking & reverse gear
     const prevSpeed = car.speed;
-    const effectiveThrottle = ctx.hasFuel ? input.throttle : 0;
-    const maxFwd = (ctx.maxForwardSpeedOverride ?? VEHICLE_MAX_FORWARD_SPEED) * traction.maxSpeedMult;
-    const maxRev = VEHICLE_MAX_REVERSE_SPEED * traction.maxSpeedMult;
+    const effectiveThrottle = canEngineDrive ? input.throttle : 0;
+    const maxFwd =
+      (ctx.maxForwardSpeedOverride ?? VEHICLE_MAX_FORWARD_SPEED) *
+      traction.maxSpeedMult *
+      Math.max(0.1, cond.speedMult);
+    const maxRev = VEHICLE_MAX_REVERSE_SPEED * traction.maxSpeedMult * Math.max(0.1, cond.speedMult);
 
     const wantsReverse =
       input.brake > 0.05 && car.speed <= 0.15 && effectiveThrottle < 0.05 && !input.handbrake;
 
     if (wantsReverse) {
-      if (ctx.hasFuel) {
+      if (canEngineDrive) {
         if (car.speed > 0) {
           car.speed = Math.max(0, car.speed - input.brake * VEHICLE_BRAKE_DECEL * h);
         } else {
-          car.speed -= input.brake * VEHICLE_REVERSE_ACCEL * traction.accelMult * h;
+          car.speed -= input.brake * VEHICLE_REVERSE_ACCEL * traction.accelMult * cond.accelMult * h;
         }
       } else if (car.speed !== 0) {
         const stopStep = input.brake * VEHICLE_BRAKE_DECEL * h;
@@ -305,7 +313,7 @@ export function stepVehiclePhysics(
           // Pressing gas while reversing brakes to 0 first
           car.speed = Math.min(0, car.speed + effectiveThrottle * VEHICLE_BRAKE_DECEL * h);
         } else {
-          car.speed += effectiveThrottle * VEHICLE_ACCEL_RATE * traction.accelMult * h;
+          car.speed += effectiveThrottle * VEHICLE_ACCEL_RATE * traction.accelMult * cond.accelMult * h;
         }
       }
       if (input.brake > 0.05) {
@@ -330,7 +338,7 @@ export function stepVehiclePhysics(
     // Rolling + aerodynamic drag (reduced rolling resistance under active drive torque so off-road forward/reverse never stalls)
     if (car.speed !== 0) {
       const activelyDriven =
-        ctx.hasFuel &&
+        canEngineDrive &&
         ((wantsReverse && car.speed <= 0) || (effectiveThrottle > 0.05 && car.speed >= 0));
       const rollingDragFactor = activelyDriven ? VEHICLE_ACTIVE_ROLLING_DRAG_FACTOR : 1.0;
       const dragDecel =

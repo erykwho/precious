@@ -30,6 +30,7 @@ export interface SavedLifeState {
   closedCurtains?: string[];
   litRooms?: string[];
   carFuel?: number;
+  carHealth?: number;
   devInfiniteFuel?: boolean;
   lastAtmBonusDay?: number;
   searchedContainers?: string[];
