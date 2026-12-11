@@ -7,11 +7,18 @@ interface EventModalProps {
 
 export function EventModal({ event, onSelectChoice }: EventModalProps) {
   return (
-    <div className="event-overlay" role="dialog" aria-modal="true" aria-label={event.title}>
-      <div className="modal-card event-card">
-        <div className="modal-badge event-badge">EVENTO ALEATÓRIO</div>
-        <h2>{event.title}</h2>
-        <p className="modal-subtitle">{event.description}</p>
+    <div
+      className="interaction-dock-layer"
+      role="dialog"
+      aria-modal="false"
+      aria-label={event.title}
+    >
+      <div className="interaction-sheet event-sheet" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="event-header">
+          <span className="modal-badge event-badge">EVENTO</span>
+          <strong className="event-title">{event.title}</strong>
+        </div>
+        <p className="event-desc">{event.description}</p>
 
         <div className="event-choices">
           {event.choices.map((choice) => (

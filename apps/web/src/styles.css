@@ -1930,3 +1930,213 @@ body,
   font-size: 0.7rem;
   color: rgba(148, 163, 184, 0.7);
 }
+
+/* --- Discreet Bottom-Docked Interaction Sheets (Keep Player & Map Visible) --- */
+.interaction-dock-layer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  padding: 0 max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+}
+
+.interaction-sheet {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 390px;
+  max-height: 44vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dialogue-sheet {
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
+.event-sheet {
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.shop-sheet {
+  max-height: 46vh;
+}
+
+.interaction-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.interaction-sheet-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.interaction-close-btn {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.72);
+  color: #cbd5e1;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.interaction-close-btn:active {
+  transform: scale(0.94);
+}
+
+.dialogue-sheet .dialogue-header {
+  align-items: center;
+  margin-bottom: 0;
+  gap: 8px;
+}
+
+.dialogue-identity {
+  min-width: 0;
+}
+
+.dialogue-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dialogue-sheet .dialogue-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.dialogue-sheet .dialogue-badge {
+  margin-bottom: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.dialogue-sheet .dialogue-meta {
+  margin: 1px 0 0;
+  font-size: 0.7rem;
+  color: #94a3b8;
+}
+
+.dialogue-sheet .dialogue-bubble {
+  padding: 8px 10px;
+  margin-bottom: 0;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.dialogue-sheet .dialogue-text {
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: #f1f5f9;
+}
+
+.dialogue-sheet .dialogue-options {
+  gap: 6px;
+}
+
+.dialogue-sheet .choice-btn,
+.event-sheet .choice-btn {
+  min-height: 44px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.dialogue-sheet .choice-label,
+.event-sheet .choice-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.event-sheet .choice-desc {
+  font-size: 0.7rem;
+}
+
+.event-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.event-sheet .event-badge {
+  margin-bottom: 0;
+  padding: 2px 7px;
+  font-size: 0.64rem;
+}
+
+.event-title {
+  font-size: 0.9rem;
+  color: #f8fafc;
+}
+
+.event-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: #cbd5e1;
+}
+
+.event-sheet .event-choices {
+  gap: 6px;
+}
+
+.notice-sheet .notice-list {
+  margin: 0;
+  gap: 6px;
+}
+
+.notice-sheet .notice-card {
+  padding: 7px 10px;
+  font-size: 0.78rem;
+  line-height: 1.36;
+}
+
+.shop-sheet .inv-summary-bar {
+  padding: 7px 10px;
+  margin-bottom: 0;
+  font-size: 0.78rem;
+}
+
+.shop-sheet .inv-row {
+  padding: 7px 9px;
+}
+
+.shop-sheet .inv-item-name {
+  font-size: 0.82rem;
+}
+
+.shop-sheet .inv-item-stats {
+  font-size: 0.7rem;
+}

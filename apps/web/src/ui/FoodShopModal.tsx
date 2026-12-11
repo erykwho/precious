@@ -68,15 +68,20 @@ export function FoodShopModal({
   const containerStock = isTrunk ? carTrunkStock : fridgeStock;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={menu.title}>
-      <div className="modal-card memorial-card">
-        <div className="memorial-header">
-          <h2>
+    <div
+      className="interaction-dock-layer"
+      role="dialog"
+      aria-modal="false"
+      aria-label={menu.title}
+    >
+      <div className="interaction-sheet shop-sheet" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="interaction-sheet-header">
+          <strong className="interaction-sheet-title">
             {MENU_ICON[menu.kind]} {menu.title}
-          </h2>
+          </strong>
           <button
             type="button"
-            className="icon-btn small-icon"
+            className="interaction-close-btn"
             onClick={onClose}
             aria-label="Fechar"
           >
