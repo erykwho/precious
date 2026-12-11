@@ -150,12 +150,14 @@ import {
 } from './worldInteractions.js';
 
 export const MAX_STEP_DT_SECONDS = 0.25;
+export const MAX_PHYSICS_SLICE_DT = 0.25;
 export const WALK_TILES_PER_REAL_SECOND = 4.2;
 
 export const MARKET_MEAL_COST = 15;
 export const WORK_SHIFT_PAY = 35;
 export const CRITICAL_NEED_THRESHOLD = 25;
 export const WORK_TIME_MULTIPLIER = 20;
+export const MAX_COMBINED_WORK_SPEED = 40;
 
 const ACTION_DURATION_MINUTES: Record<ActionKind, number> = {
   home: 180,
@@ -173,12 +175,59 @@ const STARVATION_HEALTH_DECAY_PER_HOUR = 9.0;
 const EXHAUSTION_HEALTH_DECAY_PER_HOUR = 6.5;
 
 const MAX_LOG_ENTRIES = 12;
+const MAX_FRIDGE_ITEMS = 99;
 
 export function clampNeed(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;
   }
   return Math.max(0, Math.min(100, value));
+}
+
+function formatBrInteger(value: number): string {
+  const rounded = Math.round(value);
+  const sign = rounded < 0 ? '-' : '';
+  const digits = Math.abs(rounded).toString();
+  return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+}
+
+function sanitizeInventorySlots(raw: unknown, maxTotal: number): InventorySlot[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const merged = new Map<FoodItemId, number>();
+  let total = 0;
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const candidate = entry as Partial<InventorySlot>;
+    if (
+      typeof candidate.itemId !== 'string' ||
+      !Object.prototype.hasOwnProperty.call(FOOD_CATALOG, candidate.itemId) ||
+      typeof candidate.quantity !== 'number' ||
+      !Number.isFinite(candidate.quantity)
+    ) {
+      continue;
+    }
+    const qty = Math.floor(candidate.quantity);
+    if (qty <= 0) {
+      continue;
+    }
+    const remainingCapacity = maxTotal - total;
+    if (remainingCapacity <= 0) {
+      break;
+    }
+    const clampedQty = Math.min(qty, remainingCapacity);
+    const itemId = candidate.itemId as FoodItemId;
+    merged.set(itemId, (merged.get(itemId) ?? 0) + clampedQty);
+    total += clampedQty;
+  }
+  const slots: InventorySlot[] = [];
+  for (const [itemId, quantity] of merged.entries()) {
+    slots.push({ itemId, quantity });
+  }
+  return slots;
 }
 
 export interface CreateEngineOptions {
@@ -193,6 +242,7 @@ export class GameEngine {
   private readonly seedHash: number;
   private readonly enableRandomEvents: boolean;
   private readonly randomEventChance: number;
+  private readonly staticMinimapMarkers: ReadonlyArray<MinimapMarker>;
   private status: LifeStatus;
   private speed: GameSpeed;
   private clock: GameClock;
@@ -201,6 +251,8 @@ export class GameEngine {
   private car: CarState;
   private visibleTiles: Set<string>;
   private exploredTiles: Set<string>;
+  private exploredTilesDirty: boolean;
+  private cachedExploredTiles: string[];
   private openDoors: Set<string>;
   private lockedDoors: Set<string>;
   private openWindows: Set<string>;
@@ -225,6 +277,8 @@ export class GameEngine {
   private dialogueUsedTopics: Set<DialogueTopic>;
   private dialogueCounter: number;
   private npcMemories: Map<string, NpcRelationshipMemory>;
+  private relationshipsDirty: boolean;
+  private cachedSortedRelationships: NpcRelationshipMemory[];
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -241,6 +295,7 @@ export class GameEngine {
     this.seedHash = hashSeed(options.seed);
     this.enableRandomEvents = options.enableRandomEvents ?? true;
     this.randomEventChance = options.randomEventChance ?? HOSTILE_STRANGER_CHANCE;
+    this.staticMinimapMarkers = this.computeMinimapMarkers();
     this.status = 'alive';
     this.speed = 1;
     this.clock = createClock(0);
@@ -289,6 +344,8 @@ export class GameEngine {
     );
     this.visibleTiles = new Set<string>();
     this.exploredTiles = new Set<string>();
+    this.exploredTilesDirty = true;
+    this.cachedExploredTiles = [];
     this.openDoors = new Set<string>();
     this.lockedDoors = new Set<string>();
     this.openWindows = new Set<string>();
@@ -313,6 +370,8 @@ export class GameEngine {
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
     this.npcMemories = new Map<string, NpcRelationshipMemory>();
+    this.relationshipsDirty = true;
+    this.cachedSortedRelationships = [];
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -377,33 +436,40 @@ export class GameEngine {
       typeof saved.lastAtmBonusDay === 'number' && Number.isFinite(saved.lastAtmBonusDay)
         ? Math.trunc(saved.lastAtmBonusDay)
         : -1;
-    engine.carTrunkStock = saved.carTrunkStock
-      ? saved.carTrunkStock
-          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
-          .map((s) => ({ ...s }))
-      : createStarterCarTrunkStock();
+    engine.carTrunkStock =
+      saved.carTrunkStock !== undefined
+        ? sanitizeInventorySlots(saved.carTrunkStock, CAR_TRUNK_MAX_ITEMS)
+        : createStarterCarTrunkStock();
 
-    engine.exploredTiles = new Set(saved.exploredTiles ?? []);
-    engine.inventoryItems = saved.inventoryItems
-      ? saved.inventoryItems
-          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
-          .map((s) => ({ ...s }))
-      : [{ itemId: 'cereal_bar', quantity: 1 }];
-    engine.fridgeStock = saved.fridgeStock
-      ? saved.fridgeStock
-          .filter((s) => s.quantity > 0 && FOOD_CATALOG[s.itemId] !== undefined)
-          .map((s) => ({ ...s }))
-      : createStarterFridgeStock();
+    engine.exploredTiles = new Set(
+      Array.isArray(saved.exploredTiles)
+        ? saved.exploredTiles.filter((t): t is string => typeof t === 'string')
+        : [],
+    );
+    engine.exploredTilesDirty = true;
+    engine.inventoryItems =
+      saved.inventoryItems !== undefined
+        ? sanitizeInventorySlots(saved.inventoryItems, INVENTORY_MAX_ITEMS)
+        : [{ itemId: 'cereal_bar', quantity: 1 }];
+    engine.fridgeStock =
+      saved.fridgeStock !== undefined
+        ? sanitizeInventorySlots(saved.fridgeStock, MAX_FRIDGE_ITEMS)
+        : createStarterFridgeStock();
     engine.activeMenu = null;
     engine.activeShopKind = null;
     engine.activeNotice = null;
     engine.npcMemories = new Map(
       sanitizeNpcMemories(saved.npcMemories).map((m) => [m.personaId, m]),
     );
+    engine.relationshipsDirty = true;
 
     const rawCarTx = saved.carTileX ?? 6;
     const rawCarTy = saved.carTileY ?? 12;
-    const carValid = engine.world.isSafeRoadTile(rawCarTx, rawCarTy);
+    const carValid =
+      Number.isInteger(rawCarTx) &&
+      Number.isInteger(rawCarTy) &&
+      isInsideFixedWorld(rawCarTx, rawCarTy) &&
+      !isVehicleBlockedTile(engine.world, rawCarTx, rawCarTy);
     const safeCar = carValid
       ? { tx: rawCarTx, ty: rawCarTy }
       : engine.world.findNearestSafeRoadTile(rawCarTx, rawCarTy);
@@ -611,7 +677,11 @@ export class GameEngine {
       inCar: this.car.inCar,
       carHeadlightsOn: this.car.headlightsOn,
       activeAppliances: Array.from(this.activeAppliances),
-      npcMemories: this.getSortedRelationships(),
+      npcMemories: this.getSortedRelationships().map((r) => ({
+        ...r,
+        knownTopics: [...r.knownTopics],
+        memories: r.memories.map((m) => ({ ...m })),
+      })),
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
@@ -619,20 +689,32 @@ export class GameEngine {
   }
 
   private getSortedRelationships(): NpcRelationshipMemory[] {
-    return Array.from(this.npcMemories.values())
-      .map((r) => ({
-        ...r,
-        knownTopics: [...r.knownTopics],
-        memories: r.memories.map((m) => ({ ...m })),
-      }))
-      .sort((a, b) => {
-        if (b.affinity !== a.affinity) return b.affinity - a.affinity;
-        if (b.lastMetDay !== a.lastMetDay) return b.lastMetDay - a.lastMetDay;
-        return a.npcName.localeCompare(b.npcName);
-      });
+    if (this.relationshipsDirty) {
+      this.cachedSortedRelationships = Array.from(this.npcMemories.values())
+        .map((r) => ({
+          ...r,
+          knownTopics: [...r.knownTopics],
+          memories: r.memories.map((m) => ({ ...m })),
+        }))
+        .sort((a, b) => {
+          if (b.affinity !== a.affinity) return b.affinity - a.affinity;
+          if (b.lastMetDay !== a.lastMetDay) return b.lastMetDay - a.lastMetDay;
+          return a.npcName.localeCompare(b.npcName);
+        });
+      this.relationshipsDirty = false;
+    }
+    return this.cachedSortedRelationships;
   }
 
-  private getMinimapMarkers(): MinimapMarker[] {
+  private getExploredTilesArray(): string[] {
+    if (this.exploredTilesDirty) {
+      this.cachedExploredTiles = Array.from(this.exploredTiles);
+      this.exploredTilesDirty = false;
+    }
+    return this.cachedExploredTiles;
+  }
+
+  private computeMinimapMarkers(): MinimapMarker[] {
     const fixed = this.world.getFixedWorldData();
     const markers: MinimapMarker[] = [];
 
@@ -659,6 +741,14 @@ export class GameEngine {
     return markers;
   }
 
+  public isAlive(): boolean {
+    return this.status === 'alive';
+  }
+
+  public isInCar(): boolean {
+    return this.car.inCar;
+  }
+
   public getSnapshot(): GameSnapshot {
     return {
       seed: this.world.seed,
@@ -683,7 +773,7 @@ export class GameEngine {
       activeMenu: this.activeMenu ? { ...this.activeMenu } : null,
       visibility: {
         visibleTiles: Array.from(this.visibleTiles),
-        exploredTiles: Array.from(this.exploredTiles),
+        exploredTiles: this.getExploredTilesArray(),
         currentBuildingId: this.player.currentBuildingId,
       },
       minimap: {
@@ -691,7 +781,7 @@ export class GameEngine {
         playerY: this.player.y,
         facingX: this.player.facingX,
         facingY: this.player.facingY,
-        markers: this.getMinimapMarkers(),
+        markers: this.staticMinimapMarkers.map((m) => ({ ...m })),
       },
       npcs: this.npcManager.getSnapshots(),
       activeDialogue: this.activeDialogue
@@ -1063,32 +1153,49 @@ export class GameEngine {
     ) {
       return;
     }
+    const hornOnCooldown = this.car.hornTimer > 0;
+    const newlyStartledIds: string[] = [];
+    if (!hornOnCooldown) {
+      for (const npcSnap of this.npcManager.getSnapshots()) {
+        if (
+          npcSnap.activity === 'at_home' ||
+          npcSnap.activity === 'talking' ||
+          (npcSnap.alertTimer ?? 0) > 0
+        ) {
+          continue;
+        }
+        if (Math.hypot(npcSnap.x - this.car.x, npcSnap.y - this.car.y) <= 8.5) {
+          newlyStartledIds.push(npcSnap.id);
+        }
+      }
+    }
+
     this.car.hornTimer = 1.0;
     const alerted = this.npcManager.reactToCarHorn(this.car.x, this.car.y, 8.5);
-    if (alerted > 0) {
+    if (newlyStartledIds.length > 0) {
       const city = getCityAtTile(this.car.tileX, this.car.tileY);
-      for (const npcSnap of this.npcManager.getSnapshots()) {
-        if (npcSnap.activity === 'at_home') continue;
-        if (Math.hypot(npcSnap.x - this.car.x, npcSnap.y - this.car.y) <= 8.5) {
-          const entry = this.npcManager.getNpcById(npcSnap.id);
-          if (!entry) continue;
-          let rel = this.npcMemories.get(entry.persona.id);
-          if (!rel) {
-            rel = createInitialRelationship(
-              entry.persona,
-              this.clock.day,
-              this.clock.elapsedMinutes,
-              city.name,
-            );
-            this.npcMemories.set(entry.persona.id, rel);
-          }
-          applyAffinityDelta(rel, -4);
-          pushNpcMemory(rel, {
-            day: this.clock.day,
-            kind: 'horn_startled',
-            summary: 'Buzinou alto perto de mim na rua!',
-          });
+      for (const npcId of newlyStartledIds) {
+        const entry = this.npcManager.getNpcById(npcId);
+        if (!entry) continue;
+        let rel = this.npcMemories.get(entry.persona.id);
+        if (!rel) {
+          rel = createInitialRelationship(
+            entry.persona,
+            this.clock.day,
+            this.clock.elapsedMinutes,
+            city.name,
+          );
+          this.npcMemories.set(entry.persona.id, rel);
         }
+        applyAffinityDelta(rel, -4);
+        pushNpcMemory(rel, {
+          day: this.clock.day,
+          kind: 'horn_startled',
+          summary: 'Buzinou alto perto de mim na rua!',
+        });
+        rel.lastMetDay = this.clock.day;
+        rel.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+        this.relationshipsDirty = true;
       }
     }
     this.emitWorldFeedback('horn', '🔊', 'Buzina!', this.car.x, this.car.y, 1.4);
@@ -1425,7 +1532,12 @@ export class GameEngine {
   }
 
   public triggerPoiAction(poiId: string): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null) {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar
+    ) {
       return false;
     }
 
@@ -1490,7 +1602,12 @@ export class GameEngine {
   }
 
   public triggerFurnitureAction(furnitureId: string): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null) {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar
+    ) {
       return false;
     }
 
@@ -1543,7 +1660,12 @@ export class GameEngine {
   }
 
   public interactWithNpc(npcId: string): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar
+    ) {
       return false;
     }
 
@@ -1592,6 +1714,9 @@ export class GameEngine {
   }
 
   private startNpcDialogue(npcId: string): boolean {
+    if (this.car.inCar || this.activeDialogue !== null) {
+      return false;
+    }
     const entry = this.npcManager.getNpcById(npcId);
     if (!entry || entry.npc.activity === 'at_home') {
       return false;
@@ -1654,6 +1779,7 @@ export class GameEngine {
 
     rel.lastMetDay = this.clock.day;
     rel.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+    this.relationshipsDirty = true;
 
     this.pushLog(`Você começou a conversar com ${entry.persona.name}.`);
     return true;
@@ -1687,6 +1813,7 @@ export class GameEngine {
     if (rel && chosenTone && chosenTopic && chosenTopic !== 'farewell') {
       const delta = computeToneAffinityDelta(entry.persona.profile, chosenTone);
       applyAffinityDelta(rel, delta);
+      this.relationshipsDirty = true;
 
       if (chosenTopic === 'gift') {
         const giftSlot = this.inventoryItems.find((s) => s.quantity > 0);
@@ -1833,7 +1960,7 @@ export class GameEngine {
   }
 
   /**
-   * Advances simulation by dtSeconds (INV-SIM-01).
+   * Advances simulation by dtSeconds (INV-SIM-01, INV-SIM-02, INV-BIZ-12).
    */
   public step(dtSeconds: number): void {
     if (
@@ -1848,57 +1975,79 @@ export class GameEngine {
     }
 
     const clampedDt = Math.min(dtSeconds, MAX_STEP_DT_SECONDS);
-    const effectiveDt = clampedDt * this.speed;
-    const workMultiplier = this.getWorkTimeMultiplier();
-    const deltaGameMinutes = effectiveDt * workMultiplier * GAME_MINUTES_PER_REAL_SECOND;
-    const deltaHours = deltaGameMinutes / 60;
+    const totalEffectiveDt = clampedDt * this.speed;
+    const wasInActiveAction = this.player.activeAction !== null;
+    const sliceCount = wasInActiveAction
+      ? 1
+      : Math.max(1, Math.ceil(totalEffectiveDt / MAX_PHYSICS_SLICE_DT));
+    const sliceDt = totalEffectiveDt / sliceCount;
+    const sliceRealDt = clampedDt / sliceCount;
 
-    this.clock = advanceClock(this.clock, deltaGameMinutes);
-    this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
-    if (this.car.hornTimer > 0) {
-      this.car.hornTimer = Math.max(0, this.car.hornTimer - effectiveDt);
-    }
-    this.syncCarHeadlightsAuto();
-    if (this.worldFeedbackEvents.length > 0) {
-      let writeIdx = 0;
-      for (let i = 0; i < this.worldFeedbackEvents.length; i += 1) {
-        const ev = this.worldFeedbackEvents[i]!;
-        ev.ttl -= effectiveDt;
-        if (ev.ttl > 0) {
-          this.worldFeedbackEvents[writeIdx++] = ev;
-        }
+    for (let s = 0; s < sliceCount; s += 1) {
+      if (
+        !this.isAlive() ||
+        this.activeEvent !== null ||
+        this.activeDialogue !== null
+      ) {
+        break;
       }
-      this.worldFeedbackEvents.length = writeIdx;
-    }
 
-    if (this.player.activeAction) {
-      this.advanceActiveAction(deltaGameMinutes);
-    } else {
-      this.advanceMovement(effectiveDt);
-    }
+      const workMultiplier = this.getWorkTimeMultiplier();
+      const effectiveTimeRate =
+        workMultiplier > 1
+          ? Math.min(MAX_COMBINED_WORK_SPEED, this.speed * workMultiplier)
+          : this.speed;
+      const deltaGameMinutes = sliceRealDt * effectiveTimeRate * GAME_MINUTES_PER_REAL_SECOND;
+      const deltaHours = deltaGameMinutes / 60;
 
-    this.npcManager.step(
-      this.world,
-      effectiveDt,
-      this.clock.hour + this.clock.minute / 60,
-      this.weather,
-      {
-        playerX: this.player.x,
-        playerY: this.player.y,
-        playerInCar: this.car.inCar,
-        carX: this.car.x,
-        carY: this.car.y,
-        carVx: this.car.vx,
-        carVy: this.car.vy,
-        carSpeed: this.car.speed,
-      },
-    );
+      this.clock = advanceClock(this.clock, deltaGameMinutes);
+      this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
+      if (this.car.hornTimer > 0) {
+        this.car.hornTimer = Math.max(0, this.car.hornTimer - sliceDt);
+      }
+      this.syncCarHeadlightsAuto();
+      if (this.worldFeedbackEvents.length > 0) {
+        let writeIdx = 0;
+        for (let i = 0; i < this.worldFeedbackEvents.length; i += 1) {
+          const ev = this.worldFeedbackEvents[i]!;
+          ev.ttl -= sliceDt;
+          if (ev.ttl > 0) {
+            this.worldFeedbackEvents[writeIdx++] = ev;
+          }
+        }
+        this.worldFeedbackEvents.length = writeIdx;
+      }
 
-    this.applyNeedChanges(deltaHours);
-    this.checkPermadeath();
+      if (this.player.activeAction) {
+        this.advanceActiveAction(deltaGameMinutes);
+      } else {
+        this.advanceMovement(sliceDt);
+      }
 
-    if (this.status === 'alive') {
-      this.checkRandomEvents();
+      const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
+      this.npcManager.step(
+        this.world,
+        npcDt,
+        this.clock.hour + this.clock.minute / 60,
+        this.weather,
+        {
+          playerX: this.player.x,
+          playerY: this.player.y,
+          playerInCar: this.car.inCar,
+          carX: this.car.x,
+          carY: this.car.y,
+          carVx: this.car.vx,
+          carVy: this.car.vy,
+          carSpeed: this.car.speed,
+        },
+      );
+
+      this.applyNeedChanges(deltaHours);
+      this.checkPermadeath();
+
+      if (this.status === 'alive') {
+        this.checkRandomEvents();
+      }
     }
   }
 
@@ -1921,11 +2070,15 @@ export class GameEngine {
     });
 
     for (const key of this.visibleTiles) {
+      if (this.exploredTiles.has(key)) {
+        continue;
+      }
       const [sx, sy] = key.split(',');
       const tx = Number(sx);
       const ty = Number(sy);
       if (this.world.isInteriorTile(tx, ty)) {
         this.exploredTiles.add(key);
+        this.exploredTilesDirty = true;
       }
     }
   }
@@ -1990,14 +2143,25 @@ export class GameEngine {
   public buyFoodItem(itemId: FoodItemId): boolean {
     const shopKind: ShopKind | null =
       this.activeMenu?.shopKind ?? (this.activeMenu?.kind === 'market' ? 'market' : null);
-    if (this.status === 'dead' || !shopKind) {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar ||
+      !shopKind
+    ) {
       return false;
     }
     return this.executeShopPurchase(shopKind, itemId);
   }
 
   public buyShopItem(shopKind: ShopKind, itemId: FoodItemId): boolean {
-    if (this.status === 'dead') {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar
+    ) {
       return false;
     }
     if (this.activeShopKind !== shopKind) {
@@ -2041,7 +2205,13 @@ export class GameEngine {
   }
 
   public takeFromFridge(itemId: FoodItemId): boolean {
-    if (this.status === 'dead' || this.activeMenu?.kind !== 'fridge') {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.car.inCar ||
+      this.activeMenu?.kind !== 'fridge'
+    ) {
       return false;
     }
     const item = FOOD_CATALOG[itemId];
@@ -2065,7 +2235,12 @@ export class GameEngine {
   }
 
   public storeInCarTrunk(itemId: FoodItemId): boolean {
-    if (this.status === 'dead' || this.activeMenu?.kind !== 'car_trunk') {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.activeMenu?.kind !== 'car_trunk'
+    ) {
       return false;
     }
     const item = FOOD_CATALOG[itemId];
@@ -2088,7 +2263,12 @@ export class GameEngine {
   }
 
   public takeFromCarTrunk(itemId: FoodItemId): boolean {
-    if (this.status === 'dead' || this.activeMenu?.kind !== 'car_trunk') {
+    if (
+      this.status === 'dead' ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null ||
+      this.activeMenu?.kind !== 'car_trunk'
+    ) {
       return false;
     }
     const item = FOOD_CATALOG[itemId];
@@ -2112,7 +2292,7 @@ export class GameEngine {
   }
 
   public consumeInventoryItem(itemId: FoodItemId): boolean {
-    if (this.status === 'dead' || this.activeEvent !== null) {
+    if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
       return false;
     }
     const item = FOOD_CATALOG[itemId];
@@ -3917,7 +4097,7 @@ export class GameEngine {
       Number.MAX_SAFE_INTEGER,
       Math.max(0, this.player.needs.money + safeAmount),
     );
-    this.pushLog(`[DEV] +$${Math.round(safeAmount).toLocaleString('pt-BR')} adicionados.`);
+    this.pushLog(`[DEV] +$${formatBrInteger(safeAmount)} adicionados.`);
     return true;
   }
 
@@ -3941,13 +4121,15 @@ export class GameEngine {
 
   /**
    * Deterministically fast-forwards an active sleep ('bed' | 'home') or 'work' activity
-   * via standard step() increments until the activity completes or is interrupted
-   * (critical need, random event, or death).
+   * via bounded deterministic step() increments (<= 2 game minutes per step, clamped to remaining minutes)
+   * until the activity completes or is interrupted (critical need, random event, death, or step cap).
    */
   public fastForwardActiveAction(): ActivityTransitionResult | null {
     const action = this.player.activeAction;
     if (
       this.status === 'dead' ||
+      this.activeDialogue !== null ||
+      this.activeEvent !== null ||
       !action ||
       (action.kind !== 'bed' && action.kind !== 'home' && action.kind !== 'work')
     ) {
@@ -3971,58 +4153,75 @@ export class GameEngine {
         this.player.needs.health <= CRITICAL_NEED_THRESHOLD);
 
     const savedSpeed = this.speed;
-    if (this.speed === 0) {
-      this.speed = 1;
-    }
-
     let outcome: ActivityTransitionResult['outcome'] = 'completed';
     const isDead = (): boolean => this.status === 'dead';
     const MAX_STEPS = 4000;
+    const TARGET_GAME_MINUTES_PER_STEP = 2.0;
 
-    for (let i = 0; i < MAX_STEPS; i += 1) {
+    try {
+      for (let i = 0; i < MAX_STEPS; i += 1) {
+        if (isDead()) {
+          outcome = 'interrupted_death';
+          break;
+        }
+        if (this.activeEvent !== null) {
+          outcome = 'interrupted_event';
+          break;
+        }
+        const currentAction = this.player.activeAction;
+        if (currentAction === null) {
+          outcome = 'completed';
+          break;
+        }
+
+        // Check for critical interruption during activity
+        if (actionKind === 'work' && !wasWorkCritical && this.isPlayerCritical()) {
+          this.cancelAction();
+          this.pushLog('Trabalho interrompido: um estado entrou em nível crítico!');
+          outcome = 'interrupted_critical';
+          break;
+        }
+        if (
+          (actionKind === 'bed' || actionKind === 'home') &&
+          !wasSleepCritical &&
+          (this.player.needs.hunger <= CRITICAL_NEED_THRESHOLD ||
+            this.player.needs.health <= CRITICAL_NEED_THRESHOLD)
+        ) {
+          this.cancelAction();
+          this.pushLog('Você acordou: fome ou saúde entrou em nível crítico!');
+          outcome = 'interrupted_critical';
+          break;
+        }
+
+        const workMult = this.getWorkTimeMultiplier();
+        const stepSpeed: GameSpeed = workMult > 1 ? 2 : 20;
+        this.speed = stepSpeed;
+        const effectiveRate =
+          workMult > 1
+            ? Math.min(MAX_COMBINED_WORK_SPEED, stepSpeed * workMult)
+            : stepSpeed;
+        const gameMinutesPerRealSecond = effectiveRate * GAME_MINUTES_PER_REAL_SECOND;
+        const remainingMinutes = Math.max(0.01, currentAction.remainingMinutes);
+        const targetMinutes = Math.min(TARGET_GAME_MINUTES_PER_STEP, remainingMinutes + 0.005);
+        const stepDt = Math.min(
+          MAX_STEP_DT_SECONDS,
+          Math.max(0.001, targetMinutes / gameMinutesPerRealSecond),
+        );
+
+        this.step(stepDt);
+      }
+
+      // Re-check terminal state after final step
       if (isDead()) {
         outcome = 'interrupted_death';
-        break;
-      }
-      if (this.activeEvent !== null) {
+      } else if (this.activeEvent !== null) {
         outcome = 'interrupted_event';
-        break;
+      } else if (this.player.activeAction !== null && outcome === 'completed') {
+        outcome = 'interrupted_timeout';
       }
-      if (this.player.activeAction === null) {
-        outcome = 'completed';
-        break;
-      }
-
-      // Check for critical interruption during activity
-      if (actionKind === 'work' && !wasWorkCritical && this.isPlayerCritical()) {
-        this.cancelAction();
-        this.pushLog('Trabalho interrompido: um estado entrou em nível crítico!');
-        outcome = 'interrupted_critical';
-        break;
-      }
-      if (
-        (actionKind === 'bed' || actionKind === 'home') &&
-        !wasSleepCritical &&
-        (this.player.needs.hunger <= CRITICAL_NEED_THRESHOLD ||
-          this.player.needs.health <= CRITICAL_NEED_THRESHOLD)
-      ) {
-        this.cancelAction();
-        this.pushLog('Você acordou: fome ou saúde entrou em nível crítico!');
-        outcome = 'interrupted_critical';
-        break;
-      }
-
-      this.step(MAX_STEP_DT_SECONDS);
+    } finally {
+      this.speed = savedSpeed;
     }
-
-    // Re-check terminal state after final step
-    if (isDead()) {
-      outcome = 'interrupted_death';
-    } else if (this.activeEvent !== null) {
-      outcome = 'interrupted_event';
-    }
-
-    this.speed = savedSpeed;
 
     return {
       actionKind,
@@ -4053,7 +4252,12 @@ export type DevNeedKey = 'health' | 'energy' | 'hunger';
 export interface ActivityTransitionResult {
   actionKind: ActionKind;
   poiName: string;
-  outcome: 'completed' | 'interrupted_critical' | 'interrupted_event' | 'interrupted_death';
+  outcome:
+    | 'completed'
+    | 'interrupted_critical'
+    | 'interrupted_event'
+    | 'interrupted_death'
+    | 'interrupted_timeout';
   elapsedGameMinutes: number;
   startTime: string;
   endTime: string;

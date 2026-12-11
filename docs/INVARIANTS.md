@@ -40,7 +40,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-SIM-02: Calendário e Envelhecimento
 - 1 dia de jogo (`1440` minutos de jogo) corresponde exatamente a **1 hora real (`3600` segundos)** na velocidade normal `1x` (`0.4` minutos de jogo por segundo real).
-- **Aceleração no Trabalho:** enquanto o personagem está trabalhando (`activeAction.kind === 'work'`) e `speed > 0`, o tempo passa **`20x` mais rápido** (`WORK_TIME_MULTIPLIER = 20`). Se qualquer atributo (`health`, `energy` ou `hunger`) entrar em **estado crítico (`<= 25`)**, a aceleração é desativada automaticamente, retornando à velocidade normal (`1x * speed`).
+- **Aceleração no Trabalho:** enquanto o personagem está trabalhando (`activeAction.kind === 'work'`) e `speed > 0`, o tempo passa **`20x` mais rápido** (`WORK_TIME_MULTIPLIER = 20`), com taxa combinada `speed * WORK_TIME_MULTIPLIER` limitada a **`40x` (`MAX_COMBINED_WORK_SPEED = 40`)** em velocidades `2x`/`5x`/`20x` para evitar saltos excessivos de decaimento ou conclusão. Se qualquer atributo (`health`, `energy` ou `hunger`) entrar em **estado crítico (`<= 25`)**, a aceleração é desativada automaticamente, retornando à velocidade normal (`1x * speed`).
 - O jogador inicia cada vida como jovem adulto (18 anos, Dia 1, 08:00) e envelhece progressivamente conforme os dias passam.
 
 ---
@@ -137,7 +137,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - **`isSafeRoadTile(tx, ty)` / `findNearestSafeRoadTile(tx, ty, fallback = { tx: 6, ty: 12 })`**: garante que o carro sempre ocupe um tile `'road'` dentro do mundo fixo e caminhável (sem veículos estacionados nem props bloqueantes), com fallback determinístico para `(6, 12)`.
 - **Garantias em `GameEngine`**:
   - O construtor valida o spawn inicial do jogador e do carro.
-  - `GameEngine.deserialize()` valida sempre o carro (`isSafeRoadTile`) e o jogador (`isTileEscapable(..., lockedDoors)` a pé, ou sincronizado ao carro validado quando `inCar === true`). Saves válidos (incluindo interiores entráveis como `player_home` mesmo com porta trancada pelo jogador e prédios comerciais/cívicos ou calçadas/ruas/grama normais) nunca são movidos; saves inválidos, fora do mapa (`ty < 0` etc.) ou presos em edificações trancadas/props/móveis/carros estacionados são resgatados imediatamente com o registro `"Posição ajustada para um ponto seguro."`.
+  - `GameEngine.deserialize()` valida sempre o carro (aceitando qualquer tile inteiro dentro do mundo fixo não bloqueado para veículos via `!isVehicleBlockedTile`, compatível com estacionamento off-road em `INV-BIZ-12`, e resgatando coordenadas inválidas/bloqueadas para `findNearestSafeRoadTile`) e o jogador (`isTileEscapable(..., lockedDoors)` a pé, ou sincronizado ao carro validado quando `inCar === true`). Saves válidos (incluindo interiores entráveis como `player_home` mesmo com porta trancada pelo jogador e prédios comerciais/cívicos ou calçadas/ruas/grama normais) nunca são movidos; saves inválidos, fora do mapa (`ty < 0` etc.) ou presos em edificações trancadas/props/móveis/carros estacionados são resgatados imediatamente com o registro `"Posição ajustada para um ponto seguro."`.
   - `setTargetTile()` e `steerTowardTile()` aplicam uma guarda de auto-resgate em tempo de execução antes do pathfinding, impedindo qualquer paralisia silenciosa de navegação.
 
 ### INV-BIZ-11: Clima Determinístico e Persistência
@@ -147,7 +147,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 
 ### INV-BIZ-12: Física Multi-DOF de Veículo, Locomoção Contínua e Desvio Local de NPCs (`M1` / `v1.6.0`)
 - **Veículo Multi-DOF (`packages/core/src/physics/vehiclePhysics.ts` + `collision.ts`)**:
-  - Simulação 100% pura e determinística (`INV-ARCH-01`) com integrador de sub-passos fixos (`<= 1/60s`, máximo 16 sub-passos), modelo cinemático Ackermann contínuo em 360° (`heading`, `steeringAngle`, `speed`, `lateralVelocity`, `angularVelocity`, `vx`, `vy`, `pitch`, `roll`, `brakeLightsOn`, `reverseLightsOn`, `wheelSpinPhase`, `surface`, `controlMode`).
+  - Simulação 100% pura e determinística (`INV-ARCH-01`) com integrador de sub-passos fixos (`<= 1/60s`, máximo 16 sub-passos) e fatiamento de tempo em `GameEngine.step()` (`MAX_PHYSICS_SLICE_DT = 0.25s`), garantindo `h <= 1/60s` e direção do piloto automático por fatia mesmo na velocidade `20x`, eliminando tunelamento por paredes/prédios. Modelo cinemático Ackermann contínuo em 360° (`heading`, `steeringAngle`, `speed`, `lateralVelocity`, `angularVelocity`, `vx`, `vy`, `pitch`, `roll`, `brakeLightsOn`, `reverseLightsOn`, `wheelSpinPhase`, `surface`, `controlMode`).
   - Suporta aceleração, frenagem, marcha ré (`speed <= 0.15`), freio de mão com escorregamento controlado, matriz determinística de aderência 4×4 superfície (`road`/`sidewalk`/`grass`/`park`) × clima (`clear`/`overcast`/`rain`/`storm`), colisão contínua por cápsula de duplo círculo com deslizamento suave e proteção anti-travamento, além de piloto automático *pure-pursuit* sobre rotas de estrada (`findCarPath`).
   - Sem combustível (`carFuel <= 0`), o acelerador é ignorado e o carro desacelera suavemente até parar; entradas `NaN`/`Infinity` são sanitizadas.
 - **Locomoção Humana Contínua (`packages/core/src/physics/locomotion.ts` + `collision.ts`)**:
@@ -158,6 +158,18 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - **Congelamento e Persistência**:
   - `speed === 0`, `status === 'dead'`, `activeEvent !== null` e `activeDialogue !== null` congelam toda física/velocidade (`INV-SIM-01`).
   - Campos novos de posição/orientação contínua em `SavedLifeState` (`playerX?`, `playerY?`, `playerFacingAngle?`, `carX?`, `carY?`, `carHeading?`) são opcionais com defaults determinísticos (`INV-ARCH-03`).
+
+### INV-BIZ-13: Memória Persistente de NPCs e Sistema de Relações (`v2.2.0`)
+- **Afinidade e Níveis de Relação (`packages/core/src/npcs/relationships.ts`)**:
+  - Cada persona de NPC encontrada possui pontuação de afinidade inteira estritamente clamped em `[-100, +100]` (`clampAffinity`), mapeada deterministicamente para 6 níveis (`RelationshipTier`): `hostil` (`<= -40`), `desconfiado` (`<= -10`), `desconhecido` (`< 15`), `conhecido` (`< 40`), `amigo` (`< 70`) e `melhor_amigo` (`>= 70`).
+- **Ring Buffer de Memórias**:
+  - Cada registro mantém no máximo `MAX_NPC_MEMORIES = 8` memórias persistentes (`NpcMemoryKind`: `'first_meeting'`, `'talked_topic'`, `'compliment'`, `'gift'`, `'rude'`, `'horn_startled'`), descartando as entradas mais antigas quando o limite é excedido.
+- **Interações Sociais e Buzina**:
+  - Presentear um item do inventário durante o diálogo consome 1 unidade do item, concede `+15` de afinidade e registra memória `'gift'`.
+  - Respostas ríspidas (`'rude'`) reduzem a afinidade (`-12`, ou `-16` para perfis `'desconfiado'`/`'estressado'`) e registram memória `'rude'`.
+  - Buzinar o carro (`honkCarHorn()`) aplica `-4` de afinidade, registra `'horn_startled'` e atualiza `lastMetDay`/`lastMetMinute` apenas para NPCs ao ar livre que não estejam em diálogo (`activity !== 'talking'`) nem em casa (`activity !== 'at_home'`) e que ainda não estejam alertados (`alertTimer <= 0`, com cooldown da buzina `hornTimer <= 0`), impedindo spam de penalidade.
+- **Persistência e Sanitização Determinística**:
+  - `SavedLifeState.npcMemories` é opcional (100% retrocompatível com saves anteriores, `INV-ARCH-03`) e sanitizado em `GameEngine.deserialize()` via `sanitizeNpcMemories()` (validação de `day` finito `>= 1`, whitelist de `NpcMemoryKind` e `NpcProfile`, deduplicação de `personaId` e `knownTopics`, e clamping de afinidade e limite de 8 memórias).
 
 ---
 
@@ -210,3 +222,4 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-11 | PR 48 (`v2.1.1`) | Painéis de interação (`DialogueModal`, `EventModal`, `NoticeBoardModal`, `FoodShopModal`) reformulados como cartões discretos ancorados na base (`interaction-dock-layer` / `interaction-sheet`) sem backdrop escuro em tela cheia, mantendo o jogador e o mapa visíveis. |
 | 2026-12-11 | PR 49 (`v2.2.0`) | Adicionado sistema de **Memória de NPCs e Relações (`INV-BIZ-13`)**: afinidade clamped em `[-100, +100]`, 6 níveis (`hostil`, `desconfiado`, `desconhecido`, `conhecido`, `amigo`, `melhor_amigo`), até 8 memórias persistidas por persona (`npcMemories` em `SavedLifeState`), presentes a partir do inventário, tom ríspido, memória de buzina e modal `RelationshipsModal` em `⚙ Configurações`. |
 | 2026-12-11 | PR 50 (`v2.2.1`) | Geometria curva real e suave nas ruas e calçadas: exportados `FIXED_ROAD_SPLINES` e `sampleRoadSpline` em `fixedWorld.ts` como fonte única de verdade e adicionado `smoothRoadRenderer.ts` em `groundPlaneInner` (calçadas, meios-fios, asfalto e faixas centrais curvas contínuas sem degraus quadrados em 360°/pitch). |
+| 2026-12-11 | M1 (`v2.2.2`) | Blindagem e otimização do `@precious/core`: fatiamento de física `<= 0.25s` em `GameEngine.step()` garantindo sub-passos `<= 1/60s` em `20x` (`INV-BIZ-12`), teto combinado de trabalho `40x` (`INV-SIM-02`), `fastForwardActiveAction()` com guardas e passos limitados a `<= 2 min`, grids O(1) em `FixedWorldData`/`WorldMap`, binary min-heap + chaves numéricas em `astar.ts`/`carNav.ts`, cache dirty-flag em `getSnapshot()` + getters `isAlive()`/`isInCar()`, proteção anti-spam em `honkCarHorn()`, compatibilidade off-road de carro em `deserialize()` (`INV-BIZ-10`), sanitização estrita de `npcMemories` e inventários, formalização da seção `INV-BIZ-13` e formatação inteira determinística em `devAddMoney()`. |

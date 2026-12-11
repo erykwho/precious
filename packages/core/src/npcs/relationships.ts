@@ -173,33 +173,93 @@ export function toDialogueRelationshipSummary(
   };
 }
 
+const VALID_MEMORY_KINDS: ReadonlySet<NpcMemoryKind> = new Set<NpcMemoryKind>([
+  'first_meeting',
+  'talked_topic',
+  'compliment',
+  'gift',
+  'rude',
+  'horn_startled',
+]);
+
+const VALID_NPC_PROFILES: ReadonlySet<NpcProfile> = new Set<NpcProfile>([
+  'extrovertido',
+  'reservado',
+  'filosofo',
+  'estressado',
+  'bem_humorado',
+  'desconfiado',
+  'sonhador',
+  'pragmatico',
+  'nostalgico',
+  'curioso',
+]);
+
 export function sanitizeNpcMemories(raw: unknown): NpcRelationshipMemory[] {
   if (!Array.isArray(raw)) {
     return [];
   }
   const result: NpcRelationshipMemory[] = [];
+  const seenPersonaIds = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Partial<NpcRelationshipMemory>;
-    if (typeof r.personaId !== 'string' || typeof r.npcName !== 'string') continue;
+    if (
+      typeof r.personaId !== 'string' ||
+      r.personaId.length === 0 ||
+      typeof r.npcName !== 'string' ||
+      r.npcName.length === 0 ||
+      seenPersonaIds.has(r.personaId)
+    ) {
+      continue;
+    }
+    seenPersonaIds.add(r.personaId);
+
     const affinity = clampAffinity(typeof r.affinity === 'number' ? r.affinity : 0);
     const tier = computeRelationshipTier(affinity);
-    const memories: NpcMemoryEntry[] = Array.isArray(r.memories)
-      ? r.memories
-          .filter(
-            (m): m is NpcMemoryEntry =>
-              Boolean(m) &&
-              typeof m.day === 'number' &&
-              typeof m.kind === 'string' &&
-              typeof m.summary === 'string',
-          )
-          .slice(-MAX_NPC_MEMORIES)
-      : [];
+    const npcProfile: NpcProfile =
+      typeof r.npcProfile === 'string' && VALID_NPC_PROFILES.has(r.npcProfile as NpcProfile)
+        ? (r.npcProfile as NpcProfile)
+        : 'extrovertido';
+
+    const memories: NpcMemoryEntry[] = [];
+    if (Array.isArray(r.memories)) {
+      for (const m of r.memories) {
+        if (
+          m &&
+          typeof m === 'object' &&
+          typeof m.day === 'number' &&
+          Number.isFinite(m.day) &&
+          typeof m.kind === 'string' &&
+          VALID_MEMORY_KINDS.has(m.kind as NpcMemoryKind) &&
+          typeof m.summary === 'string'
+        ) {
+          memories.push({
+            day: Math.max(1, Math.floor(m.day)),
+            kind: m.kind as NpcMemoryKind,
+            summary: m.summary,
+          });
+        }
+      }
+    }
+    const trimmedMemories = memories.slice(-MAX_NPC_MEMORIES);
+
+    const knownTopics: string[] = [];
+    const seenTopics = new Set<string>();
+    if (Array.isArray(r.knownTopics)) {
+      for (const t of r.knownTopics) {
+        if (typeof t === 'string' && t.length > 0 && !seenTopics.has(t)) {
+          seenTopics.add(t);
+          knownTopics.push(t);
+        }
+      }
+    }
+
     result.push({
       personaId: r.personaId,
       npcName: r.npcName,
       npcOccupation: typeof r.npcOccupation === 'string' ? r.npcOccupation : 'Morador',
-      npcProfile: r.npcProfile ?? 'extrovertido',
+      npcProfile,
       affinity,
       tier,
       tierLabel: RELATIONSHIP_TIER_LABELS[tier],
@@ -219,10 +279,8 @@ export function sanitizeNpcMemories(raw: unknown): NpcRelationshipMemory[] {
         typeof r.lastMetMinute === 'number' && Number.isFinite(r.lastMetMinute)
           ? Math.max(0, Math.floor(r.lastMetMinute))
           : 0,
-      knownTopics: Array.isArray(r.knownTopics)
-        ? r.knownTopics.filter((t): t is string => typeof t === 'string')
-        : [],
-      memories,
+      knownTopics,
+      memories: trimmedMemories,
     });
   }
   return result;

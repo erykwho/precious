@@ -24,7 +24,9 @@ import {
   WORLD_CHUNKS,
   WORLD_SIZE_TILES,
   chunkKey,
+  isFurnitureBlockingMovement,
   isInteriorFloorTile,
+  isWalkableTileKind,
   tileKey,
   tileToChunkCoord,
   tileToLocalCoord,
@@ -82,6 +84,14 @@ export interface FixedWorldData {
   parkedVehicles: ParkedVehicle[];
   blockingPropTiles: ReadonlySet<string>;
   parkedVehicleTiles: ReadonlySet<string>;
+  /** Precomputed O(1) walkability grid (1 = walkable, 0 = blocked), indexed by ty * width + tx. */
+  walkableGrid: Uint8Array;
+  /** Precomputed O(1) interior room membership grid (1 = interior, 0 = outdoor), indexed by ty * width + tx. */
+  interiorGrid: Uint8Array;
+  /** Precomputed O(1) building footprint grid, indexed by ty * width + tx. */
+  buildingGrid: ReadonlyArray<BuildingFootprint | null>;
+  /** Precomputed O(1) street prop grid, indexed by ty * width + tx. */
+  streetPropGrid: ReadonlyArray<StreetProp | null>;
 }
 
 export interface RoadSplinePoint {
@@ -883,6 +893,71 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
+  const totalTiles = WORLD_SIZE_TILES * WORLD_SIZE_TILES;
+  const walkableGrid = new Uint8Array(totalTiles);
+  const interiorGrid = new Uint8Array(totalTiles);
+  const buildingGrid = new Array<BuildingFootprint | null>(totalTiles).fill(null);
+  const streetPropGrid = new Array<StreetProp | null>(totalTiles).fill(null);
+
+  for (let ty = 0; ty < WORLD_SIZE_TILES; ty += 1) {
+    const rowOffset = ty * WORLD_SIZE_TILES;
+    for (let tx = 0; tx < WORLD_SIZE_TILES; tx += 1) {
+      const idx = rowOffset + tx;
+      const key = tileKey(tx, ty);
+      if (rooms[key] !== undefined) {
+        interiorGrid[idx] = 1;
+      }
+      if (
+        isWalkableTileKind(tiles[idx] ?? 'grass') &&
+        !blockingPropTiles.has(key) &&
+        !parkedVehicleTiles.has(key)
+      ) {
+        walkableGrid[idx] = 1;
+      }
+    }
+  }
+
+  for (const furn of furniture) {
+    if (
+      furn.tx >= 0 &&
+      furn.tx < WORLD_SIZE_TILES &&
+      furn.ty >= 0 &&
+      furn.ty < WORLD_SIZE_TILES &&
+      (furn.blocksMovement ?? isFurnitureBlockingMovement(furn.kind))
+    ) {
+      walkableGrid[furn.ty * WORLD_SIZE_TILES + furn.tx] = 0;
+    }
+  }
+
+  for (const b of buildings) {
+    const minTx = Math.max(0, b.minTx);
+    const maxTx = Math.min(WORLD_SIZE_TILES - 1, b.maxTx);
+    const minTy = Math.max(0, b.minTy);
+    const maxTy = Math.min(WORLD_SIZE_TILES - 1, b.maxTy);
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      const rowOffset = ty * WORLD_SIZE_TILES;
+      for (let tx = minTx; tx <= maxTx; tx += 1) {
+        if (buildingGrid[rowOffset + tx] === null) {
+          buildingGrid[rowOffset + tx] = b;
+        }
+      }
+    }
+  }
+
+  for (const prop of streetProps) {
+    if (
+      prop.tx >= 0 &&
+      prop.tx < WORLD_SIZE_TILES &&
+      prop.ty >= 0 &&
+      prop.ty < WORLD_SIZE_TILES
+    ) {
+      const idx = prop.ty * WORLD_SIZE_TILES + prop.tx;
+      if (streetPropGrid[idx] === null) {
+        streetPropGrid[idx] = prop;
+      }
+    }
+  }
+
   cachedFixedWorld = {
     width: WORLD_SIZE_TILES,
     height: WORLD_SIZE_TILES,
@@ -899,6 +974,10 @@ export function getFixedWorld(): FixedWorldData {
     parkedVehicles,
     blockingPropTiles,
     parkedVehicleTiles,
+    walkableGrid,
+    interiorGrid,
+    buildingGrid,
+    streetPropGrid,
   };
 
   return cachedFixedWorld;
