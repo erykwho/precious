@@ -258,11 +258,12 @@ export class AtmosphereSystem {
       for (let i = 0; i < MIST_BAND_COUNT; i += 1) {
         const s = this.mistSprites[i]!;
         const driftSpan = screenW + 320;
-        const rawX = (i * 0.27 * driftSpan + this.cloudTime * (8 + i * 3.2)) % driftSpan;
-        const sx = rawX - 160 + screenW * 0.25;
+        const rawX = i * 0.27 * driftSpan + this.cloudTime * (8 + i * 3.2);
+        const wrappedX = ((rawX % driftSpan) + driftSpan) % driftSpan;
+        const sx = wrappedX - 160;
         const sy = screenH * bandYs[i]!;
         s.visible = true;
-        s.position.set(sx % (screenW + 240) - 120 + screenW * 0.25, sy);
+        s.position.set(sx, sy);
         s.width = Math.max(screenW * 1.15, 540);
         s.height = Math.max(screenH * 0.24, 140);
         s.tint = mist.color;
@@ -710,7 +711,7 @@ export function renderDynamicShadows(
   g: Graphics,
   shadowParams: CastShadowParams,
   snapshot: GameSnapshot,
-  chunks: Iterable<ShadowChunkData>,
+  chunks: ReadonlyArray<ShadowChunkData>,
   viewBounds: ViewBounds,
 ): void {
   g.clear();
@@ -919,7 +920,7 @@ export function renderDynamicShadows(
 export function renderInteriorWallAo(
   g: Graphics,
   snapshot: GameSnapshot,
-  chunks: Iterable<ShadowChunkData>,
+  chunks: ReadonlyArray<ShadowChunkData>,
   visibleTilesSet: ReadonlySet<string>,
   exploredTilesSet: ReadonlySet<string>,
   litRoomsSet: ReadonlySet<string>,

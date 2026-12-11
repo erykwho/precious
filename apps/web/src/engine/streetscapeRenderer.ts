@@ -20,6 +20,7 @@ import {
 } from './isoMath';
 import { cardinalFacingToHeading } from './vehicleMath';
 import { renderVehicle3D } from './vehicleRenderer';
+import { computeTrafficLightLensYs } from './rendererHelpers';
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled streetscape variant: ${String(value)}`);
@@ -290,16 +291,23 @@ function drawDecal(g: Graphics, decal: GroundDecal): void {
       const h = hash2(decal.tx, decal.ty, 37);
       const ox = ((h % 11) - 5) * 1.4;
       const oy = (((h >>> 4) % 7) - 3) * 1.1;
-      g.moveTo(cx + ox, cy + oy)
-        .lineTo(cx + ox - 3, cy + oy - 4.5)
-        .moveTo(cx + ox, cy + oy)
-        .lineTo(cx + ox + 0.5, cy + oy - 5.5)
-        .moveTo(cx + ox, cy + oy)
-        .lineTo(cx + ox + 3.5, cy + oy - 4)
-        .stroke({ color: 0x15803d, width: 1.3, alpha: 0.85 });
-      g.moveTo(cx + ox + 1, cy + oy)
-        .lineTo(cx + ox + 2.2, cy + oy - 4.5)
-        .stroke({ color: 0x22c55e, width: 1.0, alpha: 0.8 });
+      const bx = cx + ox;
+      const by = cy + oy;
+      // Radial rotation-invariant tuft cluster (never flips upside-down at 180° yaw)
+      g.ellipse(bx, by, 2.4, 1.4).fill({ color: 0x166534, alpha: 0.45 });
+      const baseAngle = ((h >>> 8) % 60) * (Math.PI / 180);
+      for (let i = 0; i < 6; i += 1) {
+        const angle = baseAngle + (i * Math.PI) / 3;
+        const len = 3.2 + ((h >>> (i * 2)) & 3) * 0.55;
+        g.moveTo(bx, by).lineTo(bx + Math.cos(angle) * len, by + Math.sin(angle) * len * 0.65);
+      }
+      g.stroke({ color: 0x15803d, width: 1.2, alpha: 0.82 });
+      for (let i = 0; i < 3; i += 1) {
+        const angle = baseAngle + Math.PI / 6 + (i * 2 * Math.PI) / 3;
+        const len = 2.6 + ((h >>> (i * 3 + 1)) & 3) * 0.45;
+        g.moveTo(bx, by).lineTo(bx + Math.cos(angle) * len, by + Math.sin(angle) * len * 0.65);
+      }
+      g.stroke({ color: 0x22c55e, width: 0.95, alpha: 0.78 });
       return;
     }
 
@@ -1456,14 +1464,14 @@ export function createStreetPropVisual(
       g.moveTo(poleTop[0], poleTop[1] + 2 * zs)
         .lineTo(headPos[0], headPos[1])
         .stroke({ color: 0x334155, width: 2.4 });
-      const boxH = Math.max(6, 16 * zs);
-      g.roundRect(headPos[0] - 3.6, headPos[1] - 3 * zs, 7.2, boxH, 1.6)
+      const lens = computeTrafficLightLensYs(headPos[1], zs);
+      g.roundRect(headPos[0] - 3.6, lens.boxTopY, 7.2, lens.boxHeight, 1.6)
         .fill(0x0f172a)
         .stroke({ color: 0x475569, width: 1 });
       // Dim unlit lens sockets (live emissive glows are drawn in IsometricRenderer lightingLayer)
-      g.circle(headPos[0], headPos[1] + boxH * 0.22 - 3 * zs, 1.6).fill(0x450a0a);
-      g.circle(headPos[0], headPos[1] + boxH * 0.5 - 3 * zs, 1.6).fill(0x422006);
-      g.circle(headPos[0], headPos[1] + boxH * 0.78 - 3 * zs, 1.6).fill(0x052e16);
+      g.circle(headPos[0], lens.redY, 1.6).fill(0x450a0a);
+      g.circle(headPos[0], lens.yellowY, 1.6).fill(0x422006);
+      g.circle(headPos[0], lens.greenY, 1.6).fill(0x052e16);
       return g;
     }
   }
