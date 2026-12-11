@@ -9,6 +9,9 @@ export type BakedFloorKind =
   | 'sidewalk'
   | 'grass'
   | 'park'
+  | 'water'
+  | 'bridge'
+  | 'forest'
   | 'floor_wood'
   | 'floor_tile'
   | 'floor_carpet'
@@ -39,6 +42,9 @@ export interface BakedPropMaterials {
   park_tree: readonly [Texture, Texture];
   pine_tree: readonly [Texture, Texture];
   flowering_tree: readonly [Texture, Texture];
+  oak_tree: readonly [Texture, Texture];
+  birch_tree: readonly [Texture, Texture];
+  bush_cluster: readonly [Texture, Texture];
   streetlamp: { left: Texture; right: Texture };
   bench: { u: Texture; v: Texture };
   bus_stop: Texture;
@@ -189,7 +195,12 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
 
   ctx.save();
   // Slight bleed on seamless outdoor surfaces prevents anti-aliased 50% alpha seams between isometric diamonds
-  const isSeamlessOutdoor = kind === 'grass' || kind === 'park' || kind === 'road';
+  const isSeamlessOutdoor =
+    kind === 'grass' ||
+    kind === 'park' ||
+    kind === 'road' ||
+    kind === 'water' ||
+    kind === 'forest';
   if (isSeamlessOutdoor) {
     drawIsoSubDiamond(ctx, -0.025, -0.025, 1.025, 1.025);
   } else {
@@ -383,6 +394,136 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
       ctx.moveTo(bx, by);
       ctx.quadraticCurveTo(bx + lean * 0.5, by - bh * 0.6, bx + lean, by - bh);
       ctx.stroke();
+    }
+  } else if (kind === 'water') {
+    // Deep blue-teal river base with subtle fBm depth variation & sunlit caustic streaks
+    const baseR = 20 + (variant % 2) * 3;
+    const baseG = 86 + (variant - 1.5) * 3;
+    const baseB = 128 + (variant - 1.5) * 4;
+    ctx.fillStyle = rgbStr(baseR, baseG, baseB);
+    ctx.fillRect(0, 0, 128, 64);
+
+    for (let py = 0; py < 64; py += 4) {
+      for (let px = 0; px < 128; px += 4) {
+        const n = fbm2d(px * 0.055, py * 0.09, salt + 19);
+        const delta = (n - 0.5) * 26;
+        ctx.fillStyle = rgbStr(
+          baseR + delta * 0.65,
+          baseG + delta * 1.05,
+          baseB + delta * 1.15,
+          0.55,
+        );
+        ctx.fillRect(px, py, 4, 4);
+      }
+    }
+
+    // Subtle flowing directional ripple streaks
+    for (let i = 0; i < 14; i += 1) {
+      const u = 0.08 + hash01(i, 1, salt + 37) * 0.72;
+      const v = 0.08 + hash01(i, 2, salt + 37) * 0.84;
+      const len = 0.14 + hash01(i, 3, salt + 37) * 0.18;
+      const [ax, ay] = isoCanvasPoint(u, v);
+      const [bx, by] = isoCanvasPoint(Math.min(0.98, u + len), v);
+      ctx.strokeStyle =
+        (i & 1) === 0 ? 'rgba(125,211,252,0.22)' : 'rgba(12,74,110,0.28)';
+      ctx.lineWidth = (i & 1) === 0 ? 1.2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+  } else if (kind === 'bridge') {
+    // Weathered concrete & asphalt bridge deck with transverse expansion joints
+    const baseR = 76 + (variant % 2) * 3;
+    const baseG = 84 + (variant % 2) * 3;
+    const baseB = 96 + (variant % 2) * 3;
+    ctx.fillStyle = rgbStr(baseR, baseG, baseB);
+    ctx.fillRect(0, 0, 128, 64);
+
+    for (let py = 0; py < 64; py += 4) {
+      for (let px = 0; px < 128; px += 4) {
+        const n = fbm2d(px * 0.07, py * 0.09, salt + 61);
+        const delta = (n - 0.5) * 16;
+        ctx.fillStyle = rgbStr(baseR + delta, baseG + delta, baseB + delta, 0.52);
+        ctx.fillRect(px, py, 4, 4);
+      }
+    }
+
+    // Transverse deck slab expansion seams
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const [ax, ay] = isoCanvasPoint(0.04, frac);
+      const [bx, by] = isoCanvasPoint(0.96, frac);
+      ctx.strokeStyle = 'rgba(30,41,59,0.34)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(203,213,225,0.16)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay + 1);
+      ctx.lineTo(bx, by + 1);
+      ctx.stroke();
+    }
+
+    // Mineral grit speckles
+    for (let i = 0; i < 90; i += 1) {
+      const px = Math.floor(hash01(i, 4, salt + 61) * 126);
+      const py = Math.floor(hash01(i, 5, salt + 61) * 62);
+      ctx.fillStyle = (i & 3) === 0 ? 'rgba(226,232,240,0.18)' : 'rgba(15,23,42,0.22)';
+      ctx.fillRect(px, py, 1.4, 1.2);
+    }
+  } else if (kind === 'forest') {
+    // Rich dappled woodland floor: deep mossy turf, canopy shade, humus & fallen needles/leaves
+    const baseR = 46 + (variant - 1.5) * 2.5;
+    const baseG = 86 + (variant - 1.5) * 3;
+    const baseB = 42 + (variant - 1.5) * 2;
+    ctx.fillStyle = rgbStr(baseR, baseG, baseB);
+    ctx.fillRect(0, 0, 128, 64);
+
+    // Organic mossy canopy-dapple patches
+    for (let py = 0; py < 64; py += 4) {
+      for (let px = 0; px < 128; px += 4) {
+        const n = fbm2d(px * 0.06, py * 0.085, salt + 97);
+        const delta = (n - 0.5) * 28;
+        ctx.fillStyle = rgbStr(
+          baseR + delta * 0.75,
+          baseG + delta * 1.1,
+          baseB + delta * 0.55,
+          0.62,
+        );
+        ctx.fillRect(px, py, 4, 4);
+      }
+    }
+
+    // Soft dappled canopy shadow & sunlit mossy clearings
+    for (let i = 0; i < 5; i += 1) {
+      const px = 14 + hash01(i, 1, salt + 109) * 100;
+      const py = 10 + hash01(i, 2, salt + 109) * 44;
+      const rx = 10 + hash01(i, 3, salt + 109) * 12;
+      const sunlit = (i & 1) === 0;
+      ctx.fillStyle = sunlit ? 'rgba(132,204,22,0.12)' : 'rgba(12,34,18,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, rx * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fallen leaves, pine needles & earth humus flecks
+    for (let i = 0; i < 65; i += 1) {
+      const px = hash01(i, 4, salt + 113) * 126;
+      const py = hash01(i, 5, salt + 113) * 62;
+      const pick = hash2d(i, 6, salt + 113) & 3;
+      ctx.fillStyle =
+        pick === 0
+          ? 'rgba(120,83,46,0.34)'
+          : pick === 1
+            ? 'rgba(161,98,7,0.24)'
+            : pick === 2
+              ? 'rgba(22,101,52,0.36)'
+              : 'rgba(101,163,13,0.26)';
+      ctx.fillRect(px, py, 2.2, 1.3);
     }
   } else if (kind === 'floor_wood') {
     // Warm oak floorboards with staggered plank seams, wood-grain streaks & specular variation
@@ -605,6 +746,9 @@ export function bakeGroundMaterialSet(): BakedGroundTextures {
     'sidewalk',
     'grass',
     'park',
+    'water',
+    'bridge',
+    'forest',
     'floor_wood',
     'floor_tile',
     'floor_carpet',
@@ -625,9 +769,9 @@ export function bakeGroundMaterialSet(): BakedGroundTextures {
 }
 
 /**
- * Softens grass/park borders adjacent to sidewalk/road tiles inside the chunk's
- * baked outdoorGroundContainer so transitions read as organic turf-meets-curb
- * instead of harsh diamond steps.
+ * Softens grass/park/forest borders adjacent to sidewalk/road tiles and bakes sloped earthen/sandy
+ * riverbanks + shallow turquoise shoreline foam along water-to-land edges inside the chunk's
+ * baked outdoorGroundContainer (zero per-frame cost).
  */
 export function drawGroundEdgeTransitions(
   g: Graphics,
@@ -639,6 +783,8 @@ export function drawGroundEdgeTransitions(
 
   const isPaved = (k: TileKind | null): boolean =>
     k === 'sidewalk' || k === 'road' || k === 'bridge';
+  const isRiverBankLand = (k: TileKind | null): boolean =>
+    k !== null && k !== 'water' && k !== 'bridge';
 
   // Edge definitions matching tileToWorld:
   // 0: North (ty - 1) -> (0,-16) to (32,0), inward normal toward center
@@ -664,14 +810,75 @@ export function drawGroundEdgeTransitions(
   for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
     for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
       const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
-      if (kind !== 'grass' && kind !== 'park') {
-        continue;
-      }
       const tx = originTx + lx;
       const ty = originTy + ly;
+
+      // Baked riverbanks & shallow turquoise shoreline along water-to-land edges
+      if (kind === 'water') {
+        const pos = tileToWorld(tx, ty);
+        for (let edgeIdx = 0; edgeIdx < 4; edgeIdx += 1) {
+          const e = edges[edgeIdx]!;
+          const neighbor = getNeighborTile(tx + e.dx, ty + e.dy);
+          if (!isRiverBankLand(neighbor)) {
+            continue;
+          }
+          const x0 = pos.x + e.ax;
+          const y0 = pos.y + e.ay;
+          const x1 = pos.x + e.bx;
+          const y1 = pos.y + e.by;
+
+          // Shallow turquoise water shelf extending inward into the river
+          g.poly([
+            x0,
+            y0,
+            x1,
+            y1,
+            x1 + e.ix * 2.1,
+            y1 + e.iy * 2.1,
+            x0 + e.ix * 2.1,
+            y0 + e.iy * 2.1,
+          ]).fill({ color: 0x38bdf8, alpha: 0.24 });
+
+          // Sloped sandy/earthen riverbank lip along the water's edge
+          g.poly([
+            x0 - e.ix * 0.6,
+            y0 - e.iy * 0.6,
+            x1 - e.ix * 0.6,
+            y1 - e.iy * 0.6,
+            x1 + e.ix * 0.95,
+            y1 + e.iy * 0.95,
+            x0 + e.ix * 0.95,
+            y0 + e.iy * 0.95,
+          ]).fill({ color: neighbor === 'forest' ? 0x6b563c : 0x9c825e, alpha: 0.86 });
+
+          // Subtle wet-sand foam line at water contact
+          g.moveTo(x0 + e.ix * 0.95, y0 + e.iy * 0.95)
+            .lineTo(x1 + e.ix * 0.95, y1 + e.iy * 0.95)
+            .stroke({ color: 0xbae6fd, width: 1.2, alpha: 0.44 });
+
+          // Deterministic riverbank pebbles / reed tufts
+          for (let pIdx = 0; pIdx < 3; pIdx += 1) {
+            const h = hash2d(tx, ty, 919 + edgeIdx * 29 + pIdx * 11);
+            const frac = 0.18 + (pIdx + ((h & 15) / 16) * 0.45) * 0.26;
+            const px = x0 + (x1 - x0) * frac + e.ix * 0.15;
+            const py = y0 + (y1 - y0) * frac + e.iy * 0.15;
+            g.ellipse(px, py, 2.2 + ((h >>> 4) & 1) * 0.8, 1.2).fill({
+              color: (h & 3) === 0 ? 0x4d7c0f : 0x78716c,
+              alpha: 0.68,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (kind !== 'grass' && kind !== 'park' && kind !== 'forest') {
+        continue;
+      }
       const pos = tileToWorld(tx, ty);
-      const bladeColor = kind === 'park' ? 0x3f8f47 : 0x528d40;
-      const tipColor = kind === 'park' ? 0x65b868 : 0x7cb342;
+      const bladeColor =
+        kind === 'forest' ? 0x2f6b36 : kind === 'park' ? 0x3f8f47 : 0x528d40;
+      const tipColor =
+        kind === 'forest' ? 0x4d8c46 : kind === 'park' ? 0x65b868 : 0x7cb342;
 
       for (let edgeIdx = 0; edgeIdx < 4; edgeIdx += 1) {
         const e = edges[edgeIdx]!;
@@ -1795,6 +2002,230 @@ function bakePineTreeTexture(variant: number): Texture {
   return canvasToLinearTexture(canvas);
 }
 
+function bakeOakTreeTexture(variant: number): Texture {
+  const surface = createBakingCanvas(128, 152);
+  if (!surface) {
+    return Texture.WHITE;
+  }
+  const { canvas, ctx } = surface;
+  const cx = 64;
+  const cy = 128; // anchor (0.5, 64/76) -> 2x (64, 128)
+  const salt = 4391 + variant * 233;
+
+  // Ground root shadow
+  const shadowGrad = ctx.createRadialGradient(cx + 3, cy + 4, 4, cx + 3, cy + 4, 38);
+  shadowGrad.addColorStop(0, 'rgba(2,6,23,0.38)');
+  shadowGrad.addColorStop(1, 'rgba(2,6,23,0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx + 3, cy + 4, 38, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Broad gnarled oak trunk with flared roots
+  const barkGrad = ctx.createLinearGradient(cx - 10, cy, cx + 10, cy);
+  barkGrad.addColorStop(0, '#784c2c');
+  barkGrad.addColorStop(0.5, '#59361d');
+  barkGrad.addColorStop(1, '#3b2110');
+  ctx.fillStyle = barkGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx - 11, cy + 2);
+  ctx.quadraticCurveTo(cx - 7, cy - 16, cx - 7, cy - 42);
+  ctx.lineTo(cx + 7, cy - 42);
+  ctx.quadraticCurveTo(cx + 7, cy - 16, cx + 11, cy + 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Wide multi-lobed oak canopy
+  const lobes: ReadonlyArray<[number, number, number]> = [
+    [-22, -56, 23],
+    [22, -54, 22],
+    [-12, -74, 24],
+    [13, -72, 23],
+    [0, -82, 25],
+    [0, -56, 24],
+  ];
+  for (const [lx, ly, lr] of lobes) {
+    const grad = ctx.createRadialGradient(
+      cx + lx - lr * 0.3,
+      cy + ly - lr * 0.3,
+      2,
+      cx + lx,
+      cy + ly,
+      lr,
+    );
+    grad.addColorStop(0, variant === 0 ? '#3f8f45' : '#4f9c42');
+    grad.addColorStop(0.58, variant === 0 ? '#1d6630' : '#246b31');
+    grad.addColorStop(1, '#0e3c1c');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx + lx, cy + ly, lr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Leaf cluster dapple strokes
+  for (let i = 0; i < 110; i += 1) {
+    const angle = hash01(i, 1, salt) * Math.PI * 2;
+    const rad = Math.sqrt(hash01(i, 2, salt)) * 40;
+    const dx = Math.cos(angle) * rad * 1.1;
+    const dy = Math.sin(angle) * rad * 0.78 - 66;
+    const isSunlit = dx < 10 && dy < -64;
+    ctx.fillStyle = isSunlit
+      ? 'rgba(134,239,172,0.44)'
+      : dy > -54
+        ? 'rgba(8,36,18,0.48)'
+        : 'rgba(34,139,64,0.40)';
+    ctx.beginPath();
+    ctx.ellipse(cx + dx, cy + dy, 4.0, 2.5, angle, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeBirchTreeTexture(variant: number): Texture {
+  const surface = createBakingCanvas(104, 144);
+  if (!surface) {
+    return Texture.WHITE;
+  }
+  const { canvas, ctx } = surface;
+  const cx = 52;
+  const cy = 122; // anchor (0.5, 61/72) -> 2x (52, 122)
+  const salt = 4637 + variant * 241;
+
+  // Soft ground shadow
+  const shadowGrad = ctx.createRadialGradient(cx + 2, cy + 3, 3, cx + 2, cy + 3, 26);
+  shadowGrad.addColorStop(0, 'rgba(2,6,23,0.32)');
+  shadowGrad.addColorStop(1, 'rgba(2,6,23,0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx + 2, cy + 3, 26, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Slender white-silver birch trunk with dark horizontal lenticel markings
+  const barkGrad = ctx.createLinearGradient(cx - 5, cy, cx + 5, cy);
+  barkGrad.addColorStop(0, '#f8fafc');
+  barkGrad.addColorStop(0.55, '#e2e8f0');
+  barkGrad.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = barkGrad;
+  ctx.fillRect(cx - 4.5, cy - 48, 9, 50);
+
+  ctx.fillStyle = '#334155';
+  for (let i = 0; i < 9; i += 1) {
+    const by = cy - 6 - i * 4.6;
+    const w = 3.5 + (hash2d(i, 3, salt) & 3);
+    const ox = (i & 1) === 0 ? -3.5 : 0.2;
+    ctx.fillRect(cx + ox, by, w, 1.3);
+  }
+
+  // Airy, tall bright-emerald / golden-green birch crown
+  const lobes: ReadonlyArray<[number, number, number]> = [
+    [-14, -56, 17],
+    [14, -58, 16],
+    [-9, -76, 18],
+    [10, -75, 17],
+    [0, -90, 17],
+    [0, -64, 19],
+  ];
+  for (const [lx, ly, lr] of lobes) {
+    const grad = ctx.createRadialGradient(
+      cx + lx - lr * 0.28,
+      cy + ly - lr * 0.3,
+      2,
+      cx + lx,
+      cy + ly,
+      lr,
+    );
+    grad.addColorStop(0, variant === 0 ? '#a3e635' : '#bef264');
+    grad.addColorStop(0.55, variant === 0 ? '#65a30d' : '#84cc16');
+    grad.addColorStop(1, '#365314');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx + lx, cy + ly, lr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Airy leaf-flutter flecks
+  for (let i = 0; i < 85; i += 1) {
+    const angle = hash01(i, 1, salt) * Math.PI * 2;
+    const rad = Math.sqrt(hash01(i, 2, salt)) * 28;
+    const dx = Math.cos(angle) * rad * 0.95;
+    const dy = Math.sin(angle) * rad * 1.15 - 70;
+    ctx.fillStyle =
+      dx < 6 && dy < -68
+        ? 'rgba(236,252,203,0.52)'
+        : 'rgba(63,98,18,0.40)';
+    ctx.beginPath();
+    ctx.ellipse(cx + dx, cy + dy, 3.0, 1.9, angle, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvasToLinearTexture(canvas);
+}
+
+function bakeBushClusterTexture(variant: number): Texture {
+  const surface = createBakingCanvas(88, 72);
+  if (!surface) {
+    return Texture.WHITE;
+  }
+  const { canvas, ctx } = surface;
+  const cx = 44;
+  const cy = 54; // anchor (0.5, 27/36) -> 2x (44, 54)
+  const salt = 4813 + variant * 179;
+
+  // Ground shadow
+  const shadowGrad = ctx.createRadialGradient(cx + 2, cy + 3, 2, cx + 2, cy + 3, 26);
+  shadowGrad.addColorStop(0, 'rgba(2,6,23,0.34)');
+  shadowGrad.addColorStop(1, 'rgba(2,6,23,0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.ellipse(cx + 2, cy + 3, 26, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const mounds: ReadonlyArray<[number, number, number]> = [
+    [-14, -8, 15],
+    [13, -7, 14],
+    [0, -14, 17],
+    [-4, -6, 13],
+    [6, -11, 13],
+  ];
+  for (const [mx, my, mr] of mounds) {
+    const grad = ctx.createRadialGradient(
+      cx + mx - mr * 0.3,
+      cy + my - mr * 0.3,
+      1.5,
+      cx + mx,
+      cy + my,
+      mr,
+    );
+    grad.addColorStop(0, variant === 0 ? '#4ade80' : '#84cc16');
+    grad.addColorStop(0.55, variant === 0 ? '#15803d' : '#3f6212');
+    grad.addColorStop(1, '#0f3f22');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx + mx, cy + my, mr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Leaf & occasional berry/flower flecks
+  for (let i = 0; i < 42; i += 1) {
+    const angle = hash01(i, 1, salt) * Math.PI * 2;
+    const rad = Math.sqrt(hash01(i, 2, salt)) * 22;
+    const dx = Math.cos(angle) * rad;
+    const dy = Math.sin(angle) * rad * 0.65 - 10;
+    const isBerry = variant === 1 && i < 6;
+    ctx.fillStyle = isBerry
+      ? 'rgba(251,191,36,0.85)'
+      : dy < -10
+        ? 'rgba(134,239,172,0.48)'
+        : 'rgba(10,46,24,0.42)';
+    ctx.beginPath();
+    ctx.arc(cx + dx, cy + dy, isBerry ? 2.1 : 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvasToLinearTexture(canvas);
+}
+
 function bakeStreetlampTexture(armDir: -1 | 1): Texture {
   const surface = createBakingCanvas(80, 128);
   if (!surface) {
@@ -2268,6 +2699,9 @@ export function bakePropMaterialSet(): BakedPropMaterials {
     park_tree: [bakeParkTreeTexture(0, false), bakeParkTreeTexture(1, false)] as const,
     pine_tree: [bakePineTreeTexture(0), bakePineTreeTexture(1)] as const,
     flowering_tree: [bakeParkTreeTexture(0, true), bakeParkTreeTexture(1, true)] as const,
+    oak_tree: [bakeOakTreeTexture(0), bakeOakTreeTexture(1)] as const,
+    birch_tree: [bakeBirchTreeTexture(0), bakeBirchTreeTexture(1)] as const,
+    bush_cluster: [bakeBushClusterTexture(0), bakeBushClusterTexture(1)] as const,
     streetlamp: {
       left: bakeStreetlampTexture(-1),
       right: bakeStreetlampTexture(1),

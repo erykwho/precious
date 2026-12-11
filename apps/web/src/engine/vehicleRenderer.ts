@@ -33,6 +33,12 @@ function shadeHex(hex: number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+export interface VehicleDriverAppearance {
+  skinHex: number;
+  hairHex: number;
+  shirtHex: number;
+}
+
 export interface VehicleRenderOptions {
   kind: VehicleVisualKind;
   heading: number;
@@ -47,7 +53,14 @@ export interface VehicleRenderOptions {
   reverseLightsOn?: boolean;
   camYaw?: number;
   camPitch?: number;
+  driver?: VehicleDriverAppearance | null;
 }
+
+const DEFAULT_PLAYER_DRIVER: VehicleDriverAppearance = {
+  skinHex: 0xf1c27d,
+  hairHex: 0x3b2f2f,
+  shirtHex: 0x2563eb,
+};
 
 const PLAYER_CAR_COLOR = 0x1d4ed8;
 
@@ -172,8 +185,9 @@ function drawGlassQuad(
   q3: Pt2,
   glassColor: number,
   sheenAlpha: number,
+  glassAlpha = 1,
 ): void {
-  g.poly([...q0, ...q1, ...q2, ...q3]).fill(glassColor);
+  g.poly([...q0, ...q1, ...q2, ...q3]).fill({ color: glassColor, alpha: glassAlpha });
 
   // Diagonal sky-reflection specular streak inside the window
   const s0 = lerpPt(q0, q1, 0.16);
@@ -295,12 +309,108 @@ function drawDeliveryCargoBox(
   g.circle(m2[0], m2[1], 1.1).fill(0xf59e0b);
 }
 
+/**
+ * Draws the 4 perimeter pillar frame strips around an inset window quad so the interior
+ * remains genuinely visible through semi-transparent glass.
+ */
+function drawHollowWindowFrame(
+  g: Graphics,
+  p0: Pt2,
+  p1: Pt2,
+  p2: Pt2,
+  p3: Pt2,
+  g0: Pt2,
+  g1: Pt2,
+  g2: Pt2,
+  g3: Pt2,
+  frameColor: number,
+): void {
+  // Top header strip
+  g.poly([...p0, ...p1, ...g1, ...g0]).fill(frameColor);
+  // Bottom sill strip
+  g.poly([...g3, ...g2, ...p2, ...p3]).fill(frameColor);
+  // Left pillar strip
+  g.poly([...p0, ...g0, ...g3, ...p3]).fill(frameColor);
+  // Right pillar strip
+  g.poly([...g1, ...p1, ...p2, ...g2]).fill(frameColor);
+}
+
+/**
+ * Draws a compact 3D-projected driver bust (seatback, shoulders/shirt, steering wheel,
+ * head & hair cap) inside the cabin at the driver's seat position.
+ */
+function drawCabinDriver(
+  g: Graphics,
+  basis: VehicleBasis,
+  spec: VehicleSpec,
+  cBaseW: number,
+  zBase: number,
+  zTop: number,
+  driver: VehicleDriverAppearance,
+  pt: (l: number, w: number, z: number) => Pt2,
+): void {
+  const cabinH = Math.max(4, zTop - zBase);
+  const driverL =
+    (spec.cabinFrontL + spec.cabinRearL) * 0.5 +
+    (spec.hasCargoBox || spec.hasVanWindowStrip ? 1.4 : 0.85);
+  const driverW = -cBaseW * 0.36;
+
+  // Subtle dark cabin interior backing floor at beltline
+  const floor0 = pt(spec.cabinFrontL - 0.6, cBaseW * 0.82, zBase + 0.2);
+  const floor1 = pt(spec.cabinFrontL - 0.6, -cBaseW * 0.82, zBase + 0.2);
+  const floor2 = pt(spec.cabinRearL + 0.6, -cBaseW * 0.82, zBase + 0.2);
+  const floor3 = pt(spec.cabinRearL + 0.6, cBaseW * 0.82, zBase + 0.2);
+  g.poly([...floor0, ...floor1, ...floor2, ...floor3]).fill({ color: 0x0f172a, alpha: 0.72 });
+
+  // Headrest / seatback behind driver
+  const seatPos = pt(driverL - 1.6, driverW, zBase + cabinH * 0.42);
+  g.ellipse(seatPos[0], seatPos[1], 2.5, 2.2).fill(0x1e293b);
+
+  // Steering wheel rim slightly forward of driver
+  const wheelCenter = pt(driverL + 2.3, driverW, zBase + cabinH * 0.34);
+  g.ellipse(wheelCenter[0], wheelCenter[1], 2.1, 1.5).stroke({
+    color: 0x0f172a,
+    width: 1.25,
+    alpha: 0.92,
+  });
+
+  // Driver shoulders / torso
+  const shoulderL = pt(driverL, driverW - 1.9, zBase + cabinH * 0.24);
+  const shoulderR = pt(driverL, driverW + 1.9, zBase + cabinH * 0.24);
+  const chestTop = pt(driverL + 0.2, driverW, zBase + cabinH * 0.44);
+  const chestBot = pt(driverL - 0.3, driverW, zBase + cabinH * 0.08);
+  const shirtShade = shadeHex(driver.shirtHex, computeFaceShade(basis, 0.2, -0.2, 0.95));
+  g.poly([
+    shoulderL[0],
+    shoulderL[1],
+    chestTop[0],
+    chestTop[1],
+    shoulderR[0],
+    shoulderR[1],
+    chestBot[0],
+    chestBot[1],
+  ]).fill(shirtShade);
+  g.ellipse(
+    (shoulderL[0] + shoulderR[0]) * 0.5,
+    (shoulderL[1] + shoulderR[1]) * 0.5,
+    3.1,
+    2.1,
+  ).fill(shirtShade);
+
+  // Driver head + hair cap
+  const headCenter = pt(driverL + 0.1, driverW, zBase + cabinH * 0.62);
+  g.circle(headCenter[0], headCenter[1], 2.45).fill(driver.skinHex);
+  const hairCenter = pt(driverL - 0.15, driverW, zBase + cabinH * 0.72);
+  g.ellipse(hairCenter[0], hairCenter[1], 2.45, 1.65).fill(driver.hairHex);
+}
+
 function drawCabinGreenhouse(
   g: Graphics,
   basis: VehicleBasis,
   spec: VehicleSpec,
   baseColor: number,
   pt: (l: number, w: number, z: number) => Pt2,
+  driver?: VehicleDriverAppearance | null,
 ): void {
   const cBaseW = spec.halfW * 0.92;
   const cTopW = Math.max(2, spec.halfW - spec.roofInsetW);
@@ -378,24 +488,43 @@ function drawCabinGreenhouse(
 
   drawMirror(farMirrorSign);
 
-  for (const face of faces) {
-    // Pillar frame background
-    g.poly([...face.p0, ...face.p1, ...face.p2, ...face.p3]).fill(face.frameColor);
+  const drawCabinFace = (face: CabinFace, translucent: boolean): void => {
+    const glassAlpha = translucent ? 0.62 : 1.0;
 
     if (face.kind === 'front') {
       const [g0, g1, g2, g3] = insetQuad(face.p0, face.p1, face.p2, face.p3, 0.1, 0.12);
-      drawGlassQuad(g, g0, g1, g2, g3, 0x0f172a, 0.32);
+      if (translucent) {
+        drawHollowWindowFrame(g, face.p0, face.p1, face.p2, face.p3, g0, g1, g2, g3, face.frameColor);
+      } else {
+        g.poly([...face.p0, ...face.p1, ...face.p2, ...face.p3]).fill(face.frameColor);
+      }
+      drawGlassQuad(g, g0, g1, g2, g3, 0x0f172a, 0.32, glassAlpha);
     } else if (face.kind === 'rear') {
       const [g0, g1, g2, g3] = insetQuad(face.p0, face.p1, face.p2, face.p3, 0.12, 0.15);
-      drawGlassQuad(g, g0, g1, g2, g3, 0x172554, 0.22);
+      if (translucent) {
+        drawHollowWindowFrame(g, face.p0, face.p1, face.p2, face.p3, g0, g1, g2, g3, face.frameColor);
+      } else {
+        g.poly([...face.p0, ...face.p1, ...face.p2, ...face.p3]).fill(face.frameColor);
+      }
+      drawGlassQuad(g, g0, g1, g2, g3, 0x172554, 0.22, glassAlpha);
     } else {
       // Side windows (van has continuous dark strip, sedan/pickup have B-pillar divider)
       if (spec.hasVanWindowStrip) {
         const [g0, g1, g2, g3] = insetQuad(face.p0, face.p1, face.p2, face.p3, 0.08, 0.22);
-        drawGlassQuad(g, g0, g1, g2, g3, 0x0f172a, 0.24);
+        if (translucent) {
+          drawHollowWindowFrame(g, face.p0, face.p1, face.p2, face.p3, g0, g1, g2, g3, face.frameColor);
+        } else {
+          g.poly([...face.p0, ...face.p1, ...face.p2, ...face.p3]).fill(face.frameColor);
+        }
+        drawGlassQuad(g, g0, g1, g2, g3, 0x0f172a, 0.24, glassAlpha);
       } else {
         const [g0, g1, g2, g3] = insetQuad(face.p0, face.p1, face.p2, face.p3, 0.1, 0.16);
-        drawGlassQuad(g, g0, g1, g2, g3, 0x1e293b, 0.24);
+        if (translucent) {
+          drawHollowWindowFrame(g, face.p0, face.p1, face.p2, face.p3, g0, g1, g2, g3, face.frameColor);
+        } else {
+          g.poly([...face.p0, ...face.p1, ...face.p2, ...face.p3]).fill(face.frameColor);
+        }
+        drawGlassQuad(g, g0, g1, g2, g3, 0x1e293b, 0.24, glassAlpha);
         // Subtle B-pillar bar on sedans/taxis
         if (!spec.hasCargoBed && !spec.hasCargoBox) {
           const bTop = lerpPt(g0, g1, 0.48);
@@ -405,6 +534,33 @@ function drawCabinGreenhouse(
             .stroke({ color: face.frameColor, width: 1.6 });
         }
       }
+    }
+  };
+
+  if (driver) {
+    const driverL =
+      (spec.cabinFrontL + spec.cabinRearL) * 0.5 +
+      (spec.hasCargoBox || spec.hasVanWindowStrip ? 1.4 : 0.85);
+    const driverW = -cBaseW * 0.36;
+    const driverDepthY = driverL * basis.alongY + driverW * basis.rightY;
+
+    // 1. Far-side cabin faces behind the driver
+    for (const face of faces) {
+      if (face.depthY < driverDepthY) {
+        drawCabinFace(face, false);
+      }
+    }
+    // 2. 3D-projected driver bust seated inside the cabin
+    drawCabinDriver(g, basis, spec, cBaseW, zBase, zTop, driver, pt);
+    // 3. Near-side cabin faces with semi-transparent tinted glass + hollow pillar frame
+    for (const face of faces) {
+      if (face.depthY >= driverDepthY) {
+        drawCabinFace(face, true);
+      }
+    }
+  } else {
+    for (const face of faces) {
+      drawCabinFace(face, false);
     }
   }
 
@@ -691,13 +847,13 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
     // Draw whichever is further back first (alongY >= 0 -> rear box behind cab; alongY < 0 -> cab behind box)
     if (basis.alongY >= 0) {
       drawDeliveryCargoBox(g, basis, spec, pt);
-      drawCabinGreenhouse(g, basis, spec, baseColor, pt);
+      drawCabinGreenhouse(g, basis, spec, baseColor, pt, options.driver);
     } else {
-      drawCabinGreenhouse(g, basis, spec, baseColor, pt);
+      drawCabinGreenhouse(g, basis, spec, baseColor, pt, options.driver);
       drawDeliveryCargoBox(g, basis, spec, pt);
     }
   } else {
-    drawCabinGreenhouse(g, basis, spec, baseColor, pt);
+    drawCabinGreenhouse(g, basis, spec, baseColor, pt, options.driver);
   }
 
   // Pass 5: Emissive headlights, taillights, brake lights (+ CHMSL), reverse lights
@@ -762,6 +918,20 @@ export interface PlayerCarRenderKeyInput {
   reverseLightsOn: boolean;
   camYaw?: number;
   camPitch?: number;
+  hasDriver?: boolean;
+  driverHash?: number;
+}
+
+export interface VehicleRenderKeyInput extends PlayerCarRenderKeyInput {
+  kind: VehicleVisualKind;
+  baseColor: number;
+}
+
+export function hashDriverAppearance(driver: VehicleDriverAppearance | null | undefined): number {
+  if (!driver) {
+    return 0;
+  }
+  return (((driver.skinHex & 0xffffff) * 31) ^ ((driver.hairHex & 0xffffff) * 17) ^ (driver.shirtHex & 0xffffff)) >>> 0;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -772,10 +942,10 @@ function wrapAngleRad(angle: number): number {
 }
 
 /**
- * Quantizes player car visual state + camera orientation into a compact cache key so
- * stationary or paused cars skip Graphics.clear() and full 3D tessellation (RND-08).
+ * Quantizes any vehicle's visual state (kind, color, driver, lights, kinematics) + camera
+ * orientation into a compact cache key so stationary/stopped traffic cars skip Graphics.clear().
  */
-export function computePlayerCarRenderKey(input: PlayerCarRenderKeyInput): string {
+export function computeVehicleRenderKey(input: VehicleRenderKeyInput): string {
   const headingBin = Math.round(wrapAngleRad(input.heading) * 60);
   const steerBin = Math.round((Number.isFinite(input.steeringAngle) ? input.steeringAngle : 0) * 30);
   const spinBin = Math.round(wrapAngleRad(input.wheelSpinPhase) * 16);
@@ -785,14 +955,28 @@ export function computePlayerCarRenderKey(input: PlayerCarRenderKeyInput): strin
   const flags =
     (input.headlightsOn ? 1 : 0) |
     (input.brakeLightsOn ? 2 : 0) |
-    (input.reverseLightsOn ? 4 : 0);
+    (input.reverseLightsOn ? 4 : 0) |
+    (input.hasDriver ? 8 : 0);
   const camYawBin = Math.round(
     wrapAngleRad(input.camYaw ?? DEFAULT_PROJECTION.yaw) * 180,
   );
   const camPitchBin = Math.round(
     (Number.isFinite(input.camPitch) ? input.camPitch! : DEFAULT_PROJECTION.pitch) * 180,
   );
-  return `${headingBin}|${steerBin}|${spinBin}|${pitchBin}|${rollBin}|${jitterBin}|${flags}|${camYawBin}|${camPitchBin}`;
+  const driverHash = input.hasDriver ? (input.driverHash ?? 1) : 0;
+  return `${input.kind}|${input.baseColor >>> 0}|${headingBin}|${steerBin}|${spinBin}|${pitchBin}|${rollBin}|${jitterBin}|${flags}|${driverHash}|${camYawBin}|${camPitchBin}`;
+}
+
+/**
+ * Quantizes player car visual state + camera orientation into a compact cache key so
+ * stationary or paused cars skip Graphics.clear() and full 3D tessellation (RND-08).
+ */
+export function computePlayerCarRenderKey(input: PlayerCarRenderKeyInput): string {
+  return computeVehicleRenderKey({
+    ...input,
+    kind: 'player_sedan',
+    baseColor: PLAYER_CAR_COLOR,
+  });
 }
 
 const playerCarRenderKeyCache = new WeakMap<Graphics, string>();
@@ -817,9 +1001,11 @@ export function renderPlayerCar3D(
     camYaw?: number;
     camPitch?: number;
     forceRedraw?: boolean;
+    driver?: VehicleDriverAppearance | null;
   },
 ): boolean {
   const headlightsOn = options.headlightsOn ?? Boolean(car.headlightsOn);
+  const driver = car.inCar ? (options.driver ?? DEFAULT_PLAYER_DRIVER) : null;
   const renderKey = computePlayerCarRenderKey({
     heading: car.heading,
     steeringAngle: car.steeringAngle,
@@ -832,6 +1018,8 @@ export function renderPlayerCar3D(
     reverseLightsOn: car.reverseLightsOn,
     camYaw: options.camYaw,
     camPitch: options.camPitch,
+    hasDriver: driver !== null,
+    driverHash: hashDriverAppearance(driver),
   });
 
   if (!options.forceRedraw && playerCarRenderKeyCache.get(g) === renderKey) {
@@ -854,6 +1042,7 @@ export function renderPlayerCar3D(
     reverseLightsOn: car.reverseLightsOn,
     camYaw: options.camYaw,
     camPitch: options.camPitch,
+    driver,
   });
   return true;
 }

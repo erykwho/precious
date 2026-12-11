@@ -55,15 +55,20 @@ import {
 import {
   computeIdleVibrationZ,
   getPlayerCarLightAnchors,
+  getVehicleLightAnchors,
 } from './vehicleMath';
 import {
   VehicleEffectsRenderer,
+  computeVehicleRenderKey,
   drawCarHornRipple,
+  hashDriverAppearance,
   invalidatePlayerCarRenderCache,
   renderPlayerCar3D,
+  renderVehicle3D,
 } from './vehicleRenderer';
 import {
-  buildSmoothRoadNetworkGraphics,
+  type SmoothRoadNetwork,
+  buildSmoothRoadNetwork,
   isTileInSmoothRoadCorridor,
 } from './smoothRoadRenderer';
 import {
@@ -131,6 +136,9 @@ import {
   updateBuildingGroundDetailsZIndex,
 } from './buildingExteriorRenderer';
 import {
+  RESIDENT_VISUAL_POOL_CAP,
+  TRAFFIC_VISUAL_POOL_CAP,
+  acquirePooledVisual,
   computeBuildingRoofZIndex,
   computeInteriorAoDirtyKey,
   computeLightConeHeight,
@@ -141,9 +149,11 @@ import {
   hashStringList,
   nextHadMultiTouchState,
   pruneSeenFeedbackIds,
+  releasePooledVisual,
   resolveChunkDepthCullingTransition,
   resolveChunkTier2Rebuild,
   shouldAllowSinglePointerSteer,
+  shouldShowNpcNameLabel,
 } from './rendererHelpers';
 import {
   FurnitureVisual,
@@ -153,11 +163,17 @@ import {
 } from './furnitureRenderer';
 import {
   AnimatedWaterProp,
+  type BridgeParapetSide,
+  type RiverFlowAnchor,
   bakeChunkDecals,
   computeWaterPalette,
   createParkedVehicleVisual,
   createStreetPropVisual,
   drawAnimatedPuddleOverlay,
+  drawAnimatedRiverFlowOverlay,
+  drawBridgeParapetVisual,
+  getBridgeParapetZIndex,
+  getRadialBillboardScale,
   getStreetPropZIndex,
   isRadialBillboardStreetProp,
   isoLocal,
@@ -479,12 +495,20 @@ interface BuiltChunk {
   waterProps: AnimatedWaterProp[];
   puddles: PuddleAnchor[];
   rainPuddles: DynamicRainPuddle[];
+  riverAnchors: RiverFlowAnchor[];
+  bridgeParapets: Array<{ graphics: Graphics; tx: number; ty: number; side: BridgeParapetSide }>;
   outdoorTileMask: Uint8Array;
   buildingShadowCasters: BuildingShadowCaster[];
   propShadowCasters: PropShadowCaster[];
   parkedVehicleCasters: ParkedVehicleShadowCaster[];
   interiorAoEdges: InteriorAoEdge[];
   hasBuilding(buildingId: string): boolean;
+}
+
+interface TrafficCarVisual {
+  container: Container;
+  graphics: Graphics;
+  lastRenderKey: string;
 }
 
 function facingToLightArm(facing: CardinalFacing): [number, number] {
@@ -660,6 +684,7 @@ export class IsometricRenderer {
   private waterTime = 0;
   private vehicleAnimTime = 0;
   private simEffectTime = 0;
+  private lastWindTime = -1;
   private lastHornMaxTimer = 0;
   private lastCarIdleJitterZ = 0;
   private builtChunksVersion = 0;
@@ -668,6 +693,7 @@ export class IsometricRenderer {
   private lastWaterLayerKey = '';
   private lastWeatherLayerKey = '';
   private hornOverlayHasContent = false;
+  private smoothRoadNetwork: SmoothRoadNetwork | null = null;
 
   // Pre-allocated reusable Sets (zero per-frame Set allocations)
   private readonly activeChunkKeysSet = new Set<string>();
@@ -681,6 +707,7 @@ export class IsometricRenderer {
   private readonly searchedContainersSet = new Set<string>();
   private readonly drawnHighlightSet = new Set<string>();
   private readonly activeNpcIdsSet = new Set<string>();
+  private readonly activeTrafficIdsSet = new Set<string>();
   private readonly visibleChunkMap = new Map<string, Chunk>();
 
   // M5 World-space pooled diegetic micro-feedback layer
@@ -709,6 +736,9 @@ export class IsometricRenderer {
   private readonly npcOverlay = new Graphics();
 
   private readonly residentVisuals = new Map<string, ResidentNpcVisual>();
+  private readonly residentVisualPool: ResidentNpcVisual[] = [];
+  private readonly trafficCarVisuals = new Map<string, TrafficCarVisual>();
+  private readonly trafficCarVisualPool: TrafficCarVisual[] = [];
   private lastNpcs: NpcSnapshot[] = [];
   private lastCarPos: { x: number; y: number; inCar: boolean } | null = null;
 
@@ -827,7 +857,8 @@ export class IsometricRenderer {
 
     this.groundPlaneInner.addChild(this.groundLayer);
     this.smoothRoadLayer.removeChildren();
-    this.smoothRoadLayer.addChild(buildSmoothRoadNetworkGraphics());
+    this.smoothRoadNetwork = buildSmoothRoadNetwork();
+    this.smoothRoadLayer.addChild(this.smoothRoadNetwork.container);
     this.groundPlaneInner.addChild(this.smoothRoadLayer);
     this.groundPlaneInner.addChild(this.buildingAoLayer);
     this.groundPlaneInner.addChild(this.decalLayer);
@@ -894,6 +925,10 @@ export class IsometricRenderer {
     if (this.initialized) {
       this.clearAllChunks();
       this.residentVisuals.clear();
+      this.residentVisualPool.length = 0;
+      this.trafficCarVisuals.clear();
+      this.trafficCarVisualPool.length = 0;
+      this.smoothRoadNetwork = null;
       this.lastNpcs = [];
       this.playerCharState.lastPoseKey = '';
       this.hostileNpcCharState.lastPoseKey = '';
@@ -1011,6 +1046,21 @@ export class IsometricRenderer {
         visual.container.destroy({ children: true });
       }
       this.residentVisuals.clear();
+      for (const pooled of this.residentVisualPool) {
+        this.depthLayer.removeChild(pooled.container);
+        pooled.container.destroy({ children: true });
+      }
+      this.residentVisualPool.length = 0;
+      for (const tv of this.trafficCarVisuals.values()) {
+        this.depthLayer.removeChild(tv.container);
+        tv.container.destroy({ children: true });
+      }
+      this.trafficCarVisuals.clear();
+      for (const pooled of this.trafficCarVisualPool) {
+        this.depthLayer.removeChild(pooled.container);
+        pooled.container.destroy({ children: true });
+      }
+      this.trafficCarVisualPool.length = 0;
       this.lastNpcs = [];
       this.playerCharState.lastPoseKey = '';
       this.hostileNpcCharState.lastPoseKey = '';
@@ -1019,6 +1069,7 @@ export class IsometricRenderer {
       this.lastInteriorAoKey = '';
       this.lastWaterLayerKey = '';
       this.lastWeatherLayerKey = '';
+      this.lastWindTime = -1;
       this.carHornOverlay.clear();
       this.hornOverlayHasContent = false;
       this.vehicleAnimTime = 0;
@@ -1040,6 +1091,7 @@ export class IsometricRenderer {
 
     this.syncChunks(visibleChunks);
     this.updateCamera(snapshot, dtSeconds);
+    this.smoothRoadNetwork?.cullToBounds(this.getGroundViewBounds(240));
     this.reprojectChunksIfNeeded(snapshot.visibility.currentBuildingId);
     this.updateHouseVisibilityAndCutaway(snapshot, dtSeconds, ambientGrade);
     this.renderWeather(snapshot, dtSeconds);
@@ -1061,6 +1113,17 @@ export class IsometricRenderer {
       npcsHash ^= Math.round(n.y * 25);
       npcsHash = Math.imul(npcsHash, 16777619);
     }
+    let trafficCarsHash = 2166136261;
+    const snapTraffic = snapshot.trafficVehicles ?? [];
+    for (let i = 0; i < snapTraffic.length; i += 1) {
+      const tv = snapTraffic[i]!;
+      trafficCarsHash ^= Math.round(tv.x * 25);
+      trafficCarsHash = Math.imul(trafficCarsHash, 16777619);
+      trafficCarsHash ^= Math.round(tv.y * 25);
+      trafficCarsHash = Math.imul(trafficCarsHash, 16777619);
+      trafficCarsHash ^= Math.round(tv.heading * 30);
+      trafficCarsHash = Math.imul(trafficCarsHash, 16777619);
+    }
     const evNpc = snapshot.activeEvent?.npc;
     const shadowKey = computeShadowLayerDirtyKey({
       active: shadowParams.active,
@@ -1081,6 +1144,7 @@ export class IsometricRenderer {
       carY: snapshot.car.y,
       carHeading: snapshot.car.heading,
       npcsHash: npcsHash >>> 0,
+      trafficCarsHash: trafficCarsHash >>> 0,
       eventNpcKey: evNpc ? `${evNpc.tx},${evNpc.ty}` : '',
     });
     if (shadowKey !== this.lastShadowLayerKey) {
@@ -1370,7 +1434,11 @@ export class IsometricRenderer {
         const floorSprite = new Sprite(atlas.getFloor(visualKind, tx, ty));
         floorSprite.anchor.set(0.5, 0.5);
         const isSeamlessOutdoor =
-          visualKind === 'grass' || visualKind === 'park' || visualKind === 'road';
+          visualKind === 'grass' ||
+          visualKind === 'park' ||
+          visualKind === 'road' ||
+          visualKind === 'water' ||
+          visualKind === 'forest';
         floorSprite.width = isSeamlessOutdoor ? 65.5 : 64;
         floorSprite.height = isSeamlessOutdoor ? 33 : 32;
         floorSprite.position.set(pos.x, pos.y);
@@ -1573,6 +1641,59 @@ export class IsometricRenderer {
               minIntensity: hash01(tx, ty, 0x5055444d) * 0.55,
               scale: 0.78 + hash01(tx, ty, 0x5055444e) * 0.45,
             });
+          }
+        }
+      }
+    }
+
+    // 1d. River flow anchors (2×2 macro-stride for waterDecalLayer) & 3D bridge parapets (depthLayer)
+    const riverAnchors: RiverFlowAnchor[] = [];
+    const bridgeParapets: Array<{ graphics: Graphics; tx: number; ty: number; side: BridgeParapetSide }> = [];
+    const parapetSides: ReadonlyArray<{ side: BridgeParapetSide; dx: number; dy: number }> = [
+      { side: 'N', dx: 0, dy: -1 },
+      { side: 'S', dx: 0, dy: 1 },
+      { side: 'E', dx: 1, dy: 0 },
+      { side: 'W', dx: -1, dy: 0 },
+    ];
+    for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
+        const tx = originTx + lx;
+        const ty = originTy + ly;
+        const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
+        if (kind === 'water' && (tx & 1) === 0 && (ty & 1) === 0) {
+          const rPos = tileToWorld(tx, ty, 0, DEFAULT_PROJECTION);
+          // Infer local river flow axis from water neighbors (defaults to gentle SE-SW downstream drift)
+          const nE = getNeighborTile(tx + 1, ty) === 'water';
+          const nW = getNeighborTile(tx - 1, ty) === 'water';
+          const nS = getNeighborTile(tx, ty + 1) === 'water';
+          const nN = getNeighborTile(tx, ty - 1) === 'water';
+          const isEdge = !(nE && nW && nS && nN);
+          // Horizontal water continuity -> tile +X; vertical continuity -> tile +Y
+          const flowTileDx = nE || nW ? 0.8 : 0.35;
+          const flowTileDy = nS || nN ? 0.8 : 0.35;
+          const fEnd = tileToWorld(tx + flowTileDx, ty + flowTileDy, 0, DEFAULT_PROJECTION);
+          const fLen = Math.hypot(fEnd.x - rPos.x, fEnd.y - rPos.y) || 1;
+          riverAnchors.push({
+            x: rPos.x,
+            y: rPos.y,
+            dirX: (fEnd.x - rPos.x) / fLen,
+            dirY: (fEnd.y - rPos.y) / fLen,
+            phase: hash01(tx, ty, 0x52495645),
+            isEdge,
+          });
+        } else if (kind === 'bridge') {
+          const bPos = tileToWorld(tx, ty, 0, this.projection);
+          for (let sIdx = 0; sIdx < parapetSides.length; sIdx += 1) {
+            const { side, dx, dy } = parapetSides[sIdx]!;
+            if (getNeighborTile(tx + dx, ty + dy) === 'water') {
+              const g = new Graphics();
+              drawBridgeParapetVisual(g, side, this.projection);
+              g.position.set(bPos.x, bPos.y);
+              g.zIndex = getBridgeParapetZIndex(tx, ty, side, this.projection);
+              this.depthLayer.addChild(g);
+              depthItems.push(g);
+              bridgeParapets.push({ graphics: g, tx, ty, side });
+            }
           }
         }
       }
@@ -1928,6 +2049,9 @@ export class IsometricRenderer {
         prop.kind === 'park_tree' ||
         prop.kind === 'pine_tree' ||
         prop.kind === 'flowering_tree' ||
+        prop.kind === 'oak_tree' ||
+        prop.kind === 'birch_tree' ||
+        prop.kind === 'bush_cluster' ||
         prop.kind === 'hedge'
       ) {
         const pos = tileToWorld(prop.tx, prop.ty, 0, this.projection);
@@ -1936,7 +2060,7 @@ export class IsometricRenderer {
           x: pos.x,
           y: pos.y,
           phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
-          strength: prop.kind === 'hedge' ? 0.45 : 1.0,
+          strength: prop.kind === 'hedge' || prop.kind === 'bush_cluster' ? 0.45 : 1.0,
         });
       }
     }
@@ -1992,6 +2116,8 @@ export class IsometricRenderer {
       waterProps,
       puddles,
       rainPuddles,
+      riverAnchors,
+      bridgeParapets,
       outdoorTileMask,
       buildingShadowCasters,
       propShadowCasters,
@@ -2260,8 +2386,17 @@ export class IsometricRenderer {
           entry.visual.position.set(p.x, p.y);
           entry.visual.zIndex = getStreetPropZIndex(entry.prop, proj);
           if (isRadialBillboardStreetProp(entry.prop.kind) && entry.visual instanceof Sprite) {
-            entry.visual.scale.set(0.5, pitchScaleY);
+            const baseScale = getRadialBillboardScale(entry.prop);
+            entry.visual.scale.set(0.5 * baseScale, pitchScaleY * baseScale);
           }
+        }
+
+        // O(1) repositioning + zIndex for 3D bridge parapets
+        for (let i = 0; i < built.bridgeParapets.length; i += 1) {
+          const bp = built.bridgeParapets[i]!;
+          const p = tileToWorld(bp.tx, bp.ty, 0, proj);
+          bp.graphics.position.set(p.x, p.y);
+          bp.graphics.zIndex = getBridgeParapetZIndex(bp.tx, bp.ty, bp.side, proj);
         }
 
         // O(1) repositioning + zIndex for all parked vehicles
@@ -2401,7 +2536,10 @@ export class IsometricRenderer {
           if (
             prop.kind === 'park_tree' ||
             prop.kind === 'pine_tree' ||
-            prop.kind === 'flowering_tree'
+            prop.kind === 'flowering_tree' ||
+            prop.kind === 'oak_tree' ||
+            prop.kind === 'birch_tree' ||
+            prop.kind === 'bush_cluster'
           ) {
             const p = tileToWorld(prop.tx, prop.ty, 0, proj);
             built.windSwayProps.push({
@@ -2409,7 +2547,7 @@ export class IsometricRenderer {
               x: p.x,
               y: p.y,
               phase: hash01(prop.tx, prop.ty, 0x57494e44) * Math.PI * 2,
-              strength: 1.0,
+              strength: prop.kind === 'bush_cluster' ? 0.45 : 1.0,
             });
           }
           continue;
@@ -2459,6 +2597,12 @@ export class IsometricRenderer {
       }
       if (built.waterProps.length > 0) {
         this.lastWaterLayerKey = '';
+      }
+
+      // 2d2. Re-render 3D bridge parapets in-place for active camera yaw/pitch
+      for (let i = 0; i < built.bridgeParapets.length; i += 1) {
+        const bp = built.bridgeParapets[i]!;
+        drawBridgeParapetVisual(bp.graphics, bp.side, proj);
       }
 
       // 2e. Re-render parked vehicles in-place
@@ -2842,6 +2986,25 @@ export class IsometricRenderer {
         continue;
       }
 
+      for (let i = 0; i < built.riverAnchors.length; i += 1) {
+        const ra = built.riverAnchors[i]!;
+        if (
+          ra.x < groundViewBounds.minX ||
+          ra.x > groundViewBounds.maxX ||
+          ra.y < groundViewBounds.minY ||
+          ra.y > groundViewBounds.maxY
+        ) {
+          continue;
+        }
+        drawAnimatedRiverFlowOverlay(
+          this.waterDecalLayer,
+          ra,
+          this.waterTime,
+          palette,
+          weatherKind,
+        );
+      }
+
       for (let i = 0; i < built.puddles.length; i += 1) {
         const p = built.puddles[i]!;
         if (
@@ -3167,6 +3330,7 @@ export class IsometricRenderer {
     }
 
     this.renderResidentNpcs(snapshot, castShadowActive);
+    this.renderTrafficVehicles(snapshot);
   }
 
   private renderResidentNpcs(snapshot: GameSnapshot, castShadowActive: boolean): void {
@@ -3177,31 +3341,71 @@ export class IsometricRenderer {
     const zOverlayScale = Math.max(0.35, proj.zScale);
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
     const isRaining = weatherKind === 'rain' || weatherKind === 'storm';
+    const viewBounds = this.getViewBounds(120);
 
-    for (const npc of snapshot.npcs) {
+    // First pass: count on-screen NPCs for crowd-aware label LOD
+    let visibleOnScreenCount = 0;
+    for (let i = 0; i < snapshot.npcs.length; i += 1) {
+      const npc = snapshot.npcs[i]!;
+      if (npc.activity === 'at_home') continue;
+      const pos = tileToWorld(npc.x, npc.y, 0, proj);
+      if (
+        pos.x >= viewBounds.minX &&
+        pos.x <= viewBounds.maxX &&
+        pos.y >= viewBounds.minY &&
+        pos.y <= viewBounds.maxY
+      ) {
+        visibleOnScreenCount += 1;
+      }
+    }
+    const showLabels = shouldShowNpcNameLabel(this.zoom, visibleOnScreenCount);
+
+    for (let i = 0; i < snapshot.npcs.length; i += 1) {
+      const npc = snapshot.npcs[i]!;
       activeIds.add(npc.id);
       let visual = this.residentVisuals.get(npc.id);
 
+      const pos = tileToWorld(npc.x, npc.y, 0, proj);
+      const inView =
+        npc.activity !== 'at_home' &&
+        pos.x >= viewBounds.minX &&
+        pos.x <= viewBounds.maxX &&
+        pos.y >= viewBounds.minY &&
+        pos.y <= viewBounds.maxY;
+
+      if (!inView) {
+        if (visual) {
+          visual.container.visible = false;
+        }
+        continue;
+      }
+
       if (!visual) {
-        const container = new Container();
-        const body = new Graphics();
         const firstName = npc.name.split(' ')[0] ?? npc.name;
-        const label = new Text({ text: firstName, style: PROP_LABEL_STYLE });
-        label.anchor.set(0.5, 1);
-        label.position.set(0, -45 * zOverlayScale);
-        container.addChild(body, label);
-        this.depthLayer.addChild(container);
         const appearance: CharacterAppearance = {
           ...npc.appearance,
           hairStyle: deriveNpcHairStyle(npc.personaId),
         };
-        visual = {
-          container,
-          body,
-          label,
-          appearance,
-          characterState: { graphics: body, lastPoseKey: '' },
-        };
+        visual = acquirePooledVisual(this.residentVisualPool, () => {
+          const container = new Container();
+          const body = new Graphics();
+          const label = new Text({ text: firstName, style: PROP_LABEL_STYLE });
+          label.anchor.set(0.5, 1);
+          container.addChild(body, label);
+          this.depthLayer.addChild(container);
+          return {
+            container,
+            body,
+            label,
+            appearance,
+            characterState: { graphics: body, lastPoseKey: '' },
+          };
+        });
+        if (visual.label.text !== firstName) {
+          visual.label.text = firstName;
+        }
+        visual.appearance = appearance;
+        visual.characterState.lastPoseKey = '';
         this.residentVisuals.set(npc.id, visual);
       }
 
@@ -3214,7 +3418,10 @@ export class IsometricRenderer {
             ? 'plaza_social'
             : 'none';
 
-      visual.label.position.set(0, (isSitting ? -39 : hasUmbrella ? -52 : -45) * zOverlayScale);
+      visual.label.visible = showLabels || npc.activity === 'talking';
+      if (visual.label.visible) {
+        visual.label.position.set(0, (isSitting ? -39 : hasUmbrella ? -52 : -45) * zOverlayScale);
+      }
       updateArticulatedCharacter(
         visual.characterState,
         visual.appearance,
@@ -3243,7 +3450,6 @@ export class IsometricRenderer {
         { castShadowActive },
       );
 
-      const pos = tileToWorld(npc.x, npc.y, 0, proj);
       visual.container.position.set(pos.x, pos.y);
       visual.container.zIndex = tileDepth(npc.x, npc.y, proj, 6);
       visual.container.visible = true;
@@ -3251,9 +3457,109 @@ export class IsometricRenderer {
 
     for (const [id, visual] of this.residentVisuals.entries()) {
       if (!activeIds.has(id)) {
-        this.depthLayer.removeChild(visual.container);
-        visual.container.destroy({ children: true });
         this.residentVisuals.delete(id);
+        visual.container.visible = false;
+        visual.characterState.lastPoseKey = '';
+        releasePooledVisual(this.residentVisualPool, visual, RESIDENT_VISUAL_POOL_CAP, (item) => {
+          this.depthLayer.removeChild(item.container);
+          item.container.destroy({ children: true });
+        });
+      }
+    }
+  }
+
+  private renderTrafficVehicles(snapshot: GameSnapshot): void {
+    const vehicles = snapshot.trafficVehicles ?? [];
+    const activeIds = this.activeTrafficIdsSet;
+    activeIds.clear();
+    const proj = this.projection;
+    const viewBounds = this.getViewBounds(160);
+
+    for (let i = 0; i < vehicles.length; i += 1) {
+      const tv = vehicles[i]!;
+      activeIds.add(tv.id);
+      let visual = this.trafficCarVisuals.get(tv.id);
+
+      const pos = tileToWorld(tv.x, tv.y, 0, proj);
+      const inView =
+        pos.x >= viewBounds.minX &&
+        pos.x <= viewBounds.maxX &&
+        pos.y >= viewBounds.minY &&
+        pos.y <= viewBounds.maxY;
+
+      if (!inView) {
+        if (visual) {
+          visual.container.visible = false;
+        }
+        continue;
+      }
+
+      if (!visual) {
+        visual = acquirePooledVisual(this.trafficCarVisualPool, () => {
+          const container = new Container();
+          const graphics = new Graphics();
+          container.addChild(graphics);
+          this.depthLayer.addChild(container);
+          return { container, graphics, lastRenderKey: '' };
+        });
+        visual.lastRenderKey = '';
+        this.trafficCarVisuals.set(tv.id, visual);
+      }
+
+      const driverHash = hashDriverAppearance(tv.driverAppearance);
+      const renderKey = computeVehicleRenderKey({
+        kind: tv.kind,
+        baseColor: tv.color,
+        heading: tv.heading,
+        steeringAngle: tv.steeringAngle,
+        wheelSpinPhase: tv.wheelSpinPhase,
+        pitch: tv.pitch,
+        roll: tv.roll,
+        idleJitterZ: 0,
+        headlightsOn: tv.headlightsOn,
+        brakeLightsOn: tv.brakeLightsOn,
+        reverseLightsOn: false,
+        camYaw: proj.yaw,
+        camPitch: proj.pitch,
+        hasDriver: true,
+        driverHash,
+      });
+
+      if (visual.lastRenderKey !== renderKey) {
+        visual.lastRenderKey = renderKey;
+        visual.graphics.clear();
+        renderVehicle3D(visual.graphics, {
+          kind: tv.kind,
+          heading: tv.heading,
+          baseColor: tv.color,
+          steeringAngle: tv.steeringAngle,
+          wheelSpinPhase: tv.wheelSpinPhase,
+          pitch: tv.pitch,
+          roll: tv.roll,
+          idleJitterZ: 0,
+          headlightsOn: tv.headlightsOn,
+          brakeLightsOn: tv.brakeLightsOn,
+          reverseLightsOn: false,
+          camYaw: proj.yaw,
+          camPitch: proj.pitch,
+          driver: tv.driverAppearance,
+        });
+      }
+
+      visual.container.position.set(pos.x, pos.y);
+      visual.container.zIndex = tileDepth(tv.x, tv.y, proj, 6.08);
+      visual.container.visible = true;
+    }
+
+    for (const [id, visual] of this.trafficCarVisuals.entries()) {
+      if (!activeIds.has(id)) {
+        this.trafficCarVisuals.delete(id);
+        visual.container.visible = false;
+        visual.lastRenderKey = '';
+        releasePooledVisual(this.trafficCarVisualPool, visual, TRAFFIC_VISUAL_POOL_CAP, (item) => {
+          this.depthLayer.removeChild(item.container);
+          item.container.destroy({ children: true });
+        });
       }
     }
   }
@@ -3995,6 +4301,77 @@ export class IsometricRenderer {
       }
     }
 
+    // On-screen NPC traffic vehicle headlights & taillights via zero-alloc lightPool
+    const trafficVehicles = snapshot.trafficVehicles ?? [];
+    for (let i = 0; i < trafficVehicles.length; i += 1) {
+      const tv = trafficVehicles[i]!;
+      const tvHeadlightStrength = tv.headlightsOn
+        ? Math.max(0.45, Math.min(1, 0.45 + ambientGrade.nightFactor * 0.55))
+        : 0;
+      const tvTailStrength = Math.max(tvHeadlightStrength, tv.brakeLightsOn ? 0.85 : 0);
+      if (tvHeadlightStrength <= 0.04 && tvTailStrength <= 0.04) {
+        continue;
+      }
+      const tvPos = tileToWorld(tv.x, tv.y, 0, proj);
+      if (
+        tvPos.x < viewBounds.minX - 140 ||
+        tvPos.x > viewBounds.maxX + 140 ||
+        tvPos.y < viewBounds.minY - 140 ||
+        tvPos.y > viewBounds.maxY + 140
+      ) {
+        continue;
+      }
+      const tvAnchors = getVehicleLightAnchors(
+        tv.kind,
+        tv.heading,
+        tv.pitch,
+        tv.roll,
+        tvPos.x,
+        tvPos.y,
+        0,
+        proj.yaw,
+        proj.pitch,
+      );
+      if (tvHeadlightStrength > 0.04) {
+        const [hl1, hl2] = tvAnchors.headlights;
+        const beamAngle = tvAnchors.beamAngle;
+        this.lightPool.emit(
+          tex.light_headlight_beam,
+          hl1[0],
+          hl1[1],
+          104,
+          48,
+          0xfef9c3,
+          0.36 * tvHeadlightStrength,
+          0.04,
+          0.5,
+          beamAngle,
+        );
+        this.lightPool.emit(
+          tex.light_headlight_beam,
+          hl2[0],
+          hl2[1],
+          104,
+          48,
+          0xfef9c3,
+          0.36 * tvHeadlightStrength,
+          0.04,
+          0.5,
+          beamAngle,
+        );
+        this.lightPool.emit(tex.light_radial_soft, hl1[0], hl1[1], 18, 18, 0xfffbeb, 0.40 * tvHeadlightStrength);
+        this.lightPool.emit(tex.light_radial_soft, hl2[0], hl2[1], 18, 18, 0xfffbeb, 0.40 * tvHeadlightStrength);
+      }
+      if (tvTailStrength > 0.04) {
+        const [tl1, tl2] = tvAnchors.taillights;
+        const tailColor = tv.brakeLightsOn ? 0xff1f4b : 0xef4444;
+        const tailSize = tv.brakeLightsOn ? 24 : 16;
+        const tailAlpha = tv.brakeLightsOn ? 0.42 : 0.22 * tvTailStrength;
+        this.lightPool.emit(tex.light_radial_soft, tl1[0], tl1[1], tailSize, tailSize, tailColor, tailAlpha);
+        this.lightPool.emit(tex.light_radial_soft, tl2[0], tl2[1], tailSize, tailSize, tailColor, tailAlpha);
+      }
+    }
+
     // Daytime & overcast wet-asphalt sky sheen glints on open road tiles during rain/storm
     if (wetStrength > 0.05) {
       const skySheenAlpha = 0.14 * wetStrength * (1 - ambientGrade.nightFactor * 0.55);
@@ -4384,6 +4761,12 @@ export class IsometricRenderer {
   }
 
   private updateLivingStreetscape(snapshot: GameSnapshot): void {
+    // INV-SIM-01: skip foliage sway & flag redraws when paused (simEffectTime unchanged)
+    if (this.simEffectTime === this.lastWindTime) {
+      return;
+    }
+    this.lastWindTime = this.simEffectTime;
+
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
     const amp =
       weatherKind === 'storm'

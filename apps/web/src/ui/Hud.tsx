@@ -153,21 +153,25 @@ export function Hud({
   onOpenInventory,
   onOpenSettings,
 }: HudProps) {
-  const { clock, player, car, speed, logs, carFuel, currentCityId } = snapshot;
+  const { clock, player, car, speed, logs, carFuel, currentContainingCityId, cityPopulations } = snapshot;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
   const eventLocked = snapshot.activeEvent !== null;
 
-  const prevCityIdRef = useRef<CityId | null>(null);
+  const prevCityIdRef = useRef<CityId | null | undefined>(undefined);
   const [bannerCity, setBannerCity] = useState<CityRegion | null>(null);
 
   useEffect(() => {
-    if (prevCityIdRef.current === null) {
-      prevCityIdRef.current = currentCityId;
+    if (prevCityIdRef.current === undefined) {
+      prevCityIdRef.current = currentContainingCityId;
       return;
     }
-    if (prevCityIdRef.current !== currentCityId) {
-      prevCityIdRef.current = currentCityId;
-      const found = FIXED_CITIES.find((c) => c.id === currentCityId) ?? null;
+    if (prevCityIdRef.current !== currentContainingCityId) {
+      prevCityIdRef.current = currentContainingCityId;
+      if (currentContainingCityId === null) {
+        setBannerCity(null);
+        return;
+      }
+      const found = FIXED_CITIES.find((c) => c.id === currentContainingCityId) ?? null;
       setBannerCity(found);
       if (found) {
         const timer = window.setTimeout(() => setBannerCity(null), 3200);
@@ -175,7 +179,11 @@ export function Hud({
       }
     }
     return undefined;
-  }, [currentCityId]);
+  }, [currentContainingCityId]);
+
+  const bannerCityPopulation = bannerCity
+    ? cityPopulations?.find((c) => c.cityId === bannerCity.id)?.totalResidents
+    : undefined;
 
   const allStatuses: StatusMoodleSpec[] = [
     { id: 'health', label: 'Saúde', icon: '♥', value: player.needs.health },
@@ -305,7 +313,10 @@ export function Hud({
 
       {bannerCity && (
         <div className="city-entry-banner" role="status" aria-live="polite">
-          <span className="city-entry-title">{bannerCity.name}</span>
+          <span className="city-entry-title">
+            {bannerCity.name}
+            {bannerCityPopulation !== undefined ? ` · ${bannerCityPopulation} habitantes` : ''}
+          </span>
           <span className="city-entry-sub">{bannerCity.description}</span>
         </div>
       )}
@@ -321,6 +332,7 @@ export function Hud({
       <MiniMap
         minimap={snapshot.minimap}
         cameraYaw={cameraYaw}
+        inCar={car.inCar}
         visible={minimapVisible}
         disableWorldMap={eventLocked}
         onToggleVisible={onToggleMinimap}
