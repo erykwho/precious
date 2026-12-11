@@ -1,4 +1,4 @@
-import type { GaitState, LocomotionState } from '../entities/types.js';
+import type { CityPopulationSummary, GaitState, LocomotionState } from '../entities/types.js';
 import { findPath, smoothPath } from '../pathfinding/astar.js';
 import { resolvePersonWorldCollision } from '../physics/collision.js';
 import {
@@ -22,17 +22,27 @@ import {
   BuildingKind,
   CardinalFacing,
   CityId,
+  StreetProp,
   StreetPropKind,
   TileCoord,
 } from '../world/types.js';
-import { NpcAppearance, NpcPersona, NpcProfile, getPersonaByIndex } from './personas.js';
+import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
+import {
+  CityPopulationCensus,
+  ResidentRecord,
+  buildCityPopulationCensus,
+} from './population.js';
 
 /** Calm, realistic strolling speed (tiles per real second at 1x) */
 export const NPC_WALK_TILES_PER_REAL_SECOND = 1.05;
 export const NPC_RAIN_HURRY_MULTIPLIER = 1.25;
 export const NPC_STORM_HURRY_MULTIPLIER = 1.45;
 
-const MAX_ACTIVE_NPCS = 18;
+export const MAX_ACTIVE_NPCS = 22;
+export const NPC_SPAWN_RADIUS_TILES = 28;
+export const NPC_DESPAWN_RADIUS_TILES = 36;
+export const MAX_PATHFINDS_PER_STEP = 2;
+
 const ROAM_RADIUS_TILES = 14;
 const ACTIVITY_SEARCH_RADIUS_TILES = 32;
 const ACTIVITY_PATH_MAX_EXPANDED = 800;
@@ -118,6 +128,14 @@ export type NpcActivity =
   | 'visiting_shop'
   | 'plaza_social';
 
+export interface TrafficCarAvoidanceItem {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  speed: number;
+}
+
 export interface NpcAvoidanceContext {
   playerX: number;
   playerY: number;
@@ -127,6 +145,7 @@ export interface NpcAvoidanceContext {
   carVx: number;
   carVy: number;
   carSpeed: number;
+  trafficCars?: ReadonlyArray<TrafficCarAvoidanceItem>;
 }
 
 export interface NpcSnapshot {
@@ -180,6 +199,8 @@ interface PendingNpcDestination {
 
 interface InternalNpc {
   id: string;
+  censusIndex: number;
+  householdSlot: number;
   persona: NpcPersona;
   homeBuildingId: string;
   homeDoorTile: TileCoord;
@@ -237,88 +258,273 @@ function cardinalOffset(facing: CardinalFacing): readonly [number, number] {
   }
 }
 
+interface CityPoiIndex {
+  benchesByCity: Record<CityId, StreetProp[]>;
+  shopsByCity: Record<CityId, BuildingFootprint[]>;
+  plazaLandmarksByCity: Record<CityId, StreetProp[]>;
+}
+
+interface PathfindBudget {
+  used: number;
+  limit: number;
+}
+
 export class NpcManager {
   private readonly seedHash: number;
   private readonly npcs = new Map<string, InternalNpc>();
+  private readonly outdoorPositionsScratch: Array<{ x: number; y: number }> = [];
+  private readonly stepOutdoorPositionsScratch: Array<{ id: string; x: number; y: number }> = [];
+  private census: CityPopulationCensus | null = null;
+  private poiIndex: CityPoiIndex | null = null;
+  private lastStepPathfinds = 0;
 
   constructor(seed: string) {
     this.seedHash = hashSeed(seed);
   }
 
+  private ensureWorldIndex(world: WorldMap): { census: CityPopulationCensus; poiIndex: CityPoiIndex } {
+    if (this.census && this.poiIndex) {
+      return { census: this.census, poiIndex: this.poiIndex };
+    }
+    const fixed = world.getFixedWorldData();
+    this.census = buildCityPopulationCensus(this.seedHash, fixed.buildings);
+
+    const benchesByCity: Record<CityId, StreetProp[]> = {
+      vila_aurora: [],
+      porto_sol: [],
+      serra_verde: [],
+    };
+    const shopsByCity: Record<CityId, BuildingFootprint[]> = {
+      vila_aurora: [],
+      porto_sol: [],
+      serra_verde: [],
+    };
+    const plazaLandmarksByCity: Record<CityId, StreetProp[]> = {
+      vila_aurora: [],
+      porto_sol: [],
+      serra_verde: [],
+    };
+
+    for (const prop of fixed.streetProps) {
+      if (prop.kind === 'bench') {
+        benchesByCity[prop.cityId].push(prop);
+      } else if (PLAZA_LANDMARK_KINDS.has(prop.kind)) {
+        plazaLandmarksByCity[prop.cityId].push(prop);
+      }
+    }
+
+    for (const b of fixed.buildings) {
+      if (SHOP_BUILDING_KINDS.has(b.kind)) {
+        const cityId: CityId = b.cityId ?? getCityAtTile(b.doorTile.tx, b.doorTile.ty).id;
+        shopsByCity[cityId].push(b);
+      }
+    }
+
+    this.poiIndex = { benchesByCity, shopsByCity, plazaLandmarksByCity };
+    return { census: this.census, poiIndex: this.poiIndex };
+  }
+
+  public getPopulationCensus(world: WorldMap): CityPopulationCensus {
+    return this.ensureWorldIndex(world).census;
+  }
+
+  public getLastStepPathfindCount(): number {
+    return this.lastStepPathfinds;
+  }
+
+  public getActiveNpcCount(): number {
+    return this.npcs.size;
+  }
+
+  public getCityPopulations(
+    world: WorldMap,
+    activeDriversByCity?: Readonly<Record<CityId, number>>,
+  ): CityPopulationSummary[] {
+    const { census } = this.ensureWorldIndex(world);
+    const activePedByCity: Record<CityId, number> = {
+      vila_aurora: 0,
+      porto_sol: 0,
+      serra_verde: 0,
+    };
+    for (const npc of this.npcs.values()) {
+      if (npc.activity !== 'at_home') {
+        activePedByCity[npc.homeCityId] += 1;
+      }
+    }
+    const cityOrder: ReadonlyArray<CityId> = ['vila_aurora', 'porto_sol', 'serra_verde'];
+    return cityOrder.map((cityId) => ({
+      cityId,
+      totalResidents: census.totalByCity[cityId],
+      activePedestrians: activePedByCity[cityId],
+      activeDrivers: activeDriversByCity ? activeDriversByCity[cityId] : 0,
+    }));
+  }
+
   /**
-   * Ensures every neighbor house in the nearby chunks has its resident NPC spawned,
-   * and trims distant NPCs to keep mobile simulation lightweight.
+   * Deterministic daytime wake scattering: spreads waking household members across
+   * nearby walkable outdoor `sidewalk` / `park` tiles within 7 tiles of home and
+   * safely inside `(NPC_DESPAWN_RADIUS_TILES - 2)` of the player so waking never
+   * exceeds LOD hysteresis.
+   */
+  private pickWakeTile(
+    world: WorldMap,
+    record: ResidentRecord,
+    hour: number,
+    playerTx: number,
+    playerTy: number,
+    occupiedTiles: Set<string>,
+  ): TileCoord {
+    const door = record.homeDoorTile;
+    const doorKey = `${door.tx},${door.ty}`;
+    if (record.householdSlot === 0 && !occupiedTiles.has(doorKey)) {
+      occupiedTiles.add(doorKey);
+      return { tx: door.tx, ty: door.ty };
+    }
+
+    const hourBucket = Math.floor((Number.isFinite(hour) ? hour : 8) * 4);
+    const rng = createPrng(
+      hashCoords(this.seedHash ^ 0x51a3, record.censusIndex * 17 + hourBucket, door.tx * 31 + door.ty),
+    );
+    const scatterRadius = record.householdSlot === 0 ? 4 : 10;
+    const maxPlayerDistSq = (NPC_DESPAWN_RADIUS_TILES - 2) * (NPC_DESPAWN_RADIUS_TILES - 2);
+
+    for (let attempt = 0; attempt < 18; attempt += 1) {
+      const ox = Math.floor((rng() * 2 - 1) * scatterRadius);
+      const oy = Math.floor((rng() * 2 - 1) * scatterRadius);
+      const tx = door.tx + ox;
+      const ty = door.ty + oy;
+      const pdx = tx - playerTx;
+      const pdy = ty - playerTy;
+      const pDistSq = pdx * pdx + pdy * pdy;
+      if (pDistSq > maxPlayerDistSq || pDistSq < 16) {
+        continue;
+      }
+      const key = `${tx},${ty}`;
+      if (occupiedTiles.has(key)) {
+        continue;
+      }
+      const tileKind = world.getTile(tx, ty);
+      if (
+        (tileKind === 'sidewalk' || tileKind === 'park') &&
+        world.isWalkable(tx, ty) &&
+        !world.isInteriorTile(tx, ty)
+      ) {
+        occupiedTiles.add(key);
+        return { tx, ty };
+      }
+    }
+
+    occupiedTiles.add(doorKey);
+    return { tx: door.tx, ty: door.ty };
+  }
+
+  /**
+   * 2-tier proximity LOD with hysteresis:
+   * - Tier 0 (Dormant): all 980 residents stored as compact metadata, zero per-frame CPU.
+   * - Tier 1 (Active): capped at MAX_ACTIVE_NPCS (22), spawn radius 28 tiles, despawn radius 36 tiles.
+   *   Never despawns an NPC currently in dialogue (`activity === 'talking'`).
    */
   public syncNearbyResidents(world: WorldMap, playerTx: number, playerTy: number, hour: number): void {
-    const chunks = world.getChunksInRadius(playerTx, playerTy, 1);
-    const nearbyHouses: BuildingFootprint[] = [];
+    const { census } = this.ensureWorldIndex(world);
 
-    for (const chunk of chunks) {
-      for (const b of chunk.buildings) {
-        if (b.kind === 'neighbor_house') {
-          nearbyHouses.push(b);
-        }
-      }
-    }
-
-    // Prioritize houses closest to the player
-    nearbyHouses.sort((a, b) => {
-      const da = Math.hypot(a.doorTile.tx - playerTx, a.doorTile.ty - playerTy);
-      const db = Math.hypot(b.doorTile.tx - playerTx, b.doorTile.ty - playerTy);
-      return da - db;
-    });
-
-    const keepIds = new Set<string>();
-    const selected = nearbyHouses.slice(0, MAX_ACTIVE_NPCS);
-
-    for (const house of selected) {
-      const npcId = `resident:${house.id}`;
-      keepIds.add(npcId);
-
-      if (!this.npcs.has(npcId)) {
-        const personaIdx = Math.abs(hashCoords(this.seedHash, house.minTx, house.minTy)) % 100;
-        const persona = getPersonaByIndex(personaIdx);
-        const rng = createPrng(hashCoords(this.seedHash ^ 0x51a3, house.minTx, house.minTy));
-        const isNight = hour >= 22 || hour < 6.5;
-
-        // Start daytime NPCs right outside their home door with a staggered idle timer
-        const startX = house.doorTile.tx;
-        const startY = house.doorTile.ty;
-        const homeCityId: CityId =
-          house.cityId ?? getCityAtTile(house.doorTile.tx, house.doorTile.ty).id;
-
-        this.npcs.set(npcId, {
-          id: npcId,
-          persona,
-          homeBuildingId: house.id,
-          homeDoorTile: { ...house.doorTile },
-          homeCityId,
-          x: startX,
-          y: startY,
-          tileX: startX,
-          tileY: startY,
-          facingDir: 'SE',
-          locomotion: createLocomotionState(facingDirectionToAngle('SE')),
-          activity: isNight ? 'at_home' : 'idle',
-          path: [],
-          idleRemainingSec: 1.5 + rng() * 5,
-          stuckTimerSec: 0,
-          decisionCounter: 1,
-          pendingDest: null,
-          alertTimer: 0,
-          alertSourceX: startX,
-          alertSourceY: startY,
-          nodTimer: 0,
-          nodCooldown: 0,
-        });
-      }
-    }
-
-    // Remove NPCs from faraway chunks (unless currently talking)
+    // 1. Hysteresis despawn: only drop active NPCs beyond DESPAWN_RADIUS_TILES (unless talking)
+    const despawnSq = NPC_DESPAWN_RADIUS_TILES * NPC_DESPAWN_RADIUS_TILES;
     for (const [id, npc] of this.npcs.entries()) {
-      if (!keepIds.has(id) && npc.activity !== 'talking') {
+      if (npc.activity === 'talking') {
+        continue;
+      }
+      const dx = npc.x - playerTx;
+      const dy = npc.y - playerTy;
+      if (dx * dx + dy * dy > despawnSq) {
         this.npcs.delete(id);
       }
+    }
+
+    if (this.npcs.size >= MAX_ACTIVE_NPCS) {
+      return;
+    }
+
+    // 2. Gather dormant candidates whose homeDoorTile is within SPAWN_RADIUS_TILES
+    const spawnSq = NPC_SPAWN_RADIUS_TILES * NPC_SPAWN_RADIUS_TILES;
+    const candidates: Array<{ record: ResidentRecord; distSq: number }> = [];
+    for (const record of census.residents) {
+      if (this.npcs.has(record.residentId)) {
+        continue;
+      }
+      const dx = record.homeDoorTile.tx - playerTx;
+      const dy = record.homeDoorTile.ty - playerTy;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= spawnSq) {
+        candidates.push({ record, distSq: dSq });
+      }
+    }
+
+    if (candidates.length === 0) {
+      return;
+    }
+
+    // Prioritize closer homes and lower household slots (so curated slot-0 neighbors appear first)
+    candidates.sort((a, b) => {
+      if (a.record.householdSlot !== b.record.householdSlot) {
+        // Interleave slot 0 first, then closer distance
+        const aSlotTier = a.record.householdSlot === 0 ? 0 : 1;
+        const bSlotTier = b.record.householdSlot === 0 ? 0 : 1;
+        if (aSlotTier !== bSlotTier) {
+          return aSlotTier - bSlotTier;
+        }
+      }
+      if (a.distSq !== b.distSq) {
+        return a.distSq - b.distSq;
+      }
+      if (a.record.householdSlot !== b.record.householdSlot) {
+        return a.record.householdSlot - b.record.householdSlot;
+      }
+      return a.record.censusIndex - b.record.censusIndex;
+    });
+
+    const occupiedTiles = new Set<string>();
+    for (const npc of this.npcs.values()) {
+      occupiedTiles.add(`${npc.tileX},${npc.tileY}`);
+    }
+
+    const isNight = hour >= 22 || hour < 6.5;
+    const slotsToFill = MAX_ACTIVE_NPCS - this.npcs.size;
+
+    for (let i = 0; i < candidates.length && i < slotsToFill; i += 1) {
+      const record = candidates[i]!.record;
+      const rng = createPrng(
+        hashCoords(this.seedHash ^ 0x51a3, record.homeDoorTile.tx, record.homeDoorTile.ty + record.householdSlot * 13),
+      );
+      const wakeTile = isNight
+        ? { tx: record.homeDoorTile.tx, ty: record.homeDoorTile.ty }
+        : this.pickWakeTile(world, record, hour, playerTx, playerTy, occupiedTiles);
+
+      this.npcs.set(record.residentId, {
+        id: record.residentId,
+        censusIndex: record.censusIndex,
+        householdSlot: record.householdSlot,
+        persona: record.persona,
+        homeBuildingId: record.homeBuildingId,
+        homeDoorTile: { ...record.homeDoorTile },
+        homeCityId: record.cityId,
+        x: wakeTile.tx,
+        y: wakeTile.ty,
+        tileX: wakeTile.tx,
+        tileY: wakeTile.ty,
+        facingDir: 'SE',
+        locomotion: createLocomotionState(facingDirectionToAngle('SE')),
+        activity: isNight ? 'at_home' : 'idle',
+        path: [],
+        idleRemainingSec: 1.5 + rng() * 5,
+        stuckTimerSec: 0,
+        decisionCounter: 1,
+        pendingDest: null,
+        alertTimer: 0,
+        alertSourceX: wakeTile.tx,
+        alertSourceY: wakeTile.ty,
+        nodTimer: 0,
+        nodCooldown: 0,
+      });
     }
   }
 
@@ -329,19 +535,32 @@ export class NpcManager {
     weather?: WeatherState,
     avoidance?: NpcAvoidanceContext,
   ): void {
+    this.ensureWorldIndex(world);
+
     const isNight = hour >= 22 || hour < 6.5;
     const weatherKind = weather?.kind ?? 'clear';
     const isRain = weatherKind === 'rain';
     const isStorm = weatherKind === 'storm';
     const shouldShelter = isNight || isRain || isStorm;
+    const pathBudget: PathfindBudget = { used: 0, limit: MAX_PATHFINDS_PER_STEP };
 
-    // Pre-snapshot outdoor NPC positions for deterministic order-independent separation
-    const outdoorPositions: Array<{ id: string; x: number; y: number }> = [];
+    // Pre-snapshot outdoor NPC positions into reusable scratch buffer for deterministic separation
+    let outdoorCount = 0;
     for (const n of this.npcs.values()) {
       if (n.activity !== 'at_home') {
-        outdoorPositions.push({ id: n.id, x: n.x, y: n.y });
+        const slot = this.stepOutdoorPositionsScratch[outdoorCount];
+        if (slot) {
+          slot.id = n.id;
+          slot.x = n.x;
+          slot.y = n.y;
+        } else {
+          this.stepOutdoorPositionsScratch.push({ id: n.id, x: n.x, y: n.y });
+        }
+        outdoorCount += 1;
       }
     }
+    this.stepOutdoorPositionsScratch.length = outdoorCount;
+    const outdoorPositions = this.stepOutdoorPositionsScratch;
 
     for (const npc of this.npcs.values()) {
       if (npc.activity === 'talking') {
@@ -388,7 +607,7 @@ export class NpcManager {
         }
       }
 
-      // Weather reaction: outdoor NPCs hurry home when rain or storm hits
+      // Weather reaction: outdoor NPCs hurry home when rain or storm hits (budgeted)
       if (isRain || isStorm) {
         if (npc.path.length > 0 && !npc.pendingDest?.goingHome) {
           npc.seatFacing = undefined;
@@ -400,26 +619,29 @@ export class NpcManager {
             npc.activity = 'at_home';
             continue;
           }
-          const pathHome = this.computeSmoothNpcPath(
-            world,
-            npc,
-            npc.homeDoorTile,
-            HOME_PATH_MAX_EXPANDED,
-          );
-          if (pathHome.length > 0) {
-            npc.path = pathHome;
-            npc.stuckTimerSec = 0;
-            npc.activity = 'walking';
-            npc.pendingDest = {
-              arrivalActivity: 'idle',
-              durationSec: 2,
-              goingHome: true,
-            };
-          } else {
-            npc.path = [];
-            npc.pendingDest = null;
-            npc.activity = 'idle';
-            npc.idleRemainingSec = isStorm ? 0.25 : 0.75;
+          if (pathBudget.used < pathBudget.limit) {
+            pathBudget.used += 1;
+            const pathHome = this.computeSmoothNpcPath(
+              world,
+              npc,
+              npc.homeDoorTile,
+              HOME_PATH_MAX_EXPANDED,
+            );
+            if (pathHome.length > 0) {
+              npc.path = pathHome;
+              npc.stuckTimerSec = 0;
+              npc.activity = 'walking';
+              npc.pendingDest = {
+                arrivalActivity: 'idle',
+                durationSec: 2,
+                goingHome: true,
+              };
+            } else {
+              npc.path = [];
+              npc.pendingDest = null;
+              npc.activity = 'idle';
+              npc.idleRemainingSec = isStorm ? 0.25 : 0.75;
+            }
           }
         } else if (npc.path.length === 0) {
           npc.idleRemainingSec = Math.min(npc.idleRemainingSec, isStorm ? 0.25 : 0.75);
@@ -433,7 +655,15 @@ export class NpcManager {
               ? NPC_STORM_HURRY_MULTIPLIER
               : NPC_RAIN_HURRY_MULTIPLIER
             : 1;
-        this.advanceNpcMovement(world, npc, effectiveDt, speedMultiplier, outdoorPositions, avoidance);
+        this.advanceNpcMovement(
+          world,
+          npc,
+          effectiveDt,
+          speedMultiplier,
+          outdoorPositions,
+          avoidance,
+          pathBudget,
+        );
         if (npc.path.length === 0) {
           npc.stuckTimerSec = 0;
           if (
@@ -486,6 +716,12 @@ export class NpcManager {
         continue;
       }
 
+      // Respect per-step A* pathfinding budget so rain/city transitions never spike frames
+      if (pathBudget.used >= pathBudget.limit) {
+        npc.idleRemainingSec = 0.25;
+        continue;
+      }
+
       npc.decisionCounter += 1;
       npc.activity = 'idle';
       npc.seatFacing = undefined;
@@ -498,6 +734,7 @@ export class NpcManager {
           npc.locomotion = createLocomotionState(npc.locomotion.facingAngle);
           npc.pendingDest = null;
         } else {
+          pathBudget.used += 1;
           const pathHome = this.computeSmoothNpcPath(
             world,
             npc,
@@ -532,8 +769,8 @@ export class NpcManager {
       const rng = createPrng(
         hashCoords(
           this.seedHash ^ 0x6c4b,
-          npc.homeDoorTile.tx * 37 + npc.decisionCounter * 13,
-          npc.homeDoorTile.ty * 23 + npc.tileX,
+          npc.homeDoorTile.tx * 37 + npc.decisionCounter * 13 + npc.censusIndex * 7,
+          npc.homeDoorTile.ty * 23 + npc.tileX + npc.householdSlot * 29,
         ),
       );
       const weights = getRoutineWeights(hour);
@@ -549,6 +786,7 @@ export class NpcManager {
       }
 
       if (pick) {
+        pathBudget.used += 1;
         const path = this.computeSmoothNpcPath(
           world,
           npc,
@@ -565,8 +803,13 @@ export class NpcManager {
       }
 
       // Fallback or stroll choice (with evening homeward bias)
+      if (pathBudget.used >= pathBudget.limit) {
+        npc.idleRemainingSec = 0.25;
+        continue;
+      }
       const dest = this.pickStrollDestination(world, npc, weights.eveningHomewardBias);
       if (dest) {
+        pathBudget.used += 1;
         const path = this.computeSmoothNpcPath(world, npc, dest);
         if (path.length > 0) {
           npc.path = path;
@@ -578,6 +821,8 @@ export class NpcManager {
       }
       npc.idleRemainingSec = 4;
     }
+
+    this.lastStepPathfinds = pathBudget.used;
   }
 
   /**
@@ -657,14 +902,17 @@ export class NpcManager {
     // 1. NPC-NPC Separation
     if (sepScale > 0) {
       const sepRadius = 0.9;
-      for (const other of outdoorPositions) {
+      const sepRadiusSq = sepRadius * sepRadius;
+      for (let idx = 0; idx < outdoorPositions.length; idx += 1) {
+        const other = outdoorPositions[idx]!;
         if (other.id === npc.id) {
           continue;
         }
         const dx = npc.x - other.x;
         const dy = npc.y - other.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < sepRadius) {
+        const distSq = dx * dx + dy * dy;
+        if (distSq < sepRadiusSq) {
+          const dist = Math.sqrt(distSq);
           if (dist > 1e-4) {
             const weight = ((sepRadius - dist) / sepRadius) * 1.4 * sepScale;
             avoidVx += (dx / dist) * weight;
@@ -681,59 +929,88 @@ export class NpcManager {
       // 2. NPC-Player Yielding & Head Look
       const pDx = npc.x - avoidance.playerX;
       const pDy = npc.y - avoidance.playerY;
-      const pDist = Math.hypot(pDx, pDy);
-      if (pDist < 3.5 && pDist > 1e-3) {
-        lookTargetAngle = Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x);
-      }
-      if (sepScale > 0 && !avoidance.playerInCar && pDist < 0.85) {
-        if (pDist > 1e-4) {
-          const weight = ((0.85 - pDist) / 0.85) * 1.15 * sepScale;
-          avoidVx += (pDx / pDist) * weight;
-          avoidVy += (pDy / pDist) * weight;
-        } else {
-          avoidVx += 0.8 * sepScale;
+      const pDistSq = pDx * pDx + pDy * pDy;
+      if (pDistSq < 3.5 * 3.5) {
+        const pDist = Math.sqrt(pDistSq);
+        if (pDist > 1e-3) {
+          lookTargetAngle = Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x);
+        }
+        if (sepScale > 0 && !avoidance.playerInCar && pDist < 0.85) {
+          if (pDist > 1e-4) {
+            const weight = ((0.85 - pDist) / 0.85) * 1.15 * sepScale;
+            avoidVx += (pDx / pDist) * weight;
+            avoidVy += (pDy / pDist) * weight;
+          } else {
+            avoidVx += 0.8 * sepScale;
+          }
         }
       }
 
-      // 3. NPC-Car Projected Trajectory Evasion
-      const carAbsSpeed = Math.abs(avoidance.carSpeed);
-      const cVelLen = Math.hypot(avoidance.carVx, avoidance.carVy);
-      if (carAbsSpeed > 0.5 && cVelLen > 0.1) {
-        const cUx = avoidance.carVx / cVelLen;
-        const cUy = avoidance.carVy / cVelLen;
+      // 3. NPC-Car Projected Trajectory Evasion (player car + NPC-driven traffic cars)
+      const trafficCars = avoidance.trafficCars;
+      const totalCars = 1 + (trafficCars ? trafficCars.length : 0);
+      for (let cIdx = 0; cIdx < totalCars; cIdx += 1) {
+        let carX: number;
+        let carY: number;
+        let carVx: number;
+        let carVy: number;
+        let carSpeed: number;
+        if (cIdx === 0) {
+          carX = avoidance.carX;
+          carY = avoidance.carY;
+          carVx = avoidance.carVx;
+          carVy = avoidance.carVy;
+          carSpeed = avoidance.carSpeed;
+        } else {
+          const tc = trafficCars![cIdx - 1]!;
+          carX = tc.x;
+          carY = tc.y;
+          carVx = tc.vx;
+          carVy = tc.vy;
+          carSpeed = tc.speed;
+        }
+        const carAbsSpeed = Math.abs(carSpeed);
+        if (carAbsSpeed <= 0.5) {
+          continue;
+        }
+        const relX = npc.x - carX;
+        const relY = npc.y - carY;
+        const distToCarSq = relX * relX + relY * relY;
+        if (distToCarSq >= 25.0) {
+          continue;
+        }
+        const cVelLen = Math.hypot(carVx, carVy);
+        if (cVelLen <= 0.1) {
+          continue;
+        }
+        const distToCar = Math.sqrt(distToCarSq);
+        const cUx = carVx / cVelLen;
+        const cUy = carVy / cVelLen;
         const lookahead = Math.min(4.5, carAbsSpeed * 1.2);
-        const relX = npc.x - avoidance.carX;
-        const relY = npc.y - avoidance.carY;
-        const distToCar = Math.hypot(relX, relY);
+        const proj = Math.max(0, Math.min(lookahead, relX * cUx + relY * cUy));
+        const closestX = carX + cUx * proj;
+        const closestY = carY + cUy * proj;
+        const offX = npc.x - closestX;
+        const offY = npc.y - closestY;
+        const distToSegSq = offX * offX + offY * offY;
 
-        if (distToCar < 4.5) {
-          const proj = Math.max(0, Math.min(lookahead, relX * cUx + relY * cUy));
-          const closestX = avoidance.carX + cUx * proj;
-          const closestY = avoidance.carY + cUy * proj;
-          const offX = npc.x - closestX;
-          const offY = npc.y - closestY;
-          const distToSeg = Math.hypot(offX, offY);
+        const canDisplace = isWalking || npc.activity === 'idle' || distToCar < 1.2;
 
-          const canDisplace =
-            isWalking ||
-            npc.activity === 'idle' ||
-            distToCar < 1.2;
+        if (distToSegSq < 1.6 * 1.6 && canDisplace) {
+          // Lateral normal pointing away from car centerline
+          const cross = cUx * relY - cUy * relX;
+          const sideSign = cross >= 0 ? 1 : -1;
+          const latX = -cUy * sideSign;
+          const latY = cUx * sideSign;
+          const awayLen = distToCar > 1e-4 ? distToCar : 1;
+          const awayX = relX / awayLen;
+          const awayY = relY / awayLen;
 
-          if (distToSeg < 1.6 && canDisplace) {
-            // Lateral normal pointing away from car centerline
-            const cross = cUx * relY - cUy * relX;
-            const sideSign = cross >= 0 ? 1 : -1;
-            const latX = -cUy * sideSign;
-            const latY = cUx * sideSign;
-            const awayLen = distToCar > 1e-4 ? distToCar : 1;
-            const awayX = relX / awayLen;
-            const awayY = relY / awayLen;
-
-            avoidVx = latX * 3.1 + awayX * 0.7;
-            avoidVy = latY * 3.1 + awayY * 0.7;
-            isEvadingCar = true;
-            lookTargetAngle = Math.atan2(avoidance.carY - npc.y, avoidance.carX - npc.x);
-          }
+          avoidVx = latX * 3.1 + awayX * 0.7;
+          avoidVy = latY * 3.1 + awayY * 0.7;
+          isEvadingCar = true;
+          lookTargetAngle = Math.atan2(carY - npc.y, carX - npc.x);
+          break;
         }
       }
     }
@@ -848,6 +1125,7 @@ export class NpcManager {
     speedMultiplier: number,
     outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
     avoidance: NpcAvoidanceContext | undefined,
+    pathBudget: PathfindBudget,
   ): void {
     const baseSpeed = NPC_WALK_TILES_PER_REAL_SECOND * speedMultiplier;
     const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle } = this.computeLocalAvoidance(
@@ -914,11 +1192,12 @@ export class NpcManager {
       return;
     }
 
-    // Stuck recovery if avoidance pushed NPC behind a corner
+    // Stuck recovery if avoidance pushed NPC behind a corner (respects per-step A* budget)
     if (npc.path.length > 0 && !isEvadingCar) {
       if (res.distanceTraveled < 0.02 * effectiveDt) {
         npc.stuckTimerSec += effectiveDt;
-        if (npc.stuckTimerSec > 1.5) {
+        if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
+          pathBudget.used += 1;
           const finalGoal = npc.path[npc.path.length - 1]!;
           const replanned = this.computeSmoothNpcPath(
             world,
@@ -940,7 +1219,12 @@ export class NpcManager {
     npc: InternalNpc,
     rng: () => number,
   ): DestinationPick | null {
-    const fixed = world.getFixedWorldData();
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const cityBenches = poiIndex.benchesByCity[npc.homeCityId];
+    if (cityBenches.length === 0) {
+      return null;
+    }
+
     const occupiedSeats = new Set<string>();
     for (const other of this.npcs.values()) {
       if (other.id === npc.id) {
@@ -960,10 +1244,7 @@ export class NpcManager {
       label?: string;
     }> = [];
 
-    for (const prop of fixed.streetProps) {
-      if (prop.kind !== 'bench' || prop.cityId !== npc.homeCityId) {
-        continue;
-      }
+    for (const prop of cityBenches) {
       if (
         Math.hypot(prop.tx - npc.homeDoorTile.tx, prop.ty - npc.homeDoorTile.ty) >
         ACTIVITY_SEARCH_RADIUS_TILES
@@ -1032,13 +1313,14 @@ export class NpcManager {
     rng: () => number,
     preferredKinds?: ReadonlySet<BuildingKind>,
   ): DestinationPick | null {
-    const fixed = world.getFixedWorldData();
-    const candidates: BuildingFootprint[] = [];
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const cityShops = poiIndex.shopsByCity[npc.homeCityId];
+    if (cityShops.length === 0) {
+      return null;
+    }
 
-    for (const b of fixed.buildings) {
-      if (!SHOP_BUILDING_KINDS.has(b.kind) || b.cityId !== npc.homeCityId) {
-        continue;
-      }
+    const candidates: BuildingFootprint[] = [];
+    for (const b of cityShops) {
       const { tx, ty } = b.doorTile;
       if (tx === npc.tileX && ty === npc.tileY) {
         continue;
@@ -1084,13 +1366,12 @@ export class NpcManager {
     npc: InternalNpc,
     rng: () => number,
   ): DestinationPick | null {
-    const fixed = world.getFixedWorldData();
-    const landmarks = fixed.streetProps.filter(
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const cityLandmarks = poiIndex.plazaLandmarksByCity[npc.homeCityId];
+    const landmarks = cityLandmarks.filter(
       (p) =>
-        PLAZA_LANDMARK_KINDS.has(p.kind) &&
-        p.cityId === npc.homeCityId &&
         Math.hypot(p.tx - npc.homeDoorTile.tx, p.ty - npc.homeDoorTile.ty) <=
-          ACTIVITY_SEARCH_RADIUS_TILES,
+        ACTIVITY_SEARCH_RADIUS_TILES,
     );
 
     if (landmarks.length === 0) {
@@ -1139,8 +1420,8 @@ export class NpcManager {
     const rng = createPrng(
       hashCoords(
         this.seedHash ^ 0x2f1d,
-        npc.homeDoorTile.tx * 31 + npc.decisionCounter,
-        npc.homeDoorTile.ty * 17,
+        npc.homeDoorTile.tx * 31 + npc.decisionCounter + npc.censusIndex * 11,
+        npc.homeDoorTile.ty * 17 + npc.householdSlot * 23,
       ),
     );
 
@@ -1228,6 +1509,29 @@ export class NpcManager {
       npc.activity = 'idle';
       npc.idleRemainingSec = 2.5;
     }
+  }
+
+  /**
+   * Returns a reusable scratch array of outdoor NPC positions (`{ x, y }`).
+   * Zero per-call allocation — callers must consume before the next call.
+   */
+  public getOutdoorPositions(): ReadonlyArray<{ x: number; y: number }> {
+    let count = 0;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home') {
+        continue;
+      }
+      const slot = this.outdoorPositionsScratch[count];
+      if (slot) {
+        slot.x = npc.x;
+        slot.y = npc.y;
+      } else {
+        this.outdoorPositionsScratch.push({ x: npc.x, y: npc.y });
+      }
+      count += 1;
+    }
+    this.outdoorPositionsScratch.length = count;
+    return this.outdoorPositionsScratch;
   }
 
   public getSnapshots(): NpcSnapshot[] {

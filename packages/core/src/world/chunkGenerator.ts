@@ -15,6 +15,7 @@ import {
   WORLD_SIZE_TILES,
   chunkKey,
   getEdgeKeyBetween,
+  isDrivableRoadTile,
   isEdgeBlockingMovement,
   isFurnitureBlockingMovement,
   isInteriorFloorTile,
@@ -44,15 +45,21 @@ export function generateChunk(_seed: string, cx: number, cy: number): Chunk {
 }
 
 /**
- * Fixed 3-city open-world map (Vila Aurora, Porto Sol, Serra Verde) sliced into 24x24 chunks.
+ * Fixed 3-city open-world map (Vila Aurora, Porto Sol, Serra Verde) sliced lazily into 24x24 chunks.
  */
 export class WorldMap {
   public readonly seed: string;
   private readonly cache = new Map<string, Chunk>();
+  private readonly edgeOverrides = new Map<string, TileEdges>();
+  private readonly edgeOverridesByChunk = new Map<string, Set<string>>();
   private readonly fixed = getFixedWorld();
 
   constructor(seed: string) {
     this.seed = seed;
+  }
+
+  public getLoadedChunkCount(): number {
+    return this.cache.size;
   }
 
   public getChunk(cx: number, cy: number): Chunk {
@@ -62,6 +69,15 @@ export class WorldMap {
       return existing;
     }
     const generated = generateChunk(this.seed, cx, cy);
+    const chunkOverrides = this.edgeOverridesByChunk.get(key);
+    if (chunkOverrides) {
+      for (const tKey of chunkOverrides) {
+        const override = this.edgeOverrides.get(tKey);
+        if (override) {
+          generated.edges[tKey] = { ...override };
+        }
+      }
+    }
     this.cache.set(key, generated);
     return generated;
   }
@@ -77,10 +93,12 @@ export class WorldMap {
     if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return EMPTY_TILE_EDGES as TileEdges;
     }
-    const cx = tileToChunkCoord(tx);
-    const cy = tileToChunkCoord(ty);
-    const chunk = this.getChunk(cx, cy);
-    return chunk.edges[tileKey(tx, ty)] ?? (EMPTY_TILE_EDGES as TileEdges);
+    const tKey = tileKey(tx, ty);
+    const overridden = this.edgeOverrides.get(tKey);
+    if (overridden) {
+      return overridden;
+    }
+    return this.fixed.edges[tKey] ?? (EMPTY_TILE_EDGES as TileEdges);
   }
 
   /**
@@ -106,6 +124,30 @@ export class WorldMap {
     }
     // Moving east: check west edge of (toTx, toTy)
     return this.getTileEdges(toTx, toTy).west;
+  }
+
+  private mutateTileEdge(ownerTx: number, ownerTy: number, side: 'north' | 'west', kind: EdgeKind): string {
+    const tKey = tileKey(ownerTx, ownerTy);
+    const current = this.edgeOverrides.get(tKey) ?? this.fixed.edges[tKey];
+    const updated: TileEdges = current
+      ? { north: current.north, west: current.west }
+      : { north: 'none', west: 'none' };
+    updated[side] = kind;
+    this.edgeOverrides.set(tKey, updated);
+
+    const cKey = chunkKey(tileToChunkCoord(ownerTx), tileToChunkCoord(ownerTy));
+    let bucket = this.edgeOverridesByChunk.get(cKey);
+    if (!bucket) {
+      bucket = new Set<string>();
+      this.edgeOverridesByChunk.set(cKey, bucket);
+    }
+    bucket.add(tKey);
+
+    const cachedChunk = this.cache.get(cKey);
+    if (cachedChunk) {
+      cachedChunk.edges[tKey] = { ...updated };
+    }
+    return `${tKey}:${side}`;
   }
 
   public setEdgeBetween(
@@ -143,14 +185,7 @@ export class WorldMap {
       side = 'west';
     }
 
-    const cx = tileToChunkCoord(ownerTx);
-    const cy = tileToChunkCoord(ownerTy);
-    const chunk = this.getChunk(cx, cy);
-    const tKey = tileKey(ownerTx, ownerTy);
-    const existing = chunk.edges[tKey] ?? { north: 'none', west: 'none' };
-    existing[side] = kind;
-    chunk.edges[tKey] = existing;
-    return `${tKey}:${side}`;
+    return this.mutateTileEdge(ownerTx, ownerTy, side, kind);
   }
 
   public getEdgeByKey(key: string): EdgeKind {
@@ -166,11 +201,7 @@ export class WorldMap {
     if (!parsed) {
       return false;
     }
-    const chunk = this.getChunk(tileToChunkCoord(parsed.tx), tileToChunkCoord(parsed.ty));
-    const tKey = tileKey(parsed.tx, parsed.ty);
-    const existing = chunk.edges[tKey] ?? { north: 'none', west: 'none' };
-    existing[parsed.side] = kind;
-    chunk.edges[tKey] = existing;
+    this.mutateTileEdge(parsed.tx, parsed.ty, parsed.side, kind);
     return true;
   }
 
@@ -425,7 +456,7 @@ export class WorldMap {
       Number.isInteger(tx) &&
       Number.isInteger(ty) &&
       isInsideFixedWorld(tx, ty) &&
-      this.getTile(tx, ty) === 'road' &&
+      isDrivableRoadTile(this.getTile(tx, ty)) &&
       this.isWalkable(tx, ty)
     );
   }

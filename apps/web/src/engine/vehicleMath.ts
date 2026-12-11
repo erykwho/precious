@@ -548,26 +548,30 @@ export function getVehicleFootprintCorners(
 }
 
 /**
- * Computes exact world-space light, reflection, tailpipe, and rear-wheel anchors for the player car
- * so M3 lightPool beams/halos and M4 exhaust/tire effects align pixel-for-pixel across all 360° & camera angles.
+ * Computes exact world-space light, reflection, tailpipe, and rear-wheel anchors for ANY
+ * 360° vehicle archetype (`player_sedan`, `sedan`, `taxi`, `pickup`, `van`, `delivery_truck`)
+ * so M3 lightPool beams/halos and M4 exhaust/tire effects align pixel-for-pixel across all camera angles.
  */
-export function getPlayerCarLightAnchors(
-  car: CarState,
+export function getVehicleLightAnchors(
+  kind: VehicleVisualKind,
+  heading: number,
+  pitch: number,
+  roll: number,
   worldX: number,
   worldY: number,
   idleJitterZ = 0,
   camYaw: number = DEFAULT_YAW,
   camPitch: number = DEFAULT_PITCH,
 ): VehicleLightAnchors {
-  const spec = VEHICLE_SPECS.player_sedan;
-  const basis = createVehicleBasis(car.heading, camYaw, camPitch);
+  const spec = VEHICLE_SPECS[kind];
+  const basis = createVehicleBasis(heading, camYaw, camPitch);
   const wx = safeNum(worldX, 0);
   const wy = safeNum(worldY, 0);
-  const pitch = safeNum(car.pitch, 0);
-  const roll = safeNum(car.roll, 0);
+  const safePitch = safeNum(pitch, 0);
+  const safeRoll = safeNum(roll, 0);
 
   const worldPt = (l: number, w: number, z: number, jitter = idleJitterZ): [number, number] => {
-    const [dx, dy] = projectLocal3D(basis, l, w, z, pitch, roll, spec.halfL, spec.halfW, jitter);
+    const [dx, dy] = projectLocal3D(basis, l, w, z, safePitch, safeRoll, spec.halfL, spec.halfW, jitter);
     return [wx + dx, wy + dy];
   };
 
@@ -598,6 +602,30 @@ export function getPlayerCarLightAnchors(
     rearRoad,
     rearWheelsWorld: [rwLeft, rwRight],
   };
+}
+
+/**
+ * Backward-compatible wrapper computing world-space light anchors for the player's sedan.
+ */
+export function getPlayerCarLightAnchors(
+  car: CarState,
+  worldX: number,
+  worldY: number,
+  idleJitterZ = 0,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
+): VehicleLightAnchors {
+  return getVehicleLightAnchors(
+    'player_sedan',
+    car.heading,
+    car.pitch,
+    car.roll,
+    worldX,
+    worldY,
+    idleJitterZ,
+    camYaw,
+    camPitch,
+  );
 }
 
 // ---------------------------------------------------------------------------

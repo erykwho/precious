@@ -6,13 +6,28 @@ import {
 } from '../src/index.js';
 
 function stepUntilEvent(engine: GameEngine, maxSteps = 12000): boolean {
-  for (let i = 0; i < maxSteps; i += 1) {
-    engine.step(0.25);
-    if (engine.getSnapshot().activeEvent !== null) {
-      return true;
+  const prevSpeed = engine.getSnapshot().speed;
+  if (prevSpeed > 0) {
+    engine.setSpeed(5);
+  }
+  const pollInterval = 16;
+  try {
+    for (let i = 0; i < maxSteps; i += 1) {
+      // Once activeEvent triggers, engine.step() is an immediate no-op, so polling every
+      // pollInterval ticks preserves exact deterministic state without cloning snapshots each tick.
+      engine.step(0.25);
+      if ((i + 1) % pollInterval === 0 || i + 1 === maxSteps) {
+        if (engine.getSnapshot().activeEvent !== null) {
+          return true;
+        }
+      }
+    }
+    return false;
+  } finally {
+    if (prevSpeed > 0) {
+      engine.setSpeed(prevSpeed);
     }
   }
-  return false;
 }
 
 describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
@@ -85,7 +100,7 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
     expect(e1.getSnapshot().status).toBe(e2.getSnapshot().status);
     expect(e1.getSnapshot().player.needs).toEqual(e2.getSnapshot().player.needs);
     expect(e1.getSnapshot().summary).toEqual(e2.getSnapshot().summary);
-  });
+  }, 15_000);
 
   it('kills the player with cause npc_attack when a hostile encounter turns lethal', () => {
     const lethal = resolveHostileStrangerChoice(

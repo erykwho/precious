@@ -200,9 +200,9 @@ describe('M2: City Identity, 11 Building Archetypes, Rich Exteriors & Signage', 
       expect(typeof nb.metadata?.notice1).toBe('string');
     }
 
-    // Fuel pumps at Posto Sol without blocking door (44, 17) or drive lane (44, 18)
+    // Fuel pumps at Posto Sol & Posto da Serra without blocking doors or drive-through lanes
     const fuelPumps = world.streetProps.filter((p) => p.kind === 'fuel_pump');
-    expect(fuelPumps.length).toBe(2);
+    expect(fuelPumps.length).toBe(4);
     for (const fp of fuelPumps) {
       expect(fp.interactive).toBe(true);
       expect(fp.blocksMovement).toBe(true);
@@ -210,6 +210,9 @@ describe('M2: City Identity, 11 Building Archetypes, Rich Exteriors & Signage', 
     expect(map.isWalkable(44, 17)).toBe(true);
     expect(map.isWalkable(44, 18)).toBe(true);
     expect(map.isWalkable(44, 19)).toBe(true);
+    expect(map.isWalkable(192, 177)).toBe(true);
+    expect(map.isWalkable(192, 178)).toBe(true);
+    expect(map.isWalkable(192, 179)).toBe(true);
   });
 
   it('never places any streetProp on drivable road tiles or building interior floors (BUG-M2-01)', () => {

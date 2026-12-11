@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { GameEngine } from '../src/index.js';
+import { GameEngine, getFixedWorld } from '../src/index.js';
+
+function createEngineAtWorkDoor(seed: string): { engine: GameEngine; workPoiId: string } {
+  const fixed = getFixedWorld();
+  const workBuilding = fixed.buildings.find((b) => b.kind === 'work_building');
+  const workPoi = fixed.pois.find((p) => p.kind === 'work');
+  expect(workBuilding).toBeDefined();
+  expect(workPoi).toBeDefined();
+
+  const saved = new GameEngine({ seed, enableRandomEvents: false }).serialize();
+  saved.tileX = workBuilding!.doorTile.tx;
+  saved.tileY = workBuilding!.doorTile.ty;
+  saved.playerX = workBuilding!.doorTile.tx;
+  saved.playerY = workBuilding!.doorTile.ty;
+  const engine = GameEngine.deserialize(saved, { enableRandomEvents: false });
+  return { engine, workPoiId: workPoi!.id };
+}
 
 describe('Sleep and Work time transition (fastForwardActiveAction)', () => {
   it('transitions sleeping in bed straight to completion and restores energy', () => {
@@ -33,7 +49,7 @@ describe('Sleep and Work time transition (fastForwardActiveAction)', () => {
   });
 
   it('transitions working straight to shift completion and awards pay', () => {
-    const engine = new GameEngine({ seed: 'work-transition', enableRandomEvents: false });
+    const { engine, workPoiId } = createEngineAtWorkDoor('work-transition');
     engine.devSetNeed('energy', 95);
     engine.devSetNeed('hunger', 95);
     engine.devSetNeed('health', 100);
@@ -42,14 +58,8 @@ describe('Sleep and Work time transition (fastForwardActiveAction)', () => {
     expect(workPoi).toBeDefined();
 
     const startMoney = engine.getNeeds().money;
-    // Start work directly via work POI id
-    const workChunk = engine.getVisibleChunks(4).flatMap((c) => c.pois);
-    const poi = workChunk.find((p) => p.kind === 'work');
-    expect(poi).toBeDefined();
-
-    // Teleport adjacent via car/walk isn't needed if we walk there; step until work starts
-    engine.triggerPoiAction(poi!.id);
-    for (let i = 0; i < 600 && !engine.getSnapshot().player.activeAction; i += 1) {
+    engine.triggerPoiAction(workPoiId);
+    for (let i = 0; i < 60 && !engine.getSnapshot().player.activeAction; i += 1) {
       engine.step(0.2);
     }
     expect(engine.getSnapshot().player.activeAction?.kind).toBe('work');
@@ -64,15 +74,10 @@ describe('Sleep and Work time transition (fastForwardActiveAction)', () => {
   });
 
   it('interrupts work immediately when a need drops into critical state (<= 25%)', () => {
-    const engine = new GameEngine({ seed: 'work-interrupt', enableRandomEvents: false });
-    const poi = engine
-      .getVisibleChunks(4)
-      .flatMap((c) => c.pois)
-      .find((p) => p.kind === 'work');
-    expect(poi).toBeDefined();
+    const { engine, workPoiId } = createEngineAtWorkDoor('work-interrupt');
 
-    engine.triggerPoiAction(poi!.id);
-    for (let i = 0; i < 600 && !engine.getSnapshot().player.activeAction; i += 1) {
+    engine.triggerPoiAction(workPoiId);
+    for (let i = 0; i < 60 && !engine.getSnapshot().player.activeAction; i += 1) {
       engine.step(0.2);
     }
     expect(engine.getSnapshot().player.activeAction?.kind).toBe('work');

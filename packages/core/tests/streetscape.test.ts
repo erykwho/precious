@@ -184,11 +184,15 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
 
     // Car road connectivity between Vila Aurora -> Porto Sol & Serra Verde avoiding parked vehicles
     const blocked = map.getParkedVehicleTileKeys();
+    const workBuilding = fixed.buildings.find((b) => b.kind === 'work_building')!;
+    const serraMarket = fixed.buildings.find(
+      (b) => b.kind === 'market_building' && b.cityId === 'serra_verde',
+    )!;
     const toPortoSol = findCarPath(
       (x, y) => map.getTile(x, y),
       blocked,
       { tx: 6, ty: 12 },
-      { tx: 64, ty: 16 },
+      workBuilding.doorTile,
     );
     expect(toPortoSol.length).toBeGreaterThan(0);
     for (const step of toPortoSol) {
@@ -199,7 +203,7 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
       (x, y) => map.getTile(x, y),
       blocked,
       { tx: 6, ty: 12 },
-      { tx: 58, ty: 68 },
+      serraMarket.doorTile,
     );
     expect(toSerraVerde.length).toBeGreaterThan(0);
     for (const step of toSerraVerde) {

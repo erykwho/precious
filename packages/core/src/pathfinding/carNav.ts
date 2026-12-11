@@ -1,4 +1,4 @@
-import { TileCoord, TileKind, tileKey } from '../world/types.js';
+import { TileCoord, TileKind, isDrivableRoadTile, tileKey } from '../world/types.js';
 import { BinaryMinHeap, numericCoordKey } from './minHeap.js';
 
 export const CAR_DRIVE_TILES_PER_REAL_SECOND = 9.5;
@@ -40,7 +40,7 @@ function toNumericBlockedSet(blockedTiles: ReadonlySet<string>): Set<number> {
 }
 
 /**
- * Finds the closest collision-free road tile within `maxRadius` of (tx, ty).
+ * Finds the closest collision-free road or bridge tile within `maxRadius` of (tx, ty).
  */
 export function findNearestRoadTile(
   getTile: (x: number, y: number) => TileKind,
@@ -49,7 +49,7 @@ export function findNearestRoadTile(
   ty: number,
   maxRadius = 6,
 ): TileCoord | null {
-  if (getTile(tx, ty) === 'road' && !blockedTiles.has(tileKey(tx, ty))) {
+  if (isDrivableRoadTile(getTile(tx, ty)) && !blockedTiles.has(tileKey(tx, ty))) {
     return { tx, ty };
   }
 
@@ -64,7 +64,7 @@ export function findNearestRoadTile(
         }
         const cx = tx + dx;
         const cy = ty + dy;
-        if (getTile(cx, cy) === 'road' && !blockedTiles.has(tileKey(cx, cy))) {
+        if (isDrivableRoadTile(getTile(cx, cy)) && !blockedTiles.has(tileKey(cx, cy))) {
           const d = Math.hypot(dx, dy);
           if (d < bestDist) {
             bestDist = d;
@@ -82,9 +82,9 @@ export function findNearestRoadTile(
 }
 
 /**
- * Collision-avoiding A* pathfinder for driving on wide 4-tile roads.
- * - Strictly stays on `'road'` tiles (never collides with buildings, walls, or sidewalks).
- * - Avoids `blockedTiles` (pedestrian NPCs currently on the road).
+ * Collision-avoiding A* pathfinder for driving on wide 4-tile roads and bridges.
+ * - Strictly stays on `'road'` and `'bridge'` tiles (never collides with buildings, water, walls, or sidewalks).
+ * - Avoids `blockedTiles` (pedestrian NPCs or parked vehicles currently on the road).
  * - Prefers center-of-road tiles with full 4-neighbor road clearance over road edges.
  */
 export function findCarPath(
@@ -92,21 +92,20 @@ export function findCarPath(
   blockedTiles: ReadonlySet<string>,
   start: TileCoord,
   goal: TileCoord,
-  maxExpanded = 4500,
+  maxExpanded = 16000,
 ): TileCoord[] {
   if (start.tx === goal.tx && start.ty === goal.ty) {
     return [];
   }
 
-  const resolvedStart =
-    getTile(start.tx, start.ty) === 'road'
-      ? start
-      : findNearestRoadTile(getTile, blockedTiles, start.tx, start.ty, 32);
+  const resolvedStart = isDrivableRoadTile(getTile(start.tx, start.ty))
+    ? start
+    : findNearestRoadTile(getTile, blockedTiles, start.tx, start.ty, 32);
   if (!resolvedStart) {
     return [];
   }
 
-  const resolvedGoal = findNearestRoadTile(getTile, blockedTiles, goal.tx, goal.ty, 6);
+  const resolvedGoal = findNearestRoadTile(getTile, blockedTiles, goal.tx, goal.ty, 24);
   if (!resolvedGoal) {
     return [];
   }
@@ -156,7 +155,7 @@ export function findCarPath(
       if (closed.has(nKey)) {
         continue;
       }
-      if (getTile(nx, ny) !== 'road') {
+      if (!isDrivableRoadTile(getTile(nx, ny))) {
         continue;
       }
       if (blockedNumeric.has(nKey)) {
@@ -166,7 +165,7 @@ export function findCarPath(
       // Slight curb-avoidance penalty if adjacent to non-road so the car naturally keeps clearance
       let curbPenalty = 0;
       for (const [cx, cy] of CARDINAL_DIRS) {
-        if (getTile(nx + cx, ny + cy) !== 'road') {
+        if (!isDrivableRoadTile(getTile(nx + cx, ny + cy))) {
           curbPenalty = 0.3;
           break;
         }

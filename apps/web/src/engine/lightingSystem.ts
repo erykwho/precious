@@ -456,15 +456,45 @@ export function extractPropShadowCasters(
 ): PropShadowCaster[] {
   const casters: PropShadowCaster[] = [];
 
+  let treeCount = 0;
+  for (const prop of streetProps ?? []) {
+    if (
+      prop.kind === 'park_tree' ||
+      prop.kind === 'flowering_tree' ||
+      prop.kind === 'pine_tree' ||
+      prop.kind === 'oak_tree' ||
+      prop.kind === 'birch_tree'
+    ) {
+      treeCount += 1;
+    }
+  }
+  // In dense woodland chunks (> 32 trees), stride canopy shadow casters so mobile shadow pass stays fast
+  const treeStride = treeCount > 64 ? 3 : treeCount > 32 ? 2 : 1;
+  let treeSeen = 0;
+
   for (const prop of streetProps ?? []) {
     const pos = tileToWorld(prop.tx, prop.ty);
     switch (prop.kind) {
       case 'park_tree':
       case 'flowering_tree':
-        casters.push({ x: pos.x, y: pos.y, heightScale: 0.78, radiusX: 16, radiusY: 8, shape: 'canopy' });
+        if (treeSeen++ % treeStride === 0) {
+          casters.push({ x: pos.x, y: pos.y, heightScale: 0.78, radiusX: 16, radiusY: 8, shape: 'canopy' });
+        }
+        break;
+      case 'oak_tree':
+        if (treeSeen++ % treeStride === 0) {
+          casters.push({ x: pos.x, y: pos.y, heightScale: 0.86, radiusX: 19, radiusY: 9.5, shape: 'canopy' });
+        }
+        break;
+      case 'birch_tree':
+        if (treeSeen++ % treeStride === 0) {
+          casters.push({ x: pos.x, y: pos.y, heightScale: 0.80, radiusX: 13, radiusY: 6.5, shape: 'canopy' });
+        }
         break;
       case 'pine_tree':
-        casters.push({ x: pos.x, y: pos.y, heightScale: 0.88, radiusX: 11, radiusY: 6, shape: 'pine' });
+        if (treeSeen++ % treeStride === 0) {
+          casters.push({ x: pos.x, y: pos.y, heightScale: 0.88, radiusX: 11, radiusY: 6, shape: 'pine' });
+        }
         break;
       case 'power_pole':
         casters.push({ x: pos.x, y: pos.y, heightScale: 1.05, radiusX: 4, radiusY: 2.2, shape: 'pole' });
@@ -876,6 +906,34 @@ export function renderDynamicShadows(
       c[4] + cdx, c[5] + cdy,
       c[6] + cdx, c[7] + cdy,
     ]).fill({ color, alpha: alpha * 0.92 });
+  }
+
+  // 4b. On-screen NPC traffic vehicles dynamic cast shadows
+  const trafficVehicles = snapshot.trafficVehicles ?? [];
+  for (let i = 0; i < trafficVehicles.length; i += 1) {
+    const tv = trafficVehicles[i]!;
+    const tvPos = tileToWorld(tv.x, tv.y);
+    if (
+      tvPos.x < viewBounds.minX ||
+      tvPos.x > viewBounds.maxX ||
+      tvPos.y < viewBounds.minY ||
+      tvPos.y > viewBounds.maxY
+    ) {
+      continue;
+    }
+    const tvSpec = VEHICLE_SPECS[tv.kind];
+    const tdx = dxPerUnit * tvSpec.shadowHeightScale;
+    const tdy = dyPerUnit * tvSpec.shadowHeightScale;
+    if (pointInBounds(tvPos.x + tdx, tvPos.y + tdy, activeBuildingBounds)) {
+      continue;
+    }
+    const c = getVehicleFootprintCorners(tvPos.x, tvPos.y, tv.heading, tv.kind);
+    g.poly([
+      c[0] + tdx, c[1] + tdy,
+      c[2] + tdx, c[3] + tdy,
+      c[4] + tdx, c[5] + tdy,
+      c[6] + tdx, c[7] + tdy,
+    ]).fill({ color, alpha: alpha * 0.9 });
   }
 
   // 5. Outdoor Player shadow

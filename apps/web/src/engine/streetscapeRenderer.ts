@@ -381,6 +381,8 @@ export function getStreetPropZIndex(
     prop.kind === 'park_tree' ||
     prop.kind === 'pine_tree' ||
     prop.kind === 'flowering_tree' ||
+    prop.kind === 'oak_tree' ||
+    prop.kind === 'birch_tree' ||
     prop.kind === 'welcome_sign' ||
     prop.kind === 'street_sign' ||
     prop.kind === 'notice_board' ||
@@ -608,6 +610,150 @@ export function drawAnimatedPuddleOverlay(
   }
 }
 
+export interface RiverFlowAnchor {
+  /** World X in DEFAULT_PROJECTION groundPlaneInner coordinates */
+  x: number;
+  /** World Y in DEFAULT_PROJECTION groundPlaneInner coordinates */
+  y: number;
+  /** Unit flow direction vector in groundPlaneInner coordinates */
+  dirX: number;
+  dirY: number;
+  /** Deterministic phase offset in [0, 1) */
+  phase: number;
+  /** True when adjacent to a land riverbank (adds subtle shoreline shimmer) */
+  isEdge: boolean;
+}
+
+/**
+ * Draws drifting directional river current highlights & subtle rain ripples into `waterDecalLayer`
+ * (inside groundPlaneInner, inheriting 360° yaw & 18°–90° pitch automatically).
+ * Strictly driven by `timeSec` so `speed === 0` freezes all river motion (INV-SIM-01).
+ */
+export function drawAnimatedRiverFlowOverlay(
+  g: Graphics,
+  anchor: RiverFlowAnchor,
+  timeSec: number,
+  palette: WaterPalette,
+  weatherKind: WeatherKind,
+): void {
+  const driftCycle = (timeSec * 0.24 + anchor.phase) % 1;
+  const driftOffset = (driftCycle - 0.5) * 26;
+  const fade = Math.sin(driftCycle * Math.PI);
+  const cx = anchor.x + anchor.dirX * driftOffset;
+  const cy = anchor.y + anchor.dirY * driftOffset;
+  const perpX = -anchor.dirY;
+  const perpY = anchor.dirX;
+
+  // Primary sunlit/moonlit current streak
+  const halfLen = anchor.isEdge ? 7.5 : 11.5;
+  g.moveTo(cx - anchor.dirX * halfLen, cy - anchor.dirY * halfLen)
+    .lineTo(cx + anchor.dirX * halfLen, cy + anchor.dirY * halfLen)
+    .stroke({
+      color: palette.shimmerColor,
+      width: anchor.isEdge ? 1.3 : 1.7,
+      alpha: (0.14 + fade * 0.30) * Math.max(0.45, palette.reflectionAlpha),
+    });
+
+  // Secondary parallel foam/ripple highlight
+  const drift2 = (timeSec * 0.19 + anchor.phase + 0.47) % 1;
+  const off2 = (drift2 - 0.5) * 24;
+  const fade2 = Math.sin(drift2 * Math.PI);
+  const s2x = anchor.x + anchor.dirX * off2 + perpX * 6.5;
+  const s2y = anchor.y + anchor.dirY * off2 + perpY * 6.5;
+  g.moveTo(s2x - anchor.dirX * 6.5, s2y - anchor.dirY * 6.5)
+    .lineTo(s2x + anchor.dirX * 6.5, s2y + anchor.dirY * 6.5)
+    .stroke({
+      color: palette.foamColor,
+      width: 1.1,
+      alpha: 0.10 + fade2 * 0.22,
+    });
+
+  // Expanding raindrop ripples on open river surface during rain/storm
+  if (weatherKind === 'rain' || weatherKind === 'storm') {
+    const rp = (timeSec * (weatherKind === 'storm' ? 1.55 : 1.05) + anchor.phase * 3.7) % 1;
+    g.ellipse(anchor.x + perpX * 4, anchor.y + perpY * 2, 1.8 + rp * 7.2, 0.9 + rp * 3.6).stroke({
+      color: palette.foamColor,
+      width: 0.9,
+      alpha: (1 - rp) * 0.36,
+    });
+  }
+}
+
+export type BridgeParapetSide = 'N' | 'S' | 'E' | 'W';
+
+/**
+ * Draws a 3D-projected concrete & steel bridge parapet/guardrail segment along one outer edge
+ * of a `'bridge'` tile bordering `'water'`, depth-sorted cleanly with vehicles & pedestrians
+ * at any 360° camera yaw and 18°–90° pitch.
+ */
+export function drawBridgeParapetVisual(
+  g: Graphics,
+  side: BridgeParapetSide,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): void {
+  g.clear();
+  const bounds = drawFenceBounds(side);
+  // Concrete low curb + steel guardrail posts + top beam
+  drawBox3D(g, proj, 0, 0, bounds.u0, bounds.v0, bounds.u1, bounds.v1, 0, 6.5, {
+    top: 0xcbd5e1,
+    south: 0x94a3b8,
+    east: 0x64748b,
+  });
+
+  // Two vertical guardrail stanchions + upper metallic rail
+  const isHoriz = side === 'N' || side === 'S';
+  const midV = (bounds.v0 + bounds.v1) * 0.5;
+  const midU = (bounds.u0 + bounds.u1) * 0.5;
+  const railZ = 14.5;
+
+  const p0 = isHoriz
+    ? isoLocal(0, 0, bounds.u0 + 0.12, midV, 6.5, proj)
+    : isoLocal(0, 0, midU, bounds.v0 + 0.12, 6.5, proj);
+  const p0Top = isHoriz
+    ? isoLocal(0, 0, bounds.u0 + 0.12, midV, railZ, proj)
+    : isoLocal(0, 0, midU, bounds.v0 + 0.12, railZ, proj);
+
+  const p1 = isHoriz
+    ? isoLocal(0, 0, bounds.u1 - 0.12, midV, 6.5, proj)
+    : isoLocal(0, 0, midU, bounds.v1 - 0.12, 6.5, proj);
+  const p1Top = isHoriz
+    ? isoLocal(0, 0, bounds.u1 - 0.12, midV, railZ, proj)
+    : isoLocal(0, 0, midU, bounds.v1 - 0.12, railZ, proj);
+
+  const rStart = isHoriz
+    ? isoLocal(0, 0, bounds.u0, midV, railZ, proj)
+    : isoLocal(0, 0, midU, bounds.v0, railZ, proj);
+  const rEnd = isHoriz
+    ? isoLocal(0, 0, bounds.u1, midV, railZ, proj)
+    : isoLocal(0, 0, midU, bounds.v1, railZ, proj);
+
+  const rMidStart = isHoriz
+    ? isoLocal(0, 0, bounds.u0, midV, 10.5, proj)
+    : isoLocal(0, 0, midU, bounds.v0, 10.5, proj);
+  const rMidEnd = isHoriz
+    ? isoLocal(0, 0, bounds.u1, midV, 10.5, proj)
+    : isoLocal(0, 0, midU, bounds.v1, 10.5, proj);
+
+  if (proj.zScale > 0.06) {
+    g.moveTo(p0[0], p0[1]).lineTo(p0Top[0], p0Top[1]).stroke({ color: 0x475569, width: 2.0 });
+    g.moveTo(p1[0], p1[1]).lineTo(p1Top[0], p1Top[1]).stroke({ color: 0x475569, width: 2.0 });
+  }
+  g.moveTo(rMidStart[0], rMidStart[1]).lineTo(rMidEnd[0], rMidEnd[1]).stroke({ color: 0x94a3b8, width: 1.6 });
+  g.moveTo(rStart[0], rStart[1]).lineTo(rEnd[0], rEnd[1]).stroke({ color: 0xe2e8f0, width: 2.4 });
+}
+
+export function getBridgeParapetZIndex(
+  tx: number,
+  ty: number,
+  side: BridgeParapetSide,
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): number {
+  const b = drawFenceBounds(side);
+  const midU = (b.u0 + b.u1) * 0.5;
+  const midV = (b.v0 + b.v1) * 0.5;
+  return tileDepth(tx + midU, ty + midV, proj, 6.3);
+}
+
 function facingToArmDelta(facing: CardinalFacing): [number, number] {
   switch (facing) {
     case 'N':
@@ -623,15 +769,32 @@ function facingToArmDelta(facing: CardinalFacing): [number, number] {
 
 /**
  * Returns true if the street prop uses a radially symmetric pre-baked 2× HiDPI billboard sprite
- * (trees & fire hydrant) which only needs position/zIndex/pitch-scale updates on camera orbit.
+ * (trees, bushes & fire hydrant) which only needs position/zIndex/pitch-scale updates on camera orbit.
  */
 export function isRadialBillboardStreetProp(kind: StreetPropKind): boolean {
   return (
     kind === 'park_tree' ||
     kind === 'pine_tree' ||
     kind === 'flowering_tree' ||
+    kind === 'oak_tree' ||
+    kind === 'birch_tree' ||
+    kind === 'bush_cluster' ||
     kind === 'fire_hydrant'
   );
+}
+
+const FOLIAGE_TINTS: readonly number[] = [0xffffff, 0xf2fff2, 0xe6f9e6, 0xfff8e7];
+
+/**
+ * Deterministic organic scale variation for radial foliage billboards (0.86..1.16),
+ * returning 1.0 for non-foliage props like fire hydrants.
+ */
+export function getRadialBillboardScale(prop: Pick<StreetProp, 'kind' | 'tx' | 'ty'>): number {
+  if (prop.kind === 'fire_hydrant') {
+    return 1.0;
+  }
+  const h = hash2(prop.tx, prop.ty, 73);
+  return 0.86 + ((h % 31) / 30) * 0.3;
 }
 
 const WELCOME_SIGN_SUB_STYLE = new TextStyle({
@@ -895,6 +1058,15 @@ export function createStreetPropVisual(
     } else if (prop.kind === 'flowering_tree') {
       bakedTex = propMaterials.flowering_tree[hash2(prop.tx, prop.ty, 29) & 1]!;
       anchorY = 58 / 72;
+    } else if (prop.kind === 'oak_tree') {
+      bakedTex = propMaterials.oak_tree[hash2(prop.tx, prop.ty, 37) & 1]!;
+      anchorY = 64 / 76;
+    } else if (prop.kind === 'birch_tree') {
+      bakedTex = propMaterials.birch_tree[hash2(prop.tx, prop.ty, 41) & 1]!;
+      anchorY = 61 / 72;
+    } else if (prop.kind === 'bush_cluster') {
+      bakedTex = propMaterials.bush_cluster[hash2(prop.tx, prop.ty, 43) & 1]!;
+      anchorY = 27 / 36;
     } else if (prop.kind === 'fire_hydrant') {
       bakedTex = propMaterials.fire_hydrant;
       anchorY = 18 / 24;
@@ -903,9 +1075,13 @@ export function createStreetPropVisual(
     if (bakedTex) {
       const sprite = new Sprite(bakedTex);
       sprite.anchor.set(anchorX, anchorY);
+      const baseScale = getRadialBillboardScale(prop);
       // Trees keep full round crown footprint even at high pitch while foreshortening trunk height
       const pitchScaleY = 0.5 * (0.48 + 0.52 * zs);
-      sprite.scale.set(0.5, pitchScaleY);
+      sprite.scale.set(0.5 * baseScale, pitchScaleY * baseScale);
+      if (prop.kind !== 'fire_hydrant') {
+        sprite.tint = FOLIAGE_TINTS[hash2(prop.tx, prop.ty, 89) & 3]!;
+      }
       sprite.position.set(pos.x, pos.y);
       sprite.zIndex = zIndex;
       return sprite;
@@ -1395,6 +1571,37 @@ function drawDirectionalStreetPropGraphics(
       ] as const) {
         g.circle(bx, by * zs, 2.3).fill(c);
       }
+      return g;
+    }
+
+    case 'oak_tree': {
+      g.ellipse(0, 2 * ryScale, 17, 8 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      if (zs > 0.08) {
+        g.rect(-3.2, -23 * zs, 6.4, 23 * zs).fill(0x5c3a21);
+      }
+      g.circle(-8, -27 * zs, 13).fill(0x14532d);
+      g.circle(8, -26 * zs, 12.5).fill(0x166534);
+      g.circle(0, -35 * zs, 14.5).fill(0x15803d);
+      g.circle(-3, -38 * zs, 9.5).fill(0x22c55e);
+      return g;
+    }
+
+    case 'birch_tree': {
+      g.ellipse(0, 2 * ryScale, 13, 6 * ryScale).fill({ color: 0x020617, alpha: 0.24 });
+      if (zs > 0.08) {
+        g.rect(-2.2, -24 * zs, 4.4, 24 * zs).fill(0xe2e8f0);
+      }
+      g.circle(-5, -26 * zs, 10).fill(0x4d7c0f);
+      g.circle(5, -25 * zs, 9.5).fill(0x65a30d);
+      g.circle(0, -33 * zs, 11.5).fill(0x84cc16);
+      return g;
+    }
+
+    case 'bush_cluster': {
+      g.ellipse(0, 1.5 * ryScale, 11, 5.2 * ryScale).fill({ color: 0x020617, alpha: 0.2 });
+      g.circle(-5, -4 * zs, 6.5).fill(0x14532d);
+      g.circle(5, -3.5 * zs, 6).fill(0x166534);
+      g.circle(0, -6.5 * zs, 7).fill(0x15803d);
       return g;
     }
 

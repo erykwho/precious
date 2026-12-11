@@ -209,6 +209,7 @@ export interface ShadowLayerDirtyKeyInput {
   carY: number;
   carHeading: number;
   npcsHash: number;
+  trafficCarsHash?: number;
   eventNpcKey: string;
 }
 
@@ -232,7 +233,46 @@ export function computeShadowLayerDirtyKey(input: ShadowLayerDirtyKeyInput): str
   const cx = Math.round(input.carX * 25);
   const cy = Math.round(input.carY * 25);
   const ch = Math.round(input.carHeading * 30);
-  return `${dx}|${dy}|${alpha}|${input.color}|${input.activeBuildingId ?? ''}|${input.chunksVersion}|${vMinX},${vMaxX},${vMinY},${vMaxY}|${px},${py},${input.playerInCar ? 1 : 0}|${cx},${cy},${ch}|${input.npcsHash}|${input.eventNpcKey}`;
+  const tHash = input.trafficCarsHash ?? 0;
+  return `${dx}|${dy}|${alpha}|${input.color}|${input.activeBuildingId ?? ''}|${input.chunksVersion}|${vMinX},${vMaxX},${vMinY},${vMaxY}|${px},${py},${input.playerInCar ? 1 : 0}|${cx},${cy},${ch}|${input.npcsHash}|${tHash}|${input.eventNpcKey}`;
+}
+
+export const NPC_LABEL_MIN_ZOOM = 0.85;
+export const NPC_LABEL_MAX_CROWD = 15;
+export const RESIDENT_VISUAL_POOL_CAP = 64;
+export const TRAFFIC_VISUAL_POOL_CAP = 32;
+
+/**
+ * Decides whether resident NPC name labels should be shown based on zoom level and
+ * on-screen crowd density to save PixiJS Text draw calls on mobile.
+ */
+export function shouldShowNpcNameLabel(zoom: number, visibleNpcCount: number): boolean {
+  return zoom >= NPC_LABEL_MIN_ZOOM && visibleNpcCount <= NPC_LABEL_MAX_CROWD;
+}
+
+/**
+ * Acquires a reusable visual slot from a bounded free-list pool or invokes `createSlot()`.
+ */
+export function acquirePooledVisual<T>(pool: T[], createSlot: () => T): T {
+  const reused = pool.pop();
+  return reused !== undefined ? reused : createSlot();
+}
+
+/**
+ * Returns an unused visual slot to a bounded free-list pool; invokes `onDiscard` if at capacity.
+ */
+export function releasePooledVisual<T>(
+  pool: T[],
+  slot: T,
+  maxCapacity: number,
+  onDiscard?: (item: T) => void,
+): boolean {
+  if (pool.length < maxCapacity) {
+    pool.push(slot);
+    return true;
+  }
+  onDiscard?.(slot);
+  return false;
 }
 
 export interface InteriorAoDirtyKeyInput {

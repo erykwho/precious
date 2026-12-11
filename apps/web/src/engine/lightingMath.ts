@@ -491,7 +491,15 @@ export function isOutdoorOpenSkyTile(
   if (hasRoom || inBuildingBbox || inGasCanopy) {
     return false;
   }
-  return kind === 'road' || kind === 'sidewalk' || kind === 'grass' || kind === 'park';
+  return (
+    kind === 'road' ||
+    kind === 'sidewalk' ||
+    kind === 'grass' ||
+    kind === 'park' ||
+    kind === 'water' ||
+    kind === 'bridge' ||
+    kind === 'forest'
+  );
 }
 
 /**
@@ -508,7 +516,7 @@ export function computeOutdoorTileFlags(
   if (!isOutdoorOpenSkyTile(kind, hasRoom, inBuildingBbox, inGasCanopy)) {
     return 0;
   }
-  if (kind === 'road' || kind === 'sidewalk') {
+  if (kind === 'road' || kind === 'sidewalk' || kind === 'bridge') {
     return OUTDOOR_OPEN_SKY | OUTDOOR_WET_PAVED;
   }
   return OUTDOOR_OPEN_SKY;

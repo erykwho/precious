@@ -1,3 +1,5 @@
+import { createPrng, hashCoords } from '../rng/prng.js';
+
 export type NpcProfile =
   | 'extrovertido'
   | 'reservado'
@@ -180,4 +182,139 @@ export const NPC_PERSONAS: ReadonlyArray<NpcPersona> = RAW_PERSONAS.map((tuple, 
 export function getPersonaByIndex(index: number): NpcPersona {
   const safe = ((index % NPC_PERSONAS.length) + NPC_PERSONAS.length) % NPC_PERSONAS.length;
   return NPC_PERSONAS[safe]!;
+}
+
+const ALL_NPC_PROFILES: ReadonlyArray<NpcProfile> = [
+  'extrovertido',
+  'reservado',
+  'filosofo',
+  'estressado',
+  'bem_humorado',
+  'desconfiado',
+  'sonhador',
+  'pragmatico',
+  'nostalgico',
+  'curioso',
+];
+
+// 52 Portuguese first names x 53 surnames = 2,756 guaranteed-unique combinations
+// (all 100 curated RAW_PERSONAS have 3-word names, so zero overlap with NPC_PERSONAS)
+const PROCEDURAL_FIRST_NAMES: ReadonlyArray<string> = [
+  'Amanda', 'Antônio', 'Aparecida', 'Augusto', 'Breno', 'Bruna', 'Caetano', 'Carolina',
+  'Cauã', 'Cecília', 'Cíntia', 'Cristiane', 'Davi', 'Denise', 'Diogo', 'Elisa',
+  'Enzo', 'Estela', 'Evelyn', 'Fábio', 'Flávio', 'Francisco', 'Gabriel', 'Giovana',
+  'Guilherme', 'Hélio', 'Hugo', 'Iara', 'Ismael', 'Júlia', 'Lauro', 'Letícia',
+  'Lívia', 'Lorena', 'Luana', 'Luan', 'Manuela', 'Marcos', 'Mateus', 'Maurício',
+  'Melissa', 'Miguel', 'Milena', 'Murilo', 'Nélson', 'Otávia', 'Pedro', 'Raquel',
+  'Regina', 'Ricardo', 'Rogério', 'Vitória',
+];
+
+const PROCEDURAL_SURNAMES: ReadonlyArray<string> = [
+  'Albuquerque', 'Almeida', 'Amorim', 'Andrade', 'Antunes', 'Araújo', 'Assunção', 'Azevedo',
+  'Barbosa', 'Barros', 'Batista', 'Bezerra', 'Borges', 'Braga', 'Brito', 'Cabral',
+  'Caldeira', 'Camargo', 'Cardoso', 'Carvalho', 'Castro', 'Cavalcante', 'Coelho', 'Correia',
+  'Costa', 'Cruz', 'Cunha', 'Dantas', 'Dias', 'Duarte', 'Farias', 'Fernandes',
+  'Ferreira', 'Figueiredo', 'Fonseca', 'Freitas', 'Furtado', 'Gomes', 'Guedes', 'Guimarães',
+  'Lacerda', 'Leite', 'Lima', 'Lopes', 'Macedo', 'Machado', 'Magalhães', 'Martins',
+  'Medeiros', 'Mendes', 'Monteiro', 'Moraes', 'Moreira',
+];
+
+const PROCEDURAL_MIDDLE_NAMES: ReadonlyArray<string> = [
+  'Silva', 'Santos', 'Oliveira', 'Souza', 'Pereira', 'Rocha', 'Nunes', 'Ribeiro',
+];
+
+const PROCEDURAL_OCCUPATIONS: ReadonlyArray<string> = [
+  'Professor de Matemática', 'Enfermeira de Posto', 'Técnico de Manutenção', 'Vendedora de Loja',
+  'Motorista de Van', 'Estudante Universitário', 'Contadora Autônoma', 'Auxiliar Administrativo',
+  'Cozinheira de Restaurante', 'Marceneiro', 'Jardineiro Urbano', 'Atendente de Padaria',
+  'Analista de Sistemas', 'Fisioterapeuta', 'Fotógrafo Freelancer', 'Artesã de Bairro',
+  'Mecânico Automotivo', 'Eletricista Predial', 'Cabeleireira', 'Barbeiro',
+  'Entregador de Bicicleta', 'Bibliotecário', 'Farmacêutica', 'Recepcionista de Clínica',
+  'Vendedor de Feira', 'Costureira', 'Designer de Interiores', 'Pedreiro',
+  'Pintor de Fachadas', 'Músico de Barzinho', 'Florista', 'Aposentado',
+  'Comerciante Local', 'Corretor de Seguros', 'Técnica de Enfermagem', 'Veterinário',
+];
+
+const PROCEDURAL_HOBBIES: ReadonlyArray<string> = [
+  'caminhar pelo parque ao entardecer', 'cultivar temperos na janela',
+  'ouvir rádio antigo na varanda', 'fazer palavras cruzadas no café',
+  'colecionar vinis clássicos', 'fotografar o pôr do sol nas pontes',
+  'testar receitas de bolo caseiro', 'pedalar pelas avenidas da cidade',
+  'ler romances policiais', 'jogar xadrez na praça',
+  'cuidar das plantas do jardim', 'desenhar paisagens da serra',
+  'consertar aparelhos antigos', 'acompanhar campeonatos de futebol',
+  'conversar com os vizinhos no portão', 'tocar violão nos fins de semana',
+  'fazer trilhas perto da floresta', 'pintar telas em aquarela',
+  'cozinhar massas artesanais', 'visitar a feira de domingo',
+  'escrever crônicas do cotidiano', 'observar pássaros no parque',
+  'correr cedo pelas calçadas', 'montar quebra-cabeças gigantes',
+  'fazer artesanato em madeira', 'experimentar cafés especiais',
+  'colecionar cartões-postais antigos', 'praticar alongamento ao ar livre',
+  'assistir filmes clássicos à noite', 'estudar história local',
+  'fazer crochê na sala', 'pescar nos fins de semana no rio',
+];
+
+const PROCEDURAL_NAME_COMBOS = PROCEDURAL_FIRST_NAMES.length * PROCEDURAL_SURNAMES.length;
+// 1097 is prime and coprime to 52 * 53 = 2756
+const PROCEDURAL_NAME_STRIDE = 1097;
+
+/**
+ * Deterministically generates a unique procedural NpcPersona for index >= 100
+ * (ID format `npc_0101`, `npc_0102`, ...), using seeded PRNG and bijective
+ * name permutation over rich Portuguese pools. Zero `Math.random()`.
+ */
+export function generateProceduralPersona(seedHash: number, index: number): NpcPersona {
+  const finiteSeed = Number.isFinite(seedHash) ? Math.trunc(seedHash) : 0;
+  const finiteIndex = Number.isFinite(index) ? Math.floor(index) : NPC_PERSONAS.length;
+  const safeIndex = Math.max(NPC_PERSONAS.length, finiteIndex);
+  const procIdx = safeIndex - NPC_PERSONAS.length;
+  const rng = createPrng(hashCoords(finiteSeed ^ 0x4b7d, safeIndex, 17));
+
+  const startOffset =
+    ((finiteSeed % PROCEDURAL_NAME_COMBOS) + PROCEDURAL_NAME_COMBOS) % PROCEDURAL_NAME_COMBOS;
+  const cycle = Math.floor(procIdx / PROCEDURAL_NAME_COMBOS);
+  const slot = (startOffset + (procIdx % PROCEDURAL_NAME_COMBOS) * PROCEDURAL_NAME_STRIDE) % PROCEDURAL_NAME_COMBOS;
+  const firstName = PROCEDURAL_FIRST_NAMES[Math.floor(slot / PROCEDURAL_SURNAMES.length)]!;
+  const surname = PROCEDURAL_SURNAMES[slot % PROCEDURAL_SURNAMES.length]!;
+  const name =
+    cycle === 0
+      ? `${firstName} ${surname}`
+      : `${firstName} ${PROCEDURAL_MIDDLE_NAMES[(cycle - 1) % PROCEDURAL_MIDDLE_NAMES.length]!} ${surname}`;
+
+  const age = 18 + Math.floor(rng() * 58); // 18..75
+  const profile = ALL_NPC_PROFILES[Math.floor(rng() * ALL_NPC_PROFILES.length)]!;
+  const occupation = PROCEDURAL_OCCUPATIONS[Math.floor(rng() * PROCEDURAL_OCCUPATIONS.length)]!;
+  const hobby = PROCEDURAL_HOBBIES[Math.floor(rng() * PROCEDURAL_HOBBIES.length)]!;
+
+  const id = `npc_${String(safeIndex + 1).padStart(4, '0')}`;
+
+  return {
+    id,
+    name,
+    age,
+    occupation,
+    profile,
+    profileLabel: NPC_PROFILE_LABELS[profile],
+    hobby,
+    appearance: {
+      skinHex: SKIN_TONES[Math.floor(rng() * SKIN_TONES.length)]!,
+      hairHex: HAIR_COLORS[Math.floor(rng() * HAIR_COLORS.length)]!,
+      shirtHex: SHIRT_COLORS[Math.floor(rng() * SHIRT_COLORS.length)]!,
+      pantsHex: PANTS_COLORS[Math.floor(rng() * PANTS_COLORS.length)]!,
+      accentHex: ACCENT_COLORS[Math.floor(rng() * ACCENT_COLORS.length)]!,
+    },
+  };
+}
+
+/**
+ * Returns the curated persona for indices 0..99 (`npc_001`..`npc_100`) and a
+ * deterministic procedural persona (`npc_0101`+) for indices >= 100.
+ */
+export function getResidentPersona(seedHash: number, index: number): NpcPersona {
+  const finiteIndex = Number.isFinite(index) ? Math.floor(index) : 0;
+  const safeIndex = Math.max(0, finiteIndex);
+  if (safeIndex < NPC_PERSONAS.length) {
+    return NPC_PERSONAS[safeIndex]!;
+  }
+  return generateProceduralPersona(seedHash, safeIndex);
 }

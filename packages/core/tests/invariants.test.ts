@@ -4,8 +4,11 @@ import {
   GameEngine,
   MAX_AGE_YEARS,
   STARTING_AGE_YEARS,
+  WORLD_CHUNKS,
   WORK_SHIFT_PAY,
   generateChunk,
+  getFixedWorld,
+  tileToChunkCoord,
 } from '../src/index.js';
 
 describe('INV-ARCH-02: Deterministic procedural world', () => {
@@ -15,13 +18,18 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
     expect(a).toEqual(b);
   });
 
-  it('generates the single player home building and single work POI only in chunk (0, 0)', () => {
+  it('generates the single player home building in chunk (0, 0) and single work POI in Porto Sol', () => {
+    const fixedWorkPoi = getFixedWorld().pois.find((p) => p.kind === 'work');
+    expect(fixedWorkPoi).toBeDefined();
+    const expectedWorkCx = tileToChunkCoord(fixedWorkPoi!.tx);
+    const expectedWorkCy = tileToChunkCoord(fixedWorkPoi!.ty);
+
     let homeBuildingCount = 0;
     let workCount = 0;
     let homePoiCount = 0;
 
-    for (let cy = 0; cy < 4; cy += 1) {
-      for (let cx = 0; cx < 4; cx += 1) {
+    for (let cy = 0; cy < WORLD_CHUNKS; cy += 1) {
+      for (let cx = 0; cx < WORLD_CHUNKS; cx += 1) {
         const chunk = generateChunk('unique-home-work-seed', cx, cy);
         for (const b of chunk.buildings) {
           if (b.id === 'player_home') {
@@ -35,8 +43,8 @@ describe('INV-ARCH-02: Deterministic procedural world', () => {
             homePoiCount += 1;
           } else if (poi.kind === 'work') {
             workCount += 1;
-            expect(cx).toBe(2);
-            expect(cy).toBe(0);
+            expect(cx).toBe(expectedWorkCx);
+            expect(cy).toBe(expectedWorkCy);
           }
         }
       }
@@ -130,14 +138,17 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
 
 describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', () => {
   it('walks to work building door, enters insidePoiId while working, and earns money on completion', () => {
+    const fixed = getFixedWorld();
+    const workBuilding = fixed.buildings.find((b) => b.kind === 'work_building')!;
+    const workPoi = fixed.pois.find((p) => p.kind === 'work')!;
     const engine = new GameEngine({ seed: 'poi-work', enableRandomEvents: false });
     const saved = engine.serialize();
-    saved.tileX = 64;
-    saved.tileY = 18; // near work building in Porto Sol (x=62..66, y=12..15, door at 64, 16)
+    saved.tileX = workBuilding.doorTile.tx;
+    saved.tileY = workBuilding.doorTile.ty + 2;
     const worker = GameEngine.deserialize(saved, { enableRandomEvents: false });
     const initialMoney = worker.getNeeds().money;
 
-    const accepted = worker.setTargetTile(64, 13);
+    const accepted = worker.setTargetTile(workPoi.tx, workPoi.ty);
     expect(accepted).toBe(true);
 
     // Walk to door and enter work building
@@ -158,16 +169,19 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
   });
 
   it('accelerates time by 20x while working and slows back to 1x when in critical state', () => {
+    const fixed = getFixedWorld();
+    const workBuilding = fixed.buildings.find((b) => b.kind === 'work_building')!;
+    const workPoi = fixed.pois.find((p) => p.kind === 'work')!;
     const engine = new GameEngine({ seed: 'work-20x', enableRandomEvents: false });
     const saved = engine.serialize();
-    saved.tileX = 64;
-    saved.tileY = 16; // directly at Porto Sol work door
+    saved.tileX = workBuilding.doorTile.tx;
+    saved.tileY = workBuilding.doorTile.ty; // directly at Porto Sol work door
     saved.needs.health = 90;
     saved.needs.energy = 90;
     saved.needs.hunger = 90;
     const healthyWorker = GameEngine.deserialize(saved, { enableRandomEvents: false });
 
-    expect(healthyWorker.setTargetTile(64, 13)).toBe(true);
+    expect(healthyWorker.setTargetTile(workPoi.tx, workPoi.ty)).toBe(true);
     expect(healthyWorker.getSnapshot().workTimeAccelerated).toBe(true);
 
     const beforeMin = healthyWorker.getSnapshot().clock.elapsedMinutes;
@@ -177,12 +191,12 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
 
     // Now test critical state (energy <= 25) -> acceleration drops back to 1x
     const critSaved = healthyWorker.serialize();
-    critSaved.tileX = 64;
-    critSaved.tileY = 16;
+    critSaved.tileX = workBuilding.doorTile.tx;
+    critSaved.tileY = workBuilding.doorTile.ty;
     critSaved.needs.energy = 20; // critical (<= 25)
     const criticalWorker = GameEngine.deserialize(critSaved, { enableRandomEvents: false });
 
-    expect(criticalWorker.setTargetTile(64, 13)).toBe(true);
+    expect(criticalWorker.setTargetTile(workPoi.tx, workPoi.ty)).toBe(true);
     expect(criticalWorker.getSnapshot().workTimeAccelerated).toBe(false);
 
     const critBefore = criticalWorker.getSnapshot().clock.elapsedMinutes;

@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.0',
+    date: '11/12/2026',
+    title: 'Mundo Expandido (288×288), Florestas, Rios, Pontes, Cidades Populosas e Tráfego de NPCs',
+    highlights: [
+      'Mapa expandido 9× (288×288 tiles, 12×12 chunks): Vila Aurora, Porto Sol e Serra Verde agora ficam separadas por 110–170 tiles de estradas rodoviárias sinuosas, florestas densas, rios com correnteza animada e pontes 3D com parapeitos.',
+      'Natureza viva a 60fps: novas espécies de árvores 2× HiDPI (carvalho, bétula e arbustos) com variação orgânica, solo de floresta sombreado, margens de rio arenosas com espuma e balanço pelo vento congelado na pausa.',
+      'Cidades com 200 a 500 habitantes cada (Vila Aurora 260, Porto Sol 420, Serra Verde 300 — 980 moradores no total) com ativação inteligente por proximidade (LOD), pooling de visuais e exibição da população no Mapa Completo e no banner de entrada da cidade.',
+      'Tráfego de carros dirigidos por NPCs com motoristas visíveis dentro da cabine através de vidros translúcidos (inclusive o jogador ao dirigir), faróis/lanternas dinâmicos, respeito a semáforos, cedência a pedestres e colisão realista entre veículos.',
+      'Mapa Completo redesenhado com renderização instantânea via ImageData (<2ms no mobile), visualização de rios, pontes, florestas e indicação de "Estrada / Área Rural", além de Mini Mapa com alcance ampliado ao dirigir.',
+    ],
+  },
   {
     version: '2.3.0',
     date: '11/12/2026',

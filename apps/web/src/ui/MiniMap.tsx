@@ -5,6 +5,7 @@ import { DEFAULT_YAW, projectDeltaToMinimap as projectTileDeltaToMinimap } from 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
   cameraYaw?: number;
+  inCar?: boolean;
   visible: boolean;
   disableWorldMap?: boolean;
   onToggleVisible: () => void;
@@ -15,7 +16,8 @@ const SIZE = 74;
 const CENTER = SIZE / 2;
 const MAX_PLOT_RADIUS = CENTER - 8;
 /** Number of projected tiles visible from center to edge */
-const VIEW_RANGE_TILES = 16;
+export const MINIMAP_WALK_RANGE_TILES = 16;
+export const MINIMAP_DRIVE_RANGE_TILES = 22;
 
 interface StaticMinimapLandmark {
   id: string;
@@ -44,6 +46,7 @@ function projectToRadar(
   dx: number,
   dy: number,
   cameraYaw: number,
+  viewRangeTiles: number,
 ): {
   x: number;
   y: number;
@@ -51,7 +54,7 @@ function projectToRadar(
 } {
   const projected = projectTileDeltaToMinimap(dx, dy, cameraYaw);
 
-  const scale = MAX_PLOT_RADIUS / VIEW_RANGE_TILES;
+  const scale = MAX_PLOT_RADIUS / viewRangeTiles;
   let px = projected.x * scale;
   let py = projected.y * scale;
 
@@ -73,6 +76,7 @@ function projectToRadar(
 export function MiniMap({
   minimap,
   cameraYaw = DEFAULT_YAW,
+  inCar = false,
   visible,
   disableWorldMap = false,
   onToggleVisible,
@@ -93,6 +97,9 @@ export function MiniMap({
       </div>
     );
   }
+
+  const viewRangeTiles = inCar ? MINIMAP_DRIVE_RANGE_TILES : MINIMAP_WALK_RANGE_TILES;
+  const landmarkCullRadius = viewRangeTiles * 1.45;
 
   // Player facing direction projected to camera-aligned minimap orientation
   const facingProj = projectTileDeltaToMinimap(minimap.facingX, minimap.facingY, cameraYaw);
@@ -133,13 +140,14 @@ export function MiniMap({
             <line className="minimap-axis" x1={CENTER} y1={6} x2={CENTER} y2={SIZE - 6} />
             <line className="minimap-axis" x1={6} y1={CENTER} x2={SIZE - 6} y2={CENTER} />
 
-            {/* Nearby commercial & civic landmarks */}
+            {/* Nearby commercial & civic landmarks (fast bounding-box filter before projection) */}
             {staticLandmarks.map((b) => {
-              const pos = projectToRadar(
-                b.cx - minimap.playerX,
-                b.cy - minimap.playerY,
-                cameraYaw,
-              );
+              const dx = b.cx - minimap.playerX;
+              const dy = b.cy - minimap.playerY;
+              if (Math.abs(dx) > landmarkCullRadius || Math.abs(dy) > landmarkCullRadius) {
+                return null;
+              }
+              const pos = projectToRadar(dx, dy, cameraYaw, viewRangeTiles);
               if (pos.clamped) {
                 return null;
               }
@@ -163,6 +171,7 @@ export function MiniMap({
                 marker.tx - minimap.playerX,
                 marker.ty - minimap.playerY,
                 cameraYaw,
+                viewRangeTiles,
               );
               const isHome = marker.kind === 'home';
               const color = isHome ? '#38bdf8' : '#fbbf24';

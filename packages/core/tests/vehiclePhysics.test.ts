@@ -407,13 +407,48 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     const world = new WorldMap('veh-offroad-forward');
 
     // 1. Open-grass autopilot U-turn (target behind car, unblocked ahead) in clear and storm weather
+    let openGrassSpot: { tx: number; ty: number } | null = null;
+    outerOpenGrass: for (let y = 10; y < 80; y += 1) {
+      for (let x = 10; x < 90; x += 1) {
+        if (world.getTile(x, y) !== 'grass') continue;
+        let clear = true;
+        for (let dy = -3; dy <= 3 && clear; dy += 1) {
+          for (let dx = -3; dx <= 3; dx += 1) {
+            if (isVehicleBlockedTile(world, x + dx, y + dy)) {
+              clear = false;
+              break;
+            }
+          }
+        }
+        if (clear) {
+          const probePath = findCarPath(
+            (tx, ty) => world.getTile(tx, ty),
+            new Set<string>(),
+            { tx: x, ty: y },
+            { tx: 40, ty: 18 },
+          );
+          if (probePath.length > 5) {
+            openGrassSpot = { tx: x, ty: y };
+            break outerOpenGrass;
+          }
+        }
+      }
+    }
+    expect(openGrassSpot).not.toBeNull();
+
     for (const weather of [DRY_CLEAR, STORM_WEATHER]) {
-      const car = createDefaultCarState(89, 10, -Math.PI / 2, true, 'grass');
+      const car = createDefaultCarState(
+        openGrassSpot!.tx,
+        openGrassSpot!.ty,
+        -Math.PI / 2,
+        true,
+        'grass',
+      );
       car.controlMode = 'autopilot';
       const path = findCarPath(
         (tx, ty) => world.getTile(tx, ty),
         new Set<string>(),
-        { tx: 89, ty: 10 },
+        openGrassSpot!,
         { tx: 40, ty: 18 },
       );
       expect(path.length).toBeGreaterThan(5);

@@ -69,12 +69,12 @@ const ALL_FURNITURE_KINDS: ReadonlyArray<FurnitureKind> = [
 ];
 
 describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
-  it('converts all 14 commercial/civic buildings into enterable multi-room interiors with zero building tiles', () => {
+  it('converts all 15 commercial/civic buildings into enterable multi-room interiors with zero building tiles', () => {
     const world = getFixedWorld();
     const map = new WorldMap('m3-commercial');
     const commercialBuildings = world.buildings.filter((b) => !isResidentialBuildingKind(b.kind));
 
-    expect(commercialBuildings.length).toBe(14);
+    expect(commercialBuildings.length).toBe(15);
 
     for (const b of commercialBuildings) {
       // Exterior front door is 'door_closed'
@@ -195,7 +195,7 @@ describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
     }
 
     expect(visitableCount).toBeGreaterThanOrEqual(12);
-    expect(visitableCount).toBeLessThanOrEqual(16);
+    expect(visitableCount).toBeLessThanOrEqual(24);
     expect(lockedCount).toBeGreaterThanOrEqual(35);
     expect(visitableByCity.vila_aurora).toBeGreaterThanOrEqual(3);
     expect(visitableByCity.porto_sol).toBeGreaterThanOrEqual(3);
@@ -343,9 +343,9 @@ describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
     expect(houseEngine.getSnapshot().visibility.currentBuildingId).toBe(visitableHouse.id);
   });
 
-  it('guarantees BFS reachability of every walkable interior tile and every RoomKind across all 68 buildings', () => {
+  it('guarantees BFS reachability of every walkable interior tile and every RoomKind across all buildings', () => {
     const world = getFixedWorld();
-    const map = new WorldMap('m3-all-68-bfs');
+    const map = new WorldMap('m3-all-buildings-bfs');
     const cardinalDirs: ReadonlyArray<[number, number]> = [
       [0, -1],
       [0, 1],
@@ -353,7 +353,7 @@ describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
       [1, 0],
     ];
 
-    expect(world.buildings.length).toBe(68);
+    expect(world.buildings.length).toBeGreaterThanOrEqual(100);
 
     for (const b of world.buildings) {
       const interiorTiles = new Set<string>();

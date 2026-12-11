@@ -16,8 +16,10 @@ import {
   TrafficLightAxis,
   TrafficLightPhase,
   WORLD_SIZE_TILES,
+  isDrivableRoadTile,
   isInteriorFloorTile,
   isResidentialBuildingKind,
+  isWalkableTileKind,
   tileKey,
 } from './types.js';
 
@@ -79,45 +81,45 @@ export const COMMERCIAL_PARKING_LOTS: ReadonlyArray<CommercialParkingLotDef> = [
   {
     id: 'lot_work',
     cityId: 'porto_sol',
-    minTx: 67,
-    minTy: 13,
-    maxTx: 70,
-    maxTy: 16,
+    minTx: 237,
+    minTy: 27,
+    maxTx: 240,
+    maxTy: 30,
     apronTiles: [
-      { tx: 67, ty: 17 },
-      { tx: 68, ty: 17 },
-      { tx: 69, ty: 17 },
-      { tx: 70, ty: 17 },
+      { tx: 237, ty: 31 },
+      { tx: 238, ty: 31 },
+      { tx: 239, ty: 31 },
+      { tx: 240, ty: 31 },
     ],
     stallFacing: 'S',
   },
   {
     id: 'lot_mercado_porto',
     cityId: 'porto_sol',
-    minTx: 66,
-    minTy: 28,
-    maxTx: 69,
-    maxTy: 30,
+    minTx: 228,
+    minTy: 44,
+    maxTx: 231,
+    maxTy: 46,
     apronTiles: [
-      { tx: 66, ty: 27 },
-      { tx: 67, ty: 27 },
-      { tx: 68, ty: 27 },
-      { tx: 69, ty: 27 },
+      { tx: 228, ty: 43 },
+      { tx: 229, ty: 43 },
+      { tx: 230, ty: 43 },
+      { tx: 231, ty: 43 },
     ],
     stallFacing: 'N',
   },
   {
     id: 'lot_emporio_serra',
     cityId: 'serra_verde',
-    minTx: 60,
-    minTy: 64,
-    maxTx: 63,
-    maxTy: 67,
+    minTx: 162,
+    minTy: 240,
+    maxTx: 165,
+    maxTy: 243,
     apronTiles: [
-      { tx: 60, ty: 63 },
-      { tx: 61, ty: 63 },
-      { tx: 62, ty: 63 },
-      { tx: 63, ty: 63 },
+      { tx: 162, ty: 239 },
+      { tx: 163, ty: 239 },
+      { tx: 164, ty: 239 },
+      { tx: 165, ty: 239 },
     ],
     stallFacing: 'N',
   },
@@ -146,6 +148,8 @@ const SOLID_PROP_KINDS = new Set<StreetPropKind>([
   'park_tree',
   'pine_tree',
   'flowering_tree',
+  'oak_tree',
+  'birch_tree',
   'wood_fence',
   'iron_fence',
   'brick_wall',
@@ -191,6 +195,94 @@ const CARDINALS: ReadonlyArray<{ dx: number; dy: number; facing: CardinalFacing;
   { dx: -1, dy: 0, facing: 'W', rot: 270 },
 ];
 
+class SpatialPointGrid {
+  private readonly cellSize: number;
+  private readonly cells = new Map<number, TileCoord[]>();
+  private count = 0;
+
+  constructor(cellSize: number) {
+    this.cellSize = Math.max(1, cellSize);
+  }
+
+  public get size(): number {
+    return this.count;
+  }
+
+  private cellKey(cx: number, cy: number): number {
+    return (cy + 1024) * 2048 + (cx + 1024);
+  }
+
+  public isFarEnough(tx: number, ty: number, minManhattanDist: number): boolean {
+    const r = Math.ceil(minManhattanDist / this.cellSize);
+    const cx = Math.floor(tx / this.cellSize);
+    const cy = Math.floor(ty / this.cellSize);
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const bucket = this.cells.get(this.cellKey(cx + dx, cy + dy));
+        if (!bucket) {
+          continue;
+        }
+        for (const p of bucket) {
+          if (Math.abs(p.tx - tx) + Math.abs(p.ty - ty) < minManhattanDist) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  public isFarEnoughChebyshev(tx: number, ty: number, minChebyshevDist: number): boolean {
+    const r = Math.ceil(minChebyshevDist / this.cellSize);
+    const cx = Math.floor(tx / this.cellSize);
+    const cy = Math.floor(ty / this.cellSize);
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const bucket = this.cells.get(this.cellKey(cx + dx, cy + dy));
+        if (!bucket) {
+          continue;
+        }
+        for (const p of bucket) {
+          if (Math.max(Math.abs(p.tx - tx), Math.abs(p.ty - ty)) < minChebyshevDist) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  public add(tx: number, ty: number): void {
+    const cx = Math.floor(tx / this.cellSize);
+    const cy = Math.floor(ty / this.cellSize);
+    const key = this.cellKey(cx, cy);
+    let bucket = this.cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      this.cells.set(key, bucket);
+    }
+    bucket.push({ tx, ty });
+    this.count += 1;
+  }
+}
+
+class TileBitMask {
+  private readonly bits = new Uint8Array(WORLD_SIZE_TILES * WORLD_SIZE_TILES);
+
+  public add(tx: number, ty: number): void {
+    if (tx >= 0 && tx < WORLD_SIZE_TILES && ty >= 0 && ty < WORLD_SIZE_TILES) {
+      this.bits[ty * WORLD_SIZE_TILES + tx] = 1;
+    }
+  }
+
+  public has(tx: number, ty: number): boolean {
+    if (tx < 0 || tx >= WORLD_SIZE_TILES || ty < 0 || ty >= WORLD_SIZE_TILES) {
+      return false;
+    }
+    return this.bits[ty * WORLD_SIZE_TILES + tx] === 1;
+  }
+}
+
 function inBounds(tx: number, ty: number): boolean {
   return tx >= 0 && tx < WORLD_SIZE_TILES && ty >= 0 && ty < WORLD_SIZE_TILES;
 }
@@ -202,13 +294,32 @@ function getTile(tiles: ReadonlyArray<TileKind>, tx: number, ty: number): TileKi
   return tiles[ty * WORLD_SIZE_TILES + tx] ?? null;
 }
 
-function getCityId(cities: ReadonlyArray<CityRegion>, tx: number, ty: number): CityId {
+function getContainingCity(cities: ReadonlyArray<CityRegion>, tx: number, ty: number): CityRegion | null {
   for (const c of cities) {
     if (tx >= c.minTx && tx <= c.maxTx && ty >= c.minTy && ty <= c.maxTy) {
-      return c.id;
+      return c;
     }
   }
-  return 'vila_aurora';
+  return null;
+}
+
+function getCityId(cities: ReadonlyArray<CityRegion>, tx: number, ty: number): CityId {
+  const containing = getContainingCity(cities, tx, ty);
+  if (containing) {
+    return containing.id;
+  }
+  let best = cities[0];
+  let bestDistSq = Infinity;
+  for (const c of cities) {
+    const dx = tx - c.centerTx;
+    const dy = ty - c.centerTy;
+    const dSq = dx * dx + dy * dy;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = c;
+    }
+  }
+  return best?.id ?? 'vila_aurora';
 }
 
 function getCityName(cities: ReadonlyArray<CityRegion>, cityId: CityId): string {
@@ -216,68 +327,65 @@ function getCityName(cities: ReadonlyArray<CityRegion>, cityId: CityId): string 
 }
 
 function isTileWalkableBase(kind: TileKind | null): boolean {
-  return kind !== null && kind !== 'building';
+  return kind !== null && isWalkableTileKind(kind);
 }
 
 function buildProtectedTiles(
   buildings: ReadonlyArray<BuildingFootprint>,
   pois: ReadonlyArray<Poi>,
-): Set<string> {
-  const protectedTiles = new Set<string>();
+): TileBitMask {
+  const protectedTiles = new TileBitMask();
 
   // 1. Player home spawn & front corridor: x in 4..9, y in 8..11
   for (let ty = 8; ty <= 11; ty += 1) {
     for (let tx = 4; tx <= 9; tx += 1) {
-      protectedTiles.add(tileKey(tx, ty));
+      protectedTiles.add(tx, ty);
     }
   }
 
   // 2. Player car spawn & test zone: x in 4..18, y in 12..15
   for (let ty = 12; ty <= 15; ty += 1) {
     for (let tx = 4; tx <= 18; tx += 1) {
-      protectedTiles.add(tileKey(tx, ty));
+      protectedTiles.add(tx, ty);
     }
   }
 
-  // 3. Commercial entrance approaches
-  for (let ty = 8; ty <= 10; ty += 1) {
-    protectedTiles.add(tileKey(18, ty));
-  }
-  for (let ty = 16; ty <= 19; ty += 1) {
-    protectedTiles.add(tileKey(64, ty));
-  }
-  for (let ty = 32; ty <= 33; ty += 1) {
-    protectedTiles.add(tileKey(72, ty));
-  }
-  for (let ty = 68; ty <= 69; ty += 1) {
-    protectedTiles.add(tileKey(58, ty));
-  }
-  // Posto Sol center drive-through lane
-  for (let ty = 17; ty <= 19; ty += 1) {
-    protectedTiles.add(tileKey(44, ty));
+  // 3. Commercial entrance approaches & gas station drive-through lanes
+  for (const b of buildings) {
+    if (b.kind === 'gas_station') {
+      const cx = b.doorTile.tx;
+      for (let ty = b.doorTile.ty; ty <= b.doorTile.ty + 2; ty += 1) {
+        protectedTiles.add(cx, ty);
+      }
+    } else if (!isResidentialBuildingKind(b.kind)) {
+      for (let dy = 0; dy <= 2; dy += 1) {
+        protectedTiles.add(b.doorTile.tx, b.doorTile.ty + dy);
+      }
+    }
   }
 
   // 4. Every building's doorTile and immediate front/side clearance
   for (const b of buildings) {
     const { tx: dx, ty: dy } = b.doorTile;
-    protectedTiles.add(tileKey(dx, dy));
-    protectedTiles.add(tileKey(dx, dy + 1));
-    protectedTiles.add(tileKey(dx - 1, dy));
-    protectedTiles.add(tileKey(dx + 1, dy));
+    protectedTiles.add(dx, dy);
+    protectedTiles.add(dx, dy + 1);
+    protectedTiles.add(dx - 1, dy);
+    protectedTiles.add(dx + 1, dy);
   }
 
   // 5. Every POI tile
   for (const p of pois) {
-    protectedTiles.add(tileKey(p.tx, p.ty));
+    protectedTiles.add(p.tx, p.ty);
   }
 
   return protectedTiles;
 }
 
 /**
- * Pure deterministic streetscape generator for the fixed 96x96 3-city world.
+ * Pure deterministic streetscape generator for the fixed 288x288 3-city world.
  * Generates road markings, parking lots, driveways, rich city parks, street furniture,
- * perimeter fences/hedges with open front gates, ambient parked vehicles, and ground micro-details.
+ * perimeter fences/hedges with open front gates, ambient parked vehicles, forest flora,
+ * and ground micro-details.
  */
 export function generateStreetscape(input: StreetscapeInput): StreetscapeResult {
   const { tiles, buildings, pois, cities } = input;
@@ -286,20 +394,20 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   const parkedVehicles: ParkedVehicle[] = [];
 
   const protectedTiles = buildProtectedTiles(buildings, pois);
-  const occupiedPropTiles = new Set<string>();
-  const occupiedVehicleTiles = new Set<string>();
+  const occupiedPropTiles = new TileBitMask();
+  const occupiedVehicleTiles = new TileBitMask();
   const crosswalkTiles = new Set<string>();
-  const roadMarkedTiles = new Set<string>();
-  const sidewalkMarkedTiles = new Set<string>();
-  const groundPavedTiles = new Set<string>();
-  const drivewayTiles = new Set<string>();
+  const roadMarkedTiles = new TileBitMask();
+  const sidewalkMarkedTiles = new TileBitMask();
+  const groundPavedTiles = new TileBitMask();
+  const drivewayTiles = new TileBitMask();
   const drivewayCandidates: Array<{ tx: number; ty: number; facing: CardinalFacing; cityId: CityId }> = [];
 
-  const buildingOccupied = new Set<string>();
+  const buildingOccupied = new TileBitMask();
   for (const b of buildings) {
     for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
       for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
-        buildingOccupied.add(tileKey(tx, ty));
+        buildingOccupied.add(tx, ty);
       }
     }
   }
@@ -318,26 +426,25 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (!inBounds(tx, ty)) {
       return false;
     }
-    const key = tileKey(tx, ty);
-    if (occupiedPropTiles.has(key) || occupiedVehicleTiles.has(key) || buildingOccupied.has(key)) {
+    if (occupiedPropTiles.has(tx, ty) || occupiedVehicleTiles.has(tx, ty) || buildingOccupied.has(tx, ty)) {
       return false;
     }
     const tile = getTile(tiles, tx, ty);
     if (
       tile === null ||
       !isTileWalkableBase(tile) ||
-      tile === 'road' ||
+      isDrivableRoadTile(tile) ||
       isInteriorFloorTile(tile)
     ) {
       return false;
     }
     const blocksMovement = SOLID_PROP_KINDS.has(kind);
-    if (protectedTiles.has(key)) {
+    if (protectedTiles.has(tx, ty)) {
       if (blocksMovement || !options?.allowProtectedIfNonBlocking) {
         return false;
       }
     }
-    occupiedPropTiles.add(key);
+    occupiedPropTiles.add(tx, ty);
     propSeq += 1;
     streetProps.push({
       id: `prop:${kind}:${propSeq}`,
@@ -364,16 +471,15 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (!inBounds(tx, ty)) {
       return false;
     }
-    const key = tileKey(tx, ty);
     if (
-      protectedTiles.has(key) ||
-      occupiedPropTiles.has(key) ||
-      occupiedVehicleTiles.has(key) ||
-      buildingOccupied.has(key)
+      protectedTiles.has(tx, ty) ||
+      occupiedPropTiles.has(tx, ty) ||
+      occupiedVehicleTiles.has(tx, ty) ||
+      buildingOccupied.has(tx, ty)
     ) {
       return false;
     }
-    occupiedVehicleTiles.add(key);
+    occupiedVehicleTiles.add(tx, ty);
     vehicleSeq += 1;
     parkedVehicles.push({
       id: `parked:${kind}:${vehicleSeq}`,
@@ -400,7 +506,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       for (const dir of CARDINALS) {
         if (getTile(tiles, tx + dir.dx, ty + dir.dy) === 'road') {
           decals.push({ kind: 'curb_lip', tx, ty, rotation: dir.rot });
-          sidewalkMarkedTiles.add(tileKey(tx, ty));
+          sidewalkMarkedTiles.add(tx, ty);
           curbSidewalkTiles.push({ tx, ty, roadFacing: dir.facing, rot: dir.rot });
           break;
         }
@@ -408,12 +514,12 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 1b. Zebra crosswalks & stop lines at key landmark road slices
-  const horizontalCrosswalkXs = [18, 30, 54, 64, 72, 38, 50];
+  // 1b. Zebra crosswalks & stop lines at key landmark road slices inside cities
+  const horizontalCrosswalkXs = [18, 30, 56, 234, 252, 266, 130, 160];
   for (const cx of horizontalCrosswalkXs) {
     let ty = 2;
     while (ty < WORLD_SIZE_TILES - 2) {
-      if (getTile(tiles, cx, ty) !== 'road') {
+      if (getTile(tiles, cx, ty) !== 'road' || getContainingCity(cities, cx, ty) === null) {
         ty += 1;
         continue;
       }
@@ -425,25 +531,23 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       const span = endY - startY + 1;
       if (span >= 3 && span <= 6) {
         for (let y = startY; y <= endY; y += 1) {
-          const k = tileKey(cx, y);
-          crosswalkTiles.add(k);
-          roadMarkedTiles.add(k);
+          crosswalkTiles.add(tileKey(cx, y));
+          roadMarkedTiles.add(cx, y);
           decals.push({ kind: 'zebra_crosswalk', tx: cx, ty: y, rotation: 0 });
-          // Stop line 1 tile west (approaching eastbound) if road
           if (getTile(tiles, cx - 1, y) === 'road' && !crosswalkTiles.has(tileKey(cx - 1, y))) {
             decals.push({ kind: 'stop_line', tx: cx - 1, ty: y, rotation: 0 });
-            roadMarkedTiles.add(tileKey(cx - 1, y));
+            roadMarkedTiles.add(cx - 1, y);
           }
         }
       }
     }
   }
 
-  const verticalCrosswalkYs = [24, 38, 66];
+  const verticalCrosswalkYs = [24, 42, 26, 48, 224, 246];
   for (const cy of verticalCrosswalkYs) {
     let tx = 2;
     while (tx < WORLD_SIZE_TILES - 2) {
-      if (getTile(tiles, tx, cy) !== 'road') {
+      if (getTile(tiles, tx, cy) !== 'road' || getContainingCity(cities, tx, cy) === null) {
         tx += 1;
         continue;
       }
@@ -460,11 +564,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
             continue;
           }
           crosswalkTiles.add(k);
-          roadMarkedTiles.add(k);
+          roadMarkedTiles.add(x, cy);
           decals.push({ kind: 'zebra_crosswalk', tx: x, ty: cy, rotation: 90 });
           if (getTile(tiles, x, cy - 1) === 'road' && !crosswalkTiles.has(tileKey(x, cy - 1))) {
             decals.push({ kind: 'stop_line', tx: x, ty: cy - 1, rotation: 90 });
-            roadMarkedTiles.add(tileKey(x, cy - 1));
+            roadMarkedTiles.add(x, cy - 1);
           }
         }
       }
@@ -477,8 +581,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       if (getTile(tiles, tx, ty) !== 'road') {
         continue;
       }
-      const k = tileKey(tx, ty);
-      if (roadMarkedTiles.has(k)) {
+      if (roadMarkedTiles.has(tx, ty)) {
         continue;
       }
 
@@ -504,10 +607,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
 
       if (vSpan <= 5 && hSpan >= 6 && northDist === Math.floor((vSpan - 1) / 2) && tx % 2 === 0) {
         decals.push({ kind: 'dashed_centerline', tx, ty, rotation: 0, variant: 0 });
-        roadMarkedTiles.add(k);
+        roadMarkedTiles.add(tx, ty);
       } else if (hSpan <= 5 && vSpan >= 6 && westDist === Math.floor((hSpan - 1) / 2) && ty % 2 === 0) {
         decals.push({ kind: 'dashed_centerline', tx, ty, rotation: 90, variant: 0 });
-        roadMarkedTiles.add(k);
+        roadMarkedTiles.add(tx, ty);
       }
     }
   }
@@ -518,15 +621,15 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     const stallRot = lot.stallFacing === 'S' ? 180 : 0;
     for (let tx = lot.minTx; tx <= lot.maxTx; tx += 1) {
       decals.push({ kind: 'parking_stall', tx, ty: stallRowY, rotation: stallRot });
-      sidewalkMarkedTiles.add(tileKey(tx, stallRowY));
-      groundPavedTiles.add(tileKey(tx, stallRowY));
+      sidewalkMarkedTiles.add(tx, stallRowY);
+      groundPavedTiles.add(tx, stallRowY);
     }
     // Second stall row if lot is deep enough (4+ tiles tall)
     if (lot.maxTy - lot.minTy >= 3) {
       const secondY = lot.stallFacing === 'S' ? lot.minTy + 1 : lot.maxTy - 1;
       decals.push({ kind: 'parking_stall', tx: lot.maxTx, ty: secondY, rotation: 270 });
-      sidewalkMarkedTiles.add(tileKey(lot.maxTx, secondY));
-      groundPavedTiles.add(tileKey(lot.maxTx, secondY));
+      sidewalkMarkedTiles.add(lot.maxTx, secondY);
+      groundPavedTiles.add(lot.maxTx, secondY);
     }
   }
 
@@ -535,11 +638,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (b.kind !== 'player_home' && b.kind !== 'neighbor_house') {
       continue;
     }
-    const doorKey = tileKey(b.doorTile.tx, b.doorTile.ty);
     if (b.kind === 'player_home' || b.style?.gardenStyle === 'stone_path' || (b.minTx + b.minTy) % 3 === 0) {
       decals.push({ kind: 'stone_path', tx: b.doorTile.tx, ty: b.doorTile.ty });
-      groundPavedTiles.add(doorKey);
-      sidewalkMarkedTiles.add(doorKey);
+      groundPavedTiles.add(b.doorTile.tx, b.doorTile.ty);
+      sidewalkMarkedTiles.add(b.doorTile.tx, b.doorTile.ty);
     }
 
     // Side-yard driveway candidate (prefer east side, fallback west side)
@@ -556,12 +658,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       let valid = true;
       for (let ty = startY; ty <= endY; ty += 1) {
         const t = getTile(tiles, colX, ty);
-        const k = tileKey(colX, ty);
         if (
           (t !== 'grass' && t !== 'sidewalk') ||
-          buildingOccupied.has(k) ||
-          buildingOccupied.has(tileKey(outerX, ty)) ||
-          drivewayTiles.has(k)
+          buildingOccupied.has(colX, ty) ||
+          buildingOccupied.has(outerX, ty) ||
+          drivewayTiles.has(colX, ty)
         ) {
           valid = false;
           break;
@@ -569,11 +670,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       }
       if (valid) {
         for (let ty = startY; ty <= endY; ty += 1) {
-          const k = tileKey(colX, ty);
           decals.push({ kind: 'driveway', tx: colX, ty });
-          drivewayTiles.add(k);
-          groundPavedTiles.add(k);
-          sidewalkMarkedTiles.add(k);
+          drivewayTiles.add(colX, ty);
+          groundPavedTiles.add(colX, ty);
+          sidewalkMarkedTiles.add(colX, ty);
         }
         drivewayCandidates.push({
           tx: colX,
@@ -594,9 +694,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (getTile(tiles, tx, ty) !== 'park') {
       return;
     }
-    const k = tileKey(tx, ty);
     decals.push({ kind, tx, ty });
-    groundPavedTiles.add(k);
+    groundPavedTiles.add(tx, ty);
   };
 
   const addParkProp = (
@@ -640,72 +739,71 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   addParkProp('park_tree', 33, 28, 'S', 'Árvore da Praça');
   addParkProp('trash_bin', 31, 29, 'S', 'Lixeira da Praça');
 
-  // 2b. Mirante do Porto (Porto Sol, center 70, 34)
-  for (let ty = 33; ty <= 35; ty += 1) {
-    for (let tx = 68; tx <= 72; tx += 1) {
+  // 2b. Mirante do Porto (Porto Sol, center 266, 48)
+  for (let ty = 47; ty <= 49; ty += 1) {
+    for (let tx = 264; tx <= 268; tx += 1) {
       addParkDecal('plaza_paving', tx, ty);
     }
   }
   for (const [px, py] of [
-    [67, 34], [73, 34], [70, 32], [70, 36],
+    [263, 48], [269, 48], [266, 46], [266, 50],
   ] as const) {
     addParkDecal('park_path', px, py);
   }
-  addParkProp('fountain', 70, 34, 'S', 'Fonte do Mirante');
-  addParkProp('bench', 68, 33, 'S', 'Banco do Mirante');
-  addParkProp('bench', 72, 33, 'S', 'Banco do Mirante');
-  addParkProp('bench', 68, 36, 'N', 'Banco do Mirante');
-  addParkProp('bench', 72, 36, 'N', 'Banco do Mirante');
-  addParkProp('lantern_post', 67, 33, 'S', 'Lanterna do Porto');
-  addParkProp('lantern_post', 73, 33, 'S', 'Lanterna do Porto');
-  addParkProp('lantern_post', 67, 36, 'N', 'Lanterna do Porto');
-  addParkProp('lantern_post', 73, 36, 'N', 'Lanterna do Porto');
-  addParkProp('planter', 69, 32, 'S', 'Floreira do Mirante');
-  addParkProp('planter', 71, 32, 'S', 'Floreira do Mirante');
-  addParkProp('park_tree', 66, 34, 'S', 'Árvore do Porto');
-  addParkProp('flowering_tree', 74, 34, 'S', 'Árvore Florida');
-  addParkProp('park_tree', 69, 37, 'S', 'Árvore do Porto');
-  addParkProp('trash_bin', 71, 36, 'S', 'Lixeira do Mirante');
+  addParkProp('fountain', 266, 48, 'S', 'Fonte do Mirante');
+  addParkProp('bench', 264, 47, 'S', 'Banco do Mirante');
+  addParkProp('bench', 268, 47, 'S', 'Banco do Mirante');
+  addParkProp('bench', 264, 50, 'N', 'Banco do Mirante');
+  addParkProp('bench', 268, 50, 'N', 'Banco do Mirante');
+  addParkProp('lantern_post', 263, 47, 'S', 'Lanterna do Porto');
+  addParkProp('lantern_post', 269, 47, 'S', 'Lanterna do Porto');
+  addParkProp('lantern_post', 263, 50, 'N', 'Lanterna do Porto');
+  addParkProp('lantern_post', 269, 50, 'N', 'Lanterna do Porto');
+  addParkProp('planter', 265, 46, 'S', 'Floreira do Mirante');
+  addParkProp('planter', 267, 46, 'S', 'Floreira do Mirante');
+  addParkProp('park_tree', 262, 48, 'S', 'Árvore do Porto');
+  addParkProp('flowering_tree', 270, 48, 'S', 'Árvore Florida');
+  addParkProp('park_tree', 265, 51, 'S', 'Árvore do Porto');
+  addParkProp('trash_bin', 267, 50, 'S', 'Lixeira do Mirante');
 
-  // 2c. Parque da Serra (Serra Verde, center 38, 66)
-  for (let tx = 36; tx <= 41; tx += 1) {
-    addParkDecal('park_path', tx, 64);
-    addParkDecal('park_path', tx, 68);
+  // 2c. Parque da Serra (Serra Verde, center 130, 242)
+  for (let tx = 128; tx <= 133; tx += 1) {
+    addParkDecal('park_path', tx, 240);
+    addParkDecal('park_path', tx, 244);
   }
-  for (let ty = 65; ty <= 67; ty += 1) {
-    addParkDecal('park_path', 36, ty);
-    addParkDecal('park_path', 41, ty);
+  for (let ty = 241; ty <= 243; ty += 1) {
+    addParkDecal('park_path', 128, ty);
+    addParkDecal('park_path', 133, ty);
   }
-  addParkProp('pond', 38, 66, 'S', 'Lago da Serra');
-  addParkProp('pond', 39, 66, 'S', 'Lago da Serra');
-  addParkProp('gazebo', 35, 65, 'E', 'Pavilhão da Serra');
-  addParkProp('bench', 37, 64, 'S', 'Banco do Parque');
-  addParkProp('bench', 40, 64, 'S', 'Banco do Parque');
-  addParkProp('bench', 37, 68, 'N', 'Banco do Parque');
-  addParkProp('bench', 40, 68, 'N', 'Banco do Parque');
-  addParkProp('lantern_post', 36, 63, 'S', 'Lanterna da Serra');
-  addParkProp('lantern_post', 41, 63, 'S', 'Lanterna da Serra');
-  addParkProp('lantern_post', 36, 69, 'N', 'Lanterna da Serra');
-  addParkProp('lantern_post', 41, 69, 'N', 'Lanterna da Serra');
-  addParkProp('pine_tree', 34, 64, 'S', 'Pinheiro da Serra');
-  addParkProp('pine_tree', 34, 67, 'S', 'Pinheiro da Serra');
-  addParkProp('pine_tree', 42, 64, 'S', 'Pinheiro da Serra');
-  addParkProp('pine_tree', 42, 67, 'S', 'Pinheiro da Serra');
-  addParkProp('pine_tree', 38, 62, 'S', 'Pinheiro da Serra');
-  addParkProp('pine_tree', 39, 70, 'S', 'Pinheiro da Serra');
-  addParkProp('trash_bin', 35, 68, 'S', 'Lixeira da Serra');
+  addParkProp('pond', 130, 242, 'S', 'Lago da Serra');
+  addParkProp('pond', 131, 242, 'S', 'Lago da Serra');
+  addParkProp('gazebo', 127, 241, 'E', 'Pavilhão da Serra');
+  addParkProp('bench', 129, 240, 'S', 'Banco do Parque');
+  addParkProp('bench', 132, 240, 'S', 'Banco do Parque');
+  addParkProp('bench', 129, 244, 'N', 'Banco do Parque');
+  addParkProp('bench', 132, 244, 'N', 'Banco do Parque');
+  addParkProp('lantern_post', 128, 239, 'S', 'Lanterna da Serra');
+  addParkProp('lantern_post', 133, 239, 'S', 'Lanterna da Serra');
+  addParkProp('lantern_post', 128, 245, 'N', 'Lanterna da Serra');
+  addParkProp('lantern_post', 133, 245, 'N', 'Lanterna da Serra');
+  addParkProp('pine_tree', 126, 240, 'S', 'Pinheiro da Serra');
+  addParkProp('pine_tree', 126, 243, 'S', 'Pinheiro da Serra');
+  addParkProp('pine_tree', 134, 240, 'S', 'Pinheiro da Serra');
+  addParkProp('pine_tree', 134, 243, 'S', 'Pinheiro da Serra');
+  addParkProp('pine_tree', 130, 238, 'S', 'Pinheiro da Serra');
+  addParkProp('pine_tree', 131, 246, 'S', 'Pinheiro da Serra');
+  addParkProp('trash_bin', 127, 244, 'S', 'Lixeira da Serra');
 
   // =========================================================================
-  // PASS 2.5: Gas Station Forecourt, City Welcome Signs, Street Signs & Notice Boards
+  // PASS 2.5: Gas Station Forecourts, City Welcome Signs, Street Signs & Notice Boards
   // =========================================================================
 
-  // 2.5a. Posto Sol forecourt paving & fuel pumps
+  // 2.5a. Posto Sol (Vila Aurora) forecourt paving & fuel pumps
   for (let ty = 17; ty <= 19; ty += 1) {
     for (let tx = 41; tx <= 47; tx += 1) {
-      const tk = tileKey(tx, ty);
-      if (!groundPavedTiles.has(tk)) {
+      if (!groundPavedTiles.has(tx, ty)) {
         decals.push({ kind: 'plaza_paving', tx, ty });
-        groundPavedTiles.add(tk);
+        groundPavedTiles.add(tx, ty);
       }
     }
   }
@@ -716,50 +814,67 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     metadata: { stationId: 'gas_station:42,14', pumpNumber: 2, fuelPrice: 2 },
   });
 
+  // 2.5a-bis. Posto da Serra (Southern/Eastern Highway) forecourt paving & fuel pumps
+  for (let ty = 177; ty <= 179; ty += 1) {
+    for (let tx = 189; tx <= 195; tx += 1) {
+      if (!groundPavedTiles.has(tx, ty)) {
+        decals.push({ kind: 'plaza_paving', tx, ty });
+        groundPavedTiles.add(tx, ty);
+      }
+    }
+  }
+  tryAddProp('fuel_pump', 190, 178, 'S', 'Bomba de Combustível 1', {
+    metadata: { stationId: 'gas_station:190,174', pumpNumber: 1, fuelPrice: 2 },
+  });
+  tryAddProp('fuel_pump', 194, 178, 'S', 'Bomba de Combustível 2', {
+    metadata: { stationId: 'gas_station:190,174', pumpNumber: 2, fuelPrice: 2 },
+  });
+
   // 2.5b. City border welcome signs (all 3 cities, non-blocking)
   const welcomeSigns: ReadonlyArray<{
-    tx: number;
-    ty: number;
+    candidates: ReadonlyArray<[number, number]>;
     facing: CardinalFacing;
     label: string;
     cityId: CityId;
     subtitle: string;
   }> = [
     {
-      tx: 43,
-      ty: 26,
+      candidates: [[72, 24], [73, 25], [70, 23]],
       facing: 'E',
       label: 'Bem-vindo a Vila Aurora',
       cityId: 'vila_aurora',
       subtitle: 'Bairro Jardim',
     },
     {
-      tx: 21,
-      ty: 46,
+      candidates: [[34, 72], [32, 72], [36, 72]],
       facing: 'S',
       label: 'Bem-vindo a Vila Aurora',
       cityId: 'vila_aurora',
       subtitle: 'Bairro Jardim',
     },
     {
-      tx: 50,
-      ty: 26,
+      candidates: [[206, 36], [206, 35], [207, 43]],
       facing: 'W',
       label: 'Bem-vindo a Porto Sol',
       cityId: 'porto_sol',
       subtitle: 'Centro Comercial',
     },
     {
-      tx: 22,
-      ty: 49,
+      candidates: [[246, 82], [244, 82], [250, 82]],
+      facing: 'S',
+      label: 'Bem-vindo a Porto Sol',
+      cityId: 'porto_sol',
+      subtitle: 'Centro Comercial',
+    },
+    {
+      candidates: [[108, 202], [112, 202], [116, 200], [118, 208], [108, 208]],
       facing: 'N',
       label: 'Bem-vindo a Serra Verde',
       cityId: 'serra_verde',
       subtitle: 'Cidade Serrana',
     },
     {
-      tx: 85,
-      ty: 49,
+      candidates: [[180, 204], [186, 204], [176, 206], [182, 208], [184, 202]],
       facing: 'N',
       label: 'Bem-vindo a Serra Verde',
       cityId: 'serra_verde',
@@ -767,34 +882,45 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     },
   ];
   for (const ws of welcomeSigns) {
-    tryAddProp('welcome_sign', ws.tx, ws.ty, ws.facing, ws.label, {
-      allowProtectedIfNonBlocking: true,
-      metadata: { cityId: ws.cityId, subtitle: ws.subtitle },
-    });
+    for (const [tx, ty] of ws.candidates) {
+      if (
+        tryAddProp('welcome_sign', tx, ty, ws.facing, ws.label, {
+          allowProtectedIfNonBlocking: true,
+          metadata: { cityId: ws.cityId, subtitle: ws.subtitle },
+        })
+      ) {
+        break;
+      }
+    }
   }
 
   // 2.5c. Named intersection street signs across all 3 cities (non-blocking)
   const streetSigns: ReadonlyArray<{
-    tx: number;
-    ty: number;
+    candidates: ReadonlyArray<[number, number]>;
     facing: CardinalFacing;
     streetName: string;
   }> = [
-    { tx: 11, ty: 11, facing: 'S', streetName: 'Av. Aurora' },
-    { tx: 16, ty: 30, facing: 'S', streetName: 'Rua das Flores' },
-    { tx: 37, ty: 29, facing: 'W', streetName: 'Alameda da Praça' },
-    { tx: 57, ty: 19, facing: 'S', streetName: 'Av. do Porto' },
-    { tx: 64, ty: 38, facing: 'S', streetName: 'Rua do Cais' },
-    { tx: 77, ty: 16, facing: 'S', streetName: 'Av. Comercial' },
-    { tx: 24, ty: 52, facing: 'S', streetName: 'Estrada da Serra' },
-    { tx: 45, ty: 57, facing: 'N', streetName: 'Rua dos Pinheiros' },
-    { tx: 54, ty: 75, facing: 'W', streetName: 'Av. do Mirante' },
+    { candidates: [[11, 11], [10, 11]], facing: 'S', streetName: 'Av. Aurora' },
+    { candidates: [[16, 30], [16, 29]], facing: 'S', streetName: 'Rua das Flores' },
+    { candidates: [[37, 29], [37, 28]], facing: 'W', streetName: 'Alameda da Praça' },
+    { candidates: [[221, 34], [220, 34], [221, 35]], facing: 'S', streetName: 'Av. do Porto' },
+    { candidates: [[256, 54], [255, 54], [257, 55]], facing: 'S', streetName: 'Rua do Cais' },
+    { candidates: [[255, 30], [256, 30], [254, 31]], facing: 'S', streetName: 'Av. Comercial' },
+    { candidates: [[120, 210], [120, 209], [118, 210], [122, 209]], facing: 'S', streetName: 'Estrada da Serra' },
+    { candidates: [[145, 228], [144, 228], [143, 228], [145, 226]], facing: 'N', streetName: 'Rua dos Pinheiros' },
+    { candidates: [[152, 258], [153, 258], [152, 256], [154, 257]], facing: 'W', streetName: 'Av. do Mirante' },
   ];
   for (const ss of streetSigns) {
-    tryAddProp('street_sign', ss.tx, ss.ty, ss.facing, ss.streetName, {
-      allowProtectedIfNonBlocking: true,
-      metadata: { streetName: ss.streetName },
-    });
+    for (const [tx, ty] of ss.candidates) {
+      if (
+        tryAddProp('street_sign', tx, ty, ss.facing, ss.streetName, {
+          allowProtectedIfNonBlocking: true,
+          metadata: { streetName: ss.streetName },
+        })
+      ) {
+        break;
+      }
+    }
   }
 
   // 2.5d. Community notice boards (interactive, solid, city-specific lore & tips)
@@ -829,8 +955,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       },
     },
     {
-      tx: 70,
-      ty: 36,
+      tx: 266,
+      ty: 50,
       facing: 'N',
       label: 'Mural Comunitário — Porto Sol',
       metadata: {
@@ -840,8 +966,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       },
     },
     {
-      tx: 38,
-      ty: 69,
+      tx: 130,
+      ty: 245,
       facing: 'N',
       label: 'Mural Comunitário — Serra Verde',
       metadata: {
@@ -851,14 +977,14 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       },
     },
     {
-      tx: 64,
-      ty: 56,
+      tx: 164,
+      ty: 222,
       facing: 'S',
       label: 'Quadro de Avisos — Serra Verde',
       metadata: {
         title: 'Centro Comunitário da Serra',
         notice1: 'Café da Serra e Empório abertos diariamente.',
-        notice2: 'Atenção nas curvas da Estrada da Serra.',
+        notice2: 'Atenção nas curvas da Estrada da Serra e nas pontes sobre o rio.',
       },
     },
   ];
@@ -872,44 +998,33 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   // PASS 3: Street Furniture & Civic Props
   // =========================================================================
 
-  // Helper for spacing check
-  const isFarEnough = (
-    placed: ReadonlyArray<TileCoord>,
-    tx: number,
-    ty: number,
-    minDist: number,
-  ): boolean => {
-    for (const p of placed) {
-      if (Math.abs(p.tx - tx) + Math.abs(p.ty - ty) < minDist) {
-        return false;
-      }
-    }
-    return true;
-  };
-
   // 3a. Bus stops (guaranteed >= 2 per city)
-  const busStopPlaced: TileCoord[] = [];
+  const busStopGrid = new SpatialPointGrid(18);
   const busStopCountByCity: Record<CityId, number> = {
     vila_aurora: 0,
     porto_sol: 0,
     serra_verde: 0,
   };
   for (const curb of curbSidewalkTiles) {
-    const cityId = getCityId(cities, curb.tx, curb.ty);
+    const containing = getContainingCity(cities, curb.tx, curb.ty);
+    if (!containing) {
+      continue;
+    }
+    const cityId = containing.id;
     if (busStopCountByCity[cityId] >= 2) {
       continue;
     }
-    if (protectedTiles.has(tileKey(curb.tx, curb.ty))) {
+    if (protectedTiles.has(curb.tx, curb.ty)) {
       continue;
     }
-    if (!isFarEnough(busStopPlaced, curb.tx, curb.ty, 18)) {
+    if (!busStopGrid.isFarEnough(curb.tx, curb.ty, 18)) {
       continue;
     }
     // Verify at least 3 walkable cardinal neighbors so bus stop never pinches sidewalk
     let walkableNeighbors = 0;
     for (const d of CARDINALS) {
       const nt = getTile(tiles, curb.tx + d.dx, curb.ty + d.dy);
-      if (isTileWalkableBase(nt) && !occupiedPropTiles.has(tileKey(curb.tx + d.dx, curb.ty + d.dy))) {
+      if (isTileWalkableBase(nt) && !occupiedPropTiles.has(curb.tx + d.dx, curb.ty + d.dy)) {
         walkableNeighbors += 1;
       }
     }
@@ -918,7 +1033,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
     const cityName = getCityName(cities, cityId);
     if (tryAddProp('bus_stop', curb.tx, curb.ty, curb.roadFacing, `Ponto de Ônibus — ${cityName}`)) {
-      busStopPlaced.push({ tx: curb.tx, ty: curb.ty });
+      busStopGrid.add(curb.tx, curb.ty);
       busStopCountByCity[cityId] += 1;
       // Place a trash bin beside the bus stop if free
       for (const d of CARDINALS) {
@@ -934,12 +1049,12 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   }
 
   // 3b. Streetlamps along curb sidewalks
-  const streetlampPlaced: TileCoord[] = [];
+  const streetlampGrid = new SpatialPointGrid(8);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx + curb.ty) % 7 !== 0) {
       continue;
     }
-    if (!isFarEnough(streetlampPlaced, curb.tx, curb.ty, 7)) {
+    if (!streetlampGrid.isFarEnough(curb.tx, curb.ty, 7)) {
       continue;
     }
     if (
@@ -947,40 +1062,40 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         allowProtectedIfNonBlocking: false,
       })
     ) {
-      streetlampPlaced.push({ tx: curb.tx, ty: curb.ty });
+      streetlampGrid.add(curb.tx, curb.ty);
     }
   }
 
   // 3c. Power poles (offset from streetlamps)
-  const powerPolePlaced: TileCoord[] = [];
+  const powerPoleGrid = new SpatialPointGrid(12);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx + curb.ty) % 11 !== 3) {
       continue;
     }
-    if (!isFarEnough(powerPolePlaced, curb.tx, curb.ty, 12)) {
+    if (!powerPoleGrid.isFarEnough(curb.tx, curb.ty, 12)) {
       continue;
     }
     if (tryAddProp('power_pole', curb.tx, curb.ty, curb.roadFacing, 'Poste de Energia')) {
-      powerPolePlaced.push({ tx: curb.tx, ty: curb.ty });
+      powerPoleGrid.add(curb.tx, curb.ty);
     }
   }
 
   // 3d. Fire hydrants along curb sidewalks
-  const hydrantPlaced: TileCoord[] = [];
+  const hydrantGrid = new SpatialPointGrid(14);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx * 3 + curb.ty * 5) % 13 !== 0) {
       continue;
     }
-    if (!isFarEnough(hydrantPlaced, curb.tx, curb.ty, 14)) {
+    if (!hydrantGrid.isFarEnough(curb.tx, curb.ty, 14)) {
       continue;
     }
     if (tryAddProp('fire_hydrant', curb.tx, curb.ty, curb.roadFacing, 'Hidrante')) {
-      hydrantPlaced.push({ tx: curb.tx, ty: curb.ty });
+      hydrantGrid.add(curb.tx, curb.ty);
     }
   }
 
   // 3e. Traffic signs near crosswalks
-  const signPlaced: TileCoord[] = [];
+  const signGrid = new SpatialPointGrid(8);
   for (const cwKey of crosswalkTiles) {
     const [sx, sy] = cwKey.split(',');
     const cx = Number(sx);
@@ -991,7 +1106,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       if (getTile(tiles, nx, ny) !== 'sidewalk') {
         continue;
       }
-      if (!isFarEnough(signPlaced, nx, ny, 8)) {
+      if (!signGrid.isFarEnough(nx, ny, 8)) {
         continue;
       }
       const isStop = (nx + ny) % 2 === 0;
@@ -1000,13 +1115,13 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
           metadata: { signType: isStop ? 'stop' : 'warning' },
         })
       ) {
-        signPlaced.push({ tx: nx, ty: ny });
+        signGrid.add(nx, ny);
       }
     }
   }
 
   // 3e-bis. Cycling traffic lights at major road intersections (non-blocking, strictly on sidewalks)
-  const trafficLightPlaced: TileCoord[] = [];
+  const trafficLightGrid = new SpatialPointGrid(10);
   for (const curb of curbSidewalkTiles) {
     const hasRoadNS =
       getTile(tiles, curb.tx, curb.ty - 1) === 'road' ||
@@ -1026,7 +1141,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (!((hasRoadNS && nearRoadEW) || (hasRoadEW && nearRoadNS))) {
       continue;
     }
-    if (!isFarEnough(trafficLightPlaced, curb.tx, curb.ty, 9)) {
+    if (!trafficLightGrid.isFarEnough(curb.tx, curb.ty, 9)) {
       continue;
     }
     const axis: TrafficLightAxis =
@@ -1036,11 +1151,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         metadata: { axis },
       })
     ) {
-      trafficLightPlaced.push({ tx: curb.tx, ty: curb.ty });
+      trafficLightGrid.add(curb.tx, curb.ty);
     }
   }
   // Fallback near crosswalks if any city corner had tight spacing
-  if (trafficLightPlaced.length < 4) {
+  if (trafficLightGrid.size < 4) {
     for (const cwKey of crosswalkTiles) {
       const [sx, sy] = cwKey.split(',');
       const cx = Number(sx);
@@ -1051,7 +1166,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         if (getTile(tiles, nx, ny) !== 'sidewalk') {
           continue;
         }
-        if (!isFarEnough(trafficLightPlaced, nx, ny, 7)) {
+        if (!trafficLightGrid.isFarEnough(nx, ny, 7)) {
           continue;
         }
         const axis: TrafficLightAxis = d.facing === 'N' || d.facing === 'S' ? 'ns' : 'ew';
@@ -1060,7 +1175,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
             metadata: { axis },
           })
         ) {
-          trafficLightPlaced.push({ tx: nx, ty: ny });
+          trafficLightGrid.add(nx, ny);
           break;
         }
       }
@@ -1155,10 +1270,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Bebedouro do Mirante',
       facing: 'S',
       candidates: [
-        [69, 34],
-        [71, 34],
-        [69, 35],
-        [71, 35],
+        [265, 48],
+        [267, 48],
+        [265, 49],
+        [267, 49],
       ],
     },
     {
@@ -1166,10 +1281,10 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Bebedouro da Serra',
       facing: 'S',
       candidates: [
-        [39, 65],
-        [36, 65],
-        [39, 67],
-        [36, 67],
+        [131, 241],
+        [128, 241],
+        [131, 243],
+        [128, 243],
       ],
     },
     // Vending machines (1 per city)
@@ -1190,11 +1305,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Máquina de Vendas',
       facing: 'S',
       candidates: [
-        [61, 15],
-        [67, 12],
-        [79, 15],
-        [69, 31],
-        [61, 16],
+        [231, 29],
+        [237, 26],
+        [257, 28],
+        [231, 47],
+        [231, 30],
       ],
     },
     {
@@ -1202,11 +1317,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Máquina de Vendas',
       facing: 'S',
       candidates: [
-        [55, 67],
-        [60, 68],
-        [27, 52],
-        [60, 55],
-        [55, 68],
+        [157, 243],
+        [162, 244],
+        [121, 206],
+        [160, 221],
+        [157, 244],
       ],
     },
     // ATMs (1 per city)
@@ -1227,11 +1342,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Caixa Eletrônico — Porto Sol',
       facing: 'S',
       candidates: [
-        [66, 16],
-        [78, 15],
-        [86, 15],
-        [74, 31],
-        [73, 15],
+        [236, 30],
+        [255, 28],
+        [264, 28],
+        [236, 47],
+        [250, 28],
       ],
     },
     {
@@ -1239,11 +1354,11 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       label: 'Caixa Eletrônico — Serra Verde',
       facing: 'S',
       candidates: [
-        [65, 56],
-        [61, 56],
-        [55, 68],
-        [32, 52],
-        [59, 68],
+        [165, 222],
+        [161, 222],
+        [157, 244],
+        [126, 206],
+        [161, 244],
       ],
     },
   ];
@@ -1269,7 +1384,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     if (b.style?.gardenStyle === 'hedges') {
       fenceKind = 'hedge';
     } else if (cityId === 'porto_sol') {
-      fenceKind = (b.minTx + b.minTy) % 2 === 0 ? 'iron_fence' : 'brick_wall';
+      fenceKind = ((b.minTx + b.minTy) >> 1) % 2 === 0 ? 'iron_fence' : 'brick_wall';
     } else if (cityId === 'serra_verde') {
       fenceKind = 'wood_fence';
     } else {
@@ -1288,7 +1403,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     // North rear edge (ty = b.minTy - 1)
     for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
       const ty = b.minTy - 1;
-      if (getTile(tiles, tx, ty) === 'grass' && !drivewayTiles.has(tileKey(tx, ty))) {
+      if (getTile(tiles, tx, ty) === 'grass' && !drivewayTiles.has(tx, ty)) {
         tryAddProp(fenceKind, tx, ty, 'N', fenceLabel);
       }
     }
@@ -1297,15 +1412,15 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
       if (
         getTile(tiles, b.minTx - 1, ty) === 'grass' &&
-        !drivewayTiles.has(tileKey(b.minTx - 1, ty)) &&
-        !buildingOccupied.has(tileKey(b.minTx - 2, ty))
+        !drivewayTiles.has(b.minTx - 1, ty) &&
+        !buildingOccupied.has(b.minTx - 2, ty)
       ) {
         tryAddProp(fenceKind, b.minTx - 1, ty, 'W', fenceLabel);
       }
       if (
         getTile(tiles, b.maxTx + 1, ty) === 'grass' &&
-        !drivewayTiles.has(tileKey(b.maxTx + 1, ty)) &&
-        !buildingOccupied.has(tileKey(b.maxTx + 2, ty))
+        !drivewayTiles.has(b.maxTx + 1, ty) &&
+        !buildingOccupied.has(b.maxTx + 2, ty)
       ) {
         tryAddProp(fenceKind, b.maxTx + 1, ty, 'E', fenceLabel);
       }
@@ -1327,28 +1442,28 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     // Mercado da Esquina (lot_mercado_esquina: 20..22, 5..8)
     { kind: 'delivery_truck', tx: 20, ty: 5, facing: 'S', color: 0xe6eaee },
     { kind: 'sedan', tx: 22, ty: 5, facing: 'S', color: 0x2f527a },
-    // Seu Trabalho (lot_work: 67..70, 13..16)
-    { kind: 'sedan', tx: 67, ty: 13, facing: 'S', color: 0x8c2d38 },
-    { kind: 'taxi', tx: 68, ty: 13, facing: 'S', color: 0xe2b72f },
-    { kind: 'pickup', tx: 70, ty: 13, facing: 'S', color: 0x2f6b48 },
-    // Mercado do Porto (lot_mercado_porto: 66..69, 28..30)
-    { kind: 'van', tx: 66, ty: 30, facing: 'N', color: 0xb8c0c8 },
-    { kind: 'sedan', tx: 68, ty: 30, facing: 'N', color: 0x3a404a },
-    { kind: 'delivery_truck', tx: 69, ty: 30, facing: 'N', color: 0xd8cfb8 },
-    // Empório da Serra (lot_emporio_serra: 60..63, 64..67)
-    { kind: 'pickup', tx: 60, ty: 67, facing: 'N', color: 0x8c2d38 },
-    { kind: 'van', tx: 62, ty: 67, facing: 'N', color: 0x2f527a },
-    { kind: 'taxi', tx: 63, ty: 67, facing: 'N', color: 0xe2b72f },
+    // Seu Trabalho (lot_work: 237..240, 27..30)
+    { kind: 'sedan', tx: 237, ty: 27, facing: 'S', color: 0x8c2d38 },
+    { kind: 'taxi', tx: 238, ty: 27, facing: 'S', color: 0xe2b72f },
+    { kind: 'pickup', tx: 240, ty: 27, facing: 'S', color: 0x2f6b48 },
+    // Mercado do Porto (lot_mercado_porto: 228..231, 44..46)
+    { kind: 'van', tx: 228, ty: 46, facing: 'N', color: 0xb8c0c8 },
+    { kind: 'sedan', tx: 230, ty: 46, facing: 'N', color: 0x3a404a },
+    { kind: 'delivery_truck', tx: 231, ty: 46, facing: 'N', color: 0xd8cfb8 },
+    // Empório da Serra (lot_emporio_serra: 162..165, 240..243)
+    { kind: 'pickup', tx: 162, ty: 243, facing: 'N', color: 0x8c2d38 },
+    { kind: 'van', tx: 164, ty: 243, facing: 'N', color: 0x2f527a },
+    { kind: 'taxi', tx: 165, ty: 243, facing: 'N', color: 0xe2b72f },
   ];
 
   for (const v of commercialLotVehicles) {
     tryAddVehicle(v.kind, v.tx, v.ty, v.facing, v.color);
   }
 
-  // 5b. Residential driveways (~35% deterministic, capped at 10)
+  // 5b. Residential driveways (~35% deterministic, capped at 28 across 3 larger cities)
   let drivewayVehicles = 0;
   for (const cand of drivewayCandidates) {
-    if (drivewayVehicles >= 10) {
+    if (drivewayVehicles >= 28) {
       break;
     }
     const h = hashCoords(0x4d2a9, cand.tx, cand.ty);
@@ -1362,8 +1477,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 5c. Roadside curb parking (capped at 10, strictly preserving >= 2 inner road lanes)
-  const roadsidePlaced: TileCoord[] = [];
+  // 5c. Roadside curb parking (capped at 24, strictly preserving >= 2 inner road lanes)
+  const roadsideGrid = new SpatialPointGrid(16);
   const isNearCrosswalk = (tx: number, ty: number): boolean => {
     for (let dy = -3; dy <= 3; dy += 1) {
       for (let dx = -3; dx <= 3; dx += 1) {
@@ -1375,16 +1490,18 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     return false;
   };
 
-  for (let ty = 4; ty < WORLD_SIZE_TILES - 4 && roadsidePlaced.length < 10; ty += 1) {
-    for (let tx = 4; tx < WORLD_SIZE_TILES - 4 && roadsidePlaced.length < 10; tx += 1) {
+  for (let ty = 4; ty < WORLD_SIZE_TILES - 4 && roadsideGrid.size < 24; ty += 1) {
+    for (let tx = 4; tx < WORLD_SIZE_TILES - 4 && roadsideGrid.size < 24; tx += 1) {
       if (getTile(tiles, tx, ty) !== 'road') {
         continue;
       }
-      const k = tileKey(tx, ty);
-      if (protectedTiles.has(k) || roadMarkedTiles.has(k) || isNearCrosswalk(tx, ty)) {
+      if (getContainingCity(cities, tx, ty) === null) {
         continue;
       }
-      if (!isFarEnough(roadsidePlaced, tx, ty, 16)) {
+      if (protectedTiles.has(tx, ty) || roadMarkedTiles.has(tx, ty) || isNearCrosswalk(tx, ty)) {
+        continue;
+      }
+      if (!roadsideGrid.isFarEnough(tx, ty, 16)) {
         continue;
       }
 
@@ -1397,7 +1514,6 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         const opp1 = getTile(tiles, tx - dir.dx, ty - dir.dy);
         const opp2 = getTile(tiles, tx - dir.dx * 2, ty - dir.dy * 2);
         if (opp1 === 'road' && opp2 === 'road') {
-          // Align parallel to the curb
           parkFacing = dir.dy !== 0 ? (dir.dy < 0 ? 'E' : 'W') : dir.dx < 0 ? 'S' : 'N';
           break;
         }
@@ -1414,7 +1530,132 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       const kind = kinds[h % kinds.length]!;
       const color = kind === 'taxi' ? 0xe2b72f : VEHICLE_COLORS[(h >>> 4) % VEHICLE_COLORS.length]!;
       if (tryAddVehicle(kind, tx, ty, parkFacing, color)) {
-        roadsidePlaced.push({ tx, ty });
+        roadsideGrid.add(tx, ty);
+      }
+    }
+  }
+
+  // =========================================================================
+  // PASS 5.5: Deterministic Forest & Countryside Trees + Undergrowth
+  // =========================================================================
+  // Uses hashCoords (zero Math.random()) and a SpatialPointGrid(2) with
+  // minManhattanDist = 2 so solid trees NEVER form an impassable wall and
+  // woodland paths remain comfortably walkable.
+
+  const forestTreeGrid = new SpatialPointGrid(2);
+  const isNearRoadOrWater = (tx: number, ty: number, radius: number): boolean => {
+    for (let dy = -radius; dy <= radius; dy += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        const nt = getTile(tiles, tx + dx, ty + dy);
+        if (nt === 'road' || nt === 'bridge' || nt === 'water') {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  for (let ty = 2; ty < WORLD_SIZE_TILES - 2; ty += 1) {
+    for (let tx = 2; tx < WORLD_SIZE_TILES - 2; tx += 1) {
+      const tile = getTile(tiles, tx, ty);
+      if (tile !== 'forest' && tile !== 'grass') {
+        continue;
+      }
+      // Keep rural trees outside city footprints (city parks & yards already have curated flora)
+      if (tile === 'grass' && getContainingCity(cities, tx, ty) !== null) {
+        continue;
+      }
+      if (
+        protectedTiles.has(tx, ty) ||
+        occupiedPropTiles.has(tx, ty) ||
+        occupiedVehicleTiles.has(tx, ty) ||
+        buildingOccupied.has(tx, ty)
+      ) {
+        continue;
+      }
+
+      const h = hashCoords(0x6b2f1d, tx, ty);
+      const roll = h % 1000;
+      const isMountain = ty >= 145;
+
+      if (tile === 'forest') {
+        // Keep 1-tile clearance from roads/bridges/water so highway shoulders stay crisp
+        if (isNearRoadOrWater(tx, ty, 1)) {
+          continue;
+        }
+        // Solid canopy trees spaced >= 2 Chebyshev tiles (no 8-neighbor adjacency, zero 1-tile diamond pockets)
+        if (roll < 220 && forestTreeGrid.isFarEnoughChebyshev(tx, ty, 2)) {
+          const speciesRoll = (h >>> 10) % 100;
+          let treeKind: StreetPropKind;
+          let label: string;
+          if (isMountain) {
+            if (speciesRoll < 48) {
+              treeKind = 'pine_tree';
+              label = 'Pinheiro da Mata';
+            } else if (speciesRoll < 78) {
+              treeKind = 'oak_tree';
+              label = 'Carvalho';
+            } else if (speciesRoll < 94) {
+              treeKind = 'birch_tree';
+              label = 'Bétula';
+            } else {
+              treeKind = 'park_tree';
+              label = 'Árvore da Floresta';
+            }
+          } else {
+            if (speciesRoll < 42) {
+              treeKind = 'oak_tree';
+              label = 'Carvalho';
+            } else if (speciesRoll < 70) {
+              treeKind = 'birch_tree';
+              label = 'Bétula';
+            } else if (speciesRoll < 86) {
+              treeKind = 'pine_tree';
+              label = 'Pinheiro';
+            } else if (speciesRoll < 96) {
+              treeKind = 'park_tree';
+              label = 'Árvore da Floresta';
+            } else {
+              treeKind = 'flowering_tree';
+              label = 'Ipê Florido';
+            }
+          }
+          if (tryAddProp(treeKind, tx, ty, 'S', label)) {
+            forestTreeGrid.add(tx, ty);
+          }
+        } else if (roll >= 220 && roll < 285) {
+          // Non-blocking decorative forest undergrowth
+          tryAddProp('bush_cluster', tx, ty, 'S', 'Arbusto Silvestre');
+        }
+      } else {
+        // Rural countryside grass: sparse scenic trees & bushes, >= 2 tiles from roads/water
+        if (isNearRoadOrWater(tx, ty, 2)) {
+          continue;
+        }
+        if (roll < 22 && forestTreeGrid.isFarEnoughChebyshev(tx, ty, 3)) {
+          const speciesRoll = (h >>> 10) % 4;
+          const treeKind: StreetPropKind =
+            speciesRoll === 0
+              ? 'oak_tree'
+              : speciesRoll === 1
+                ? 'birch_tree'
+                : speciesRoll === 2
+                  ? 'pine_tree'
+                  : 'flowering_tree';
+          const label =
+            treeKind === 'oak_tree'
+              ? 'Carvalho do Campo'
+              : treeKind === 'birch_tree'
+                ? 'Bétula do Campo'
+                : treeKind === 'pine_tree'
+                  ? 'Pinheiro do Campo'
+                  : 'Árvore Florida';
+          if (tryAddProp(treeKind, tx, ty, 'S', label)) {
+            forestTreeGrid.add(tx, ty);
+          }
+        } else if (roll >= 22 && roll < 36) {
+          tryAddProp('bush_cluster', tx, ty, 'S', 'Arbusto Campestre');
+        }
       }
     }
   }
@@ -1425,8 +1666,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
 
   for (let ty = 1; ty < WORLD_SIZE_TILES - 1; ty += 1) {
     for (let tx = 1; tx < WORLD_SIZE_TILES - 1; tx += 1) {
-      const k = tileKey(tx, ty);
-      if (occupiedPropTiles.has(k) || occupiedVehicleTiles.has(k) || buildingOccupied.has(k)) {
+      if (occupiedPropTiles.has(tx, ty) || occupiedVehicleTiles.has(tx, ty) || buildingOccupied.has(tx, ty)) {
         continue;
       }
       const tile = getTile(tiles, tx, ty);
@@ -1434,7 +1674,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       const r = (h % 1000) / 1000;
       const variant = (h >>> 10) % 4;
 
-      if (tile === 'road' && !roadMarkedTiles.has(k)) {
+      if (tile === 'road' && !roadMarkedTiles.has(tx, ty)) {
         const adjacentToSidewalk = CARDINALS.some(
           (d) => getTile(tiles, tx + d.dx, ty + d.dy) === 'sidewalk',
         );
@@ -1448,7 +1688,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         } else if (r < 0.072) {
           decals.push({ kind: 'puddle', tx, ty, variant });
         }
-      } else if (tile === 'sidewalk' && !sidewalkMarkedTiles.has(k) && !groundPavedTiles.has(k)) {
+      } else if (tile === 'sidewalk' && !sidewalkMarkedTiles.has(tx, ty) && !groundPavedTiles.has(tx, ty)) {
         if (r < 0.014) {
           decals.push({ kind: 'utility_box', tx, ty, variant });
         } else if (r < 0.034) {
@@ -1456,9 +1696,9 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         } else if (r < 0.044) {
           decals.push({ kind: 'puddle', tx, ty, variant });
         }
-      } else if ((tile === 'grass' || tile === 'park') && !groundPavedTiles.has(k)) {
-        const leafThreshold = tile === 'park' ? 0.145 : 0.105;
-        if (r < 0.065) {
+      } else if ((tile === 'grass' || tile === 'park' || tile === 'forest') && !groundPavedTiles.has(tx, ty)) {
+        const leafThreshold = tile === 'forest' ? 0.16 : tile === 'park' ? 0.145 : 0.085;
+        if (r < 0.055) {
           decals.push({ kind: 'grass_tuft', tx, ty, variant });
         } else if (r < leafThreshold) {
           decals.push({ kind: 'fallen_leaves', tx, ty, variant });

@@ -101,6 +101,7 @@ import {
 } from '../physics/vehiclePhysics.js';
 import { hashCoords, hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
+import { TrafficManager } from '../traffic/trafficManager.js';
 import {
   VISION_RADIUS_INDOOR,
   VISION_RADIUS_OUTDOOR,
@@ -114,7 +115,12 @@ import {
   stepWeather,
 } from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
-import { FIXED_CITIES, getCityAtTile, isInsideFixedWorld } from '../world/fixedWorld.js';
+import {
+  FIXED_CITIES,
+  getCityAtTile,
+  getCityContainingTile,
+  isInsideFixedWorld,
+} from '../world/fixedWorld.js';
 import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
 import {
   Chunk,
@@ -240,6 +246,7 @@ export interface CreateEngineOptions {
 export class GameEngine {
   public readonly world: WorldMap;
   private readonly npcManager: NpcManager;
+  private readonly trafficManager: TrafficManager;
   private readonly seedHash: number;
   private readonly enableRandomEvents: boolean;
   private readonly randomEventChance: number;
@@ -295,6 +302,7 @@ export class GameEngine {
   constructor(options: CreateEngineOptions) {
     this.world = new WorldMap(options.seed);
     this.npcManager = new NpcManager(options.seed);
+    this.trafficManager = new TrafficManager(options.seed);
     this.seedHash = hashSeed(options.seed);
     this.enableRandomEvents = options.enableRandomEvents ?? true;
     this.randomEventChance = options.randomEventChance ?? HOSTILE_STRANGER_CHANCE;
@@ -393,6 +401,16 @@ export class GameEngine {
       this.player.tileX,
       this.player.tileY,
       this.clock.hour + this.clock.minute / 60,
+    );
+    this.trafficManager.seedInitialTraffic(
+      this.world,
+      this.npcManager.getPopulationCensus(this.world).residents,
+      this.player.x,
+      this.player.y,
+      this.car.x,
+      this.car.y,
+      this.clock.hour + this.clock.minute / 60,
+      this.weather,
     );
     this.pushLog('Uma nova vida começou em Vila Aurora. Seu carro está estacionado na avenida!');
   }
@@ -641,6 +659,16 @@ export class GameEngine {
       engine.player.tileY,
       engine.clock.hour + engine.clock.minute / 60,
     );
+    engine.trafficManager.seedInitialTraffic(
+      engine.world,
+      engine.npcManager.getPopulationCensus(engine.world).residents,
+      engine.player.x,
+      engine.player.y,
+      engine.car.x,
+      engine.car.y,
+      engine.clock.hour + engine.clock.minute / 60,
+      engine.weather,
+    );
     return engine;
   }
 
@@ -789,6 +817,11 @@ export class GameEngine {
         markers: this.staticMinimapMarkers.map((m) => ({ ...m })),
       },
       npcs: this.npcManager.getSnapshots(),
+      trafficVehicles: this.trafficManager.getSnapshots(),
+      cityPopulations: this.npcManager.getCityPopulations(
+        this.world,
+        this.trafficManager.getActiveCountByCity(),
+      ),
       activeDialogue: this.activeDialogue
         ? {
             ...this.activeDialogue,
@@ -813,6 +846,7 @@ export class GameEngine {
       searchedContainers: Array.from(this.searchedContainers),
       carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
       currentCityId: getCityAtTile(this.player.tileX, this.player.tileY).id,
+      currentContainingCityId: getCityContainingTile(this.player.tileX, this.player.tileY)?.id ?? null,
       nearbyInteractions: this.computeNearbyInteractions(),
       activeShopKind: this.activeShopKind,
       activeNotice: this.activeNotice
@@ -924,6 +958,9 @@ export class GameEngine {
     const blocked = new Set<string>(this.world.getParkedVehicleTileKeys());
     for (const npc of this.npcManager.getSnapshots()) {
       blocked.add(tileKey(npc.tileX, npc.tileY));
+    }
+    for (const tv of this.trafficManager.getSnapshots()) {
+      blocked.add(tileKey(Math.round(tv.x), Math.round(tv.y)));
     }
     return blocked;
   }
@@ -2049,10 +2086,27 @@ export class GameEngine {
       }
 
       const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
+      const hourFloat = this.clock.hour + this.clock.minute / 60;
+      const activeNpcPositions = this.npcManager.getOutdoorPositions();
+      this.trafficManager.step(this.world, npcDt, {
+        elapsedMinutes: this.clock.elapsedMinutes,
+        hour: hourFloat,
+        weather: this.weather,
+        playerX: this.player.x,
+        playerY: this.player.y,
+        playerInCar: this.car.inCar,
+        carX: this.car.x,
+        carY: this.car.y,
+        carHeading: this.car.heading,
+        carSpeed: this.car.speed,
+        pedestrians: activeNpcPositions,
+        residents: this.npcManager.getPopulationCensus(this.world).residents,
+      });
+
       this.npcManager.step(
         this.world,
         npcDt,
-        this.clock.hour + this.clock.minute / 60,
+        hourFloat,
         this.weather,
         {
           playerX: this.player.x,
@@ -2063,6 +2117,7 @@ export class GameEngine {
           carVx: this.car.vx,
           carVy: this.car.vy,
           carSpeed: this.car.speed,
+          trafficCars: this.trafficManager.getAvoidanceList(),
         },
       );
 
@@ -2569,6 +2624,7 @@ export class GameEngine {
       input: controlInput,
       maxForwardSpeedOverride:
         this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
+      dynamicVehicles: this.trafficManager.getDynamicColliders(),
     });
 
     // Sync player position & facing to car
@@ -4085,6 +4141,16 @@ export class GameEngine {
           this.player.tileY,
           this.clock.hour + this.clock.minute / 60,
         );
+        this.trafficManager.seedInitialTraffic(
+          this.world,
+          this.npcManager.getPopulationCensus(this.world).residents,
+          this.player.x,
+          this.player.y,
+          this.car.x,
+          this.car.y,
+          this.clock.hour + this.clock.minute / 60,
+          this.weather,
+        );
         this.pushLog(`Você pegou o ônibus para ${targetCity.name} (-$${BUS_FARE}).`);
         return true;
       }
@@ -4115,7 +4181,7 @@ export class GameEngine {
       this.world.isTileEscapable(x, y) &&
       !this.world.isInteriorTile(x, y) &&
       !isInteriorFloorTile(this.world.getTile(x, y)) &&
-      getCityAtTile(x, y).id === targetCityId;
+      getCityContainingTile(x, y)?.id === targetCityId;
 
     if (isSafeInCity(tx, ty)) {
       return { tx, ty };
