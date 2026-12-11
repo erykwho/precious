@@ -1120,64 +1120,52 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3e-bis. Cycling traffic lights at major road intersections (non-blocking, strictly on sidewalks)
-  const trafficLightGrid = new SpatialPointGrid(10);
-  for (const curb of curbSidewalkTiles) {
-    const hasRoadNS =
-      getTile(tiles, curb.tx, curb.ty - 1) === 'road' ||
-      getTile(tiles, curb.tx, curb.ty + 1) === 'road';
-    const hasRoadEW =
-      getTile(tiles, curb.tx - 1, curb.ty) === 'road' ||
-      getTile(tiles, curb.tx + 1, curb.ty) === 'road';
-    // Intersection corner: adjacent to road on one axis and within 2 tiles of road on the other
-    const nearRoadNS =
-      hasRoadNS ||
-      getTile(tiles, curb.tx, curb.ty - 2) === 'road' ||
-      getTile(tiles, curb.tx, curb.ty + 2) === 'road';
-    const nearRoadEW =
-      hasRoadEW ||
-      getTile(tiles, curb.tx - 2, curb.ty) === 'road' ||
-      getTile(tiles, curb.tx + 2, curb.ty) === 'road';
-    if (!((hasRoadNS && nearRoadEW) || (hasRoadEW && nearRoadNS))) {
-      continue;
+  // 3e-bis. Cycling traffic lights ONLY at major city road intersections (non-blocking, strictly on sidewalks)
+  const MAJOR_TRAFFIC_LIGHT_INTERSECTIONS: ReadonlyArray<{ x: number; y: number }> = [
+    // Vila Aurora (3 major intersections)
+    { x: 13, y: 13 },
+    { x: 12, y: 32 },
+    { x: 64, y: 30 },
+    // Porto Sol (3 major intersections)
+    { x: 224, y: 38 },
+    { x: 226, y: 64 },
+    { x: 244, y: 36 },
+    // Serra Verde (3 major intersections)
+    { x: 150, y: 232 },
+    { x: 148, y: 210 },
+    { x: 148, y: 262 },
+  ];
+  const trafficLightGrid = new SpatialPointGrid(14);
+  for (const inter of MAJOR_TRAFFIC_LIGHT_INTERSECTIONS) {
+    let bestCurb: { tx: number; ty: number; roadFacing: CardinalFacing; dist2: number } | null = null;
+    for (const curb of curbSidewalkTiles) {
+      const dx = curb.tx - inter.x;
+      const dy = curb.ty - inter.y;
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 > 49) {
+        continue;
+      }
+      if (!trafficLightGrid.isFarEnough(curb.tx, curb.ty, 12)) {
+        continue;
+      }
+      if (
+        bestCurb === null ||
+        dist2 < bestCurb.dist2 ||
+        (dist2 === bestCurb.dist2 &&
+          (curb.ty < bestCurb.ty || (curb.ty === bestCurb.ty && curb.tx < bestCurb.tx)))
+      ) {
+        bestCurb = { tx: curb.tx, ty: curb.ty, roadFacing: curb.roadFacing, dist2 };
+      }
     }
-    if (!trafficLightGrid.isFarEnough(curb.tx, curb.ty, 9)) {
-      continue;
-    }
-    const axis: TrafficLightAxis =
-      curb.roadFacing === 'N' || curb.roadFacing === 'S' ? 'ns' : 'ew';
-    if (
-      tryAddProp('traffic_light', curb.tx, curb.ty, curb.roadFacing, 'Semáforo', {
-        metadata: { axis },
-      })
-    ) {
-      trafficLightGrid.add(curb.tx, curb.ty);
-    }
-  }
-  // Fallback near crosswalks if any city corner had tight spacing
-  if (trafficLightGrid.size < 4) {
-    for (const cwKey of crosswalkTiles) {
-      const [sx, sy] = cwKey.split(',');
-      const cx = Number(sx);
-      const cy = Number(sy);
-      for (const d of CARDINALS) {
-        const nx = cx + d.dx;
-        const ny = cy + d.dy;
-        if (getTile(tiles, nx, ny) !== 'sidewalk') {
-          continue;
-        }
-        if (!trafficLightGrid.isFarEnough(nx, ny, 7)) {
-          continue;
-        }
-        const axis: TrafficLightAxis = d.facing === 'N' || d.facing === 'S' ? 'ns' : 'ew';
-        if (
-          tryAddProp('traffic_light', nx, ny, d.facing, 'Semáforo', {
-            metadata: { axis },
-          })
-        ) {
-          trafficLightGrid.add(nx, ny);
-          break;
-        }
+    if (bestCurb) {
+      const axis: TrafficLightAxis =
+        bestCurb.roadFacing === 'N' || bestCurb.roadFacing === 'S' ? 'ns' : 'ew';
+      if (
+        tryAddProp('traffic_light', bestCurb.tx, bestCurb.ty, bestCurb.roadFacing, 'Semáforo', {
+          metadata: { axis },
+        })
+      ) {
+        trafficLightGrid.add(bestCurb.tx, bestCurb.ty);
       }
     }
   }

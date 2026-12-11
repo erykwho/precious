@@ -284,6 +284,7 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
       const lights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
 
       expect(lights.length).toBeGreaterThanOrEqual(4);
+      expect(lights.length).toBeLessThanOrEqual(12);
       for (const tl of lights) {
         expect(tl.blocksMovement).toBe(false);
         const tile = engine.world.getTile(tl.tx, tl.ty);

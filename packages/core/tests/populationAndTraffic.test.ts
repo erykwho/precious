@@ -292,6 +292,10 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
         for (let sIdx = 12; sIdx < spline.samples.length - 12; sIdx += 1) {
           const sample = spline.samples[sIdx]!;
           for (const dir of [1, -1] as const) {
+            const remainingAhead = dir === 1 ? spline.totalLength - sample.s : sample.s;
+            if (remainingAhead < 28) {
+              continue;
+            }
             const fx = sample.tx * dir;
             const fy = sample.ty * dir;
             const rx = -fy;

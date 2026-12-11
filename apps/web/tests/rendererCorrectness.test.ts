@@ -29,6 +29,7 @@ import {
   type ViewBounds,
 } from '../src/engine/lightingSystem';
 import type { CastShadowParams } from '../src/engine/lightingMath';
+import { computeCrosswalkStripeQuads } from '../src/engine/smoothRoadRenderer';
 
 vi.mock('pixi.js', () => {
   class MockContainer {
@@ -526,4 +527,48 @@ describe('M2 Renderer Correctness Regression Suite', () => {
       }
     });
   });
+
+  describe('Spline-aligned urban crosswalks: tangent alignment & sidewalk clearance', () => {
+    it('keeps every crosswalk stripe and stop-line vertex strictly inside road asphalt across any curve angle', () => {
+      const center = { x: 42, y: 24 };
+      const halfWidth = 2.0;
+      const maxAllowedLateral = halfWidth - 0.22 + 1e-6;
+      const angles = [0, Math.PI / 6, Math.PI / 4, Math.PI / 2, (135 * Math.PI) / 180];
+
+      for (const ang of angles) {
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const nx = -uy;
+        const ny = ux;
+        const { stripes, stopLine } = computeCrosswalkStripeQuads(
+          center,
+          { x: ux, y: uy },
+          halfWidth,
+          -1,
+        );
+
+        expect(stripes.length).toBe(6);
+        expect(stopLine).not.toBeNull();
+
+        for (const quad of [...stripes, stopLine!]) {
+          for (const pt of quad) {
+            const dx = pt.x - center.x;
+            const dy = pt.y - center.y;
+            const lateralDist = Math.abs(dx * nx + dy * ny);
+            // Strictly inside road asphalt (never encroaching onto curb at halfWidth + 0.36 or sidewalk at +0.50)
+            expect(lateralDist).toBeLessThanOrEqual(maxAllowedLateral);
+          }
+        }
+
+        // Stripe long edge must be parallel to road tangent (ux, uy)
+        const firstStripe = stripes[0]!;
+        const edgeDx = firstStripe[1].x - firstStripe[0].x;
+        const edgeDy = firstStripe[1].y - firstStripe[0].y;
+        const edgeLen = Math.hypot(edgeDx, edgeDy);
+        const dotWithTangent = Math.abs((edgeDx / edgeLen) * ux + (edgeDy / edgeLen) * uy);
+        expect(dotWithTangent).toBeCloseTo(1, 5);
+      }
+    });
+  });
 });
+
