@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.2.2';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.2',
+    date: '11/12/2026',
+    title: 'Varredura Geral: Estabilidade 20x, Desempenho 60fps Mobile e Polimento de UI',
+    highlights: [
+      'Simulação e física blindadas em 20x: fatiamento determinístico de sub-passos no carro sem atravessar paredes, conclusão exata de dormir/trabalhar sem overshoot, pathfinding A* com min-heap binário e consultas O(1) no mapa.',
+      'Memória de NPCs e saves fortalecidos: proteção contra spam de buzina, sanitização completa de memórias/inventário/carro fora da estrada, validação de memorial e aviso de cota de armazenamento cheia.',
+      'Renderização 360° e performance mobile a 60fps: correção de sombras externas ao entrar em prédios, corte de cobertura/beirais, reflexos em asfalto molhado alinhados à câmera, frustum culling completo de objetos e rotação suave sem engasgos.',
+      'UX mobile-first e carregamento mais rápido: alvos táteis >= 44px em todo o HUD/Modo Dev, dinheiro compacto ($150k/$1.2M) sem estouro em telas 360px, proteção da bússola em paisagem, filtros/busca e expansão de todas as 8 memórias em Relações, fechamento por Esc/backdrop, proteção do HUD em eventos letais e divisão inteligente do bundle JS.',
+    ],
+  },
   {
     version: '2.2.1',
     date: '11/12/2026',

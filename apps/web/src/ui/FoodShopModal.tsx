@@ -176,7 +176,7 @@ export function FoodShopModal({
 
             {isTrunk && inventory.items.length > 0 && (
               <>
-                <p className="modal-subtitle" style={{ marginTop: '10px', marginBottom: '6px' }}>
+                <p className="modal-subtitle trunk-store-label">
                   Guardar da mochila no porta-malas:
                 </p>
                 <ul className="inv-list">

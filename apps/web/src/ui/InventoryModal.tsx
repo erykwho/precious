@@ -35,8 +35,14 @@ function getConsumeVerb(category?: ItemCategory): string {
 
 export function InventoryModal({ inventory, onConsume, onClose }: InventoryModalProps) {
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Inventário">
-      <div className="modal-card memorial-card">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Inventário"
+      onClick={onClose}
+    >
+      <div className="modal-card memorial-card" onClick={(e) => e.stopPropagation()}>
         <div className="memorial-header">
           <h2>🎒 Inventário</h2>
           <button

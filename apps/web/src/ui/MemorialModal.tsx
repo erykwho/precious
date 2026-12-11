@@ -15,8 +15,14 @@ const CAUSE_LABEL: Record<DeathCause, string> = {
 
 export function MemorialModal({ entries, onClose }: MemorialModalProps) {
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Memorial de Vidas">
-      <div className="modal-card memorial-card">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Memorial de Vidas"
+      onClick={onClose}
+    >
+      <div className="modal-card memorial-card" onClick={(e) => e.stopPropagation()}>
         <div className="memorial-header">
           <h2>Memorial de Vidas</h2>
           <button type="button" className="icon-btn small-icon" onClick={onClose} aria-label="Fechar">

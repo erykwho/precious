@@ -1019,6 +1019,7 @@ export class IsometricRenderer {
       this.lastInteriorAoKey = '';
       this.lastWaterLayerKey = '';
       this.lastWeatherLayerKey = '';
+      this.carHornOverlay.clear();
       this.hornOverlayHasContent = false;
       this.vehicleAnimTime = 0;
       this.simEffectTime = 0;

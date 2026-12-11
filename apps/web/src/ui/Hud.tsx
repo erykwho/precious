@@ -19,6 +19,8 @@ interface HudProps {
   mapNavMode: boolean;
   cameraYaw: number;
   cameraPitch: number;
+  storageWarning?: string | null;
+  onDismissStorageWarning?: () => void;
   onToggleMinimap: () => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onCancelAction: () => void;
@@ -37,6 +39,39 @@ interface HudProps {
 
 const ATTENTION_THRESHOLD = 50;
 const CRITICAL_THRESHOLD = 25;
+
+/**
+ * Formats large money amounts compactly so the mobile top HUD never overflows
+ * (e.g. $40, $9999, $10k, $150k, $1.2M).
+ */
+export function formatCompactMoney(amount: number): string {
+  if (!Number.isFinite(amount)) {
+    return '$0';
+  }
+  const rounded = Math.round(amount);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+
+  if (abs >= 999_500) {
+    const millions = abs / 1_000_000;
+    const formatted =
+      millions >= 100
+        ? Math.round(millions).toString()
+        : millions.toFixed(1).replace(/\.0$/, '');
+    return `${sign}$${formatted}M`;
+  }
+
+  if (abs >= 10_000) {
+    const thousands = abs / 1_000;
+    const formatted =
+      thousands >= 100
+        ? Math.round(thousands).toString()
+        : thousands.toFixed(1).replace(/\.0$/, '');
+    return `${sign}$${formatted}k`;
+  }
+
+  return `${sign}$${abs}`;
+}
 
 const ACTION_LABEL_MAP: Record<string, string> = {
   home: 'Descansando · ',
@@ -101,6 +136,8 @@ export function Hud({
   mapNavMode,
   cameraYaw,
   cameraPitch,
+  storageWarning,
+  onDismissStorageWarning,
   onToggleMinimap,
   onSetSpeed,
   onCancelAction,
@@ -118,6 +155,7 @@ export function Hud({
 }: HudProps) {
   const { clock, player, car, speed, logs, carFuel, currentCityId } = snapshot;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+  const eventLocked = snapshot.activeEvent !== null;
 
   const prevCityIdRef = useRef<CityId | null>(null);
   const [bannerCity, setBannerCity] = useState<CityRegion | null>(null);
@@ -154,6 +192,7 @@ export function Hud({
 
   const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
   const weatherInfo = WEATHER_BADGE_MAP[weatherKind];
+  const exactMoney = Math.round(player.needs.money);
 
   return (
     <>
@@ -175,7 +214,9 @@ export function Hud({
           <span className="clock-day">D{clock.day}</span>
           <span className="clock-age">{clock.ageYears}a</span>
           <span className="clock-sep">·</span>
-          <span className="money-badge">${Math.round(player.needs.money)}</span>
+          <span className="money-badge" title={`$${exactMoney}`}>
+            {formatCompactMoney(player.needs.money)}
+          </span>
         </div>
 
         <div className="hud-top-actions">
@@ -189,6 +230,7 @@ export function Hud({
                 key={spd}
                 type="button"
                 className={`speed-seg ${speed === spd ? 'active' : ''}`}
+                disabled={eventLocked}
                 onClick={() => onSetSpeed(spd)}
                 aria-label={spd === 0 ? 'Pausar' : `Velocidade ${spd}x`}
               >
@@ -205,6 +247,7 @@ export function Hud({
             <button
               type="button"
               className={`speed-seg ${speed === 0 ? 'active' : ''}`}
+              disabled={eventLocked}
               onClick={() => onSetSpeed(0)}
               aria-label="Pausar"
             >
@@ -213,6 +256,7 @@ export function Hud({
             <button
               type="button"
               className={`speed-seg ${speed === 1 ? 'active' : ''}`}
+              disabled={eventLocked}
               onClick={() => onSetSpeed(1)}
               aria-label="Velocidade 1x"
             >
@@ -221,6 +265,7 @@ export function Hud({
             <button
               type="button"
               className={`speed-seg ${speed > 1 ? 'active' : ''}`}
+              disabled={eventLocked}
               onClick={() => {
                 const nextFast: GameSpeed =
                   speed === 2 ? 5 : speed === 5 ? 20 : 2;
@@ -240,6 +285,7 @@ export function Hud({
           <button
             type="button"
             className="hud-ghost-btn"
+            disabled={eventLocked}
             onClick={onOpenSettings}
             aria-label="Abrir configurações"
             title="Configurações"
@@ -276,11 +322,28 @@ export function Hud({
         minimap={snapshot.minimap}
         cameraYaw={cameraYaw}
         visible={minimapVisible}
+        disableWorldMap={eventLocked}
         onToggleVisible={onToggleMinimap}
         onOpenWorldMap={onOpenWorldMap}
       />
 
       <div className="hud-bottom-center">
+        {storageWarning && (
+          <div className="storage-warning-banner" role="alert">
+            <span>{storageWarning}</span>
+            {onDismissStorageWarning && (
+              <button
+                type="button"
+                className="storage-warning-close"
+                onClick={onDismissStorageWarning}
+                aria-label="Dispensar aviso de armazenamento"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+
         {player.activeAction && (
           <div className="action-banner">
             <span>
@@ -357,6 +420,7 @@ export function Hud({
         <button
           type="button"
           className={`dock-btn ${car.inCar ? 'active' : ''}`}
+          disabled={eventLocked}
           onClick={onToggleCar}
           aria-label={car.inCar ? 'Sair do carro' : 'Entrar no carro'}
           title={car.inCar ? 'Sair do carro' : 'Carro'}
@@ -366,6 +430,7 @@ export function Hud({
         <button
           type="button"
           className="dock-btn"
+          disabled={eventLocked}
           onClick={onOpenInventory}
           aria-label="Abrir inventário"
           title="Inventário"

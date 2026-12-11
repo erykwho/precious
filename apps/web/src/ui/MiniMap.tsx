@@ -6,6 +6,7 @@ interface MiniMapProps {
   minimap: MinimapSnapshot;
   cameraYaw?: number;
   visible: boolean;
+  disableWorldMap?: boolean;
   onToggleVisible: () => void;
   onOpenWorldMap?: () => void;
 }
@@ -15,6 +16,29 @@ const CENTER = SIZE / 2;
 const MAX_PLOT_RADIUS = CENTER - 8;
 /** Number of projected tiles visible from center to edge */
 const VIEW_RANGE_TILES = 16;
+
+interface StaticMinimapLandmark {
+  id: string;
+  cx: number;
+  cy: number;
+  mapColor: string;
+}
+
+let cachedStaticLandmarks: ReadonlyArray<StaticMinimapLandmark> | null = null;
+
+function getStaticMinimapLandmarks(): ReadonlyArray<StaticMinimapLandmark> {
+  if (!cachedStaticLandmarks) {
+    cachedStaticLandmarks = getFixedWorld()
+      .buildings.filter((b) => !isResidentialBuildingKind(b.kind) && b.kind !== 'work_building')
+      .map((b) => ({
+        id: b.id,
+        cx: (b.minTx + b.maxTx) / 2,
+        cy: (b.minTy + b.maxTy) / 2,
+        mapColor: BUILDING_ARCHETYPE_THEME[b.kind].mapColor,
+      }));
+  }
+  return cachedStaticLandmarks;
+}
 
 function projectToRadar(
   dx: number,
@@ -50,6 +74,7 @@ export function MiniMap({
   minimap,
   cameraYaw = DEFAULT_YAW,
   visible,
+  disableWorldMap = false,
   onToggleVisible,
   onOpenWorldMap,
 }: MiniMapProps) {
@@ -82,12 +107,15 @@ export function MiniMap({
   const northX = CENTER + (northProj.x / northLen) * northRadius;
   const northY = CENTER + (northProj.y / northLen) * northRadius;
 
+  const staticLandmarks = getStaticMinimapLandmarks();
+
   return (
     <div className="minimap-anchor">
       <div className="minimap-wrapper">
         <button
           type="button"
           className="minimap-card"
+          disabled={disableWorldMap}
           onClick={onOpenWorldMap}
           aria-label="Abrir mapa completo das 3 cidades"
           title="Toque para abrir o mapa completo"
@@ -106,15 +134,10 @@ export function MiniMap({
             <line className="minimap-axis" x1={6} y1={CENTER} x2={SIZE - 6} y2={CENTER} />
 
             {/* Nearby commercial & civic landmarks */}
-            {getFixedWorld().buildings.map((b) => {
-              if (isResidentialBuildingKind(b.kind) || b.kind === 'work_building') {
-                return null;
-              }
-              const cx = (b.minTx + b.maxTx) / 2;
-              const cy = (b.minTy + b.maxTy) / 2;
+            {staticLandmarks.map((b) => {
               const pos = projectToRadar(
-                cx - minimap.playerX,
-                cy - minimap.playerY,
+                b.cx - minimap.playerX,
+                b.cy - minimap.playerY,
                 cameraYaw,
               );
               if (pos.clamped) {
@@ -126,7 +149,7 @@ export function MiniMap({
                   cx={pos.x}
                   cy={pos.y}
                   r={2.1}
-                  fill={BUILDING_ARCHETYPE_THEME[b.kind].mapColor}
+                  fill={b.mapColor}
                   fillOpacity={0.85}
                   stroke="#0f172a"
                   strokeWidth={0.6}
