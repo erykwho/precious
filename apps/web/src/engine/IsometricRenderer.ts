@@ -30,6 +30,7 @@ import {
   edgeKey,
   getCityAtTile,
   getTrafficLightPhase,
+  isInteriorFloorTile,
   isResidentialBuildingKind,
   roomKey,
   tileKey,
@@ -69,6 +70,7 @@ import {
 import {
   type SmoothRoadNetwork,
   buildSmoothRoadNetwork,
+  computeOrganicEdgeJitter,
   isTileInSmoothRoadCorridor,
 } from './smoothRoadRenderer';
 import {
@@ -1425,15 +1427,11 @@ export class IsometricRenderer {
 
         const roomKind = chunk.rooms[tKey];
         let visualKind = kind;
-        if (
-          roomKind === undefined &&
-          (kind === 'road' || kind === 'sidewalk') &&
-          isTileInSmoothRoadCorridor(tx, ty)
-        ) {
-          const nearBuilding = chunk.buildings.some(
-            (b) => tx >= b.minTx - 1 && tx <= b.maxTx + 1 && ty >= b.minTy - 1 && ty <= b.maxTy + 1,
-          );
-          if (!nearBuilding) {
+        if (roomKind === undefined) {
+          if (kind === 'sidewalk') {
+            // Render all outdoor sidewalks smoothly via vector road ribbons (corridor) or organic rounded patches (forecourts/walkways)
+            visualKind = 'grass';
+          } else if (kind === 'road' && isTileInSmoothRoadCorridor(tx, ty)) {
             visualKind = 'grass';
           }
         }
@@ -1487,7 +1485,7 @@ export class IsometricRenderer {
     }
 
     // Soft grass/park-to-sidewalk/road edge transition blending baked into outdoor ground
-    const getNeighborTile = (ntx: number, nty: number): TileKind | null => {
+    const getRawNeighborTile = (ntx: number, nty: number): TileKind | null => {
       const ncx = Math.floor(ntx / CHUNK_SIZE);
       const ncy = Math.floor(nty / CHUNK_SIZE);
       const targetChunk =
@@ -1503,18 +1501,16 @@ export class IsometricRenderer {
       if (nlx < 0 || nlx >= CHUNK_SIZE || nly < 0 || nly >= CHUNK_SIZE) {
         return null;
       }
-      const rawKind = targetChunk.tiles[nly * CHUNK_SIZE + nlx] ?? null;
-      if (
-        (rawKind === 'road' || rawKind === 'sidewalk') &&
-        targetChunk.rooms[tileKey(ntx, nty)] === undefined &&
-        isTileInSmoothRoadCorridor(ntx, nty)
-      ) {
-        const nearBuilding = targetChunk.buildings.some(
-          (b) => ntx >= b.minTx - 1 && ntx <= b.maxTx + 1 && nty >= b.minTy - 1 && nty <= b.maxTy + 1,
-        );
-        if (!nearBuilding) {
-          return 'grass';
-        }
+      return targetChunk.tiles[nly * CHUNK_SIZE + nlx] ?? null;
+    };
+
+    const getNeighborTile = (ntx: number, nty: number): TileKind | null => {
+      const rawKind = getRawNeighborTile(ntx, nty);
+      if (rawKind === 'sidewalk') {
+        return 'grass';
+      }
+      if (rawKind === 'road' && isTileInSmoothRoadCorridor(ntx, nty)) {
+        return 'grass';
       }
       return rawKind;
     };
@@ -1522,6 +1518,84 @@ export class IsometricRenderer {
     const edgeBlendGraphics = new Graphics();
     drawGroundEdgeTransitions(edgeBlendGraphics, chunk, getNeighborTile);
     outdoorGroundContainer.addChild(edgeBlendGraphics);
+
+    // Organic rounded concrete/stone patches for off-corridor walkways & forecourts (zero rigid square edges)
+    const organicWalkGraphics = new Graphics();
+    let hasOrganicWalks = false;
+    const isPavedOrBuilding = (k: TileKind | null): boolean =>
+      k === 'sidewalk' || k === 'road' || k === 'building' || (k !== null && isInteriorFloorTile(k));
+    for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
+        const tx = originTx + lx;
+        const ty = originTy + ly;
+        const kind = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
+        if (
+          kind !== 'sidewalk' ||
+          chunk.rooms[tileKey(tx, ty)] !== undefined ||
+          isTileInSmoothRoadCorridor(tx, ty)
+        ) {
+          continue;
+        }
+        hasOrganicWalks = true;
+        const connN = isPavedOrBuilding(getRawNeighborTile(tx, ty - 1));
+        const connS = isPavedOrBuilding(getRawNeighborTile(tx, ty + 1));
+        const connW = isPavedOrBuilding(getRawNeighborTile(tx - 1, ty));
+        const connE = isPavedOrBuilding(getRawNeighborTile(tx + 1, ty));
+
+        const jN = connN ? 0 : computeOrganicEdgeJitter(tx, ty - 0.5, 1, 0.08);
+        const jS = connS ? 0 : computeOrganicEdgeJitter(tx, ty + 0.5, -1, 0.08);
+        const jW = connW ? 0 : computeOrganicEdgeJitter(tx - 0.5, ty, 1, 0.08);
+        const jE = connE ? 0 : computeOrganicEdgeJitter(tx + 0.5, ty, -1, 0.08);
+
+        const y0 = ty - (connN ? 0.53 : 0.42 + jN);
+        const y1 = ty + (connS ? 0.53 : 0.42 + jS);
+        const x0 = tx - (connW ? 0.53 : 0.42 + jW);
+        const x1 = tx + (connE ? 0.53 : 0.42 + jE);
+
+        const bevelNW = !connN && !connW ? 0.2 : 0;
+        const bevelNE = !connN && !connE ? 0.2 : 0;
+        const bevelSE = !connS && !connE ? 0.2 : 0;
+        const bevelSW = !connS && !connW ? 0.2 : 0;
+
+        const pts: Array<[number, number]> = [
+          [x0 + bevelNW, y0],
+          [x1 - bevelNE, y0],
+          [x1, y0 + bevelNE],
+          [x1, y1 - bevelSE],
+          [x1 - bevelSE, y1],
+          [x0 + bevelSW, y1],
+          [x0, y1 - bevelSW],
+          [x0, y0 + bevelNW],
+        ];
+        const shadowPoly: number[] = [];
+        const walkPoly: number[] = [];
+        const innerPoly: number[] = [];
+        const cx = (x0 + x1) * 0.5;
+        const cy = (y0 + y1) * 0.5;
+        for (let k = 0; k < pts.length; k += 1) {
+          const [px, py] = pts[k]!;
+          const sw = tileToWorld(px + 0.05, py + 0.05, 0, DEFAULT_PROJECTION);
+          const pw = tileToWorld(px, py, 0, DEFAULT_PROJECTION);
+          const iw = tileToWorld(
+            cx + (px - cx) * 0.84,
+            cy + (py - cy) * 0.84,
+            0,
+            DEFAULT_PROJECTION,
+          );
+          shadowPoly.push(sw.x, sw.y);
+          walkPoly.push(pw.x, pw.y);
+          innerPoly.push(iw.x, iw.y);
+        }
+        organicWalkGraphics.poly(shadowPoly).fill({ color: 0x0f172a, alpha: 0.14 });
+        organicWalkGraphics.poly(walkPoly).fill({ color: 0x8d9cad, alpha: 0.96 });
+        organicWalkGraphics.poly(innerPoly).fill({ color: 0x9aa8b8, alpha: 0.52 });
+      }
+    }
+    if (hasOrganicWalks) {
+      outdoorGroundContainer.addChild(organicWalkGraphics);
+    } else {
+      organicWalkGraphics.destroy();
+    }
 
     // Deterministic multi-tile organic turf macro-patches to break grass/park repetition
     const turfMacroGraphics = new Graphics();

@@ -4,6 +4,7 @@ import {
   CITY_ARCHITECTURAL_PALETTES,
   COMMERCIAL_PARKING_LOTS,
   CityId,
+  FIXED_ROAD_SPLINES,
   HOUSE_LAYOUTS,
   WORLD_SIZE_TILES,
   WorldMap,
@@ -12,6 +13,7 @@ import {
   getFixedWorld,
   isInteriorFloorTile,
   isResidentialBuildingKind,
+  sampleRoadSpline,
 } from '../src/index.js';
 
 const ALL_EXPECTED_BUILDING_KINDS: ReadonlyArray<BuildingKind> = [
@@ -207,12 +209,32 @@ describe('M2: City Identity, 11 Building Archetypes, Rich Exteriors & Signage', 
       expect(fp.interactive).toBe(true);
       expect(fp.blocksMovement).toBe(true);
     }
-    expect(map.isWalkable(44, 17)).toBe(true);
-    expect(map.isWalkable(44, 18)).toBe(true);
-    expect(map.isWalkable(44, 19)).toBe(true);
+    expect(map.isWalkable(44, 14)).toBe(true);
+    expect(map.isWalkable(44, 15)).toBe(true);
+    expect(map.isWalkable(44, 16)).toBe(true);
     expect(map.isWalkable(192, 177)).toBe(true);
     expect(map.isWalkable(192, 178)).toBe(true);
     expect(map.isWalkable(192, 179)).toBe(true);
+  });
+
+  it('keeps every building and gas station forecourt clear of all curved road splines', () => {
+    const fixed = getFixedWorld();
+    const splines = FIXED_ROAD_SPLINES.map((s) => ({
+      halfWidth: s.halfWidth,
+      points: sampleRoadSpline(s.points, 24),
+    }));
+
+    for (const b of fixed.buildings) {
+      const extraSouth = b.kind === 'gas_station' ? 3 : 0;
+      for (const s of splines) {
+        for (const pt of s.points) {
+          const cx = Math.max(b.minTx - 0.5, Math.min(b.maxTx + 0.5, pt.x));
+          const cy = Math.max(b.minTy - 0.5, Math.min(b.maxTy + 0.5 + extraSouth, pt.y));
+          const clearance = Math.hypot(pt.x - cx, pt.y - cy) - s.halfWidth;
+          expect(clearance).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
   });
 
   it('never places any streetProp on drivable road tiles or building interior floors (BUG-M2-01)', () => {

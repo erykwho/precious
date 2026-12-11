@@ -501,6 +501,7 @@ function paintParkPatch(
 function canPlaceHouse(
   tiles: TileKind[],
   occupiedMask: Uint8Array,
+  roadSamplePoints: ReadonlyArray<{ x: number; y: number; clearance: number }>,
   minTx: number,
   minTy: number,
   width: number,
@@ -537,7 +538,9 @@ function canPlaceHouse(
         return false;
       }
       const kind = tiles[idx];
-      if (ty >= minTy && ty <= minTy + height - 1 && tx >= minTx && tx <= minTx + width - 1) {
+      const inFootprint =
+        ty >= minTy && ty <= minTy + height - 1 && tx >= minTx && tx <= minTx + width - 1;
+      if (inFootprint) {
         if (
           kind === 'road' ||
           kind === 'bridge' ||
@@ -550,6 +553,22 @@ function canPlaceHouse(
           return false;
         }
       }
+    }
+  }
+
+  // Ensure smooth curved road splines (including curb & shoulder clearance) never clip the house
+  const fMinX = minTx - 0.5;
+  const fMaxX = minTx + width - 0.5;
+  const fMinY = minTy - 0.5;
+  const fMaxY = minTy + height - 0.5;
+  for (let i = 0; i < roadSamplePoints.length; i += 1) {
+    const pt = roadSamplePoints[i]!;
+    const cx = Math.max(fMinX, Math.min(fMaxX, pt.x));
+    const cy = Math.max(fMinY, Math.min(fMaxY, pt.y));
+    const dx = pt.x - cx;
+    const dy = pt.y - cy;
+    if (dx * dx + dy * dy < pt.clearance * pt.clearance) {
+      return false;
     }
   }
 
@@ -852,12 +871,12 @@ export function getFixedWorld(): FixedWorldData {
   tiles[12 * WORLD_SIZE_TILES + 34] = 'sidewalk';
   tiles[13 * WORLD_SIZE_TILES + 34] = 'sidewalk';
 
-  // 4. Posto Sol (Vila Aurora highway corridor): (42..46, 14..16), door at (44, 17)
+  // 4. Posto Sol (Vila Aurora highway corridor): (42..46, 11..13), door at (44, 14), forecourt (41..47, 14..16)
   stampCommercialBuilding({
     originTx: 0,
     originTy: 0,
     slotLocalX: 42,
-    slotLocalY: 14,
+    slotLocalY: 11,
     kind: 'gas_station',
     name: 'Posto Sol',
     width: 5,
@@ -871,8 +890,8 @@ export function getFixedWorld(): FixedWorldData {
     rooms,
     pois,
   });
-  markOccupied(occupiedMask, 41, 13, 47, 19);
-  for (let ty = 17; ty <= 19; ty += 1) {
+  markOccupied(occupiedMask, 41, 10, 47, 16);
+  for (let ty = 14; ty <= 16; ty += 1) {
     for (let tx = 41; tx <= 47; tx += 1) {
       if (tiles[ty * WORLD_SIZE_TILES + tx] === 'grass') {
         tiles[ty * WORLD_SIZE_TILES + tx] = 'sidewalk';
@@ -1093,6 +1112,16 @@ export function getFixedWorld(): FixedWorldData {
     serra_verde: 0,
   };
 
+  const roadSamplePoints: Array<{ x: number; y: number; clearance: number }> = [];
+  for (const spline of FIXED_ROAD_SPLINES) {
+    const sampled = sampleRoadSpline(spline.points, 24);
+    const clearance = spline.halfWidth + 0.35;
+    for (let i = 0; i < sampled.length; i += 1) {
+      const pt = sampled[i]!;
+      roadSamplePoints.push({ x: pt.x, y: pt.y, clearance });
+    }
+  }
+
   for (const city of FIXED_CITIES) {
     const startY = Math.max(3, city.minTy + 2);
     const endY = Math.min(WORLD_SIZE_TILES - 9, city.maxTy - 6);
@@ -1102,7 +1131,17 @@ export function getFixedWorld(): FixedWorldData {
     for (let ty = startY; ty <= endY; ty += 6) {
       for (let tx = startX; tx <= endX; tx += 6) {
         const layout = HOUSE_LAYOUTS[layoutCursor % HOUSE_LAYOUTS.length]!;
-        if (!canPlaceHouse(tiles, occupiedMask, tx, ty, layout.width, layout.height)) {
+        if (
+          !canPlaceHouse(
+            tiles,
+            occupiedMask,
+            roadSamplePoints,
+            tx,
+            ty,
+            layout.width,
+            layout.height,
+          )
+        ) {
           continue;
         }
 

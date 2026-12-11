@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.3';
+export const APP_VERSION = '2.4.4';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.4',
+    date: '11/12/2026',
+    title: 'Caminhos e Calçadas Orgânicos e Eliminação de Sobreposições com Estradas',
+    highlights: [
+      'Eliminadas as calçadas em escada quadrada que vazavam ao lado das rodovias dentro das cidades: trechos urbanos das rodovias agora usam calçadas contínuas integradas e todas as calçadas e acostamentos ganharam variação orgânica natural nas bordas (sem curvas rígidas artificiais nem blocos quadrados).',
+      'Pátios e caminhos de entrada fora das ruas (como postos e entradas de casas) agora são renderizados com formas arredondadas e leves distorções orgânicas sobre a grama, eliminando cantos rigidamente quadrados.',
+      'Recorte automático de cunhas pontudas em cruzamentos agudos em Y.',
+      'Posto Sol reposicionado com folga limpa da rodovia e adicionada verificação de folga mínima das splines para todas as casas vizinhas, impedindo qualquer estrada de atravessar edificações ou coberturas.',
+    ],
+  },
   {
     version: '2.4.3',
     date: '11/12/2026',
