@@ -1,7 +1,6 @@
 import { cloneFixedChunk, getFixedWorld, isInsideFixedWorld } from './fixedWorld.js';
 import {
   BuildingFootprint,
-  CHUNK_SIZE,
   Chunk,
   EdgeKind,
   FurnitureProp,
@@ -19,11 +18,9 @@ import {
   isEdgeBlockingMovement,
   isFurnitureBlockingMovement,
   isInteriorFloorTile,
-  isWalkableTileKind,
   parseEdgeKey,
   tileKey,
   tileToChunkCoord,
-  tileToLocalCoord,
 } from './types.js';
 
 const CARDINAL_OFFSETS: ReadonlyArray<readonly [number, number]> = [
@@ -32,6 +29,11 @@ const CARDINAL_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
   [0, -1],
 ];
+
+const EMPTY_TILE_EDGES: Readonly<TileEdges> = Object.freeze({
+  north: 'none',
+  west: 'none',
+});
 
 /**
  * Returns a fresh copy of the fixed 3-city world chunk for (cx, cy).
@@ -47,6 +49,7 @@ export function generateChunk(_seed: string, cx: number, cy: number): Chunk {
 export class WorldMap {
   public readonly seed: string;
   private readonly cache = new Map<string, Chunk>();
+  private readonly fixed = getFixedWorld();
 
   constructor(seed: string) {
     this.seed = seed;
@@ -64,22 +67,20 @@ export class WorldMap {
   }
 
   public getTile(tx: number, ty: number): TileKind {
-    if (!isInsideFixedWorld(tx, ty)) {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return 'grass';
     }
-    const cx = tileToChunkCoord(tx);
-    const cy = tileToChunkCoord(ty);
-    const lx = tileToLocalCoord(tx);
-    const ly = tileToLocalCoord(ty);
-    const chunk = this.getChunk(cx, cy);
-    return chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
+    return this.fixed.tiles[ty * WORLD_SIZE_TILES + tx] ?? 'grass';
   }
 
   public getTileEdges(tx: number, ty: number): TileEdges {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
+      return EMPTY_TILE_EDGES as TileEdges;
+    }
     const cx = tileToChunkCoord(tx);
     const cy = tileToChunkCoord(ty);
     const chunk = this.getChunk(cx, cy);
-    return chunk.edges[tileKey(tx, ty)] ?? { north: 'none', west: 'none' };
+    return chunk.edges[tileKey(tx, ty)] ?? (EMPTY_TILE_EDGES as TileEdges);
   }
 
   /**
@@ -225,35 +226,28 @@ export class WorldMap {
   }
 
   public getFixedWorldData() {
-    return getFixedWorld();
+    return this.fixed;
   }
 
   public getBuildingAt(tx: number, ty: number): BuildingFootprint | null {
-    if (!isInsideFixedWorld(tx, ty)) {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return null;
     }
-    const fixed = getFixedWorld();
-    return (
-      fixed.buildings.find(
-        (b) => tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy,
-      ) ?? null
-    );
+    return this.fixed.buildingGrid[ty * WORLD_SIZE_TILES + tx] ?? null;
   }
 
   public isInteriorTile(tx: number, ty: number): boolean {
-    if (!isInsideFixedWorld(tx, ty)) {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return false;
     }
-    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
-    return chunk.rooms[tileKey(tx, ty)] !== undefined;
+    return this.fixed.interiorGrid[ty * WORLD_SIZE_TILES + tx] === 1;
   }
 
   public getStreetPropAt(tx: number, ty: number): StreetProp | null {
-    if (!isInsideFixedWorld(tx, ty)) {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return null;
     }
-    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
-    return chunk.streetProps.find((p) => p.tx === tx && p.ty === ty) ?? null;
+    return this.fixed.streetPropGrid[ty * WORLD_SIZE_TILES + tx] ?? null;
   }
 
   public getParkedVehicleAt(tx: number, ty: number): ParkedVehicle | null {
@@ -273,33 +267,14 @@ export class WorldMap {
   }
 
   public getParkedVehicleTileKeys(): ReadonlySet<string> {
-    return getFixedWorld().parkedVehicleTiles;
+    return this.fixed.parkedVehicleTiles;
   }
 
   public isWalkable(tx: number, ty: number): boolean {
-    if (!isInsideFixedWorld(tx, ty)) {
+    if (!isInsideFixedWorld(tx, ty) || (tx | 0) !== tx || (ty | 0) !== ty) {
       return false;
     }
-    if (!isWalkableTileKind(this.getTile(tx, ty))) {
-      return false;
-    }
-    const chunk = this.getChunk(tileToChunkCoord(tx), tileToChunkCoord(ty));
-    if (
-      chunk.furniture.some(
-        (f) =>
-          f.tx === tx &&
-          f.ty === ty &&
-          (f.blocksMovement ?? isFurnitureBlockingMovement(f.kind)),
-      )
-    ) {
-      return false;
-    }
-    const fixed = getFixedWorld();
-    const key = tileKey(tx, ty);
-    if (fixed.blockingPropTiles.has(key) || fixed.parkedVehicleTiles.has(key)) {
-      return false;
-    }
-    return true;
+    return this.fixed.walkableGrid[ty * WORLD_SIZE_TILES + tx] === 1;
   }
 
   public canStepBetween(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {

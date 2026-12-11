@@ -1,4 +1,5 @@
 import { TileCoord, TileKind, tileKey } from '../world/types.js';
+import { BinaryMinHeap, numericCoordKey } from './minHeap.js';
 
 export const CAR_DRIVE_TILES_PER_REAL_SECOND = 9.5;
 
@@ -12,6 +13,7 @@ const CARDINAL_DIRS: ReadonlyArray<[number, number]> = [
 interface CarNode {
   tx: number;
   ty: number;
+  key: number;
   g: number;
   f: number;
   parent: CarNode | null;
@@ -19,6 +21,22 @@ interface CarNode {
 
 function manhattan(ax: number, ay: number, bx: number, by: number): number {
   return Math.abs(ax - bx) + Math.abs(ay - by);
+}
+
+function toNumericBlockedSet(blockedTiles: ReadonlySet<string>): Set<number> {
+  const numeric = new Set<number>();
+  for (const key of blockedTiles) {
+    const comma = key.indexOf(',');
+    if (comma === -1) {
+      continue;
+    }
+    const tx = Number(key.slice(0, comma));
+    const ty = Number(key.slice(comma + 1));
+    if (Number.isInteger(tx) && Number.isInteger(ty)) {
+      numeric.add(numericCoordKey(tx, ty));
+    }
+  }
+  return numeric;
 }
 
 /**
@@ -96,33 +114,28 @@ export function findCarPath(
     return [];
   }
 
-  const open: CarNode[] = [
-    {
-      tx: resolvedStart.tx,
-      ty: resolvedStart.ty,
-      g: 0,
-      f: manhattan(resolvedStart.tx, resolvedStart.ty, resolvedGoal.tx, resolvedGoal.ty),
-      parent: null,
-    },
-  ];
-  const gScore = new Map<string, number>([[tileKey(resolvedStart.tx, resolvedStart.ty), 0]]);
-  const closed = new Set<string>();
+  const blockedNumeric = toNumericBlockedSet(blockedTiles);
+  const startKey = numericCoordKey(resolvedStart.tx, resolvedStart.ty);
+
+  const open = new BinaryMinHeap<CarNode>();
+  open.push({
+    tx: resolvedStart.tx,
+    ty: resolvedStart.ty,
+    key: startKey,
+    g: 0,
+    f: manhattan(resolvedStart.tx, resolvedStart.ty, resolvedGoal.tx, resolvedGoal.ty),
+    parent: null,
+  });
+  const gScore = new Map<number, number>([[startKey, 0]]);
+  const closed = new Set<number>();
   let expanded = 0;
 
-  while (open.length > 0 && expanded < maxExpanded) {
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i += 1) {
-      if (open[i]!.f < open[bestIdx]!.f) {
-        bestIdx = i;
-      }
-    }
-
-    const current = open.splice(bestIdx, 1)[0]!;
-    const currentKey = tileKey(current.tx, current.ty);
-    if (closed.has(currentKey)) {
+  while (open.size > 0 && expanded < maxExpanded) {
+    const current = open.pop()!;
+    if (closed.has(current.key)) {
       continue;
     }
-    closed.add(currentKey);
+    closed.add(current.key);
     expanded += 1;
 
     if (current.tx === resolvedGoal.tx && current.ty === resolvedGoal.ty) {
@@ -139,14 +152,14 @@ export function findCarPath(
     for (const [dx, dy] of CARDINAL_DIRS) {
       const nx = current.tx + dx;
       const ny = current.ty + dy;
-      const nKey = tileKey(nx, ny);
+      const nKey = numericCoordKey(nx, ny);
       if (closed.has(nKey)) {
         continue;
       }
       if (getTile(nx, ny) !== 'road') {
         continue;
       }
-      if (blockedTiles.has(nKey)) {
+      if (blockedNumeric.has(nKey)) {
         continue;
       }
 
@@ -169,6 +182,7 @@ export function findCarPath(
       open.push({
         tx: nx,
         ty: ny,
+        key: nKey,
         g: tentativeG,
         f: tentativeG + manhattan(nx, ny, resolvedGoal.tx, resolvedGoal.ty),
         parent: current,

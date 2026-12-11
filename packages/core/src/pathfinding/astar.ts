@@ -1,4 +1,5 @@
 import { TileCoord } from '../world/types.js';
+import { BinaryMinHeap, numericCoordKey } from './minHeap.js';
 
 const CARDINAL_DIRS: ReadonlyArray<TileCoord> = [
   { tx: 1, ty: 0 },
@@ -8,10 +9,6 @@ const CARDINAL_DIRS: ReadonlyArray<TileCoord> = [
 ];
 
 export type CanStepFn = (fromTx: number, fromTy: number, toTx: number, toTy: number) => boolean;
-
-function coordKey(tx: number, ty: number): string {
-  return `${tx},${ty}`;
-}
 
 function manhattan(a: TileCoord, b: TileCoord): number {
   return Math.abs(a.tx - b.tx) + Math.abs(a.ty - b.ty);
@@ -31,33 +28,25 @@ export function findPath(
     return [];
   }
 
-  const startKey = coordKey(start.tx, start.ty);
-  const goalKey = coordKey(goal.tx, goal.ty);
+  const startKey = numericCoordKey(start.tx, start.ty);
+  const goalKey = numericCoordKey(goal.tx, goal.ty);
 
-  const open: Array<{ coord: TileCoord; key: string; f: number; g: number }> = [
-    { coord: start, key: startKey, f: manhattan(start, goal), g: 0 },
-  ];
-  const gScore = new Map<string, number>([[startKey, 0]]);
-  const cameFrom = new Map<string, TileCoord>();
-  const closed = new Set<string>();
+  const open = new BinaryMinHeap<{ coord: TileCoord; key: number; f: number; g: number }>();
+  open.push({ coord: start, key: startKey, f: manhattan(start, goal), g: 0 });
+  const gScore = new Map<number, number>([[startKey, 0]]);
+  const cameFrom = new Map<number, TileCoord>();
+  const closed = new Set<number>();
 
   let expanded = 0;
 
-  while (open.length > 0 && expanded < maxExpanded) {
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i += 1) {
-      if (open[i]!.f < open[bestIdx]!.f) {
-        bestIdx = i;
-      }
-    }
-
-    const current = open.splice(bestIdx, 1)[0]!;
+  while (open.size > 0 && expanded < maxExpanded) {
+    const current = open.pop()!;
     if (current.key === goalKey) {
       const path: TileCoord[] = [];
       let trace: TileCoord | undefined = current.coord;
       while (trace && !(trace.tx === start.tx && trace.ty === start.ty)) {
         path.push(trace);
-        trace = cameFrom.get(coordKey(trace.tx, trace.ty));
+        trace = cameFrom.get(numericCoordKey(trace.tx, trace.ty));
       }
       path.reverse();
       return path;
@@ -72,7 +61,7 @@ export function findPath(
     for (const dir of CARDINAL_DIRS) {
       const nx = current.coord.tx + dir.tx;
       const ny = current.coord.ty + dir.ty;
-      const nKey = coordKey(nx, ny);
+      const nKey = numericCoordKey(nx, ny);
       if (closed.has(nKey) || !canStep(current.coord.tx, current.coord.ty, nx, ny)) {
         continue;
       }
@@ -82,7 +71,7 @@ export function findPath(
       if (prevG === undefined || tentativeG < prevG) {
         cameFrom.set(nKey, current.coord);
         gScore.set(nKey, tentativeG);
-        const f = tentativeG + manhattan({ tx: nx, ty: ny }, goal);
+        const f = tentativeG + Math.abs(nx - goal.tx) + Math.abs(ny - goal.ty);
         open.push({ coord: { tx: nx, ty: ny }, key: nKey, f, g: tentativeG });
       }
     }
