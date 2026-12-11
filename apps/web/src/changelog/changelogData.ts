@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.4.4';
+export const APP_VERSION = '2.4.5';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.4.5',
+    date: '11/12/2026',
+    title: 'Correção do Chão Preto ao Dirigir e Rotacionar a Câmera',
+    highlights: [
+      'Removido o `cacheAsTexture({ resolution: 2 })` dos chunks externos de solo (`outdoorGroundContainer`): em chunks `24×24` com escala vertical e rotação/zoom da câmera, o cache alocava RenderTargets gigantes (até ~3072×3072 / 18–36 MB por chunk), estourando o limite de textura/VRAM da GPU ao dirigir pela cidade e deixando toda a grama preta.',
+      'O solo externo agora renderiza diretamente via batching nativo da GPU (zero RenderTargets gigantes e sem travamentos ao cruzar chunks).',
+    ],
+  },
   {
     version: '2.4.4',
     date: '11/12/2026',
