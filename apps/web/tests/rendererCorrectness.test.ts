@@ -1,14 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Container, type Graphics } from 'pixi.js';
 import type { BuildingFootprint, GameSnapshot } from '@precious/core';
-import { createCameraProjection, DEFAULT_PITCH, DEFAULT_YAW, tileDepth } from '../src/engine/isoMath';
+import {
+  createCameraProjection,
+  DEFAULT_PITCH,
+  DEFAULT_YAW,
+  tileDepth,
+  tileToWorld,
+} from '../src/engine/isoMath';
 import {
   computeBuildingRoofZIndex,
+  computeBuildingWorldBounds,
   computeLightConeHeight,
   computeTrafficLightLensYs,
   nextHadMultiTouchState,
   pruneSeenFeedbackIds,
   shouldAllowSinglePointerSteer,
+  shouldRebuildBuildingNow,
 } from '../src/engine/rendererHelpers';
 import {
   computeAttachmentZIndex,
@@ -434,6 +442,88 @@ describe('M2 Renderer Correctness Regression Suite', () => {
       // Orbit dragging or map navigation mode always blocks single-finger player steering
       expect(shouldAllowSinglePointerSteer(1, false, true, false)).toBe(false);
       expect(shouldAllowSinglePointerSteer(1, false, false, true)).toBe(false);
+    });
+  });
+
+  describe('Building rotation stability: exact-angle re-projection for visible buildings', () => {
+    it('rebuilds visible buildings on any sub-5° yaw or pitch change to eliminate roof/wall drift', () => {
+      const tinyYawDelta = (0.5 * Math.PI) / 180; // 0.5° (well below the 5° Tier-2 bin)
+      const tinyPitchDelta = (0.4 * Math.PI) / 180;
+
+      // Visible building immediately rebuilds on tiny yaw or pitch rotation
+      expect(
+        shouldRebuildBuildingNow(
+          true,
+          false,
+          DEFAULT_YAW,
+          DEFAULT_PITCH,
+          DEFAULT_YAW + tinyYawDelta,
+          DEFAULT_PITCH,
+        ),
+      ).toBe(true);
+      expect(
+        shouldRebuildBuildingNow(
+          true,
+          false,
+          DEFAULT_YAW,
+          DEFAULT_PITCH,
+          DEFAULT_YAW,
+          DEFAULT_PITCH + tinyPitchDelta,
+        ),
+      ).toBe(true);
+
+      // No rebuild when already at exact camera angles
+      expect(
+        shouldRebuildBuildingNow(true, false, DEFAULT_YAW, DEFAULT_PITCH, DEFAULT_YAW, DEFAULT_PITCH),
+      ).toBe(false);
+
+      // Off-screen inactive building defers rebuild until entering view
+      expect(
+        shouldRebuildBuildingNow(
+          false,
+          false,
+          DEFAULT_YAW,
+          DEFAULT_PITCH,
+          DEFAULT_YAW + tinyYawDelta,
+          DEFAULT_PITCH,
+        ),
+      ).toBe(false);
+
+      // Active building always rebuilds even if flagged out-of-view
+      expect(
+        shouldRebuildBuildingNow(
+          false,
+          true,
+          DEFAULT_YAW,
+          DEFAULT_PITCH,
+          DEFAULT_YAW + tinyYawDelta,
+          DEFAULT_PITCH,
+        ),
+      ).toBe(true);
+    });
+
+    it('computes world bounds enclosing all 4 corners and roof elevation across 360° yaw and pitch', () => {
+      const yaws = [0, Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.35, Math.PI * 1.9];
+      const pitches = [(20 * Math.PI) / 180, DEFAULT_PITCH, (75 * Math.PI) / 180];
+      for (const yaw of yaws) {
+        for (const pitch of pitches) {
+          const proj = createCameraProjection(yaw, pitch);
+          const bounds = computeBuildingWorldBounds(4, 8, 4, 8, proj);
+          const corners = [
+            tileToWorld(3.5, 3.5, 0, proj),
+            tileToWorld(8.5, 3.5, 0, proj),
+            tileToWorld(8.5, 8.5, 0, proj),
+            tileToWorld(3.5, 8.5, 0, proj),
+            tileToWorld(6, 6, 70, proj), // roof ridge peak
+          ];
+          for (const pt of corners) {
+            expect(pt.x).toBeGreaterThanOrEqual(bounds.minX);
+            expect(pt.x).toBeLessThanOrEqual(bounds.maxX);
+            expect(pt.y).toBeGreaterThanOrEqual(bounds.minY);
+            expect(pt.y).toBeLessThanOrEqual(bounds.maxY);
+          }
+        }
+      }
     });
   });
 });

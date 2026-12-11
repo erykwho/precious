@@ -140,6 +140,7 @@ import {
   TRAFFIC_VISUAL_POOL_CAP,
   acquirePooledVisual,
   computeBuildingRoofZIndex,
+  computeBuildingWorldBounds,
   computeInteriorAoDirtyKey,
   computeLightConeHeight,
   computeShadowLayerDirtyKey,
@@ -153,6 +154,7 @@ import {
   resolveChunkDepthCullingTransition,
   resolveChunkTier2Rebuild,
   shouldAllowSinglePointerSteer,
+  shouldRebuildBuildingNow,
   shouldShowNpcNameLabel,
 } from './rendererHelpers';
 import {
@@ -331,6 +333,8 @@ interface DynamicEdgeRef {
   outNx: number;
   outNy: number;
   outSign: 1 | -1;
+  lastOverlayYaw: number;
+  lastOverlayPitch: number;
 }
 
 interface BuildingRoofRef {
@@ -345,8 +349,12 @@ interface BuildingRoofRef {
   anchorTy: number;
   builtOriginX: number;
   builtOriginY: number;
+  worldBounds: WorldBounds;
+  lastProjYaw: number;
+  lastProjPitch: number;
   container: Container;
   attachments: BuildingDepthAttachment[];
+  flags: RooftopFlagAnchor[];
   signText: Text | null;
   furnitureProjDirty: boolean;
   groundDetails: BuildingGroundDetailsVisual;
@@ -459,6 +467,7 @@ interface BuiltChunk {
   worldBounds: WorldBounds;
   wasInView: boolean;
   tier2Dirty: boolean;
+  buildingProjDirty: boolean;
   lastProjectedYaw: number;
   lastProjectedPitch: number;
   lastGeomBinKey: string;
@@ -489,7 +498,6 @@ interface BuiltChunk {
   trafficLights: TrafficLightAnchor[];
   kioskLights: KioskLightAnchor[];
   windSwayProps: WindSwayProp[];
-  rooftopFlags: RooftopFlagAnchor[];
   windowLights: WindowLightAnchor[];
   signLights: SignLightAnchor[];
   waterProps: AnimatedWaterProp[];
@@ -1368,7 +1376,6 @@ export class IsometricRenderer {
     const trafficLights: TrafficLightAnchor[] = [];
     const kioskLights: KioskLightAnchor[] = [];
     const windSwayProps: WindSwayProp[] = [];
-    const rooftopFlags: RooftopFlagAnchor[] = [];
 
     const poiMap = new Map<string, Poi>();
     for (const poi of chunk.pois) {
@@ -1806,6 +1813,8 @@ export class IsometricRenderer {
           outNx: match.outNx,
           outNy: match.outNy,
           outSign,
+          lastOverlayYaw: this.projection.yaw,
+          lastOverlayPitch: this.projection.pitch,
         };
         IsometricRenderer.applyEdgeTransform(edgeRef, this.projection);
         edges.push(edgeRef);
@@ -1846,6 +1855,7 @@ export class IsometricRenderer {
       const cityId = b.cityId ?? getCityAtTile(b.minTx, b.minTy).id;
       const theme = BUILDING_ARCHETYPE_THEME[b.kind];
       const attachments: BuildingDepthAttachment[] = [];
+      const flags: RooftopFlagAnchor[] = [];
       let signText: Text | null = null;
 
       if (theme.roofType === 'pitched_residential') {
@@ -1862,7 +1872,7 @@ export class IsometricRenderer {
           cityId,
           chunk.rooms,
           pitchedHandle,
-          rooftopFlags,
+          flags,
           this.projection,
           attachments,
         );
@@ -1873,7 +1883,7 @@ export class IsometricRenderer {
           cityId,
           chunk.rooms,
           undefined,
-          rooftopFlags,
+          flags,
           this.projection,
           attachments,
         );
@@ -1913,6 +1923,13 @@ export class IsometricRenderer {
       const anchorTx = (b.minTx + b.maxTx) * 0.5;
       const anchorTy = (b.minTy + b.maxTy) * 0.5;
       const anchorWorld = tileToWorld(anchorTx, anchorTy, 0, this.projection);
+      const roofBounds = computeBuildingWorldBounds(
+        b.minTx,
+        b.maxTx,
+        b.minTy,
+        b.maxTy,
+        this.projection,
+      );
 
       this.depthLayer.addChild(roofContainer);
       for (let a = 0; a < attachments.length; a += 1) {
@@ -1930,8 +1947,12 @@ export class IsometricRenderer {
         anchorTy,
         builtOriginX: anchorWorld.x,
         builtOriginY: anchorWorld.y,
+        worldBounds: roofBounds,
+        lastProjYaw: this.projection.yaw,
+        lastProjPitch: this.projection.pitch,
         container: roofContainer,
         attachments,
+        flags,
         signText,
         furnitureProjDirty: false,
         groundDetails,
@@ -2087,6 +2108,7 @@ export class IsometricRenderer {
       worldBounds,
       wasInView: true,
       tier2Dirty: false,
+      buildingProjDirty: false,
       lastProjectedYaw: this.projection.yaw,
       lastProjectedPitch: this.projection.pitch,
       lastGeomBinKey: geomBinKey,
@@ -2110,7 +2132,6 @@ export class IsometricRenderer {
       trafficLights,
       kioskLights,
       windSwayProps,
-      rooftopFlags,
       windowLights,
       signLights,
       waterProps,
@@ -2245,7 +2266,7 @@ export class IsometricRenderer {
         !isActivelyDragging &&
         cameraSettled &&
         (built.lastTier2Yaw !== yaw || built.lastTier2Pitch !== pitch);
-      if (!needsTier1 && !needsSettleFlush && !built.tier2Dirty) {
+      if (!needsTier1 && !needsSettleFlush && !built.tier2Dirty && !built.buildingProjDirty) {
         continue;
       }
 
@@ -2265,13 +2286,21 @@ export class IsometricRenderer {
         built.worldBounds.minY = Math.min(cNW.y, cNE.y, cSE.y, cSW.y) - topPad;
         built.worldBounds.maxY = Math.max(cNW.y, cNE.y, cSE.y, cSW.y) + 64;
 
-        // Tier 1 (O(1) transforms every angle tick): walls, roofs/details/gardens, lights, furniture, street props, parked cars
+        // Tier 1 (O(1) transforms every angle tick): walls, building bounds/zIndex, lights, furniture, street props, parked cars
         for (let i = 0; i < built.edges.length; i += 1) {
           IsometricRenderer.applyEdgeTransform(built.edges[i]!, proj);
         }
 
         for (let i = 0; i < built.roofs.length; i += 1) {
           const roof = built.roofs[i]!;
+          computeBuildingWorldBounds(
+            roof.minTx,
+            roof.maxTx,
+            roof.minTy,
+            roof.maxTy,
+            proj,
+            roof.worldBounds,
+          );
           const curAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
           const dx = curAnchor.x - roof.builtOriginX;
           const dy = curAnchor.y - roof.builtOriginY;
@@ -2408,10 +2437,178 @@ export class IsometricRenderer {
         }
       }
 
-      // Tier 2 (quantized ~5° bins during motion + 1 exact-angle settle flush at rest)
       const chunkInView =
         IsometricRenderer.intersectsView(built.worldBounds, viewBounds) ||
         (activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId));
+
+      // Exact-angle building structure re-projection (roofs, facade attachments, window/door overlays,
+      // ground details, gardens) for buildings currently in view so houses stay rigidly locked to walls
+      // with zero 5° drift or snap during camera rotation; off-screen buildings defer until entering view.
+      if (chunkInView && (needsTier1 || built.buildingProjDirty)) {
+        let hasPendingBuildingProj = false;
+
+        for (let i = 0; i < built.edges.length; i += 1) {
+          const ref = built.edges[i]!;
+          if (!ref.overlay && !ref.stateOverlay) {
+            continue;
+          }
+          if (ref.lastOverlayYaw === yaw && ref.lastOverlayPitch === pitch) {
+            continue;
+          }
+          const isActive = activeBuildingId !== null && ref.buildingId === activeBuildingId;
+          const inEdgeView =
+            isActive ||
+            (ref.sprite.x >= viewBounds.minX &&
+              ref.sprite.x <= viewBounds.maxX &&
+              ref.sprite.y >= viewBounds.minY &&
+              ref.sprite.y <= viewBounds.maxY);
+          if (!inEdgeView) {
+            hasPendingBuildingProj = true;
+            continue;
+          }
+          if (ref.overlay && ref.building) {
+            const facingCam = isNormalFacingCamera(ref.outNx, ref.outNy, proj, 0.05);
+            if (!facingCam) {
+              hasPendingBuildingProj = true;
+              if (ref.stateOverlay && isActive) {
+                ref.lastStateKey = '';
+              }
+              continue;
+            }
+            drawEdgeStyleOverlay(ref.overlay, ref.edgeKind, ref.side, ref.building, proj, ref.outSign);
+          }
+          if (ref.stateOverlay) {
+            ref.lastStateKey = '';
+          }
+          ref.lastOverlayYaw = yaw;
+          ref.lastOverlayPitch = pitch;
+        }
+
+        for (let i = 0; i < built.roofs.length; i += 1) {
+          const roof = built.roofs[i]!;
+          const isActive = activeBuildingId !== null && roof.buildingId === activeBuildingId;
+          const roofInView =
+            isActive || IsometricRenderer.intersectsView(roof.worldBounds, viewBounds);
+          if (
+            !shouldRebuildBuildingNow(
+              roofInView,
+              isActive,
+              roof.lastProjYaw,
+              roof.lastProjPitch,
+              yaw,
+              pitch,
+            )
+          ) {
+            if (roof.lastProjYaw !== yaw || roof.lastProjPitch !== pitch) {
+              hasPendingBuildingProj = true;
+            }
+            continue;
+          }
+
+          // Detach reusable signboard Text before destroying old roof/attachment children (RND-04)
+          if (roof.signText && roof.signText.parent) {
+            roof.signText.parent.removeChild(roof.signText);
+          }
+          const oldChildren = roof.container.removeChildren();
+          for (let c = 0; c < oldChildren.length; c += 1) {
+            oldChildren[c]!.destroy({ children: true });
+          }
+          for (let a = 0; a < roof.attachments.length; a += 1) {
+            const oldAtt = roof.attachments[a]!;
+            this.depthLayer.removeChild(oldAtt.container);
+            oldAtt.container.destroy({ children: true });
+          }
+          roof.attachments.length = 0;
+          roof.flags.length = 0;
+
+          const rebuiltAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
+          roof.builtOriginX = rebuiltAnchor.x;
+          roof.builtOriginY = rebuiltAnchor.y;
+          roof.lastProjYaw = yaw;
+          roof.lastProjPitch = pitch;
+          roof.container.position.set(0, 0);
+          roof.container.zIndex = computeBuildingRoofZIndex(
+            roof.minTx,
+            roof.maxTx,
+            roof.minTy,
+            roof.maxTy,
+            proj,
+          );
+          roof.groundDetails.stoop.position.set(0, 0);
+          roof.groundDetails.downspout.position.set(0, 0);
+          roof.groundDetails.meter.position.set(0, 0);
+          if (roof.gardenGraphics) {
+            roof.gardenGraphics.position.set(0, 0);
+          }
+
+          const theme = BUILDING_ARCHETYPE_THEME[roof.building.kind];
+          if (theme.roofType === 'pitched_residential') {
+            const pitchedHandle = buildPitchedResidentialRoof(
+              roof.container,
+              roof.building,
+              roof.cityId,
+              built.chunk.rooms,
+              proj,
+            );
+            roof.signText = decorateBuildingRoof(
+              roof.container,
+              roof.building,
+              roof.cityId,
+              built.chunk.rooms,
+              pitchedHandle,
+              roof.flags,
+              proj,
+              roof.attachments,
+              roof.signText,
+            );
+          } else {
+            roof.signText = decorateBuildingRoof(
+              roof.container,
+              roof.building,
+              roof.cityId,
+              built.chunk.rooms,
+              undefined,
+              roof.flags,
+              proj,
+              roof.attachments,
+              roof.signText,
+            );
+          }
+          for (let a = 0; a < roof.attachments.length; a += 1) {
+            const att = roof.attachments[a]!;
+            att.container.alpha = att.fadesWithRoof ? roof.alpha : 1;
+            att.container.visible = att.fadesWithRoof ? roof.container.visible : true;
+            this.depthLayer.addChild(att.container);
+          }
+          drawBuildingGroundDetails(roof.groundDetails, roof.building, proj);
+          if (roof.gardenGraphics) {
+            drawBuildingGarden(roof.gardenGraphics, roof.building, proj);
+          }
+        }
+
+        built.buildingProjDirty = hasPendingBuildingProj;
+      } else if (needsTier1) {
+        built.buildingProjDirty = built.roofs.length > 0 || built.edges.length > 0;
+      }
+
+      // Exact-angle interior furniture update for the active building only; inactive buildings defer until entered (RND-04)
+      if (needsTier1) {
+        for (let i = 0; i < built.roofs.length; i += 1) {
+          const roof = built.roofs[i]!;
+          roof.furnitureProjDirty = roof.buildingId !== activeBuildingId;
+        }
+        if (activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId)) {
+          for (let i = 0; i < built.furniture.length; i += 1) {
+            const item = built.furniture[i]!;
+            if (item.prop.buildingId === activeBuildingId) {
+              updateFurnitureVisual(item, proj);
+            }
+          }
+        }
+      }
+
+      // Tier 2 (quantized ~5° bins during motion + 1 exact-angle settle flush at rest)
+      // Handles directional street props, bridge parapets, and parked vehicles.
       const tier2Decision = resolveChunkTier2Rebuild(
         chunkInView,
         built.tier2Dirty,
@@ -2425,106 +2622,6 @@ export class IsometricRenderer {
       built.lastGeomBinKey = geomBinKey;
       built.lastTier2Yaw = yaw;
       built.lastTier2Pitch = pitch;
-
-      // 2a. Redraw exterior edge style overlays & invalidate state overlays for active projection
-      for (let i = 0; i < built.edges.length; i += 1) {
-        const ref = built.edges[i]!;
-        if (ref.overlay && ref.building) {
-          drawEdgeStyleOverlay(ref.overlay, ref.edgeKind, ref.side, ref.building, proj, ref.outSign);
-        }
-        if (ref.stateOverlay) {
-          ref.lastStateKey = '';
-        }
-      }
-
-      // 2b. Rebuild 3D roofs, depth-sorted facade attachments, rooftop flags, building ground details, and gardens
-      built.rooftopFlags.length = 0;
-      for (let i = 0; i < built.roofs.length; i += 1) {
-        const roof = built.roofs[i]!;
-        // Detach reusable signboard Text before destroying old roof/attachment children (RND-04)
-        if (roof.signText && roof.signText.parent) {
-          roof.signText.parent.removeChild(roof.signText);
-        }
-        const oldChildren = roof.container.removeChildren();
-        for (let c = 0; c < oldChildren.length; c += 1) {
-          oldChildren[c]!.destroy({ children: true });
-        }
-        for (let a = 0; a < roof.attachments.length; a += 1) {
-          const oldAtt = roof.attachments[a]!;
-          this.depthLayer.removeChild(oldAtt.container);
-          oldAtt.container.destroy({ children: true });
-        }
-        roof.attachments.length = 0;
-
-        const rebuiltAnchor = tileToWorld(roof.anchorTx, roof.anchorTy, 0, proj);
-        roof.builtOriginX = rebuiltAnchor.x;
-        roof.builtOriginY = rebuiltAnchor.y;
-        roof.container.position.set(0, 0);
-        roof.groundDetails.stoop.position.set(0, 0);
-        roof.groundDetails.downspout.position.set(0, 0);
-        roof.groundDetails.meter.position.set(0, 0);
-        if (roof.gardenGraphics) {
-          roof.gardenGraphics.position.set(0, 0);
-        }
-
-        const theme = BUILDING_ARCHETYPE_THEME[roof.building.kind];
-        if (theme.roofType === 'pitched_residential') {
-          const pitchedHandle = buildPitchedResidentialRoof(
-            roof.container,
-            roof.building,
-            roof.cityId,
-            built.chunk.rooms,
-            proj,
-          );
-          roof.signText = decorateBuildingRoof(
-            roof.container,
-            roof.building,
-            roof.cityId,
-            built.chunk.rooms,
-            pitchedHandle,
-            built.rooftopFlags,
-            proj,
-            roof.attachments,
-            roof.signText,
-          );
-        } else {
-          roof.signText = decorateBuildingRoof(
-            roof.container,
-            roof.building,
-            roof.cityId,
-            built.chunk.rooms,
-            undefined,
-            built.rooftopFlags,
-            proj,
-            roof.attachments,
-            roof.signText,
-          );
-        }
-        for (let a = 0; a < roof.attachments.length; a += 1) {
-          const att = roof.attachments[a]!;
-          att.container.alpha = att.fadesWithRoof ? roof.alpha : 1;
-          att.container.visible = att.fadesWithRoof ? roof.container.visible : true;
-          this.depthLayer.addChild(att.container);
-        }
-        drawBuildingGroundDetails(roof.groundDetails, roof.building, proj);
-        if (roof.gardenGraphics) {
-          drawBuildingGarden(roof.gardenGraphics, roof.building, proj);
-        }
-      }
-
-      // 2c. Re-project only active building's interior furniture now; defer inactive buildings until entered (RND-04)
-      for (let i = 0; i < built.roofs.length; i += 1) {
-        const roof = built.roofs[i]!;
-        roof.furnitureProjDirty = roof.buildingId !== activeBuildingId;
-      }
-      if (activeBuildingId !== null && built.roofByBuildingId.has(activeBuildingId)) {
-        for (let i = 0; i < built.furniture.length; i += 1) {
-          const item = built.furniture[i]!;
-          if (item.prop.buildingId === activeBuildingId) {
-            updateFurnitureVisual(item, proj);
-          }
-        }
-      }
 
       // 2d. Update directional 3D street props in-place (zero indexOf, zero destroy/recreate, zero Text re-rasterization)
       built.waterProps.length = 0;
@@ -4807,23 +4904,26 @@ export class IsometricRenderer {
         p.target.skew.x = Math.sin(this.simEffectTime * freq + p.phase) * amp * p.strength;
       }
       const flagKey = `${Math.round(this.simEffectTime * 30)}|${weatherKind}|${Math.round(this.projection.yaw * 180)}|${Math.round(this.projection.pitch * 180)}`;
-      for (let i = 0; i < built.rooftopFlags.length; i += 1) {
-        const f = built.rooftopFlags[i]!;
-        const fx = f.x + (f.graphics.parent?.x ?? 0);
-        const fy = f.y + (f.graphics.parent?.y ?? 0);
-        if (
-          fx < viewBounds.minX ||
-          fx > viewBounds.maxX ||
-          fy < viewBounds.minY ||
-          fy > viewBounds.maxY
-        ) {
-          continue;
+      for (let r = 0; r < built.roofs.length; r += 1) {
+        const flags = built.roofs[r]!.flags;
+        for (let i = 0; i < flags.length; i += 1) {
+          const f = flags[i]!;
+          const fx = f.x + (f.graphics.parent?.x ?? 0);
+          const fy = f.y + (f.graphics.parent?.y ?? 0);
+          if (
+            fx < viewBounds.minX ||
+            fx > viewBounds.maxX ||
+            fy < viewBounds.minY ||
+            fy > viewBounds.maxY
+          ) {
+            continue;
+          }
+          if (f.lastFlagKey === flagKey) {
+            continue;
+          }
+          f.lastFlagKey = flagKey;
+          drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase, this.projection);
         }
-        if (f.lastFlagKey === flagKey) {
-          continue;
-        }
-        f.lastFlagKey = flagKey;
-        drawRooftopFlag(f.graphics, f.x, f.y, this.simEffectTime, windScale, f.phase, this.projection);
       }
     }
   }
