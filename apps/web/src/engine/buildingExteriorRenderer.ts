@@ -1861,6 +1861,24 @@ export interface RooftopFlagAnchor {
   x: number;
   y: number;
   phase: number;
+  lastFlagKey?: string;
+}
+
+const SIGN_TEXT_STYLE_CACHE = new Map<string, TextStyle>();
+
+function getSignTextStyle(fillHex: string): TextStyle {
+  let style = SIGN_TEXT_STYLE_CACHE.get(fillHex);
+  if (!style) {
+    style = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: 9.5,
+      fontWeight: '800',
+      fill: fillHex,
+      letterSpacing: 0.4,
+    });
+    SIGN_TEXT_STYLE_CACHE.set(fillHex, style);
+  }
+  return style;
 }
 
 /**
@@ -1918,6 +1936,9 @@ export function computeAttachmentZIndex(
   attachment: BuildingDepthAttachment,
   proj: CameraProjection = DEFAULT_PROJECTION,
 ): number {
+  if (attachment.sortPoints.length === 0) {
+    return attachment.bias;
+  }
   const useMin = attachment.sortMode === 'min';
   let depth = useMin ? Infinity : -Infinity;
   for (let i = 0; i < attachment.sortPoints.length; i += 1) {
@@ -1945,7 +1966,8 @@ export function decorateBuildingRoof(
   outFlags?: RooftopFlagAnchor[],
   camProj: CameraProjection = DEFAULT_PROJECTION,
   outAttachments?: BuildingDepthAttachment[],
-): void {
+  existingSignText?: Text | null,
+): Text | null {
   const theme = BUILDING_ARCHETYPE_THEME[building.kind];
   const g = new Graphics();
   const isResidential = isResidentialBuildingKind(building.kind);
@@ -2246,15 +2268,16 @@ export function decorateBuildingRoof(
     );
     const signY = frontCenter.y;
 
-    const textStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: 9.5,
-      fontWeight: '800',
-      fill: theme.signTextHex,
-      letterSpacing: 0.4,
-    });
-    const textNode = new Text({ text: signLabel, style: textStyle });
-    textNode.anchor.set(0.5, 0.5);
+    let textNode: Text;
+    if (existingSignText) {
+      textNode = existingSignText;
+      if (textNode.text !== signLabel) {
+        textNode.text = signLabel;
+      }
+    } else {
+      textNode = new Text({ text: signLabel, style: getSignTextStyle(theme.signTextHex) });
+      textNode.anchor.set(0.5, 0.5);
+    }
 
     const extraIconW = isClinic ? 13 : 0;
     const padX = 8;
@@ -2294,5 +2317,7 @@ export function decorateBuildingRoof(
         : roofContainer;
     signParent.addChild(signG);
     signParent.addChild(textNode);
+    return textNode;
   }
+  return null;
 }

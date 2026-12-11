@@ -20,6 +20,8 @@ export interface FurnitureVisual {
   label: Text | null;
   /** Optional live deterministic M5 appliance effect overlay (depth-sorted just above furniture) */
   effectOverlay: Graphics | null;
+  /** Quantized dirty-key for skipping redundant appliance effect redraws when paused/unchanged (RND-08) */
+  lastEffectKey?: string;
   /** True for flat floor props like 'rug' that render beneath actors/walls on groundPlaneContainer */
   isFloorLevel: boolean;
 }

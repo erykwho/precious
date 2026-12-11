@@ -634,6 +634,236 @@ export function isRadialBillboardStreetProp(kind: StreetPropKind): boolean {
   );
 }
 
+const WELCOME_SIGN_SUB_STYLE = new TextStyle({
+  fontFamily: 'system-ui, -apple-system, sans-serif',
+  fontSize: 5.5,
+  fontWeight: '700',
+  fill: '#fef3c7',
+});
+
+const WELCOME_SIGN_TITLE_STYLE = new TextStyle({
+  fontFamily: 'system-ui, -apple-system, sans-serif',
+  fontSize: 7.5,
+  fontWeight: '800',
+  fill: '#ffffff',
+});
+
+function drawPondLayers(
+  baseG: Graphics,
+  waterOverlay: Graphics,
+  topG: Graphics,
+  prop: StreetProp,
+  pos: { x: number; y: number },
+  outWaterProps: AnimatedWaterProp[] | undefined,
+  proj: CameraProjection,
+): void {
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
+
+  baseG.clear();
+  // Shoreline pebble/stone bank
+  baseG.ellipse(0, 0.5 * ryScale, 27.5, 13.8 * ryScale).fill(0x57534e);
+  baseG.ellipse(0, 0, 26, 13 * ryScale).fill(0x78716c);
+  for (let i = 0; i < 14; i += 1) {
+    const h = hash2(prop.tx, prop.ty, 131 + i);
+    const ang = (i / 14) * Math.PI * 2 + ((h & 15) / 16) * 0.25 + proj.deltaYaw;
+    const px = Math.cos(ang) * 24.5;
+    const py = Math.sin(ang) * 12.2 * ryScale;
+    const pr = 2.0 + ((h >>> 4) & 3) * 0.55;
+    baseG.ellipse(px, py, pr * 1.25, pr * 0.72 * ryScale).fill((h & 1) === 0 ? 0xa8a29e : 0x64748b);
+  }
+  // Shallow turquoise rim + soft shoreline foam ring + deep basin
+  baseG.ellipse(0, -0.4 * ryScale, 23.2, 11.4 * ryScale).fill(0x0ea5e9);
+  baseG.ellipse(0, -0.4 * ryScale, 22.4, 10.9 * ryScale).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.45 });
+  baseG.ellipse(0, -0.6 * ryScale, 20.5, 9.8 * ryScale).fill(0x0369a1);
+  baseG.ellipse(-1.5, -1 * ryScale, 15.5, 7.2 * ryScale).fill(0x075985);
+
+  const waterDescriptor: AnimatedWaterProp = {
+    kind: 'pond',
+    x: pos.x,
+    y: pos.y,
+    phase: (hash2(prop.tx, prop.ty, 311) % 628) / 100,
+    overlay: waterOverlay,
+  };
+  renderAnimatedWaterPropOverlay(
+    waterDescriptor,
+    0,
+    computeWaterPalette(0, 0, 0xf97316, 'clear'),
+    'clear',
+    proj,
+  );
+  if (outWaterProps) {
+    outWaterProps.push(waterDescriptor);
+  }
+
+  topG.clear();
+  // Lily pads + lotus flower above animated ripples
+  const lp1 = isoLocal(0, 0, 0.18, -0.04, 0, proj);
+  const lp2 = isoLocal(0, 0, -0.08, 0.2, 0, proj);
+  topG.ellipse(lp1[0] + 0.5, lp1[1] + 0.5, 3.8, 1.9 * ryScale).fill({ color: 0x020617, alpha: 0.2 });
+  topG.ellipse(lp1[0], lp1[1], 3.6, 1.8 * ryScale).fill(0x22c55e).stroke({ color: 0x15803d, width: 0.6 });
+  topG.ellipse(lp2[0], lp2[1], 3.1, 1.6 * ryScale).fill(0x16a34a).stroke({ color: 0x14532d, width: 0.6 });
+  topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 1.4).fill(0xf9a8d4);
+  topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 0.6).fill(0xfef08a);
+}
+
+function drawFountainLayers(
+  baseG: Graphics,
+  waterOverlay: Graphics,
+  prop: StreetProp,
+  pos: { x: number; y: number },
+  outWaterProps: AnimatedWaterProp[] | undefined,
+  proj: CameraProjection,
+): void {
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
+
+  baseG.clear();
+  baseG.ellipse(0, 2.2 * ryScale, 22.5, 11.2 * ryScale).fill({ color: 0x020617, alpha: 0.30 });
+  baseG.ellipse(0, 0, 21, 10.5 * ryScale).fill(0x94a3b8);
+  baseG.ellipse(0, -2 * zs, 19.5, 9.5 * ryScale).fill(0xcbd5e1).stroke({ color: 0xe2e8f0, width: 0.9 });
+  baseG.ellipse(0, -2.5 * zs, 16.2, 7.7 * ryScale).fill(0x0369a1);
+  baseG.ellipse(0, -2.5 * zs, 15.8, 7.4 * ryScale).stroke({ color: 0xe0f2fe, width: 0.8, alpha: 0.35 });
+  // Central stone pedestal & upper bowl
+  if (zs > 0.08) {
+    baseG.rect(-3.6, -18 * zs, 7.2, 15 * zs).fill(0x94a3b8);
+    baseG.rect(-3.6, -18 * zs, 2.4, 15 * zs).fill(0xcbd5e1);
+  }
+  baseG.ellipse(0, -17 * zs, 9.2, 4.3 * ryScale).fill(0xcbd5e1).stroke({ color: 0x94a3b8, width: 0.8 });
+  baseG.ellipse(0, -18 * zs, 6.6, 3.0 * ryScale).fill(0x0ea5e9);
+
+  const waterDescriptor: AnimatedWaterProp = {
+    kind: 'fountain',
+    x: pos.x,
+    y: pos.y,
+    phase: (hash2(prop.tx, prop.ty, 353) % 628) / 100,
+    overlay: waterOverlay,
+  };
+  renderAnimatedWaterPropOverlay(
+    waterDescriptor,
+    0,
+    computeWaterPalette(0, 0, 0xf97316, 'clear'),
+    'clear',
+    proj,
+  );
+  if (outWaterProps) {
+    outWaterProps.push(waterDescriptor);
+  }
+}
+
+function drawWelcomeSignLayers(
+  sg: Graphics,
+  subText: Text,
+  titleText: Text,
+  prop: StreetProp,
+  proj: CameraProjection,
+): void {
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
+
+  sg.clear();
+  const targetCity =
+    typeof prop.metadata?.cityId === 'string' ? prop.metadata.cityId : prop.cityId;
+  const headerColor =
+    targetCity === 'porto_sol'
+      ? 0x0284c7
+      : targetCity === 'serra_verde'
+        ? 0x92400e
+        : 0x15803d;
+  const borderColor =
+    targetCity === 'porto_sol'
+      ? 0x7dd3fc
+      : targetCity === 'serra_verde'
+        ? 0xfcd34d
+        : 0x86efac;
+
+  const signScaleZ = Math.max(0.32, zs);
+  // Ground shadow & twin masonry/timber pillars
+  sg.ellipse(0, 2 * ryScale, 22, 7.5 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
+  drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
+  drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
+  // Small flowerbed bases
+  sg.ellipse(-17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
+  sg.circle(-18, -0.5 * zs, 1.5).fill(0xf43f5e);
+  sg.ellipse(17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
+  sg.circle(18, -0.5 * zs, 1.5).fill(0xfbbf24);
+
+  // Horizontal monument signboard + decorative gable cap
+  const boardY = -36 * signScaleZ;
+  const boardH = 19 * Math.max(0.55, signScaleZ);
+  sg.roundRect(-25, boardY, 50, boardH, 3)
+    .fill(headerColor)
+    .stroke({ color: borderColor, width: 1.5 });
+  sg.poly([0, boardY - 6 * signScaleZ, 27, boardY + 1, -27, boardY + 1]).fill(
+    shadeHex(headerColor, 0.72),
+  );
+
+  subText.position.set(0, boardY + boardH * 0.28);
+  titleText.position.set(0, boardY + boardH * 0.7);
+}
+
+/**
+ * Re-projects an existing non-billboard street prop visual in-place under the active
+ * CameraProjection without destroying/recreating Graphics or re-rasterizing PIXI.Text (RND-04).
+ * Returns true if updated in-place, false if caller should fall back to recreating.
+ */
+export function updateStreetPropVisualInPlace(
+  visual: Container | Sprite | Graphics,
+  prop: StreetProp,
+  outWaterProps?: AnimatedWaterProp[],
+  proj: CameraProjection = DEFAULT_PROJECTION,
+): boolean {
+  const pos = tileToWorld(prop.tx, prop.ty, 0, proj);
+  const zIndex = getStreetPropZIndex(prop, proj);
+  visual.position.set(pos.x, pos.y);
+  visual.zIndex = zIndex;
+
+  if (prop.kind === 'pond') {
+    if (visual instanceof Container && visual.children.length >= 3) {
+      const baseG = visual.children[0];
+      const waterOverlay = visual.children[1];
+      const topG = visual.children[2];
+      if (baseG instanceof Graphics && waterOverlay instanceof Graphics && topG instanceof Graphics) {
+        drawPondLayers(baseG, waterOverlay, topG, prop, pos, outWaterProps, proj);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (prop.kind === 'fountain') {
+    if (visual instanceof Container && visual.children.length >= 2) {
+      const baseG = visual.children[0];
+      const waterOverlay = visual.children[1];
+      if (baseG instanceof Graphics && waterOverlay instanceof Graphics) {
+        drawFountainLayers(baseG, waterOverlay, prop, pos, outWaterProps, proj);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (prop.kind === 'welcome_sign') {
+    if (visual instanceof Container && visual.children.length >= 3) {
+      const sg = visual.children[0];
+      const subText = visual.children[1];
+      const titleText = visual.children[2];
+      if (sg instanceof Graphics && subText instanceof Text && titleText instanceof Text) {
+        drawWelcomeSignLayers(sg, subText, titleText, prop, proj);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (visual instanceof Graphics) {
+    visual.clear();
+    drawDirectionalStreetPropGraphics(visual, prop, prop.kind, proj);
+    return true;
+  }
+  return false;
+}
+
 /**
  * Builds a depth-sorted 360°/pitch-aware PixiJS visual for any StreetPropKind.
  * Radially symmetric props (trees, fire hydrant) use pitch-scaled 2× HiDPI baked sprites;
@@ -648,7 +878,6 @@ export function createStreetPropVisual(
 ): Graphics | Container | Sprite {
   const pos = tileToWorld(prop.tx, prop.ty, 0, proj);
   const zIndex = getStreetPropZIndex(prop, proj);
-  const ryScale = proj.sinPitch / 0.5;
   const zs = proj.zScale;
 
   // Radially symmetric pre-baked 2× HiDPI sprites (trees & fire hydrant) with pitch scaling
@@ -690,51 +919,9 @@ export function createStreetPropVisual(
     container.zIndex = zIndex;
 
     const baseG = new Graphics();
-    // Shoreline pebble/stone bank
-    baseG.ellipse(0, 0.5 * ryScale, 27.5, 13.8 * ryScale).fill(0x57534e);
-    baseG.ellipse(0, 0, 26, 13 * ryScale).fill(0x78716c);
-    for (let i = 0; i < 14; i += 1) {
-      const h = hash2(prop.tx, prop.ty, 131 + i);
-      const ang = (i / 14) * Math.PI * 2 + ((h & 15) / 16) * 0.25 + proj.deltaYaw;
-      const px = Math.cos(ang) * 24.5;
-      const py = Math.sin(ang) * 12.2 * ryScale;
-      const pr = 2.0 + ((h >>> 4) & 3) * 0.55;
-      baseG.ellipse(px, py, pr * 1.25, pr * 0.72 * ryScale).fill((h & 1) === 0 ? 0xa8a29e : 0x64748b);
-    }
-    // Shallow turquoise rim + soft shoreline foam ring + deep basin
-    baseG.ellipse(0, -0.4 * ryScale, 23.2, 11.4 * ryScale).fill(0x0ea5e9);
-    baseG.ellipse(0, -0.4 * ryScale, 22.4, 10.9 * ryScale).stroke({ color: 0xe0f2fe, width: 1.2, alpha: 0.45 });
-    baseG.ellipse(0, -0.6 * ryScale, 20.5, 9.8 * ryScale).fill(0x0369a1);
-    baseG.ellipse(-1.5, -1 * ryScale, 15.5, 7.2 * ryScale).fill(0x075985);
-
     const waterOverlay = new Graphics();
-    const waterDescriptor: AnimatedWaterProp = {
-      kind: 'pond',
-      x: pos.x,
-      y: pos.y,
-      phase: (hash2(prop.tx, prop.ty, 311) % 628) / 100,
-      overlay: waterOverlay,
-    };
-    renderAnimatedWaterPropOverlay(
-      waterDescriptor,
-      0,
-      computeWaterPalette(0, 0, 0xf97316, 'clear'),
-      'clear',
-      proj,
-    );
-    if (outWaterProps) {
-      outWaterProps.push(waterDescriptor);
-    }
-
     const topG = new Graphics();
-    // Lily pads + lotus flower above animated ripples
-    const lp1 = isoLocal(0, 0, 0.18, -0.04, 0, proj);
-    const lp2 = isoLocal(0, 0, -0.08, 0.2, 0, proj);
-    topG.ellipse(lp1[0] + 0.5, lp1[1] + 0.5, 3.8, 1.9 * ryScale).fill({ color: 0x020617, alpha: 0.2 });
-    topG.ellipse(lp1[0], lp1[1], 3.6, 1.8 * ryScale).fill(0x22c55e).stroke({ color: 0x15803d, width: 0.6 });
-    topG.ellipse(lp2[0], lp2[1], 3.1, 1.6 * ryScale).fill(0x16a34a).stroke({ color: 0x14532d, width: 0.6 });
-    topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 1.4).fill(0xf9a8d4);
-    topG.circle(lp1[0] + 0.5, lp1[1] - 0.6 * zs, 0.6).fill(0xfef08a);
+    drawPondLayers(baseG, waterOverlay, topG, prop, pos, outWaterProps, proj);
 
     container.addChild(baseG, waterOverlay, topG);
     return container;
@@ -746,37 +933,8 @@ export function createStreetPropVisual(
     container.zIndex = zIndex;
 
     const baseG = new Graphics();
-    baseG.ellipse(0, 2.2 * ryScale, 22.5, 11.2 * ryScale).fill({ color: 0x020617, alpha: 0.30 });
-    baseG.ellipse(0, 0, 21, 10.5 * ryScale).fill(0x94a3b8);
-    baseG.ellipse(0, -2 * zs, 19.5, 9.5 * ryScale).fill(0xcbd5e1).stroke({ color: 0xe2e8f0, width: 0.9 });
-    baseG.ellipse(0, -2.5 * zs, 16.2, 7.7 * ryScale).fill(0x0369a1);
-    baseG.ellipse(0, -2.5 * zs, 15.8, 7.4 * ryScale).stroke({ color: 0xe0f2fe, width: 0.8, alpha: 0.35 });
-    // Central stone pedestal & upper bowl
-    if (zs > 0.08) {
-      baseG.rect(-3.6, -18 * zs, 7.2, 15 * zs).fill(0x94a3b8);
-      baseG.rect(-3.6, -18 * zs, 2.4, 15 * zs).fill(0xcbd5e1);
-    }
-    baseG.ellipse(0, -17 * zs, 9.2, 4.3 * ryScale).fill(0xcbd5e1).stroke({ color: 0x94a3b8, width: 0.8 });
-    baseG.ellipse(0, -18 * zs, 6.6, 3.0 * ryScale).fill(0x0ea5e9);
-
     const waterOverlay = new Graphics();
-    const waterDescriptor: AnimatedWaterProp = {
-      kind: 'fountain',
-      x: pos.x,
-      y: pos.y,
-      phase: (hash2(prop.tx, prop.ty, 353) % 628) / 100,
-      overlay: waterOverlay,
-    };
-    renderAnimatedWaterPropOverlay(
-      waterDescriptor,
-      0,
-      computeWaterPalette(0, 0, 0xf97316, 'clear'),
-      'clear',
-      proj,
-    );
-    if (outWaterProps) {
-      outWaterProps.push(waterDescriptor);
-    }
+    drawFountainLayers(baseG, waterOverlay, prop, pos, outWaterProps, proj);
 
     container.addChild(baseG, waterOverlay);
     return container;
@@ -790,40 +948,6 @@ export function createStreetPropVisual(
     const sg = new Graphics();
     const targetCity =
       typeof prop.metadata?.cityId === 'string' ? prop.metadata.cityId : prop.cityId;
-    const headerColor =
-      targetCity === 'porto_sol'
-        ? 0x0284c7
-        : targetCity === 'serra_verde'
-          ? 0x92400e
-          : 0x15803d;
-    const borderColor =
-      targetCity === 'porto_sol'
-        ? 0x7dd3fc
-        : targetCity === 'serra_verde'
-          ? 0xfcd34d
-          : 0x86efac;
-
-    const signScaleZ = Math.max(0.32, zs);
-    // Ground shadow & twin masonry/timber pillars
-    sg.ellipse(0, 2 * ryScale, 22, 7.5 * ryScale).fill({ color: 0x020617, alpha: 0.3 });
-    drawIsoPrism(sg, -17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
-    drawIsoPrism(sg, 17, 0, -0.1, -0.1, 0.1, 0.1, 0, 28, 0xd6d3d1, 0xa8a29e, 0x78716c, proj);
-    // Small flowerbed bases
-    sg.ellipse(-17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
-    sg.circle(-18, -0.5 * zs, 1.5).fill(0xf43f5e);
-    sg.ellipse(17, 1 * ryScale, 5.5, 2.5 * ryScale).fill(0x166534);
-    sg.circle(18, -0.5 * zs, 1.5).fill(0xfbbf24);
-
-    // Horizontal monument signboard + decorative gable cap
-    const boardY = -36 * signScaleZ;
-    const boardH = 19 * Math.max(0.55, signScaleZ);
-    sg.roundRect(-25, boardY, 50, boardH, 3)
-      .fill(headerColor)
-      .stroke({ color: borderColor, width: 1.5 });
-    sg.poly([0, boardY - 6 * signScaleZ, 27, boardY + 1, -27, boardY + 1]).fill(
-      shadeHex(headerColor, 0.72),
-    );
-
     const cityDisplay =
       targetCity === 'porto_sol'
         ? 'PORTO SOL'
@@ -833,27 +957,17 @@ export function createStreetPropVisual(
 
     const subText = new Text({
       text: 'BEM-VINDO A',
-      style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: 5.5,
-        fontWeight: '700',
-        fill: '#fef3c7',
-      }),
+      style: WELCOME_SIGN_SUB_STYLE,
     });
     subText.anchor.set(0.5, 0.5);
-    subText.position.set(0, boardY + boardH * 0.28);
 
     const titleText = new Text({
       text: cityDisplay,
-      style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: 7.5,
-        fontWeight: '800',
-        fill: '#ffffff',
-      }),
+      style: WELCOME_SIGN_TITLE_STYLE,
     });
     titleText.anchor.set(0.5, 0.5);
-    titleText.position.set(0, boardY + boardH * 0.7);
+
+    drawWelcomeSignLayers(sg, subText, titleText, prop, proj);
 
     container.addChild(sg, subText, titleText);
     return container;
@@ -863,7 +977,17 @@ export function createStreetPropVisual(
   g.position.set(pos.x, pos.y);
   g.zIndex = zIndex;
 
-  const kind: Exclude<StreetPropKind, 'welcome_sign' | 'pond' | 'fountain'> = prop.kind;
+  return drawDirectionalStreetPropGraphics(g, prop, prop.kind, proj);
+}
+
+function drawDirectionalStreetPropGraphics(
+  g: Graphics,
+  prop: StreetProp,
+  kind: Exclude<StreetPropKind, 'welcome_sign' | 'pond' | 'fountain'>,
+  proj: CameraProjection,
+): Graphics {
+  const ryScale = proj.sinPitch / 0.5;
+  const zs = proj.zScale;
   const southVisible = isNormalFacingCamera(0, 1, proj);
   const northVisible = isNormalFacingCamera(0, -1, proj);
   const eastVisible = isNormalFacingCamera(1, 0, proj);

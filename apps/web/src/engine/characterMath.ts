@@ -170,13 +170,12 @@ function resolveCharacterProjection(
  *   -PI/2  = -y (default NE -> screen up-right)
  * Larger `depth` means closer to camera (drawn on top).
  */
-export function projectBodyPoint(
+function projectBodyPointProj(
   fwd: number,
   right: number,
   up: number,
   angleRad: number,
-  camYaw: number = DEFAULT_YAW,
-  camPitch: number = DEFAULT_PITCH,
+  proj: CameraProjection,
 ): ProjectedPoint {
   const f = safeFinite(fwd, 0);
   const r = safeFinite(right, 0);
@@ -188,7 +187,6 @@ export function projectBodyPoint(
   const tx = f * cosA - r * sinA;
   const ty = f * sinA + r * cosA;
 
-  const proj = resolveCharacterProjection(camYaw, camPitch);
   const xRot = tx * proj.cosYaw - ty * proj.sinYaw;
   const yRot = tx * proj.sinYaw + ty * proj.cosYaw;
 
@@ -197,6 +195,18 @@ export function projectBodyPoint(
     sy: yRot * proj.sinPitch - u * proj.zScale,
     depth: Math.SQRT2 * yRot,
   };
+}
+
+export function projectBodyPoint(
+  fwd: number,
+  right: number,
+  up: number,
+  angleRad: number,
+  camYaw: number = DEFAULT_YAW,
+  camPitch: number = DEFAULT_PITCH,
+): ProjectedPoint {
+  const proj = resolveCharacterProjection(camYaw, camPitch);
+  return projectBodyPointProj(fwd, right, up, angleRad, proj);
 }
 
 /**
@@ -208,10 +218,9 @@ function projectHeadOffset(
   right: number,
   up: number,
   lookAngle: number,
-  camYaw: number,
-  camPitch: number,
+  proj: CameraProjection,
 ): ProjectedPoint {
-  const local = projectBodyPoint(fwd, right, up, lookAngle, camYaw, camPitch);
+  const local = projectBodyPointProj(fwd, right, up, lookAngle, proj);
   return {
     sx: origin.sx + local.sx,
     sy: origin.sy + local.sy,
@@ -239,7 +248,7 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const bodyLean = clamp(safeFinite(input.bodyLean, 0), -1, 1);
 
   const projBody = (fwd: number, right: number, up: number, ang: number): ProjectedPoint =>
-    projectBodyPoint(fwd, right, up, ang, camYaw, camPitch);
+    projectBodyPointProj(fwd, right, up, ang, proj);
 
   if (isLying) {
     const cosF = Math.cos(facingAngle);
@@ -250,11 +259,11 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
     const chest = projBody(6.8, 0, 11.2, facingAngle);
     const neck = projBody(10.2, 0, 11.8, facingAngle);
     const headCenter = projBody(13.8, 0, 12.6, facingAngle);
-    const leftEye = projectHeadOffset(headCenter, 1.5, -1.7, 1.1, facingAngle, camYaw, camPitch);
-    const rightEye = projectHeadOffset(headCenter, 1.5, 1.7, 1.1, facingAngle, camYaw, camPitch);
-    const hairBack = projectHeadOffset(headCenter, -2.5, 0, 0.2, facingAngle, camYaw, camPitch);
-    const hairCrown = projectHeadOffset(headCenter, 0, 0, 2.2, facingAngle, camYaw, camPitch);
-    const hairFringe = projectHeadOffset(headCenter, 2.0, 0, 1.8, facingAngle, camYaw, camPitch);
+    const leftEye = projectHeadOffset(headCenter, 1.5, -1.7, 1.1, facingAngle, proj);
+    const rightEye = projectHeadOffset(headCenter, 1.5, 1.7, 1.1, facingAngle, proj);
+    const hairBack = projectHeadOffset(headCenter, -2.5, 0, 0.2, facingAngle, proj);
+    const hairCrown = projectHeadOffset(headCenter, 0, 0, 2.2, facingAngle, proj);
+    const hairFringe = projectHeadOffset(headCenter, 2.0, 0, 1.8, facingAngle, proj);
 
     const legLeftOrigin = projBody(-1.5, -2.1, 10.5, facingAngle);
     const legLeftMid = projBody(-7.5, -2.1, 10.4, facingAngle);
@@ -411,11 +420,11 @@ export function computeCharacterPose(input: CharacterPoseInput): CharacterPose {
   const headCenter = projBody(leanFwd, 0, baseHeadZ, facingAngle);
 
   // Head facial & hair features projected with independent lookAngle
-  const leftEye = projectHeadOffset(headCenter, 4.4, -1.65, 0.35, lookAngle, camYaw, camPitch);
-  const rightEye = projectHeadOffset(headCenter, 4.4, 1.65, 0.35, lookAngle, camYaw, camPitch);
-  const hairBack = projectHeadOffset(headCenter, -2.1, 0, 1.4, lookAngle, camYaw, camPitch);
-  const hairCrown = projectHeadOffset(headCenter, -0.4, 0, 3.6, lookAngle, camYaw, camPitch);
-  const hairFringe = projectHeadOffset(headCenter, 2.7, 0, 2.8, lookAngle, camYaw, camPitch);
+  const leftEye = projectHeadOffset(headCenter, 4.4, -1.65, 0.35, lookAngle, proj);
+  const rightEye = projectHeadOffset(headCenter, 4.4, 1.65, 0.35, lookAngle, proj);
+  const hairBack = projectHeadOffset(headCenter, -2.1, 0, 1.4, lookAngle, proj);
+  const hairCrown = projectHeadOffset(headCenter, -0.4, 0, 3.6, lookAngle, proj);
+  const hairFringe = projectHeadOffset(headCenter, 2.7, 0, 2.8, lookAngle, proj);
 
   // Legs (2-segment: hip -> knee -> ankle/shoe)
   const buildLeg = (sideSign: -1 | 1, legSin: number, legCos: number): Limb2Seg => {
