@@ -1293,9 +1293,6 @@ export class IsometricRenderer {
   private destroyBuiltChunk(built: BuiltChunk): void {
     // CRITICAL: release cached GPU RenderTexture back to TexturePool before destroying children
     // Never pass texture: true because child floor Sprites share textures from SpriteAtlas.
-    if (built.outdoorGroundContainer.isCachedAsTexture) {
-      built.outdoorGroundContainer.cacheAsTexture(false);
-    }
     this.groundLayer.removeChild(built.outdoorGroundContainer);
     built.outdoorGroundContainer.destroy({ children: true });
     this.groundLayer.removeChild(built.interiorGroundContainer);
@@ -1638,14 +1635,11 @@ export class IsometricRenderer {
     const buildingShadows = bakeBuildingShadows(chunk.buildings, chunk.rooms);
     this.buildingAoLayer.addChild(buildingShadows);
 
+    // Render outdoorGroundContainer directly via PixiJS v8 sprite batching instead of
+    // cacheAsTexture({ resolution: 2 }): a 24x24 chunk under groundPlaneInner (scaleY=2) +
+    // resolution=2 allocated ~3072x3072 (18–36 MB) RenderTargets per chunk, overflowing
+    // MAX_TEXTURE_SIZE / mobile VRAM during driving and turning the entire ground black.
     this.groundLayer.addChild(outdoorGroundContainer);
-    if (outdoorGroundContainer.children.length > 0) {
-      outdoorGroundContainer.cacheAsTexture({
-        resolution: 2,
-        antialias: false,
-        scaleMode: 'linear',
-      });
-    }
     this.groundLayer.addChild(interiorGroundContainer);
 
     // 1b. Static ground decals + collect puddle anchors for animated water shimmer
