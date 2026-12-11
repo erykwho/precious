@@ -867,8 +867,16 @@ export class GameEngine {
     };
   }
 
-  public getVisibleChunks(radiusChunks = 1): Chunk[] {
-    return this.world.getChunksInRadius(this.player.tileX, this.player.tileY, radiusChunks);
+  public getVisibleChunks(radiusChunks = 1, centerTx?: number, centerTy?: number): Chunk[] {
+    const cx =
+      typeof centerTx === 'number' && Number.isFinite(centerTx)
+        ? Math.round(centerTx)
+        : this.player.tileX;
+    const cy =
+      typeof centerTy === 'number' && Number.isFinite(centerTy)
+        ? Math.round(centerTy)
+        : this.player.tileY;
+    return this.world.getChunksInRadius(cx, cy, radiusChunks);
   }
 
   public setSpeed(speed: GameSpeed): void {

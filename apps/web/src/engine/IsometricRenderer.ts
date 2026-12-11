@@ -147,6 +147,7 @@ import {
   computeLightConeHeight,
   computeShadowLayerDirtyKey,
   computeTrafficLightLensYs,
+  computeVisibleChunkRadius,
   computeWaterLayerDirtyKey,
   computeWeatherOverlayDirtyKey,
   hashStringList,
@@ -816,7 +817,7 @@ export class IsometricRenderer {
     this.containerEl = container;
     await this.app.init({
       resizeTo: container,
-      backgroundColor: 0x0f172a,
+      backgroundColor: 0x264424,
       antialias: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
@@ -864,6 +865,27 @@ export class IsometricRenderer {
     this.groundPlaneOuter.addChild(this.groundPlaneRotate);
 
     this.atmosphere.init(this.atlas.materials.lighting);
+
+    // Continuous world terrain backdrop beneath all chunks & roads so zoomed-out or low-pitch
+    // horizon views never expose black void beneath distant roads or beyond loaded chunk rings.
+    const worldBackdrop = new Graphics();
+    const pad = 220;
+    const oNW = tileToWorld(-pad, -pad, 0, DEFAULT_PROJECTION);
+    const oNE = tileToWorld(WORLD_SIZE_TILES + pad, -pad, 0, DEFAULT_PROJECTION);
+    const oSE = tileToWorld(WORLD_SIZE_TILES + pad, WORLD_SIZE_TILES + pad, 0, DEFAULT_PROJECTION);
+    const oSW = tileToWorld(-pad, WORLD_SIZE_TILES + pad, 0, DEFAULT_PROJECTION);
+    worldBackdrop
+      .poly([oNW.x, oNW.y, oNE.x, oNE.y, oSE.x, oSE.y, oSW.x, oSW.y])
+      .fill({ color: 0x2d502a, alpha: 1 });
+
+    const wNW = tileToWorld(0, 0, 0, DEFAULT_PROJECTION);
+    const wNE = tileToWorld(WORLD_SIZE_TILES, 0, 0, DEFAULT_PROJECTION);
+    const wSE = tileToWorld(WORLD_SIZE_TILES, WORLD_SIZE_TILES, 0, DEFAULT_PROJECTION);
+    const wSW = tileToWorld(0, WORLD_SIZE_TILES, 0, DEFAULT_PROJECTION);
+    worldBackdrop
+      .poly([wNW.x, wNW.y, wNE.x, wNE.y, wSE.x, wSE.y, wSW.x, wSW.y])
+      .fill({ color: 0x3b6734, alpha: 1 });
+    this.groundPlaneInner.addChild(worldBackdrop);
 
     this.groundPlaneInner.addChild(this.groundLayer);
     this.smoothRoadLayer.removeChildren();
@@ -971,6 +993,16 @@ export class IsometricRenderer {
 
   public getCameraAngles(): { yaw: number; pitch: number } {
     return { yaw: this.yaw, pitch: this.pitch };
+  }
+
+  public getCameraTileCenter(): { tx: number; ty: number } {
+    return { tx: this.camTx, ty: this.camTy };
+  }
+
+  public getRequiredChunkRadius(): number {
+    const screenW = this.app.screen?.width ?? 800;
+    const screenH = this.app.screen?.height ?? 600;
+    return computeVisibleChunkRadius(this.zoom, this.pitch, screenW, screenH, CHUNK_SIZE);
   }
 
   public setCameraAngles(yaw: number, pitch: number, immediate = false): void {

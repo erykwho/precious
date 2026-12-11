@@ -384,7 +384,13 @@ export function App() {
             currentEngine.step(dt);
           }
           const current = currentEngine.getSnapshot();
-          renderer.render(current, currentEngine.getVisibleChunks(1), dt);
+          const chunkRadius = renderer.getRequiredChunkRadius();
+          const camCenter = renderer.getCameraTileCenter();
+          renderer.render(
+            current,
+            currentEngine.getVisibleChunks(chunkRadius, camCenter.tx, camCenter.ty),
+            dt,
+          );
 
           if (
             current.status === 'dead' &&
