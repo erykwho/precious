@@ -28,6 +28,7 @@ import { Hud } from './ui/Hud';
 import { InventoryModal } from './ui/InventoryModal';
 import { MemorialModal } from './ui/MemorialModal';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
+import { RelationshipsModal } from './ui/RelationshipsModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { WorldMapModal } from './ui/WorldMapModal';
 
@@ -46,6 +47,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [memorial, setMemorial] = useState<LifeSummary[]>([]);
   const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [relationshipsOpen, setRelationshipsOpen] = useState(false);
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [worldMapOpen, setWorldMapOpen] = useState(false);
@@ -747,6 +749,7 @@ export function App() {
   const anyModalOpen =
     settingsOpen ||
     inventoryOpen ||
+    relationshipsOpen ||
     memorialOpen ||
     changelogOpen ||
     worldMapOpen ||
@@ -988,6 +991,7 @@ export function App() {
           devMode={devMode}
           needs={snapshot?.player.needs ?? null}
           isAlive={snapshot?.status === 'alive'}
+          relationshipsCount={snapshot?.relationships.length ?? 0}
           memorialCount={memorial.length}
           canInstallPwa={canInstall}
           updatingApp={updatingApp}
@@ -997,6 +1001,7 @@ export function App() {
           onDevAddMoney={handleDevAddMoney}
           onDevSetNeed={handleDevSetNeed}
           onOpenWorldMap={() => setWorldMapOpen(true)}
+          onOpenRelationships={() => setRelationshipsOpen(true)}
           onOpenMemorial={() => setMemorialOpen(true)}
           onOpenChangelog={() => setChangelogOpen(true)}
           onRequestNewLife={() => setConfirmNewLifeOpen(true)}
@@ -1048,6 +1053,13 @@ export function App() {
           inventory={snapshot.inventory}
           onConsume={handleConsumeItem}
           onClose={() => setInventoryOpen(false)}
+        />
+      )}
+
+      {relationshipsOpen && snapshot && (
+        <RelationshipsModal
+          relationships={snapshot.relationships}
+          onClose={() => setRelationshipsOpen(false)}
         />
       )}
 

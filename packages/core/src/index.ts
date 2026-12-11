@@ -26,6 +26,7 @@ export * from './weather/weatherSystem.js';
 export * from './entities/types.js';
 export * from './inventory/items.js';
 export * from './npcs/personas.js';
+export * from './npcs/relationships.js';
 export * from './npcs/dialogue.js';
 export * from './npcs/npcManager.js';
 export * from './events/types.js';

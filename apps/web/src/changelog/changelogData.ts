@@ -5,9 +5,19 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.2.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.0',
+    date: '11/12/2026',
+    title: 'Memória de NPCs e Sistema de Relações',
+    highlights: [
+      'Cada morador agora possui memória persistente: lembra quando e onde vocês se conheceram, quantas vezes conversaram, assuntos trocados, presentes recebidos, grosserias e até se você buzinou perto dele.',
+      'Sistema de afinidade (-100 a +100) com 6 níveis de relação (Hostil, Desconfiado, Desconhecido, Conhecido, Amigo e Melhor Amigo) que mudam as saudações e reações de cada NPC.',
+      'Novas ações nos diálogos: presentear itens da mochila (+15 afinidade) ou responder de forma impaciente/ríspida, além da nova tela 👥 Relações dentro de ⚙ Configurações para consultar suas amizades e memórias.',
+    ],
+  },
   {
     version: '2.1.1',
     date: '11/12/2026',

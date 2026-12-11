@@ -58,6 +58,15 @@ import {
 } from '../npcs/dialogue.js';
 import { NpcManager } from '../npcs/npcManager.js';
 import {
+  NpcRelationshipMemory,
+  applyAffinityDelta,
+  computeToneAffinityDelta,
+  createInitialRelationship,
+  pushNpcMemory,
+  sanitizeNpcMemories,
+  toDialogueRelationshipSummary,
+} from '../npcs/relationships.js';
+import {
   findPath,
   findPathToAdjacent,
   hasClearWalkableLine,
@@ -215,6 +224,7 @@ export class GameEngine {
   private dialogueContext: DialogueContext | null;
   private dialogueUsedTopics: Set<DialogueTopic>;
   private dialogueCounter: number;
+  private npcMemories: Map<string, NpcRelationshipMemory>;
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -302,6 +312,7 @@ export class GameEngine {
     this.dialogueContext = null;
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
+    this.npcMemories = new Map<string, NpcRelationshipMemory>();
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -386,6 +397,9 @@ export class GameEngine {
     engine.activeMenu = null;
     engine.activeShopKind = null;
     engine.activeNotice = null;
+    engine.npcMemories = new Map(
+      sanitizeNpcMemories(saved.npcMemories).map((m) => [m.personaId, m]),
+    );
 
     const rawCarTx = saved.carTileX ?? 6;
     const rawCarTy = saved.carTileY ?? 12;
@@ -597,10 +611,25 @@ export class GameEngine {
       inCar: this.car.inCar,
       carHeadlightsOn: this.car.headlightsOn,
       activeAppliances: Array.from(this.activeAppliances),
+      npcMemories: this.getSortedRelationships(),
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
     };
+  }
+
+  private getSortedRelationships(): NpcRelationshipMemory[] {
+    return Array.from(this.npcMemories.values())
+      .map((r) => ({
+        ...r,
+        knownTopics: [...r.knownTopics],
+        memories: r.memories.map((m) => ({ ...m })),
+      }))
+      .sort((a, b) => {
+        if (b.affinity !== a.affinity) return b.affinity - a.affinity;
+        if (b.lastMetDay !== a.lastMetDay) return b.lastMetDay - a.lastMetDay;
+        return a.npcName.localeCompare(b.npcName);
+      });
   }
 
   private getMinimapMarkers(): MinimapMarker[] {
@@ -697,6 +726,7 @@ export class GameEngine {
       weather: { ...this.weather },
       activeAppliances: Array.from(this.activeAppliances),
       worldFeedbackEvents: this.worldFeedbackEvents.map((e) => ({ ...e })),
+      relationships: this.getSortedRelationships(),
     };
   }
 
@@ -1035,6 +1065,32 @@ export class GameEngine {
     }
     this.car.hornTimer = 1.0;
     const alerted = this.npcManager.reactToCarHorn(this.car.x, this.car.y, 8.5);
+    if (alerted > 0) {
+      const city = getCityAtTile(this.car.tileX, this.car.tileY);
+      for (const npcSnap of this.npcManager.getSnapshots()) {
+        if (npcSnap.activity === 'at_home') continue;
+        if (Math.hypot(npcSnap.x - this.car.x, npcSnap.y - this.car.y) <= 8.5) {
+          const entry = this.npcManager.getNpcById(npcSnap.id);
+          if (!entry) continue;
+          let rel = this.npcMemories.get(entry.persona.id);
+          if (!rel) {
+            rel = createInitialRelationship(
+              entry.persona,
+              this.clock.day,
+              this.clock.elapsedMinutes,
+              city.name,
+            );
+            this.npcMemories.set(entry.persona.id, rel);
+          }
+          applyAffinityDelta(rel, -4);
+          pushNpcMemory(rel, {
+            day: this.clock.day,
+            kind: 'horn_startled',
+            summary: 'Buzinou alto perto de mim na rua!',
+          });
+        }
+      }
+    }
     this.emitWorldFeedback('horn', '🔊', 'Buzina!', this.car.x, this.car.y, 1.4);
     this.pushLog(
       alerted > 0
@@ -1559,14 +1615,33 @@ export class GameEngine {
     });
     this.setFacing(entry.npc.tileX - this.player.tileX, entry.npc.tileY - this.player.tileY);
 
+    const city = getCityAtTile(this.player.tileX, this.player.tileY);
+    let rel = this.npcMemories.get(entry.persona.id);
+    if (!rel) {
+      rel = createInitialRelationship(
+        entry.persona,
+        this.clock.day,
+        this.clock.elapsedMinutes,
+        city.name,
+      );
+      this.npcMemories.set(entry.persona.id, rel);
+    }
+    rel.meetingsCount += 1;
+
+    const firstGiftSlot = this.inventoryItems.find((s) => s.quantity > 0);
+    const giftDef = firstGiftSlot ? FOOD_CATALOG[firstGiftSlot.itemId] : undefined;
+
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter += 1;
     const seed = this.seedHash ^ (this.dialogueCounter * 2654435761) ^ this.clock.day;
     this.dialogueContext = {
       weatherKind: this.weather.kind,
-      cityId: getCityAtTile(this.player.tileX, this.player.tileY).id,
+      cityId: city.id,
       npcActivity: preTalkActivity,
       activityTarget: preTalkTarget,
+      relationship: rel,
+      currentDay: this.clock.day,
+      giftItemLabel: giftDef ? `${giftDef.icon} ${giftDef.name}` : undefined,
     };
 
     this.activeDialogue = createDialogueSession(
@@ -1576,6 +1651,10 @@ export class GameEngine {
       seed,
       this.dialogueContext,
     );
+
+    rel.lastMetDay = this.clock.day;
+    rel.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+
     this.pushLog(`Você começou a conversar com ${entry.persona.name}.`);
     return true;
   }
@@ -1591,10 +1670,12 @@ export class GameEngine {
       return false;
     }
 
+    const rel = this.npcMemories.get(entry.persona.id);
+
     this.dialogueCounter += 1;
     const seed = this.seedHash ^ (this.dialogueCounter * 2246822519) ^ this.clock.minute;
 
-    const { next, farewellText } = advanceDialogueSession(
+    const { next, farewellText, chosenTone, chosenTopic } = advanceDialogueSession(
       this.activeDialogue,
       entry.persona,
       optionId,
@@ -1602,6 +1683,73 @@ export class GameEngine {
       seed,
       this.dialogueContext ?? undefined,
     );
+
+    if (rel && chosenTone && chosenTopic && chosenTopic !== 'farewell') {
+      const delta = computeToneAffinityDelta(entry.persona.profile, chosenTone);
+      applyAffinityDelta(rel, delta);
+
+      if (chosenTopic === 'gift') {
+        const giftSlot = this.inventoryItems.find((s) => s.quantity > 0);
+        const giftDef = giftSlot ? FOOD_CATALOG[giftSlot.itemId] : undefined;
+        if (giftSlot && giftDef) {
+          this.removeItemFromSlots(this.inventoryItems, giftSlot.itemId, 1);
+          pushNpcMemory(rel, {
+            day: this.clock.day,
+            kind: 'gift',
+            summary: `Me presenteou com ${giftDef.icon} ${giftDef.name}!`,
+          });
+          this.emitWorldFeedback(
+            'health',
+            '❤️',
+            `+${delta} relação`,
+            entry.npc.x,
+            entry.npc.y,
+            1.6,
+          );
+          this.pushLog(`Você presenteou ${entry.persona.name} com ${giftDef.icon} ${giftDef.name}.`);
+        }
+        if (this.dialogueContext) {
+          const nextGiftSlot = this.inventoryItems.find((s) => s.quantity > 0);
+          const nextGiftDef = nextGiftSlot ? FOOD_CATALOG[nextGiftSlot.itemId] : undefined;
+          this.dialogueContext.giftItemLabel = nextGiftDef
+            ? `${nextGiftDef.icon} ${nextGiftDef.name}`
+            : undefined;
+        }
+      } else if (chosenTopic === 'rude') {
+        pushNpcMemory(rel, {
+          day: this.clock.day,
+          kind: 'rude',
+          summary: 'Foi impaciente e ríspido durante a conversa.',
+        });
+        this.emitWorldFeedback('info', '💢', `${delta} relação`, entry.npc.x, entry.npc.y, 1.5);
+      } else {
+        if (!rel.knownTopics.includes(chosenTopic)) {
+          rel.knownTopics.push(chosenTopic);
+          const topicLabels: Record<string, string> = {
+            routine: 'rotina',
+            work: 'trabalho',
+            hobby: 'hobbies',
+            neighborhood: 'o bairro',
+            advice: 'conselhos de vida',
+          };
+          pushNpcMemory(rel, {
+            day: this.clock.day,
+            kind: 'talked_topic',
+            summary: `Conversamos sobre ${topicLabels[chosenTopic] ?? chosenTopic}.`,
+          });
+        }
+        if (delta > 0) {
+          this.emitWorldFeedback(
+            'info',
+            '💬',
+            `+${delta} relação`,
+            entry.npc.x,
+            entry.npc.y,
+            1.3,
+          );
+        }
+      }
+    }
 
     if (next === null) {
       const npcId = this.activeDialogue.npcId;
@@ -1615,7 +1763,9 @@ export class GameEngine {
       return true;
     }
 
-    this.activeDialogue = next;
+    this.activeDialogue = rel
+      ? { ...next, relationship: toDialogueRelationshipSummary(rel) }
+      : next;
     return true;
   }
 

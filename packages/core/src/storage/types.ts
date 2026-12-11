@@ -1,6 +1,7 @@
 import { GameSpeed } from '../clock/clock.js';
 import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
 import { InventorySlot } from '../inventory/items.js';
+import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -42,6 +43,7 @@ export interface SavedLifeState {
   inCar?: boolean;
   carHeadlightsOn?: boolean;
   activeAppliances?: string[];
+  npcMemories?: NpcRelationshipMemory[];
   weather?: WeatherState;
   summary: LifeSummary | null;
   logs: LogEntry[];
