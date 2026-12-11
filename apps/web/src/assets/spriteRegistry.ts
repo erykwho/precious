@@ -85,6 +85,7 @@ export interface SpriteAtlas {
   get(id: SpriteId): Texture;
   getFloor(kind: TileKind, tx?: number, ty?: number): Texture;
   getWall(material: WallMaterialKind, mode: WallEdgeMode, side: 'n' | 'w'): Texture;
+  getRectWall(material: WallMaterialKind, mode: WallEdgeMode): Texture;
   getFlatRoof(variant: FlatRoofVariant): Texture;
   getLight(id: LightingTextureId): Texture;
   getRoof(palette: BuildingPalette): Texture;
@@ -197,6 +198,9 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
     },
     getWall(material: WallMaterialKind, mode: WallEdgeMode, side: 'n' | 'w'): Texture {
       return materials.walls[material][mode][side] ?? Texture.WHITE;
+    },
+    getRectWall(material: WallMaterialKind, mode: WallEdgeMode): Texture {
+      return materials.rectWalls[material][mode] ?? Texture.WHITE;
     },
     getFlatRoof(variant: FlatRoofVariant): Texture {
       return materials.flatRoofs[variant] ?? Texture.WHITE;

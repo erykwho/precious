@@ -1,6 +1,12 @@
 import { Graphics } from 'pixi.js';
 import type { CarState, GameSnapshot, WeatherKind } from '@precious/core';
-import { tileToWorld } from './isoMath';
+import {
+  type CameraProjection,
+  DEFAULT_PITCH,
+  DEFAULT_PROJECTION,
+  DEFAULT_YAW,
+  tileToWorld,
+} from './isoMath';
 import {
   type DepthSortableFace,
   VEHICLE_SPECS,
@@ -39,6 +45,8 @@ export interface VehicleRenderOptions {
   headlightsOn?: boolean;
   brakeLightsOn?: boolean;
   reverseLightsOn?: boolean;
+  camYaw?: number;
+  camPitch?: number;
 }
 
 const PLAYER_CAR_COLOR = 0x1d4ed8;
@@ -69,6 +77,7 @@ function insetQuad(p0: Pt2, p1: Pt2, p2: Pt2, p3: Pt2, uInset: number, vInset: n
 function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpec): void {
   const wb = wheel.wheelBasis;
   const r = spec.wheelRadius;
+  const rZ = r * wb.zScale;
   const halfThick = spec.wheelWidth * 0.5;
   const cx = wheel.screenX;
   const cy = wheel.screenY;
@@ -80,6 +89,23 @@ function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpe
   const inDx = -outDx;
   const inDy = -outDy;
 
+  // In pure top-down (zScale ≈ 0), draw a clean top-down tire rectangle along the wheel axis
+  if (wb.zScale < 0.08) {
+    const fDx = r * wb.alongX;
+    const fDy = r * wb.alongY;
+    g.poly([
+      cx + outDx + fDx,
+      cy + outDy + fDy,
+      cx + inDx + fDx,
+      cy + inDy + fDy,
+      cx + inDx - fDx,
+      cy + inDy - fDy,
+      cx + outDx - fDx,
+      cy + outDy - fDy,
+    ]).fill(0x0f172a);
+    return;
+  }
+
   // 8-point projected octagon for tire outer and inner faces
   const segs = 8;
   const outerPts: number[] = [];
@@ -87,7 +113,7 @@ function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpe
   for (let i = 0; i < segs; i += 1) {
     const a = (i / segs) * Math.PI * 2;
     const ca = Math.cos(a) * r;
-    const sa = Math.sin(a) * r;
+    const sa = Math.sin(a) * rZ;
     const lx = ca * wb.alongX;
     const ly = ca * wb.alongY - sa;
     outerPts.push(cx + outDx + lx, cy + outDy + ly);
@@ -97,10 +123,10 @@ function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpe
   // Tread silhouette (inner face + connecting band + outer face)
   g.poly(innerPts).fill(0x090d16);
   // Connect top & bottom extreme edges for solid tire width
-  const topO: Pt2 = [cx + outDx, cy + outDy - r];
-  const botO: Pt2 = [cx + outDx, cy + outDy + r];
-  const topI: Pt2 = [cx + inDx, cy + inDy - r];
-  const botI: Pt2 = [cx + inDx, cy + inDy + r];
+  const topO: Pt2 = [cx + outDx, cy + outDy - rZ];
+  const botO: Pt2 = [cx + outDx, cy + outDy + rZ];
+  const topI: Pt2 = [cx + inDx, cy + inDy - rZ];
+  const botI: Pt2 = [cx + inDx, cy + inDy + rZ];
   g.poly([...topI, ...topO, ...botO, ...botI]).fill(0x0f172a);
 
   // Outer rubber sidewall
@@ -108,11 +134,12 @@ function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpe
 
   // Metallic alloy rim (inner 56% of radius)
   const rimR = r * 0.56;
+  const rimRZ = rimR * wb.zScale;
   const rimPts: number[] = [];
   for (let i = 0; i < segs; i += 1) {
     const a = (i / segs) * Math.PI * 2;
     const ca = Math.cos(a) * rimR;
-    const sa = Math.sin(a) * rimR;
+    const sa = Math.sin(a) * rimRZ;
     rimPts.push(cx + outDx + ca * wb.alongX, cy + outDy + ca * wb.alongY - sa);
   }
   g.poly(rimPts).fill(0x94a3b8);
@@ -122,7 +149,7 @@ function drawWheel3D(g: Graphics, wheel: VehicleWheelTransform, spec: VehicleSpe
   const sp2 = sp1 + Math.PI * 0.5;
   for (const ang of [sp1, sp2]) {
     const ca = Math.cos(ang) * rimR * 0.92;
-    const sa = Math.sin(ang) * rimR * 0.92;
+    const sa = Math.sin(ang) * rimRZ * 0.92;
     const dx = ca * wb.alongX;
     const dy = ca * wb.alongY - sa;
     g.moveTo(cx + outDx - dx, cy + outDy - dy)
@@ -409,7 +436,11 @@ function drawCabinGreenhouse(
  */
 export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): void {
   const spec = VEHICLE_SPECS[options.kind];
-  const basis = createVehicleBasis(options.heading);
+  const basis = createVehicleBasis(
+    options.heading,
+    options.camYaw ?? DEFAULT_YAW,
+    options.camPitch ?? DEFAULT_PITCH,
+  );
   const pitch = safeNum(options.pitch ?? 0, 0);
   const roll = safeNum(options.roll ?? 0, 0);
   const steeringAngle = safeNum(options.steeringAngle ?? 0, 0);
@@ -523,12 +554,14 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
       const r3 = pt(L, sideW, zBumper);
       g.poly([...r0, ...r1, ...r2, ...r3]).fill(0x1e293b);
 
-      // Only detail camera-facing side
-      if (face.depthY >= -0.5) {
+      // Only detail camera-facing side when side height is visible
+      if (face.depthY >= -0.5 && basis.zScale > 0.12) {
         // Dark semicircular wheel-arch cutouts around front & rear axles
         for (const axleL of [spec.wheelBaseHalf, -spec.wheelBaseHalf]) {
           const archC = pt(axleL, sideW, spec.wheelRadius + 0.2);
-          g.circle(archC[0], archC[1], spec.wheelRadius + 1.0).fill(0x0b1120);
+          g.ellipse(archC[0], archC[1], spec.wheelRadius + 1.0, (spec.wheelRadius + 1.0) * basis.zScale).fill(
+            0x0b1120,
+          );
         }
 
         // Subtle horizontal character crease + vertical door seams
@@ -564,7 +597,8 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
       const fb3 = pt(L, W, zBumper + 0.5);
       g.poly([...fb0, ...fb1, ...fb2, ...fb3]).fill(0x1e293b);
 
-      if (basis.alongY > -0.2) {
+      const pitchNorm = basis.sinPitch / 0.5;
+      if (basis.alongY > -0.2 * pitchNorm) {
         // Dark recessed front grille + 2 horizontal metallic slats
         const gr0 = pt(L + 0.1, -W * 0.44, zBelt - 1.6);
         const gr1 = pt(L + 0.1, W * 0.44, zBelt - 1.6);
@@ -595,7 +629,8 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
       const rb3 = pt(-L, W, zBumper + 0.5);
       g.poly([...rb0, ...rb1, ...rb2, ...rb3]).fill(0x1e293b);
 
-      if (-basis.alongY > -0.2) {
+      const pitchNorm = basis.sinPitch / 0.5;
+      if (-basis.alongY > -0.2 * pitchNorm) {
         // Rear license plate
         const lp0 = pt(-L - 0.15, -W * 0.22, zBelt - 3.6);
         const lp1 = pt(-L - 0.15, W * 0.22, zBelt - 3.6);
@@ -671,7 +706,8 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
   const brakeLightsOn = options.brakeLightsOn ?? false;
   const reverseLightsOn = options.reverseLightsOn ?? false;
 
-  if (basis.alongY > -0.35) {
+  const lampPitchNorm = basis.sinPitch / 0.5;
+  if (basis.alongY > -0.35 * lampPitchNorm) {
     const hl1 = pt(L + 0.3, W * 0.58, lampZ);
     const hl2 = pt(L + 0.3, -W * 0.58, lampZ);
     const hlColor = headlightsOn ? 0xfef9c3 : 0xcbd5e1;
@@ -687,7 +723,7 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
     }
   }
 
-  if (-basis.alongY > -0.35) {
+  if (-basis.alongY > -0.35 * lampPitchNorm) {
     const tl1 = pt(-L - 0.3, W * 0.58, lampZ + 0.2);
     const tl2 = pt(-L - 0.3, -W * 0.58, lampZ + 0.2);
     if (brakeLightsOn) {
@@ -720,7 +756,7 @@ export function renderVehicle3D(g: Graphics, options: VehicleRenderOptions): voi
 export function renderPlayerCar3D(
   g: Graphics,
   car: CarState,
-  options: { headlightsOn?: boolean; idleJitterZ: number },
+  options: { headlightsOn?: boolean; idleJitterZ: number; camYaw?: number; camPitch?: number },
 ): void {
   g.clear();
   renderVehicle3D(g, {
@@ -735,11 +771,13 @@ export function renderPlayerCar3D(
     headlightsOn: options.headlightsOn ?? Boolean(car.headlightsOn),
     brakeLightsOn: car.brakeLightsOn,
     reverseLightsOn: car.reverseLightsOn,
+    camYaw: options.camYaw,
+    camPitch: options.camPitch,
   });
 }
 
 /**
- * Draws an expanding deterministic 2:1 isometric sound-wave ripple around the car
+ * Draws an expanding deterministic sound-wave ripple around the car
  * while `car.hornTimer > 0`. Automatically freezes when paused because `hornTimer`
  * only decays in GameEngine.step() when speed > 0 (INV-SIM-01).
  */
@@ -748,6 +786,7 @@ export function drawCarHornRipple(
   hornTimer: number,
   maxHornTimer: number,
   heading: number,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): void {
   g.clear();
   if (hornTimer <= 0) {
@@ -755,10 +794,9 @@ export function drawCarHornRipple(
   }
   const denom = Math.max(0.15, maxHornTimer);
   const progress = 1 - Math.max(0, Math.min(1, hornTimer / denom));
-  const cosH = Math.cos(heading);
-  const sinH = Math.sin(heading);
-  const ox = (cosH - sinH) * 8;
-  const oy = (cosH + sinH) * 4 - 10;
+  const basis = createVehicleBasis(heading, proj.yaw, proj.pitch);
+  const ox = basis.alongX * 8;
+  const oy = basis.alongY * 8 - 10 * proj.zScale;
 
   for (let i = 0; i < 3; i += 1) {
     const rp = progress * 1.55 - i * 0.25;
@@ -766,7 +804,7 @@ export function drawCarHornRipple(
       continue;
     }
     const rx = 18 + rp * 58;
-    const ry = rx * 0.5;
+    const ry = rx * proj.sinPitch;
     const alpha = (1 - rp) * Math.min(1, rp * 5) * 0.76;
     g.ellipse(ox, oy, rx, ry).stroke({
       color: i === 1 ? 0x38bdf8 : 0xfef08a,
@@ -779,14 +817,19 @@ export function drawCarHornRipple(
 /**
  * World-space pooled particle renderer for vehicle exhaust, off-road dust, wet spray & drift smoke.
  * Zero per-frame heap allocations; strictly pauses when snapshot.speed === 0 (INV-SIM-01).
+ * Projects particles from tile-space (tx, ty, z) through the active CameraProjection.
  */
 export class VehicleEffectsRenderer {
   public readonly graphics = new Graphics();
   private readonly state: VehicleEffectsState = createVehicleEffectsState();
 
-  public update(snapshot: GameSnapshot, dtSeconds: number): void {
+  public update(
+    snapshot: GameSnapshot,
+    dtSeconds: number,
+    proj: CameraProjection = DEFAULT_PROJECTION,
+  ): void {
     const car = snapshot.car;
-    const pos = tileToWorld(car.x, car.y);
+    const pos = tileToWorld(car.x, car.y, 0, proj);
     const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
 
     stepVehicleEffects(
@@ -813,7 +856,8 @@ export class VehicleEffectsRenderer {
       const fade = (1 - lifeFrac) * p.alpha;
       if (fade <= 0.01) continue;
       const r = p.radius * (1 + lifeFrac * (p.kind === 'spray' ? 0.45 : 1.15));
-      g.circle(p.x, p.y - p.z, r).fill({ color: p.color, alpha: fade });
+      const screen = tileToWorld(p.tx, p.ty, p.z, proj);
+      g.circle(screen.x, screen.y, r).fill({ color: p.color, alpha: fade });
     }
   }
 

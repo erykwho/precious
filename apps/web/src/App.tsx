@@ -9,6 +9,7 @@ import {
   VehicleControlInput,
 } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
+import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engine/isoMath';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
@@ -51,6 +52,12 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [mapNavMode, setMapNavMode] = useState(false);
+  const [cameraAngles, setCameraAngles] = useState<{ yaw: number; pitch: number }>(() => ({
+    yaw: DEFAULT_YAW,
+    pitch: DEFAULT_PITCH,
+  }));
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+  const anyModalOpenRef = useRef(false);
   const [minimapVisible, setMinimapVisible] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('precious:minimapVisible') !== 'false';
@@ -170,6 +177,7 @@ export function App() {
     const snap = fresh.getSnapshot();
     setSnapshot(snap);
     rendererRef.current?.recenterOnPlayer();
+    rendererRef.current?.resetCameraView();
     void storage.saveCurrentLife(fresh.serialize());
   }, []);
 
@@ -181,6 +189,22 @@ export function App() {
 
     let cancelled = false;
     let rafId = 0;
+
+    const CAMERA_UI_THROTTLE_MS = 40;
+    let lastCameraUiEmit = 0;
+    let pendingCameraAngles: { yaw: number; pitch: number } | null = null;
+    let cameraUiTimerId: number | null = null;
+
+    const flushCameraAngles = () => {
+      cameraUiTimerId = null;
+      if (cancelled || !pendingCameraAngles) {
+        return;
+      }
+      const next = pendingCameraAngles;
+      pendingCameraAngles = null;
+      lastCameraUiEmit = performance.now();
+      setCameraAngles(next);
+    };
 
     const renderer = new IsometricRenderer({
       onTileTap: (tx, ty) => {
@@ -218,6 +242,30 @@ export function App() {
           setSnapshot(engine.getSnapshot());
         }
       },
+      onCameraChange: (yaw, pitch) => {
+        if (cancelled) {
+          return;
+        }
+        const now = performance.now();
+        const elapsed = now - lastCameraUiEmit;
+        if (elapsed >= CAMERA_UI_THROTTLE_MS) {
+          if (cameraUiTimerId !== null) {
+            window.clearTimeout(cameraUiTimerId);
+            cameraUiTimerId = null;
+          }
+          pendingCameraAngles = null;
+          lastCameraUiEmit = now;
+          setCameraAngles({ yaw, pitch });
+        } else {
+          pendingCameraAngles = { yaw, pitch };
+          if (cameraUiTimerId === null) {
+            cameraUiTimerId = window.setTimeout(
+              flushCameraAngles,
+              CAMERA_UI_THROTTLE_MS - elapsed,
+            );
+          }
+        }
+      },
     });
     rendererRef.current = renderer;
 
@@ -251,6 +299,9 @@ export function App() {
       let uiAccumulator = 0;
       let saveAccumulator = 0;
 
+      const KEYBOARD_YAW_SPEED = (95 * Math.PI) / 180;
+      const KEYBOARD_PITCH_SPEED = (55 * Math.PI) / 180;
+
       const loop = (now: number) => {
         if (cancelled) {
           return;
@@ -260,6 +311,38 @@ export function App() {
 
         const currentEngine = engineRef.current;
         if (currentEngine) {
+          if (!anyModalOpenRef.current) {
+            const keys = pressedKeysRef.current;
+            const yawLeft = keys.has('KeyZ') || keys.has('Comma');
+            const yawRight = keys.has('KeyX') || keys.has('Period');
+            const pitchUp = keys.has('KeyR') || keys.has('PageUp');
+            const pitchDown = keys.has('KeyF') || keys.has('PageDown');
+            const yawDir = (yawRight ? 1 : 0) - (yawLeft ? 1 : 0);
+            const pitchDir = (pitchDown ? 1 : 0) - (pitchUp ? 1 : 0);
+            if (yawDir !== 0 || pitchDir !== 0) {
+              renderer.rotateCameraBy(
+                yawDir * KEYBOARD_YAW_SPEED * dt,
+                pitchDir * KEYBOARD_PITCH_SPEED * dt,
+              );
+            }
+
+            // Keep on-foot WASD/Arrow movement continuously screen-relative while camera rotates
+            const up = keys.has('KeyW') || keys.has('ArrowUp');
+            const down = keys.has('KeyS') || keys.has('ArrowDown');
+            const left = keys.has('KeyA') || keys.has('ArrowLeft');
+            const right = keys.has('KeyD') || keys.has('ArrowRight');
+            const sx = (right ? 1 : 0) - (left ? 1 : 0);
+            const sy = (down ? 1 : 0) - (up ? 1 : 0);
+            if (sx !== 0 || sy !== 0) {
+              const preSnap = currentEngine.getSnapshot();
+              if (preSnap.status === 'alive' && !preSnap.car.inCar) {
+                const dir = renderer.screenVectorToWorld(sx, sy);
+                const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+                currentEngine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
+              }
+            }
+          }
+
           currentEngine.step(dt);
           const current = currentEngine.getSnapshot();
           renderer.render(current, currentEngine.getVisibleChunks(1), dt);
@@ -312,6 +395,11 @@ export function App() {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      if (cameraUiTimerId !== null) {
+        window.clearTimeout(cameraUiTimerId);
+        cameraUiTimerId = null;
+      }
+      pendingCameraAngles = null;
       window.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', persistEngine);
       persistEngine();
@@ -432,6 +520,18 @@ export function App() {
     setMapNavMode(false);
     rendererRef.current?.setMapNavigationMode(false);
     rendererRef.current?.recenterOnPlayer();
+  }, []);
+
+  const handleRotateCameraBy = useCallback((deltaYaw: number, deltaPitch: number) => {
+    rendererRef.current?.rotateCameraBy(deltaYaw, deltaPitch);
+  }, []);
+
+  const handleSetCameraAngles = useCallback((yaw: number, pitch: number) => {
+    rendererRef.current?.setCameraAngles(yaw, pitch);
+  }, []);
+
+  const handleResetCameraView = useCallback(() => {
+    rendererRef.current?.resetCameraView();
   }, []);
 
   const handleSelectDialogueOption = useCallback((optionId: string) => {
@@ -657,9 +757,11 @@ export function App() {
     Boolean(snapshot?.activeMenu) ||
     Boolean(snapshot?.activeNotice);
 
-  // Optional desktop keyboard controls (WASD/Arrows, Shift sprint, Space handbrake, E enter/exit car, L lights, H horn)
-  const pressedKeysRef = useRef<Set<string>>(new Set());
+  anyModalOpenRef.current = anyModalOpen;
 
+  // Optional desktop keyboard controls:
+  // WASD/Arrows (screen-relative on foot, car-relative driving), Shift sprint, Space handbrake,
+  // E enter/exit car, L lights, H horn, Z/X (,/.) yaw, R/F (PageUp/PageDown) pitch, Home/0 reset view.
   useEffect(() => {
     const clearAllInputs = () => {
       pressedKeysRef.current.clear();
@@ -705,12 +807,12 @@ export function App() {
         if (sx === 0 && sy === 0) {
           engine.setPlayerMoveVector(0, 0, false);
         } else {
-          // Project screen-space WASD vector to 2:1 isometric tile space
-          const dx = sx + sy;
-          const dy = sy - sx;
-          const len = Math.hypot(dx, dy) || 1;
+          // Project screen-space WASD/Arrow vector into world tile space aligned with camera yaw
+          const dir = rendererRef.current
+            ? rendererRef.current.screenVectorToWorld(sx, sy)
+            : screenVectorToTileDirection(sx, sy);
           const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-          engine.setPlayerMoveVector(dx / len, dy / len, sprint);
+          engine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
         }
       }
     };
@@ -724,6 +826,9 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
       if (isEditableTarget(e.target)) {
         return;
       }
@@ -745,6 +850,27 @@ export function App() {
           e.preventDefault();
           handleHonkCarHorn();
         }
+        return;
+      }
+      if ((e.code === 'Home' || e.code === 'Digit0') && !e.repeat) {
+        e.preventDefault();
+        rendererRef.current?.resetCameraView();
+        return;
+      }
+      if (
+        e.code === 'KeyZ' ||
+        e.code === 'KeyX' ||
+        e.code === 'Comma' ||
+        e.code === 'Period' ||
+        e.code === 'KeyR' ||
+        e.code === 'KeyF' ||
+        e.code === 'PageUp' ||
+        e.code === 'PageDown'
+      ) {
+        if (e.code === 'PageUp' || e.code === 'PageDown') {
+          e.preventDefault();
+        }
+        pressedKeysRef.current.add(e.code);
         return;
       }
       if (
@@ -803,6 +929,8 @@ export function App() {
           minimapVisible={minimapVisible}
           showLogs={showLogs}
           mapNavMode={mapNavMode}
+          cameraYaw={cameraAngles.yaw}
+          cameraPitch={cameraAngles.pitch}
           onToggleMinimap={handleToggleMinimap}
           onSetSpeed={handleSetSpeed}
           onCancelAction={handleCancelAction}
@@ -811,6 +939,9 @@ export function App() {
           onZoomIn={() => rendererRef.current?.zoomIn()}
           onZoomOut={() => rendererRef.current?.zoomOut()}
           onRecenter={handleRecenter}
+          onRotateCameraBy={handleRotateCameraBy}
+          onSetCameraAngles={handleSetCameraAngles}
+          onResetCameraView={handleResetCameraView}
           onOpenWorldMap={() => setWorldMapOpen(true)}
           onOpenInventory={() => setInventoryOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}

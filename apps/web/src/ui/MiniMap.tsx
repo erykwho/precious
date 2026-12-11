@@ -1,8 +1,10 @@
 import { MinimapSnapshot, getFixedWorld, isResidentialBuildingKind } from '@precious/core';
 import { BUILDING_ARCHETYPE_THEME } from '../engine/buildingExteriorRenderer';
+import { DEFAULT_YAW, projectDeltaToMinimap as projectTileDeltaToMinimap } from '../engine/isoMath';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
+  cameraYaw?: number;
   visible: boolean;
   onToggleVisible: () => void;
   onOpenWorldMap?: () => void;
@@ -11,22 +13,23 @@ interface MiniMapProps {
 const SIZE = 74;
 const CENTER = SIZE / 2;
 const MAX_PLOT_RADIUS = CENTER - 8;
-/** Number of isometric-projected tiles visible from center to edge */
+/** Number of projected tiles visible from center to edge */
 const VIEW_RANGE_TILES = 16;
 
-function projectDeltaToMinimap(dx: number, dy: number): {
+function projectToRadar(
+  dx: number,
+  dy: number,
+  cameraYaw: number,
+): {
   x: number;
   y: number;
   clamped: boolean;
 } {
-  // Align minimap axes with isometric screen axes:
-  // screenX ~ (dx - dy), screenY ~ (dx + dy)
-  const isoX = (dx - dy) * 0.7071;
-  const isoY = (dx + dy) * 0.7071;
+  const projected = projectTileDeltaToMinimap(dx, dy, cameraYaw);
 
   const scale = MAX_PLOT_RADIUS / VIEW_RANGE_TILES;
-  let px = isoX * scale;
-  let py = isoY * scale;
+  let px = projected.x * scale;
+  let py = projected.y * scale;
 
   const dist = Math.hypot(px, py);
   let clamped = false;
@@ -43,7 +46,13 @@ function projectDeltaToMinimap(dx: number, dy: number): {
   };
 }
 
-export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: MiniMapProps) {
+export function MiniMap({
+  minimap,
+  cameraYaw = DEFAULT_YAW,
+  visible,
+  onToggleVisible,
+  onOpenWorldMap,
+}: MiniMapProps) {
   if (!visible) {
     return (
       <div className="minimap-anchor">
@@ -60,12 +69,18 @@ export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: M
     );
   }
 
-  // Player facing direction projected to minimap screen orientation
-  const fIsoX = minimap.facingX - minimap.facingY;
-  const fIsoY = minimap.facingX + minimap.facingY;
-  const fLen = Math.hypot(fIsoX, fIsoY) || 1;
-  const dirX = CENTER + (fIsoX / fLen) * 7;
-  const dirY = CENTER + (fIsoY / fLen) * 7;
+  // Player facing direction projected to camera-aligned minimap orientation
+  const facingProj = projectTileDeltaToMinimap(minimap.facingX, minimap.facingY, cameraYaw);
+  const fLen = Math.hypot(facingProj.x, facingProj.y) || 1;
+  const dirX = CENTER + (facingProj.x / fLen) * 7;
+  const dirY = CENTER + (facingProj.y / fLen) * 7;
+
+  // World North (0, -1) badge projected inside the radar rim with clear separation from the hide button
+  const northProj = projectTileDeltaToMinimap(0, -1, cameraYaw);
+  const northLen = Math.hypot(northProj.x, northProj.y) || 1;
+  const northRadius = MAX_PLOT_RADIUS - 3;
+  const northX = CENTER + (northProj.x / northLen) * northRadius;
+  const northY = CENTER + (northProj.y / northLen) * northRadius;
 
   return (
     <div className="minimap-anchor">
@@ -97,7 +112,11 @@ export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: M
               }
               const cx = (b.minTx + b.maxTx) / 2;
               const cy = (b.minTy + b.maxTy) / 2;
-              const pos = projectDeltaToMinimap(cx - minimap.playerX, cy - minimap.playerY);
+              const pos = projectToRadar(
+                cx - minimap.playerX,
+                cy - minimap.playerY,
+                cameraYaw,
+              );
               if (pos.clamped) {
                 return null;
               }
@@ -117,9 +136,10 @@ export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: M
 
             {/* Landmarks: Home & Work */}
             {minimap.markers.map((marker) => {
-              const pos = projectDeltaToMinimap(
+              const pos = projectToRadar(
                 marker.tx - minimap.playerX,
                 marker.ty - minimap.playerY,
+                cameraYaw,
               );
               const isHome = marker.kind === 'home';
               const color = isHome ? '#38bdf8' : '#fbbf24';
@@ -162,6 +182,27 @@ export function MiniMap({ minimap, visible, onToggleVisible, onOpenWorldMap }: M
                 </g>
               );
             })}
+
+            {/* Rotating North (N) badge synced to cameraYaw */}
+            <g transform={`translate(${northX.toFixed(1)}, ${northY.toFixed(1)})`}>
+              <circle
+                r={4.5}
+                fill="rgba(15, 23, 42, 0.92)"
+                stroke="rgba(248, 113, 113, 0.85)"
+                strokeWidth={0.85}
+              />
+              <text
+                x={0}
+                y={2.2}
+                textAnchor="middle"
+                fill="#fca5a5"
+                fontSize="6.3"
+                fontWeight="800"
+                fontFamily="system-ui, -apple-system, sans-serif"
+              >
+                N
+              </text>
+            </g>
 
             {/* Player facing indicator & center dot */}
             <line

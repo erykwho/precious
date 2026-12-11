@@ -240,9 +240,25 @@ function drawTorso(
     return;
   }
 
-  // Volumetric trapezoid torso (slightly leaned from pelvis to chest)
-  const shoulderY = top.sy - 3.6;
-  const hipY = bot.sy + 1.2;
+  // Top-down shoulder capsule when near pure top-down pitch (prevents 0px horizontal squash)
+  if (pose.topDownBlend > 0.35) {
+    const lS = pose.armLeft.origin;
+    const rS = pose.armRight.origin;
+    const shoulderThickness = 3.2 + pose.topDownBlend * 1.4;
+    drawTaperedSegment(g, lS.sx, lS.sy, rS.sx, rS.sy, shoulderThickness, shoulderThickness, sunlitColor);
+    g.circle(lS.sx, lS.sy, shoulderThickness).fill(sunlitColor);
+    g.circle(rS.sx, rS.sy, shoulderThickness).fill(shadedColor);
+    // Collar accent ring around neck from above
+    g.circle(pose.neck.sx, pose.neck.sy, 2.7).fill(accentHex);
+    if (pose.topDownBlend >= 0.85) {
+      return;
+    }
+  }
+
+  // Volumetric trapezoid torso (vertical extent foreshortens with zScale)
+  const zs = Math.max(0.18, pose.zScale);
+  const shoulderY = top.sy - 3.6 * zs;
+  const hipY = bot.sy + 1.2 * zs;
 
   // Main torso body
   g.poly([
@@ -269,7 +285,9 @@ function drawTorso(
   ]).fill(shadedColor);
 
   // Rounded shoulders cap
-  g.ellipse(top.sx, shoulderY + 0.5, topW + 0.4, 2.1).fill(shadeHex(baseColor, 1.05));
+  g.ellipse(top.sx, shoulderY + 0.5 * zs, topW + 0.4, 2.1 * (0.5 + 0.5 * pose.sinPitch * 2)).fill(
+    shadeHex(baseColor, 1.05),
+  );
 
   // Collar / V-neck inner shirt reveal when facing toward camera
   if (pose.bodyFacingCam > -0.15) {
@@ -277,40 +295,41 @@ function drawTorso(
     const vW = Math.max(1.5, topW * 0.42);
     g.poly([
       top.sx + frontShift - vW,
-      shoulderY - 0.3,
+      shoulderY - 0.3 * zs,
       top.sx + frontShift + vW,
-      shoulderY - 0.3,
+      shoulderY - 0.3 * zs,
       top.sx + frontShift,
-      shoulderY + 5.2,
+      shoulderY + 5.2 * zs,
     ]).fill(accentHex);
 
     // Subtle jacket lapel seam if jacket is worn
-    if (jacketHex !== undefined) {
-      g.moveTo(top.sx + frontShift, shoulderY + 5.0)
-        .lineTo(bot.sx + frontShift * 0.7, hipY - 1.5)
+    if (jacketHex !== undefined && zs > 0.35) {
+      g.moveTo(top.sx + frontShift, shoulderY + 5.0 * zs)
+        .lineTo(bot.sx + frontShift * 0.7, hipY - 1.5 * zs)
         .stroke({ color: shadeHex(jacketHex, 0.62), width: 0.9, alpha: 0.7 });
     }
   } else {
     // Back collar trim
-    g.ellipse(top.sx, shoulderY, topW * 0.48, 1.2).fill(shadeHex(accentHex, 0.85));
+    g.ellipse(top.sx, shoulderY, topW * 0.48, Math.max(0.8, 1.2 * zs)).fill(shadeHex(accentHex, 0.85));
   }
 
   // Belt & subtle metallic buckle
-  const beltY = hipY - 1.4;
+  const beltY = hipY - 1.4 * zs;
+  const beltHalfH = Math.max(0.55, 0.9 * zs);
   g.poly([
     bot.sx - botW,
-    beltY - 0.9,
+    beltY - beltHalfH,
     bot.sx + botW,
-    beltY - 0.9,
+    beltY - beltHalfH,
     bot.sx + botW,
-    beltY + 0.9,
+    beltY + beltHalfH,
     bot.sx - botW,
-    beltY + 0.9,
+    beltY + beltHalfH,
   ]).fill(0x1e293b);
 
-  if (pose.bodyFacingCam > -0.1) {
+  if (pose.bodyFacingCam > -0.1 && zs > 0.35) {
     const buckleX = bot.sx + pose.bodyScreenX * (botW * 0.32);
-    g.rect(buckleX - 1.1, beltY - 0.8, 2.2, 1.6).fill(0xcbd5e1);
+    g.rect(buckleX - 1.1, beltY - 0.8 * zs, 2.2, Math.max(0.8, 1.6 * zs)).fill(0xcbd5e1);
   }
 }
 
@@ -326,23 +345,25 @@ function drawHead(
   const hairHighlight = shadeHex(hairHex, 1.18);
   const hairDark = shadeHex(hairHex, 0.76);
 
-  // Neck cylinder
-  drawTaperedSegment(
-    g,
-    pose.neck.sx,
-    pose.neck.sy + 1.2,
-    pose.headCenter.sx,
-    pose.headCenter.sy + 2.8,
-    1.75,
-    1.6,
-    neckColor,
-  );
+  // Neck cylinder (shrinks naturally at high top-down pitch)
+  if (pose.topDownBlend < 0.85) {
+    drawTaperedSegment(
+      g,
+      pose.neck.sx,
+      pose.neck.sy + 1.2 * pose.zScale,
+      pose.headCenter.sx,
+      pose.headCenter.sy + 2.8 * pose.zScale,
+      1.75,
+      1.6,
+      neckColor,
+    );
+  }
 
   // Back hair volume (for bob/bun or when looking away)
   if (hairStyle === 'bob') {
-    g.ellipse(pose.hairBack.sx, pose.hairBack.sy + 1.6, 5.4, 4.4).fill(hairDark);
+    g.ellipse(pose.hairBack.sx, pose.hairBack.sy + 1.6 * pose.zScale, 5.4, 4.4).fill(hairDark);
   } else if (hairStyle === 'bun') {
-    g.circle(pose.hairBack.sx, pose.hairBack.sy - 0.6, 2.5).fill(hairDark);
+    g.circle(pose.hairBack.sx, pose.hairBack.sy - 0.6 * pose.zScale, 2.5).fill(hairDark);
   }
 
   // Head sphere
@@ -353,9 +374,10 @@ function drawHead(
   // Subtle volumetric shadow crescent on right side of head
   g.ellipse(hx + 1.9, hy + 0.8, 2.8, 4.1).fill({ color: skinShadow, alpha: 0.45 });
 
-  // Eyes & subtle brow when head lookAngle faces camera (smooth fade, no abrupt pop)
-  if (pose.faceFacingCam >= 0.08) {
-    const eyeAlpha = Math.min(1, (pose.faceFacingCam - 0.08) / 0.32);
+  // Eyes & subtle brow when head lookAngle faces camera (smooth fade with both yaw & top-down pitch)
+  const pitchFaceVisibility = 1 - pose.topDownBlend * 0.85;
+  if (pose.faceFacingCam >= 0.08 && pitchFaceVisibility > 0.12) {
+    const eyeAlpha = Math.min(1, (pose.faceFacingCam - 0.08) / 0.32) * pitchFaceVisibility;
     const lEye = pose.leftEye;
     const rEye = pose.rightEye;
     if (pose.isLying) {
@@ -371,31 +393,44 @@ function drawHead(
       g.circle(lEye.sx, lEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
       g.circle(rEye.sx, rEye.sy, 0.78).fill({ color: 0x0f172a, alpha: eyeAlpha });
       // Subtle eyebrows
-      g.moveTo(lEye.sx - 1.0, lEye.sy - 1.35)
-        .lineTo(lEye.sx + 0.9, lEye.sy - 1.45)
+      g.moveTo(lEye.sx - 1.0, lEye.sy - 1.35 * pose.zScale)
+        .lineTo(lEye.sx + 0.9, lEye.sy - 1.45 * pose.zScale)
         .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
-      g.moveTo(rEye.sx - 0.9, rEye.sy - 1.45)
-        .lineTo(rEye.sx + 1.0, rEye.sy - 1.35)
+      g.moveTo(rEye.sx - 0.9, rEye.sy - 1.45 * pose.zScale)
+        .lineTo(rEye.sx + 1.0, rEye.sy - 1.35 * pose.zScale)
         .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
     }
   }
 
-  // Hair crown & directional cap
-  if (pose.faceFacingCam < 0.05) {
+  // Hair crown & directional cap (blends smoothly to full top-down crown with directional forehead cue at 90°)
+  if (pose.topDownBlend > 0.55) {
+    // Top-down crown view: full circular hair crown + subtle skin nose/forehead cue along lookAngle
+    g.circle(hx, hy, 5.15).fill(hairHex);
+    g.ellipse(pose.hairCrown.sx - 0.8, pose.hairCrown.sy - 0.6, 3.1, 2.2).fill({
+      color: hairHighlight,
+      alpha: 0.42,
+    });
+    // Small directional brow/fringe highlight showing look direction from directly above
+    g.circle(pose.hairFringe.sx, pose.hairFringe.sy, 1.85).fill({
+      color: skinHex,
+      alpha: 0.45 * pose.topDownBlend,
+    });
+  } else if (pose.faceFacingCam < 0.05) {
     // Facing away from camera: full back hair coverage
-    g.circle(hx, hy - 0.4, 5.25).fill(hairHex);
-    g.ellipse(pose.hairCrown.sx - 0.6, pose.hairCrown.sy, 3.6, 1.9).fill({
+    g.circle(hx, hy - 0.4 * pose.zScale, 5.25).fill(hairHex);
+    g.ellipse(pose.hairCrown.sx - 0.6, pose.hairCrown.sy, 3.6, 1.9 + pose.topDownBlend * 1.4).fill({
       color: hairHighlight,
       alpha: 0.45,
     });
   } else {
     // Top hair cap + sideburns/fringe oriented by lookAngle
-    g.ellipse(pose.hairCrown.sx, pose.hairCrown.sy + 0.4, 5.25, 3.1).fill(hairHex);
+    const capRy = 3.1 + pose.topDownBlend * 1.9;
+    g.ellipse(pose.hairCrown.sx, pose.hairCrown.sy + 0.4 * pose.zScale, 5.25, capRy).fill(hairHex);
     if (hairStyle === 'parted' || hairStyle === 'bob') {
-      g.ellipse(pose.hairFringe.sx, pose.hairFringe.sy + 0.6, 3.2, 1.5).fill(hairHex);
+      g.ellipse(pose.hairFringe.sx, pose.hairFringe.sy + 0.6 * pose.zScale, 3.2, 1.5).fill(hairHex);
     }
     // Sunlit hair highlight
-    g.ellipse(pose.hairCrown.sx - 1.2, pose.hairCrown.sy - 0.6, 2.6, 1.2).fill({
+    g.ellipse(pose.hairCrown.sx - 1.2, pose.hairCrown.sy - 0.6 * pose.zScale, 2.6, 1.2 + pose.topDownBlend * 0.8).fill({
       color: hairHighlight,
       alpha: 0.42,
     });
@@ -422,42 +457,51 @@ function drawUmbrella(g: Graphics, pose: CharacterPose, umbrellaHex: number): vo
   const canopyColor = umbrellaHex;
   const canopyDark = shadeHex(umbrellaHex, 0.72);
   const canopyLight = shadeHex(umbrellaHex, 1.2);
+  const pitchRyScale = pose.sinPitch / 0.5;
+  const zs = pose.zScale;
 
   // Angled shaft from hand to canopy
-  g.moveTo(h.sx, h.sy)
-    .lineTo(top.sx, top.sy + 2.0)
-    .stroke({ color: 0x334155, width: 1.4 });
+  if (zs > 0.15) {
+    g.moveTo(h.sx, h.sy)
+      .lineTo(top.sx, top.sy + 2.0 * zs)
+      .stroke({ color: 0x334155, width: 1.4 });
+  }
 
   // Darker underside rim of canopy
-  g.ellipse(top.sx, top.sy + 2.6, 12.2, 5.0).fill(canopyDark);
+  g.ellipse(top.sx, top.sy + 2.6 * zs, 12.2, 5.0 * pitchRyScale).fill(canopyDark);
 
   // Main 3D dome canopy
-  g.ellipse(top.sx, top.sy + 1.1, 12.2, 5.2)
+  g.ellipse(top.sx, top.sy + 1.1 * zs, 12.2, 5.2 * pitchRyScale)
     .fill(canopyColor)
     .stroke({ color: canopyDark, width: 0.9 });
 
   // Sunlit top-left dome highlight
-  g.ellipse(top.sx - 3.2, top.sy - 0.4, 6.2, 2.4).fill({
+  g.ellipse(top.sx - 3.2, top.sy - 0.4 * zs, 6.2, 2.4 * pitchRyScale).fill({
     color: canopyLight,
     alpha: 0.45,
   });
 
   // Radial canopy ribs
   for (const ribX of [-8.4, -3.2, 3.2, 8.4]) {
-    g.moveTo(top.sx, top.sy - 1.2)
-      .lineTo(top.sx + ribX, top.sy + 4.4)
+    g.moveTo(top.sx, top.sy - 1.2 * zs)
+      .lineTo(top.sx + ribX, top.sy + 4.4 * pitchRyScale * 0.5 + 2.2 * zs)
       .stroke({ color: canopyDark, width: 0.75, alpha: 0.65 });
   }
 
   // Metallic ferrule tip
-  g.moveTo(top.sx, top.sy - 1.2)
-    .lineTo(top.sx, top.sy - 3.2)
-    .stroke({ color: 0xcbd5e1, width: 1.2 });
+  if (zs > 0.15) {
+    g.moveTo(top.sx, top.sy - 1.2 * zs)
+      .lineTo(top.sx, top.sy - 3.2 * zs)
+      .stroke({ color: 0xcbd5e1, width: 1.2 });
+  } else {
+    g.circle(top.sx, top.sy, 1.3).fill(0xcbd5e1);
+  }
 }
 
 function drawSpeechBubble(g: Graphics, pose: CharacterPose): void {
+  const elevScale = Math.max(0.38, pose.zScale);
   if (pose.speechMode === 'talking') {
-    const y = -58 + pose.seatDrop * 0.6;
+    const y = (-58 + pose.seatDrop * 0.6) * elevScale;
     g.roundRect(-7, y, 14, 9, 4)
       .fill(0x38bdf8)
       .stroke({ color: 0x0f172a, width: 1.2 });
@@ -465,7 +509,7 @@ function drawSpeechBubble(g: Graphics, pose: CharacterPose): void {
     g.circle(0, y + 4.5, 1.1).fill(0xffffff);
     g.circle(3, y + 4.5, 1.1).fill(0xffffff);
   } else if (pose.speechMode === 'plaza_social') {
-    const y = -54 + pose.seatDrop * 0.6 + pose.socialFloatY;
+    const y = (-54 + pose.seatDrop * 0.6) * elevScale + pose.socialFloatY;
     g.roundRect(-6, y, 12, 7.5, 3.5)
       .fill({ color: 0xfef3c7, alpha: 0.88 })
       .stroke({ color: 0x92400e, width: 1 });
@@ -502,7 +546,8 @@ export function drawArticulatedCharacter(
   if (!pose.isLying) {
     const aoAlpha = options.castShadowActive ? 0.16 : 0.26;
     const aoX = pose.isSeated ? pose.bodyScreenX * 2.2 : 0;
-    g.ellipse(aoX, 0.8, 6.4, 2.7).fill({ color: 0x020617, alpha: aoAlpha });
+    const aoRy = 2.7 * (pose.sinPitch / 0.5);
+    g.ellipse(aoX, 0.8 * pose.zScale, 6.4, aoRy).fill({ color: 0x020617, alpha: aoAlpha });
   }
 
   const torsoDepth = (pose.pelvis.depth + pose.chest.depth) * 0.5;

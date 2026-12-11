@@ -203,6 +203,220 @@ body,
   background: rgba(30, 41, 59, 0.85);
 }
 
+/* --- Top-Left Camera Compass & Expandable Orbit Pad (v2.1.0) --- */
+.camera-compass-anchor {
+  position: absolute;
+  top: max(60px, calc(env(safe-area-inset-top) + 56px));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.camera-compass-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.compass-btn,
+.compass-reset-btn {
+  pointer-events: auto;
+  touch-action: none;
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.58);
+  color: #f8fafc;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.24);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.compass-btn.modified {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.22);
+}
+
+.compass-btn.expanded {
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(125, 211, 252, 0.72);
+}
+
+.compass-btn:active,
+.compass-reset-btn:active {
+  transform: scale(0.94);
+  background: rgba(30, 41, 59, 0.88);
+}
+
+.compass-dial-svg {
+  display: block;
+  pointer-events: none;
+}
+
+.compass-ring {
+  fill: rgba(2, 6, 23, 0.34);
+  stroke: rgba(148, 163, 184, 0.24);
+  stroke-width: 1.2;
+}
+
+.compass-reset-btn {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.52);
+  background: rgba(15, 23, 42, 0.68);
+}
+
+.orbit-pad {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.42);
+}
+
+.orbit-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
+  gap: 5px;
+}
+
+.orbit-pad-spacer {
+  display: block;
+  width: 44px;
+  height: 44px;
+}
+
+.orbit-btn {
+  touch-action: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f8fafc;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: transform 0.08s ease, background-color 0.08s ease, border-color 0.08s ease;
+}
+
+.orbit-btn:active,
+.orbit-btn.active {
+  transform: scale(0.93);
+  background: rgba(14, 165, 233, 0.58);
+  border-color: rgba(125, 211, 252, 0.9);
+  color: #ffffff;
+}
+
+.orbit-btn-center {
+  font-size: 0.96rem;
+  color: #cbd5e1;
+}
+
+.orbit-btn-center.active-preset {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+.orbit-presets-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+}
+
+.orbit-preset-btn {
+  touch-action: none;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.62);
+  color: #cbd5e1;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.orbit-preset-btn.active {
+  background: rgba(14, 165, 233, 0.36);
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #f8fafc;
+}
+
+.orbit-preset-btn:active {
+  transform: scale(0.95);
+}
+
+.orbit-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.orbit-readout-sep {
+  color: rgba(148, 163, 184, 0.45);
+}
+
+.orbit-hint {
+  font-size: 0.62rem;
+  font-weight: 500;
+  color: rgba(148, 163, 184, 0.78);
+  line-height: 1.15;
+  text-align: center;
+  max-width: 142px;
+  padding: 0 2px;
+}
+
+.orbit-hint-desktop {
+  display: none;
+}
+
+.orbit-hint-touch {
+  display: inline;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orbit-hint-desktop {
+    display: inline;
+  }
+
+  .orbit-hint-touch {
+    display: none;
+  }
+}
+
 /* --- Bottom-Left Compact MiniMap (with hide option) --- */
 .minimap-anchor {
   position: absolute;
@@ -254,15 +468,15 @@ body,
 
 .minimap-hide-btn {
   position: absolute;
-  top: -12px;
-  right: -12px;
+  top: -14px;
+  right: -14px;
   width: 44px;
   height: 44px;
   border-radius: 999px;
   border: none;
   background: transparent;
   color: #cbd5e1;
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   font-weight: 700;
   cursor: pointer;
   display: flex;
@@ -274,11 +488,11 @@ body,
 .minimap-hide-btn::before {
   content: '';
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.88);
   z-index: -1;
 }
 
@@ -764,7 +978,7 @@ body,
 /* --- Non-Blocking City-Entry Banner (M4) --- */
 .city-entry-banner {
   position: absolute;
-  top: max(60px, calc(env(safe-area-inset-top) + 56px));
+  top: max(112px, calc(env(safe-area-inset-top) + 108px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 23;
@@ -773,7 +987,7 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  max-width: min(86vw, 340px);
+  max-width: min(calc(100vw - 120px), 340px);
   padding: 8px 18px;
   border-radius: 14px;
   background: rgba(15, 23, 42, 0.82);

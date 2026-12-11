@@ -13,7 +13,13 @@ import {
 } from '@precious/core';
 import type { BakedLightingTextures } from '../assets/proceduralMaterials';
 import { hash01 } from '../assets/proceduralMaterials';
-import { tileToWorld } from './isoMath';
+import {
+  DEFAULT_PROJECTION,
+  isNormalFacingCamera,
+  tileDepth,
+  tileToWorld,
+  type CameraProjection,
+} from './isoMath';
 import { isoLocal } from './streetscapeRenderer';
 import {
   computeAtmosphericMist,
@@ -329,8 +335,9 @@ export interface InteriorAoEdge {
   neighborHasRoom: boolean;
   ownRoomKey: string | null;
   neighborRoomKey: string | null;
-  isExteriorFront: boolean;
-  isExteriorBack: boolean;
+  isExterior: boolean;
+  outNx: number;
+  outNy: number;
 }
 
 const BUILDING_HEIGHT_SCALE: Record<BuildingKind, number> = {
@@ -552,8 +559,9 @@ export function extractInteriorAoEdges(
     ty: number;
     side: 'north' | 'west';
     buildingId: string | null;
-    isExteriorFront: boolean;
-    isExteriorBack: boolean;
+    isExterior: boolean;
+    outNx: number;
+    outNy: number;
   }>,
   chunkRooms: Record<string, RoomKind>,
 ): InteriorAoEdge[] {
@@ -579,8 +587,9 @@ export function extractInteriorAoEdges(
       neighborHasRoom: neighborRoom !== undefined,
       ownRoomKey: ownRoom !== undefined ? roomKey(e.buildingId, ownRoom) : null,
       neighborRoomKey: neighborRoom !== undefined ? roomKey(e.buildingId, neighborRoom) : null,
-      isExteriorFront: e.isExteriorFront,
-      isExteriorBack: e.isExteriorBack,
+      isExterior: e.isExterior,
+      outNx: e.outNx,
+      outNy: e.outNy,
     });
   }
   return result;
@@ -593,6 +602,7 @@ export function extractInteriorAoEdges(
 export interface ShadowChunkData {
   chunk: Chunk;
   worldBounds: ViewBounds;
+  groundBounds?: ViewBounds;
   buildingShadowCasters: BuildingShadowCaster[];
   propShadowCasters: PropShadowCaster[];
   parkedVehicleCasters: ParkedVehicleShadowCaster[];
@@ -727,7 +737,7 @@ export function renderDynamicShadows(
   }
 
   for (const chunkData of chunks) {
-    if (!boundsOverlap(chunkData.worldBounds, viewBounds)) {
+    if (!boundsOverlap(chunkData.groundBounds ?? chunkData.worldBounds, viewBounds)) {
       continue;
     }
 
@@ -913,6 +923,7 @@ export function renderInteriorWallAo(
   visibleTilesSet: ReadonlySet<string>,
   exploredTilesSet: ReadonlySet<string>,
   litRoomsSet: ReadonlySet<string>,
+  proj: CameraProjection = DEFAULT_PROJECTION,
 ): void {
   g.clear();
   const activeBuildingId = snapshot.visibility.currentBuildingId;
@@ -920,7 +931,7 @@ export function renderInteriorWallAo(
     return;
   }
 
-  const playerDepth = snapshot.player.x + snapshot.player.y;
+  const playerDepth = tileDepth(snapshot.player.x, snapshot.player.y, proj, 0);
   const playerTx = snapshot.player.tileX;
   const playerTy = snapshot.player.tileY;
 
@@ -956,14 +967,17 @@ export function renderInteriorWallAo(
         continue;
       }
 
-      const edgeDepth = edge.tx + edge.ty;
+      const midTx = edge.side === 'west' ? edge.tx - 0.5 : edge.tx;
+      const midTy = edge.side === 'north' ? edge.ty - 0.5 : edge.ty;
+      const edgeDepth = tileDepth(midTx, midTy, proj, 0);
+      const isExteriorFacingCam =
+        edge.isExterior && isNormalFacingCamera(edge.outNx, edge.outNy, proj, 0.05);
       const isInteriorFrontWall =
-        !edge.isExteriorBack &&
-        !edge.isExteriorFront &&
+        !edge.isExterior &&
         edgeDepth > playerDepth &&
         Math.abs(edge.tx - playerTx) <= 2 &&
         Math.abs(edge.ty - playerTy) <= 2;
-      const shouldCutaway = edge.isExteriorFront || isInteriorFrontWall;
+      const shouldCutaway = isExteriorFacingCam || isInteriorFrontWall;
       const isDoorOpen = currentEdge === 'door_open';
 
       const emitSideAo = (
