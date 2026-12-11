@@ -888,6 +888,7 @@ export class IsometricRenderer {
       this.initialized = false;
     }
     this.builtChunks.clear();
+    this.builtChunkList.length = 0;
     this.containerEl = null;
   }
 

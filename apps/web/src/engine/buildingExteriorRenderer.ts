@@ -1911,21 +1911,23 @@ export interface BuildingDepthAttachment {
   sortPoints: ReadonlyArray<{ tx: number; ty: number }>;
   bias: number;
   fadesWithRoof: boolean;
+  sortMode?: 'max' | 'min';
 }
 
 export function computeAttachmentZIndex(
   attachment: BuildingDepthAttachment,
   proj: CameraProjection = DEFAULT_PROJECTION,
 ): number {
-  let maxDepth = -Infinity;
+  const useMin = attachment.sortMode === 'min';
+  let depth = useMin ? Infinity : -Infinity;
   for (let i = 0; i < attachment.sortPoints.length; i += 1) {
     const pt = attachment.sortPoints[i]!;
     const d = tileDepth(pt.tx, pt.ty, proj, attachment.bias);
-    if (d > maxDepth) {
-      maxDepth = d;
+    if (useMin ? d < depth : d > depth) {
+      depth = d;
     }
   }
-  return maxDepth;
+  return depth;
 }
 
 /**
@@ -2122,9 +2124,12 @@ export function decorateBuildingRoof(
         container: shadowTarget,
         sortPoints: [
           { tx: leftX, ty: building.maxTy + 0.8 },
+          { tx: rightX, ty: building.maxTy + 0.8 },
+          { tx: leftX, ty: building.maxTy + 2.45 },
           { tx: rightX, ty: building.maxTy + 2.45 },
         ],
-        bias: 0.5,
+        bias: -1,
+        sortMode: 'min',
         fadesWithRoof: true,
       };
       shadowTarget.zIndex = computeAttachmentZIndex(shadowAtt, camProj);

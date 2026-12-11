@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { Graphics } from 'pixi.js';
-import type { GameSnapshot } from '@precious/core';
+import { describe, expect, it, vi } from 'vitest';
+import { Container, type Graphics } from 'pixi.js';
+import type { BuildingFootprint, GameSnapshot } from '@precious/core';
 import { createCameraProjection, DEFAULT_PITCH, DEFAULT_YAW, tileDepth } from '../src/engine/isoMath';
 import {
   computeBuildingRoofZIndex,
@@ -11,11 +11,58 @@ import {
   shouldAllowSinglePointerSteer,
 } from '../src/engine/rendererHelpers';
 import {
+  computeAttachmentZIndex,
+  decorateBuildingRoof,
+  type BuildingDepthAttachment,
+} from '../src/engine/buildingExteriorRenderer';
+import {
   renderDynamicShadows,
   type ShadowChunkData,
   type ViewBounds,
 } from '../src/engine/lightingSystem';
 import type { CastShadowParams } from '../src/engine/lightingMath';
+
+vi.mock('pixi.js', () => {
+  class MockContainer {
+    public children: unknown[] = [];
+    public zIndex = 0;
+    public alpha = 1;
+    public visible = true;
+    public position = { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } };
+    public addChild(...items: unknown[]) {
+      this.children.push(...items);
+      return items[0];
+    }
+  }
+  class MockGraphics extends MockContainer {
+    public clear() { return this; }
+    public poly() { return this; }
+    public rect() { return this; }
+    public roundRect() { return this; }
+    public ellipse() { return this; }
+    public circle() { return this; }
+    public moveTo() { return this; }
+    public lineTo() { return this; }
+    public fill() { return this; }
+    public stroke() { return this; }
+  }
+  class MockTextStyle {}
+  class MockText extends MockContainer {
+    public width = 48;
+    public height = 12;
+    public anchor = { x: 0, y: 0, set(x: number, y: number) { this.x = x; this.y = y; } };
+  }
+  class MockSprite extends MockContainer {}
+  class MockTexture {}
+  return {
+    Container: MockContainer,
+    Graphics: MockGraphics,
+    Text: MockText,
+    TextStyle: MockTextStyle,
+    Sprite: MockSprite,
+    Texture: MockTexture,
+  };
+});
 
 function createMockGraphics(): {
   g: Graphics;
@@ -217,6 +264,67 @@ describe('M2 Renderer Correctness Regression Suite', () => {
       );
       expect(awningZAtNorth).toBeLessThan(northWallZAtNorth);
       expect(awningZAtNorth).toBeLessThan(roofZAtNorth);
+    });
+
+    it('sorts gas_station canopy ground shadow below columns & actors and canopy slab above columns across all 24 yaws and 5 pitches', () => {
+      const gasStation: BuildingFootprint = {
+        id: 'gas_station_1',
+        kind: 'gas_station',
+        palette: 'slate',
+        name: 'Posto Sol',
+        minTx: 40,
+        maxTx: 45,
+        minTy: 12,
+        maxTy: 15,
+        doorTile: { tx: 42, ty: 15 },
+        cityId: 'vila_aurora',
+      };
+      const pitchesDeg = [18, 30, 45, 60, 90];
+
+      for (let yawDeg = 0; yawDeg < 360; yawDeg += 15) {
+        const yawRad = (yawDeg * Math.PI) / 180;
+        for (const pitchDeg of pitchesDeg) {
+          const pitchRad = (pitchDeg * Math.PI) / 180;
+          const proj = createCameraProjection(yawRad, pitchRad);
+          const roofContainer = new Container();
+          const attachments: BuildingDepthAttachment[] = [];
+
+          decorateBuildingRoof(
+            roofContainer,
+            gasStation,
+            'vila_aurora',
+            {},
+            undefined,
+            undefined,
+            proj,
+            attachments,
+          );
+
+          expect(attachments).toHaveLength(4);
+          const [shadowAtt, col1Att, col2Att, canopySlabAtt] = attachments as [
+            BuildingDepthAttachment,
+            BuildingDepthAttachment,
+            BuildingDepthAttachment,
+            BuildingDepthAttachment,
+          ];
+
+          const actorUnderCanopyZ = tileDepth(
+            (gasStation.minTx + gasStation.maxTx) * 0.5,
+            gasStation.maxTy + 1.5,
+            proj,
+            6,
+          );
+
+          expect(shadowAtt.sortMode).toBe('min');
+          expect(computeAttachmentZIndex(shadowAtt, proj)).toBe(shadowAtt.container.zIndex);
+          expect(shadowAtt.container.zIndex).toBeLessThan(
+            Math.min(col1Att.container.zIndex, col2Att.container.zIndex, actorUnderCanopyZ),
+          );
+          expect(canopySlabAtt.container.zIndex).toBeGreaterThan(
+            Math.max(col1Att.container.zIndex, col2Att.container.zIndex),
+          );
+        }
+      }
     });
   });
 
