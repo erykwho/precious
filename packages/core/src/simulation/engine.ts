@@ -114,7 +114,12 @@ import {
   stepWeather,
 } from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
-import { FIXED_CITIES, getCityAtTile, isInsideFixedWorld } from '../world/fixedWorld.js';
+import {
+  FIXED_CITIES,
+  getCityAtTile,
+  getCityContainingTile,
+  isInsideFixedWorld,
+} from '../world/fixedWorld.js';
 import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
 import {
   Chunk,
@@ -4115,7 +4120,7 @@ export class GameEngine {
       this.world.isTileEscapable(x, y) &&
       !this.world.isInteriorTile(x, y) &&
       !isInteriorFloorTile(this.world.getTile(x, y)) &&
-      getCityAtTile(x, y).id === targetCityId;
+      getCityContainingTile(x, y)?.id === targetCityId;
 
     if (isSafeInCity(tx, ty)) {
       return { tx, ty };

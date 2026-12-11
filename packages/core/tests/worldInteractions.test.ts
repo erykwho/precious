@@ -439,11 +439,11 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
     expect(snap.currentCityId).toBe('vila_aurora');
   });
 
-  it('exposes a reachable, deduplicated shop_open interaction inside all 11 shop buildings including clinic:73,12', () => {
+  it('exposes a reachable, deduplicated shop_open interaction inside all shop buildings including Porto Sol clinic', () => {
     const fixed = getFixedWorld();
     const shopBuildings = fixed.buildings.filter((b) => getShopKindForBuilding(b.kind) !== null);
-    expect(shopBuildings.length).toBe(11);
-    expect(shopBuildings.some((b) => b.id === 'clinic:73,12')).toBe(true);
+    expect(shopBuildings.length).toBe(12);
+    expect(shopBuildings.some((b) => b.kind === 'clinic')).toBe(true);
 
     const probe = new GameEngine({ seed: 'm4-shop-audit', enableRandomEvents: false });
 

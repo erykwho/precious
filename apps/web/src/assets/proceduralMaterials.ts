@@ -637,7 +637,8 @@ export function drawGroundEdgeTransitions(
   const originTx = chunk.cx * CHUNK_SIZE;
   const originTy = chunk.cy * CHUNK_SIZE;
 
-  const isPaved = (k: TileKind | null): boolean => k === 'sidewalk' || k === 'road';
+  const isPaved = (k: TileKind | null): boolean =>
+    k === 'sidewalk' || k === 'road' || k === 'bridge';
 
   // Edge definitions matching tileToWorld:
   // 0: North (ty - 1) -> (0,-16) to (32,0), inward normal toward center

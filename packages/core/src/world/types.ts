@@ -1,6 +1,6 @@
 export const CHUNK_SIZE = 24;
-/** Fixed open-world size: 4x4 chunks = 96x96 tiles containing 3 distinct cities */
-export const WORLD_CHUNKS = 4;
+/** Fixed open-world size: 12x12 chunks = 288x288 tiles containing 3 well-separated cities, forests, and rivers */
+export const WORLD_CHUNKS = 12;
 export const WORLD_SIZE_TILES = CHUNK_SIZE * WORLD_CHUNKS;
 
 export type TileKind =
@@ -8,6 +8,9 @@ export type TileKind =
   | 'sidewalk'
   | 'road'
   | 'park'
+  | 'water'
+  | 'bridge'
+  | 'forest'
   | 'building'
   | 'floor_wood'
   | 'floor_tile'
@@ -229,7 +232,11 @@ export type StreetPropKind =
   | 'atm'
   | 'water_fountain'
   // Living streetscape (M5) (1)
-  | 'traffic_light';
+  | 'traffic_light'
+  // Forest & woodland flora (v2.4.0) (3)
+  | 'oak_tree'
+  | 'birch_tree'
+  | 'bush_cluster';
 
 export type TrafficLightAxis = 'ns' | 'ew';
 export type TrafficLightPhase = 'green' | 'yellow' | 'red';
@@ -313,7 +320,11 @@ export interface Chunk {
 }
 
 export function isWalkableTileKind(kind: TileKind): boolean {
-  return kind !== 'building';
+  return kind !== 'building' && kind !== 'water';
+}
+
+export function isDrivableRoadTile(kind: TileKind): boolean {
+  return kind === 'road' || kind === 'bridge';
 }
 
 export function isInteriorFloorTile(kind: TileKind): boolean {

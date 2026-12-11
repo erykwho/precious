@@ -8,7 +8,7 @@ export const CLINIC_CARE_COST = 15;
 export const EMERGENCY_FUEL_COST = 6;
 export const EMERGENCY_FUEL_AMOUNT = 25;
 export const MAX_CAR_FUEL = 100;
-export const CAR_FUEL_PER_TILE = 0.35;
+export const CAR_FUEL_PER_TILE = 0.15;
 export const ATM_DAILY_BONUS = 5;
 
 export const TV_BROADCASTS: ReadonlyArray<string> = [

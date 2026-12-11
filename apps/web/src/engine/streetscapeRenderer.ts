@@ -1398,6 +1398,37 @@ function drawDirectionalStreetPropGraphics(
       return g;
     }
 
+    case 'oak_tree': {
+      g.ellipse(0, 2 * ryScale, 17, 8 * ryScale).fill({ color: 0x020617, alpha: 0.28 });
+      if (zs > 0.08) {
+        g.rect(-3.2, -23 * zs, 6.4, 23 * zs).fill(0x5c3a21);
+      }
+      g.circle(-8, -27 * zs, 13).fill(0x14532d);
+      g.circle(8, -26 * zs, 12.5).fill(0x166534);
+      g.circle(0, -35 * zs, 14.5).fill(0x15803d);
+      g.circle(-3, -38 * zs, 9.5).fill(0x22c55e);
+      return g;
+    }
+
+    case 'birch_tree': {
+      g.ellipse(0, 2 * ryScale, 13, 6 * ryScale).fill({ color: 0x020617, alpha: 0.24 });
+      if (zs > 0.08) {
+        g.rect(-2.2, -24 * zs, 4.4, 24 * zs).fill(0xe2e8f0);
+      }
+      g.circle(-5, -26 * zs, 10).fill(0x4d7c0f);
+      g.circle(5, -25 * zs, 9.5).fill(0x65a30d);
+      g.circle(0, -33 * zs, 11.5).fill(0x84cc16);
+      return g;
+    }
+
+    case 'bush_cluster': {
+      g.ellipse(0, 1.5 * ryScale, 11, 5.2 * ryScale).fill({ color: 0x020617, alpha: 0.2 });
+      g.circle(-5, -4 * zs, 6.5).fill(0x14532d);
+      g.circle(5, -3.5 * zs, 6).fill(0x166534);
+      g.circle(0, -6.5 * zs, 7).fill(0x15803d);
+      return g;
+    }
+
     case 'street_sign': {
       g.ellipse(0, 1 * ryScale, 5.5, 2.5 * ryScale).fill({ color: 0x020617, alpha: 0.25 });
       const top = isoLocal(0, 0, 0, 0, 34, proj);

@@ -47,19 +47,24 @@ describe('M1 Core Audit Hardening & Perf Regression Suite (CORE-01..CORE-12, UI-
   });
 
   it('CORE-02: caps combined work speed at 40x and prevents fastForwardActiveAction overshoot, dialogue bug, and speed=0 lock', () => {
-    const engine = new GameEngine({ seed: 'core02-work-20x', enableRandomEvents: false });
+    const fixed = getFixedWorld();
+    const workBuilding = fixed.buildings.find((b) => b.kind === 'work_building');
+    const workPoi = fixed.pois.find((p) => p.kind === 'work');
+    expect(workBuilding).toBeDefined();
+    expect(workPoi).toBeDefined();
+
+    const saved = new GameEngine({ seed: 'core02-work-20x', enableRandomEvents: false }).serialize();
+    saved.tileX = workBuilding!.doorTile.tx;
+    saved.tileY = workBuilding!.doorTile.ty;
+    saved.playerX = workBuilding!.doorTile.tx;
+    saved.playerY = workBuilding!.doorTile.ty;
+    const engine = GameEngine.deserialize(saved, { enableRandomEvents: false });
     engine.devSetNeed('energy', 95);
     engine.devSetNeed('hunger', 95);
     engine.devSetNeed('health', 100);
 
-    const workPoi = engine
-      .getVisibleChunks(4)
-      .flatMap((c) => c.pois)
-      .find((p) => p.kind === 'work');
-    expect(workPoi).toBeDefined();
-
     expect(engine.triggerPoiAction(workPoi!.id)).toBe(true);
-    for (let i = 0; i < 600 && !engine.getSnapshot().player.activeAction; i += 1) {
+    for (let i = 0; i < 60 && !engine.getSnapshot().player.activeAction; i += 1) {
       engine.step(0.2);
     }
     expect(engine.getSnapshot().player.activeAction?.kind).toBe('work');
@@ -245,10 +250,7 @@ describe('M1 Core Audit Hardening & Perf Regression Suite (CORE-01..CORE-12, UI-
 
   it('CORE-08: blocks POI, furniture, NPC, and shop/inventory actions while inCar or in activeDialogue', () => {
     const engine = new GameEngine({ seed: 'core08-guards', enableRandomEvents: false });
-    const workPoi = engine
-      .getVisibleChunks(4)
-      .flatMap((c) => c.pois)
-      .find((p) => p.kind === 'work');
+    const workPoi = getFixedWorld().pois.find((p) => p.kind === 'work');
     const bed = engine
       .getVisibleChunks(1)
       .flatMap((c) => c.furniture)

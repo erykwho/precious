@@ -333,14 +333,19 @@ export function resolvePersonWorldCollision(
 
 /**
  * Returns true if tile (tx, ty) cannot be driven onto by a vehicle
- * (out of bounds, building/interior, blocking street prop, or parked vehicle).
+ * (out of bounds, water, building/interior, blocking street prop, or parked vehicle).
  */
 export function isVehicleBlockedTile(world: WorldMap, tx: number, ty: number): boolean {
   if (!isInsideFixedWorld(tx, ty)) {
     return true;
   }
   const tile = world.getTile(tx, ty);
-  if (tile === 'building' || isInteriorFloorTile(tile) || world.isInteriorTile(tx, ty)) {
+  if (
+    tile === 'building' ||
+    tile === 'water' ||
+    isInteriorFloorTile(tile) ||
+    world.isInteriorTile(tx, ty)
+  ) {
     return true;
   }
   const fixed = getFixedWorld();

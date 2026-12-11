@@ -68,7 +68,7 @@ export function wrapVehicleAngle(rad: number): number {
 }
 
 export function tileKindToVehicleSurface(kind: TileKind): VehicleSurface {
-  if (kind === 'road') return 'road';
+  if (kind === 'road' || kind === 'bridge') return 'road';
   if (kind === 'sidewalk') return 'sidewalk';
   if (kind === 'park') return 'park';
   return 'grass';

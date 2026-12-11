@@ -20,6 +20,9 @@ const CANVAS_PX = WORLD_SIZE_TILES * CANVAS_SCALE;
 const TILE_COLORS: Record<string, string> = {
   grass: '#1e3a2f',
   park: '#15803d',
+  forest: '#14532d',
+  water: '#0284c7',
+  bridge: '#94a3b8',
   sidewalk: '#64748b',
   road: '#334155',
   building: '#475569',

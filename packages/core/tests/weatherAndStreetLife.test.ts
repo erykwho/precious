@@ -307,7 +307,8 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
   it('never leaves an NPC in sitting without seatFacing or stale activity without activityTarget in Serra Verde', () => {
     const world = new WorldMap('probe-m5-city-seed-1');
     const manager = new NpcManager('probe-m5-city-seed-1');
-    manager.syncNearbyResidents(world, 48, 72, 10.0);
+    const serraCenter = world.getFixedWorldData().cities.find((c) => c.id === 'serra_verde')!;
+    manager.syncNearbyResidents(world, serraCenter.centerTx, serraCenter.centerTy, 10.0);
 
     const clearWeather: WeatherState = {
       kind: 'clear',
@@ -337,7 +338,8 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
   it('shelters 100% of dispersed Serra Verde NPCs to at_home during a storm', () => {
     const world = new WorldMap('probe-m5-allcity-storm');
     const manager = new NpcManager('probe-m5-allcity-storm');
-    manager.syncNearbyResidents(world, 48, 72, 10.0);
+    const serraCenter = world.getFixedWorldData().cities.find((c) => c.id === 'serra_verde')!;
+    manager.syncNearbyResidents(world, serraCenter.centerTx, serraCenter.centerTy, 10.0);
 
     const clearWeather: WeatherState = {
       kind: 'clear',

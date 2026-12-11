@@ -92,7 +92,7 @@ describe('Navigation Rescue — Safe Spawn, Deserialize & Runtime Guard (v1.3.1)
   it('rescues extreme, negative, NaN, and Infinity coordinates for player and car', () => {
     const extremeCases: Array<[number, number]> = [
       [-50, -50],
-      [120, 120],
+      [WORLD_SIZE_TILES + 24, WORLD_SIZE_TILES + 24],
       [Number.NaN, Number.POSITIVE_INFINITY],
       [Number.NEGATIVE_INFINITY, Number.NaN],
     ];
