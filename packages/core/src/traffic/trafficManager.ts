@@ -156,6 +156,8 @@ interface InternalTrafficVehicle {
   deadlockBypassTimer: number;
   junctionCooldown: number;
   turnBlendTimer: number;
+  blendOffsetX: number;
+  blendOffsetY: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -763,10 +765,24 @@ export class TrafficManager {
             link.toSplineIndex * 17 + (link.toDir > 0 ? 1 : 2),
           ) % 100;
           if (nearEnd || turnRoll < 42) {
+            const toRx = -toFy;
+            const toRy = toFx;
+            const newTargetX = clamp(
+              this.linkSampleScratch.x + toRx * TRAFFIC_LANE_OFFSET,
+              1.0,
+              WORLD_SIZE_TILES - 2.0,
+            );
+            const newTargetY = clamp(
+              this.linkSampleScratch.y + toRy * TRAFFIC_LANE_OFFSET,
+              1.0,
+              WORLD_SIZE_TILES - 2.0,
+            );
             v.splineIndex = link.toSplineIndex;
             v.direction = link.toDir;
             v.s = link.toS;
             v.junctionCooldown = 2.5;
+            v.blendOffsetX = v.x - newTargetX;
+            v.blendOffsetY = v.y - newTargetY;
             v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
             transitioned = true;
             break;
@@ -779,6 +795,8 @@ export class TrafficManager {
       if (!transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
         let bestEndLink: SplineJunctionLink | null = null;
         let bestAlignDot = -Infinity;
+        let bestEndTargetX = v.x;
+        let bestEndTargetY = v.y;
         for (let jIdx = 0; jIdx < activeSpline.junctions.length; jIdx += 1) {
           const l = activeSpline.junctions[jIdx]!;
           if (Math.abs(l.fromS - v.s) > 2.5) {
@@ -815,6 +833,8 @@ export class TrafficManager {
           if (alignDot > bestAlignDot) {
             bestAlignDot = alignDot;
             bestEndLink = l;
+            bestEndTargetX = endTargetX;
+            bestEndTargetY = endTargetY;
           }
         }
         if (bestEndLink) {
@@ -822,6 +842,8 @@ export class TrafficManager {
           v.direction = bestEndLink.toDir;
           v.s = bestEndLink.toS;
           v.junctionCooldown = 2.5;
+          v.blendOffsetX = v.x - bestEndTargetX;
+          v.blendOffsetY = v.y - bestEndTargetY;
           v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
           transitioned = true;
         } else {
@@ -850,28 +872,30 @@ export class TrafficManager {
         WORLD_SIZE_TILES - 2.0,
       );
 
-      // Smoothly blend position across junction/endpoint transitions with bounded per-frame displacement
-      if (v.turnBlendTimer > 0) {
-        const posAlpha = 1 - Math.exp(-12 * dt);
-        let stepX = (targetX - v.x) * posAlpha;
-        let stepY = (targetY - v.y) * posAlpha;
-        const maxStep = Math.min(1.0, Math.max(v.speed, 6.0) * dt * 1.5);
-        const stepLenSq = stepX * stepX + stepY * stepY;
-        if (stepLenSq > maxStep * maxStep) {
-          const scale = maxStep / Math.sqrt(stepLenSq);
-          stepX *= scale;
-          stepY *= scale;
-        }
-        v.x += stepX;
-        v.y += stepY;
-        v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
-        if (v.turnBlendTimer === 0 && v.speed * dt < maxStep * 0.9) {
-          const remX = targetX - v.x;
-          const remY = targetY - v.y;
-          if (remX * remX + remY * remY > maxStep * maxStep) {
-            v.turnBlendTimer = dt;
+      // Monotonically decay junction offset superimposed on exact spline lane position (zero steady-state trailing lag)
+      if (v.turnBlendTimer > 0 || v.blendOffsetX !== 0 || v.blendOffsetY !== 0) {
+        const offLen = Math.hypot(v.blendOffsetX, v.blendOffsetY);
+        if (dt >= TRAFFIC_TURN_BLEND_SECONDS || offLen <= 1e-4) {
+          v.blendOffsetX = 0;
+          v.blendOffsetY = 0;
+          v.turnBlendTimer = 0;
+        } else {
+          const maxOffsetStep = Math.min(0.65, 16.0 * dt);
+          const desiredReduce = v.turnBlendTimer > dt ? offLen * (dt / v.turnBlendTimer) : offLen;
+          const reduceLen = Math.min(offLen, desiredReduce, maxOffsetStep);
+          if (offLen - reduceLen <= 1e-4) {
+            v.blendOffsetX = 0;
+            v.blendOffsetY = 0;
+            v.turnBlendTimer = 0;
+          } else {
+            const remainScale = (offLen - reduceLen) / offLen;
+            v.blendOffsetX *= remainScale;
+            v.blendOffsetY *= remainScale;
+            v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
           }
         }
+        v.x = clamp(targetX + v.blendOffsetX, 1.0, WORLD_SIZE_TILES - 2.0);
+        v.y = clamp(targetY + v.blendOffsetY, 1.0, WORLD_SIZE_TILES - 2.0);
       } else {
         v.x = targetX;
         v.y = targetY;
@@ -1150,6 +1174,8 @@ export class TrafficManager {
       deadlockBypassTimer: 0,
       junctionCooldown: 0,
       turnBlendTimer: 0,
+      blendOffsetX: 0,
+      blendOffsetY: 0,
     });
 
     return id;

@@ -517,6 +517,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
       }
     }
 
+    expect(maxNaturalJump).toBeGreaterThan(0);
     expect(maxNaturalJump).toBeLessThanOrEqual(1.5);
 
     // 2. Direct porto_sol_cross (dir = -1) approach at 30fps and 20fps
@@ -564,8 +565,164 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
         prevSnap = curSnap;
       }
 
+      expect(maxDirectJump).toBeGreaterThan(0);
       expect(maxDirectJump).toBeLessThanOrEqual(1.5);
     }
+  });
+
+  it('converges turnBlendTimer monotonically to zero lag at 1x (60fps) and avoids post-blend snap excess at 20x (dt=0.25s)', () => {
+    interface InspectableTrafficVehicle {
+      id: string;
+      splineIndex: number;
+      direction: 1 | -1;
+      s: number;
+      x: number;
+      y: number;
+      speed: number;
+      turnBlendTimer: number;
+      blendOffsetX: number;
+      blendOffsetY: number;
+    }
+
+    const world = new WorldMap('lag-check-seed');
+    const fixed = world.getFixedWorldData();
+    const census = buildCityPopulationCensus(hashSeed('lag-check-seed'), fixed.buildings);
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 99999 };
+    const network = getRoadLaneNetwork();
+
+    // 1. 1x (dt = 1/60s): turnBlendTimer streak <= Math.ceil(0.25 / (1/60)) + 2 and lagTiles converges strictly to 0.000
+    const tm60 = new TrafficManager('p2-1x_60fps-Porto Sol North-0');
+    tm60.seedInitialTraffic(world, census.residents, 200, 25, 280, 280, 12, clearWeather);
+    const dt60 = 1 / 60;
+    const streaks = new Map<string, number>();
+    const wasBlending = new Map<string, boolean>();
+    let maxStreak = 0;
+    let settledTurns = 0;
+    let maxSettledLag = 0;
+
+    for (let k = 0; k < 1200; k += 1) {
+      tm60.step(world, dt60, {
+        elapsedMinutes: k * dt60 * (0.4 / 60),
+        hour: 12,
+        weather: clearWeather,
+        playerX: 200,
+        playerY: 25,
+        playerInCar: false,
+        carX: 280,
+        carY: 280,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [],
+        residents: census.residents,
+      });
+      const internalVehicles = (tm60 as unknown as { vehicles: ReadonlyArray<InspectableTrafficVehicle> }).vehicles;
+      for (const v of internalVehicles) {
+        const sp = network[v.splineIndex]!;
+        const sample = evaluateRoadSplineAtS(sp, v.s);
+        const fx = sample.tx * v.direction;
+        const fy = sample.ty * v.direction;
+        const rx = -fy;
+        const ry = fx;
+        const targetX = Math.max(1.0, Math.min(286.0, sample.x + rx * TRAFFIC_LANE_OFFSET));
+        const targetY = Math.max(1.0, Math.min(286.0, sample.y + ry * TRAFFIC_LANE_OFFSET));
+        const lagTiles = Math.hypot(targetX - v.x, targetY - v.y);
+
+        if (v.turnBlendTimer > 0) {
+          const nextStreak = (streaks.get(v.id) ?? 0) + 1;
+          streaks.set(v.id, nextStreak);
+          if (nextStreak > maxStreak) {
+            maxStreak = nextStreak;
+          }
+          wasBlending.set(v.id, true);
+        } else {
+          if (wasBlending.get(v.id)) {
+            settledTurns += 1;
+            if (lagTiles > maxSettledLag) {
+              maxSettledLag = lagTiles;
+            }
+            wasBlending.set(v.id, false);
+          }
+          streaks.set(v.id, 0);
+        }
+      }
+    }
+
+    expect(settledTurns).toBeGreaterThan(0);
+    expect(maxStreak).toBeLessThanOrEqual(Math.ceil(0.25 / dt60) + 2);
+    expect(maxSettledLag).toBeLessThan(1e-4);
+
+    // 2. 20x (dt = 0.25s): zero artificial blend lag and no post-blend snap excess > v.speed * dt + 0.5 tiles
+    const dt20x = 0.25;
+    const locations: ReadonlyArray<{ name: string; x: number; y: number }> = [
+      { name: 'Porto Sol North', x: 200, y: 25 },
+      { name: 'Porto Sol Center', x: 244, y: 44 },
+      { name: 'Vila Aurora', x: 36, y: 34 },
+      { name: 'Serra Verde', x: 146, y: 240 },
+    ];
+    let observed20xTurns = 0;
+    let maxPostBlendExcess = 0;
+
+    for (const loc of locations) {
+      const tm20x = new TrafficManager(`p2-20x-${loc.name}-0`);
+      tm20x.seedInitialTraffic(world, census.residents, loc.x, loc.y, 280, 280, 12, clearWeather);
+      let prevState = new Map<
+        string,
+        { x: number; y: number; splineIndex: number; direction: 1 | -1; turnedPrev: boolean }
+      >();
+
+      for (let k = 0; k < 240; k += 1) {
+        tm20x.step(world, dt20x, {
+          elapsedMinutes: k * dt20x * (0.4 / 60),
+          hour: 12,
+          weather: clearWeather,
+          playerX: loc.x,
+          playerY: loc.y,
+          playerInCar: false,
+          carX: 280,
+          carY: 280,
+          carHeading: 0,
+          carSpeed: 0,
+          pedestrians: [],
+          residents: census.residents,
+        });
+        const internalVehicles = (tm20x as unknown as { vehicles: ReadonlyArray<InspectableTrafficVehicle> }).vehicles;
+        const nextState = new Map<
+          string,
+          { x: number; y: number; splineIndex: number; direction: 1 | -1; turnedPrev: boolean }
+        >();
+
+        for (const v of internalVehicles) {
+          // At dt = 0.25s >= TRAFFIC_TURN_BLEND_SECONDS, blendOffset must always settle cleanly
+          expect(v.turnBlendTimer).toBe(0);
+          expect(v.blendOffsetX).toBe(0);
+          expect(v.blendOffsetY).toBe(0);
+
+          const prev = prevState.get(v.id);
+          const turnedNow = prev !== undefined && (prev.splineIndex !== v.splineIndex || prev.direction !== v.direction);
+          if (turnedNow) {
+            observed20xTurns += 1;
+          }
+          if (prev && prev.turnedPrev && !turnedNow) {
+            const jump = Math.hypot(v.x - prev.x, v.y - prev.y);
+            const excess = jump - v.speed * dt20x;
+            if (excess > maxPostBlendExcess) {
+              maxPostBlendExcess = excess;
+            }
+          }
+          nextState.set(v.id, {
+            x: v.x,
+            y: v.y,
+            splineIndex: v.splineIndex,
+            direction: v.direction,
+            turnedPrev: turnedNow,
+          });
+        }
+        prevState = nextState;
+      }
+    }
+
+    expect(observed20xTurns).toBeGreaterThan(0);
+    expect(maxPostBlendExcess).toBeLessThanOrEqual(0.5);
   });
 });
 
