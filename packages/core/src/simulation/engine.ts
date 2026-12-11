@@ -81,6 +81,7 @@ import {
   PLAYER_JOG_SPEED,
   PLAYER_MAX_TURN_RATE,
   PLAYER_SPRINT_SPEED,
+  PLAYER_WALK_SPEED,
   computeWaypointDesiredVelocity,
   createLocomotionState,
   facingVectorToAngle,
@@ -287,6 +288,8 @@ export class GameEngine {
   private nextLogId: number;
   private vehicleInput: VehicleControlInput;
   private playerMoveInput: { dx: number; dy: number; sprint: boolean };
+  private playerDesiredFacingAngle: number | null;
+  private playerLookTargetAngle: number | null;
   private lastVisibilityFacingAngle: number;
 
   constructor(options: CreateEngineOptions) {
@@ -380,6 +383,8 @@ export class GameEngine {
     this.nextLogId = 1;
     this.vehicleInput = createNeutralVehicleInput();
     this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
     this.lastVisibilityFacingAngle = -Math.PI / 2;
 
     this.recomputeVisibility();
@@ -901,6 +906,8 @@ export class GameEngine {
       this.ensureSafePlayerPosition();
       this.player.posture = 'standing';
       this.player.path = [];
+      this.playerDesiredFacingAngle = null;
+      this.playerLookTargetAngle = null;
       this.player.insidePoiId = null;
       this.player.activeAction = null;
       this.player.pendingPoiId = null;
@@ -974,6 +981,8 @@ export class GameEngine {
     this.player.pendingBoardCar = false;
     this.player.path = [];
     this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
     this.vehicleInput = createNeutralVehicleInput();
     this.car.inCar = true;
     this.car.controlMode = 'autopilot';
@@ -990,7 +999,9 @@ export class GameEngine {
     this.player.angularVelocity = 0;
     this.player.gait = 'seated';
     this.player.posture = 'seated';
+    this.player.strideAmplitude = 0;
     this.player.bodyLean = 0;
+    this.player.lateralLean = 0;
     this.player.facingAngle = this.car.heading;
     this.player.lookAngle = this.car.heading;
     this.player.facingX = Math.cos(this.car.heading);
@@ -1014,6 +1025,8 @@ export class GameEngine {
     this.player.path = [];
     this.vehicleInput = createNeutralVehicleInput();
     this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
     this.car.inCar = false;
     this.car.controlMode = 'autopilot';
     this.car.speed = 0;
@@ -1036,7 +1049,9 @@ export class GameEngine {
     this.player.angularVelocity = 0;
     this.player.gait = 'idle';
     this.player.posture = 'standing';
+    this.player.strideAmplitude = 0;
     this.player.bodyLean = 0;
+    this.player.lateralLean = 0;
 
     // Place player on nearest escapable outdoor sidewalk/road tile adjacent to the car
     const offsets: ReadonlyArray<[number, number]> = [
@@ -1303,9 +1318,11 @@ export class GameEngine {
       return true;
     }
 
-    // Turn toward tapped point even if stationary
+    // Turn smoothly toward tapped point (head leads torso)
     if (Math.hypot(tx - this.player.x, ty - this.player.y) > 0.01) {
-      this.setFacing(tx - this.player.x, ty - this.player.y);
+      const targetAngle = Math.atan2(ty - this.player.y, tx - this.player.x);
+      this.playerDesiredFacingAngle = targetAngle;
+      this.playerLookTargetAngle = targetAngle;
     }
 
     // Tapping directly on the parked car boards it
@@ -1465,7 +1482,9 @@ export class GameEngine {
       return false;
     }
 
-    this.setFacing(tx - startX, ty - startY);
+    const targetAngle = Math.atan2(ty - startY, tx - startX);
+    this.playerDesiredFacingAngle = targetAngle;
+    this.playerLookTargetAngle = targetAngle;
 
     const canStep = (fx: number, fy: number, nx: number, ny: number) =>
       this.world.canStepBetween(fx, fy, nx, ny);
@@ -1729,10 +1748,15 @@ export class GameEngine {
     this.player.vy = 0;
     this.player.speed = 0;
     this.player.angularVelocity = 0;
+    this.player.stridePhase = 0;
+    this.player.strideAmplitude = 0;
     this.player.bodyLean = 0;
+    this.player.lateralLean = 0;
     this.player.gait = 'idle';
     this.player.path = [];
     this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
 
     this.npcManager.setTalking(npcId, true, {
       tx: this.player.tileX,
@@ -2112,8 +2136,12 @@ export class GameEngine {
       this.player.vy = 0;
       this.player.speed = 0;
       this.player.angularVelocity = 0;
+      this.player.strideAmplitude = 0;
       this.player.bodyLean = 0;
+      this.player.lateralLean = 0;
       this.player.gait = this.car.inCar ? 'seated' : 'idle';
+      this.playerDesiredFacingAngle = null;
+      this.playerLookTargetAngle = null;
       this.car.speed = 0;
       this.car.vx = 0;
       this.car.vy = 0;
@@ -2598,14 +2626,20 @@ export class GameEngine {
     const manualMag = Math.hypot(this.playerMoveInput.dx, this.playerMoveInput.dy);
     const hasManualInput = manualMag >= 0.05;
     const hasPath = this.player.path.length > 0;
+    const strideSettled =
+      this.player.stridePhase === 0 || Math.abs(this.player.stridePhase - Math.PI) < 1e-4;
 
     if (
       !hasManualInput &&
       !hasPath &&
+      this.playerDesiredFacingAngle === null &&
+      this.playerLookTargetAngle === null &&
       this.player.speed === 0 &&
       Math.abs(this.player.angularVelocity) < 0.01 &&
       Math.abs(this.player.bodyLean) < 0.005 &&
-      this.player.stridePhase === 0 &&
+      Math.abs(this.player.lateralLean) < 0.005 &&
+      this.player.strideAmplitude < 0.005 &&
+      strideSettled &&
       this.player.gait === 'idle'
     ) {
       return;
@@ -2618,13 +2652,21 @@ export class GameEngine {
     let desiredVx = 0;
     let desiredVy = 0;
     let isSprinting = false;
+    const isIndoors = this.player.currentBuildingId !== null;
 
     if (hasManualInput) {
       isSprinting =
         this.playerMoveInput.sprint && this.player.needs.energy > LOW_ENERGY_SPRINT_THRESHOLD;
-      const maxSpeed = isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_JOG_SPEED;
-      desiredVx = this.playerMoveInput.dx * maxSpeed;
-      desiredVy = this.playerMoveInput.dy * maxSpeed;
+      const baseManualSpeed = isSprinting
+        ? PLAYER_SPRINT_SPEED
+        : isIndoors || manualMag <= 0.65
+          ? PLAYER_WALK_SPEED
+          : PLAYER_JOG_SPEED;
+      const dirX = this.playerMoveInput.dx / manualMag;
+      const dirY = this.playerMoveInput.dy / manualMag;
+      const speedScale = manualMag <= 0.65 ? Math.min(1, manualMag / 0.65) : Math.min(1, manualMag);
+      desiredVx = dirX * baseManualSpeed * speedScale;
+      desiredVy = dirY * baseManualSpeed * speedScale;
     }
 
     const currentLoc = {
@@ -2636,7 +2678,9 @@ export class GameEngine {
       lookAngle: this.player.lookAngle,
       gait: this.player.gait,
       stridePhase: this.player.stridePhase,
+      strideAmplitude: this.player.strideAmplitude,
       bodyLean: this.player.bodyLean,
+      lateralLean: this.player.lateralLean,
     };
 
     const res = stepPersonLocomotion(
@@ -2650,18 +2694,25 @@ export class GameEngine {
         decel: PLAYER_DECEL,
         maxTurnRate: PLAYER_MAX_TURN_RATE,
         isSprinting,
+        desiredFacingAngle: this.playerDesiredFacingAngle ?? undefined,
+        lookTargetAngle: this.playerLookTargetAngle ?? undefined,
         getDesiredVelocity:
           !hasManualInput && hasPath
-            ? (cx, cy, cSpeed, h) =>
-                computeWaypointDesiredVelocity(
+            ? (cx, cy, cSpeed, h) => {
+                const finalWp = this.player.path[this.player.path.length - 1];
+                const remainingDist = finalWp ? Math.hypot(finalWp.tx - cx, finalWp.ty - cy) : 0;
+                const pathMaxSpeed =
+                  isIndoors || remainingDist < 3.0 ? PLAYER_WALK_SPEED : PLAYER_JOG_SPEED;
+                return computeWaypointDesiredVelocity(
                   cx,
                   cy,
                   this.player.path,
-                  PLAYER_JOG_SPEED,
+                  pathMaxSpeed,
                   PLAYER_DECEL,
                   cSpeed,
                   h,
-                )
+                );
+              }
             : undefined,
         resolveCollision: (nx, ny, vx, vy) =>
           resolvePersonWorldCollision(this.world, nx, ny, vx, vy, {
@@ -2690,13 +2741,27 @@ export class GameEngine {
     this.player.lookAngle = res.state.lookAngle;
     this.player.gait = res.state.gait;
     this.player.stridePhase = res.state.stridePhase;
+    this.player.strideAmplitude = res.state.strideAmplitude;
     this.player.bodyLean = res.state.bodyLean;
+    this.player.lateralLean = res.state.lateralLean;
     this.player.facingX = Math.cos(res.state.facingAngle);
     this.player.facingY = Math.sin(res.state.facingAngle);
     this.player.facingDir = vectorToFacingDirection(this.player.facingX, this.player.facingY);
 
+    if (
+      this.playerDesiredFacingAngle !== null &&
+      Math.abs(wrapAngle(this.playerDesiredFacingAngle - this.player.facingAngle)) < 0.02
+    ) {
+      this.playerDesiredFacingAngle = null;
+      this.playerLookTargetAngle = null;
+    }
+
     if (res.arrived && this.player.path.length > 0) {
       this.player.path.shift();
+      if (this.player.path.length === 0) {
+        this.playerDesiredFacingAngle = null;
+        this.playerLookTargetAngle = null;
+      }
     }
 
     const nextDiscreteX = Math.round(this.player.x);

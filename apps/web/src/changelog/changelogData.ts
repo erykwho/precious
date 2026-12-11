@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.2.2';
+export const APP_VERSION = '2.3.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.3.0',
+    date: '11/12/2026',
+    title: 'Caminhada Humana Realista e Biomecânica Articulada',
+    highlights: [
+      'Passada sincronizada com o deslocamento real no solo (lei de Alexander/Grieve): eliminou o efeito de "patinação no gelo" ao andar, trotar e correr, além de impedir que as pernas continuem ciclando ao encostar em paredes.',
+      'Arranque, frenagem e curvas naturais: início e parada contínuos sem trancos ou chicote para trás na chegada, apoio natural do pé no ponto neutro mais próximo, giro acoplado à direção (sem andar de ré/caranguejo), inclinação lateral em curvas e passos de pivô ao girar parado.',
+      'Caminhada realista restaurada para o jogador dentro de edificações, toques curtos e analógico parcial, além de sub-passos mais suaves (30 Hz) e chegada natural para todos os NPCs residentes.',
+      'Cinemática articulada 360° refeita: ciclo assimétrico 60/40 (apoio linear + duplo apoio + balanço), pernas rígidas com cinemática inversa de 2 ossos (sem esticar nem dobrar o joelho para trás), balanço vertical de pêndulo invertido, deslocamento lateral de peso, contra-rotação de quadril e ombros, braços dobrados no trote/corrida, sapatos 3D inclinados por fase do passo, sombras de contato individuais por pé e respiração sutil em repouso.',
+    ],
+  },
   {
     version: '2.2.2',
     date: '11/12/2026',

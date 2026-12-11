@@ -307,4 +307,242 @@ describe('characterMath — 360° projection & kinematics', () => {
     expect(distinctPitchKeys.size).toBeGreaterThanOrEqual(20);
     expect(distinctPitchKeys.size).toBeLessThanOrEqual(32);
   });
+
+  it('uses inverted-pendulum CoM vertical bob in walk (highest at mid-stance, lowest at heel-strike)', () => {
+    const heelStrike0 = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.0, stridePhase: 0 }),
+    );
+    const midStance1 = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.0, stridePhase: Math.PI / 2 }),
+    );
+    const heelStrikePi = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.0, stridePhase: Math.PI }),
+    );
+    const midStance2 = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.0, stridePhase: (3 * Math.PI) / 2 }),
+    );
+
+    // Smaller screen sy = higher in world space
+    expect(midStance1.pelvis.sy).toBeLessThan(heelStrike0.pelvis.sy - 1.5);
+    expect(midStance2.pelvis.sy).toBeLessThan(heelStrikePi.pelvis.sy - 1.5);
+    expect(midStance1.bob).toBeGreaterThan(heelStrike0.bob + 1.5);
+  });
+
+  it('produces 60/40 stance-swing double-support and strictly linear stance foot sweep', () => {
+    // Just after left heel-strike (uL ~ 0.01, uR ~ 0.51 < 0.60): BOTH feet are grounded!
+    const doubleSupport = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.0, stridePhase: 0.05 }),
+    );
+    expect(doubleSupport.legLeft.foot).toBeDefined();
+    expect(doubleSupport.legRight.foot).toBeDefined();
+    expect(doubleSupport.legLeft.foot!.lift).toBeLessThanOrEqual(0.25);
+    expect(doubleSupport.legRight.foot!.lift).toBeLessThanOrEqual(0.25);
+
+    // Pure side profile (facingAngle = -PI/4 -> bodyScreenX = +1, so sx = forward coordinate)
+    const sampleFwd = (u: number): number => {
+      const pose = computeCharacterPose(
+        makeBaseInput({
+          facingAngle: -Math.PI / 4,
+          lookAngle: -Math.PI / 4,
+          gait: 'walk',
+          speed: 2.0,
+          stridePhase: u * Math.PI * 2,
+        }),
+      );
+      return pose.legLeft.end.sx;
+    };
+
+    const f1 = sampleFwd(0.1);
+    const f2 = sampleFwd(0.2);
+    const f3 = sampleFwd(0.3);
+    const f4 = sampleFwd(0.4);
+    const f5 = sampleFwd(0.5);
+    const d12 = f2 - f1;
+    const d23 = f3 - f2;
+    const d34 = f4 - f3;
+    const d45 = f5 - f4;
+
+    expect(d12).toBeLessThan(-1.5); // moving backward relative to pelvis during stance
+    expect(d23).toBeCloseTo(d12, 3);
+    expect(d34).toBeCloseTo(d12, 3);
+    expect(d45).toBeCloseTo(d12, 3);
+  });
+
+  it('preserves rigid 2-bone leg lengths and never hyperextends knees backward across all gaits', () => {
+    // Pure side profile: facingAngle = -PI/4, camYaw = PI/4, camPitch = PI/6 (zScale = 1)
+    // In this view, screen (+sx, -sy) maps 1:1 to sagittal (fwd, up) for constant right-offset!
+    const gaits: Array<{ gait: GaitState; speed: number }> = [
+      { gait: 'walk', speed: 2.0 },
+      { gait: 'jog', speed: 3.8 },
+      { gait: 'sprint', speed: 5.8 },
+    ];
+
+    for (const { gait, speed } of gaits) {
+      for (let i = 0; i < 48; i += 1) {
+        const phase = (i / 48) * Math.PI * 2;
+        const pose = computeCharacterPose(
+          makeBaseInput({
+            facingAngle: -Math.PI / 4,
+            lookAngle: -Math.PI / 4,
+            gait,
+            speed,
+            stridePhase: phase,
+          }),
+        );
+
+        for (const leg of [pose.legLeft, pose.legRight]) {
+          // Rigid thigh (7.6) and shin (7.4) lengths in sagittal plane
+          const thighLen = Math.hypot(leg.mid.sx - leg.origin.sx, leg.mid.sy - leg.origin.sy);
+          const shinLen = Math.hypot(leg.end.sx - leg.mid.sx, leg.end.sy - leg.mid.sy);
+          expect(Math.abs(thighLen - 7.6)).toBeLessThan(0.1);
+          expect(Math.abs(shinLen - 7.4)).toBeLessThan(0.1);
+
+          // Knee must ALWAYS be forward of (or on) the hip->ankle chord:
+          // In sagittal (+fwd = +sx, +up = -sy): hip->ankle = (ax, az), hip->knee = (kx, kz).
+          // Forward bend means cross(hip->ankle, hip->knee) = ax*kz - az*kx >= 0 (when az < 0, kx >= chord_x)
+          const ax = leg.end.sx - leg.origin.sx;
+          const az = -(leg.end.sy - leg.origin.sy);
+          const kx = leg.mid.sx - leg.origin.sx;
+          const kz = -(leg.mid.sy - leg.origin.sy);
+          const cross = ax * kz - az * kx;
+          expect(cross).toBeGreaterThanOrEqual(-1e-4);
+        }
+      }
+    }
+  });
+
+  it('ramps pose smoothly across the 0.15 tiles/s speed threshold with zero discrete gait pop', () => {
+    const below = computeCharacterPose(
+      makeBaseInput({
+        facingAngle: -Math.PI / 4,
+        lookAngle: -Math.PI / 4,
+        gait: 'idle',
+        speed: 0.14,
+        stridePhase: 0.6,
+      }),
+    );
+    const above = computeCharacterPose(
+      makeBaseInput({
+        facingAngle: -Math.PI / 4,
+        lookAngle: -Math.PI / 4,
+        gait: 'walk',
+        speed: 0.16,
+        stridePhase: 0.6,
+      }),
+    );
+
+    const footDelta = Math.hypot(
+      above.legLeft.end.sx - below.legLeft.end.sx,
+      above.legLeft.end.sy - below.legLeft.end.sy,
+    );
+    expect(footDelta).toBeLessThan(0.5);
+  });
+
+  it('bends arms to >= 70 deg in sprint and counter-rotates shoulders opposite hips', () => {
+    // Side profile for exact sagittal elbow angle measurement
+    const sprintPose = computeCharacterPose(
+      makeBaseInput({
+        facingAngle: -Math.PI / 4,
+        lookAngle: -Math.PI / 4,
+        gait: 'sprint',
+        speed: 5.8,
+        stridePhase: 0.4,
+      }),
+    );
+    const arm = sprintPose.armRight;
+    // Upper arm vector (shoulder -> elbow) and forearm vector (elbow -> hand)
+    const uax = arm.mid.sx - arm.origin.sx;
+    const uay = arm.mid.sy - arm.origin.sy;
+    const fax = arm.end.sx - arm.mid.sx;
+    const fay = arm.end.sy - arm.mid.sy;
+    const dot = (uax * fax + uay * fay) / (Math.hypot(uax, uay) * Math.hypot(fax, fay));
+    const flexionDeg = (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+    expect(flexionDeg).toBeGreaterThanOrEqual(70);
+
+    // Torso counter-rotation at phase = 0 (left hip forward, right shoulder forward)
+    const walkPhase0 = computeCharacterPose(
+      makeBaseInput({
+        facingAngle: -Math.PI / 4,
+        lookAngle: -Math.PI / 4,
+        gait: 'walk',
+        speed: 2.2,
+        stridePhase: 0,
+      }),
+    );
+    // In East side profile (+sx = forward): left hip > right hip, while right shoulder > left shoulder
+    expect(walkPhase0.legLeft.origin.sx).toBeGreaterThan(walkPhase0.legRight.origin.sx);
+    expect(walkPhase0.armRight.origin.sx).toBeGreaterThan(walkPhase0.armLeft.origin.sx);
+  });
+
+  it('exposes 48 distinct stride pose-cache bins when walking and remains constant when stationary', () => {
+    const walkKeys = new Set<string>();
+    for (let i = 0; i < 48; i += 1) {
+      walkKeys.add(
+        computeCharacterPoseKey(
+          makeBaseInput({
+            gait: 'walk',
+            speed: 2.2,
+            stridePhase: (i / 48) * Math.PI * 2,
+          }),
+        ),
+      );
+    }
+    expect(walkKeys.size).toBe(48);
+
+    // Stationary without idleBreathPhase produces 1 constant key across any stridePhase
+    const idleKeys = new Set<string>();
+    for (let i = 0; i < 16; i += 1) {
+      idleKeys.add(
+        computeCharacterPoseKey(
+          makeBaseInput({
+            gait: 'idle',
+            speed: 0,
+            stridePhase: (i / 16) * Math.PI * 2,
+          }),
+        ),
+      );
+    }
+    expect(idleKeys.size).toBe(1);
+  });
+
+  it('maintains C0 ankle and knee continuity across toe-off (u = stanceFrac ± 1e-4) in walk, jog, and sprint', () => {
+    const cases: Array<{ gait: GaitState; speed: number; stanceFrac: number }> = [
+      { gait: 'walk', speed: 2.0, stanceFrac: 0.6 },
+      { gait: 'jog', speed: 4.2, stanceFrac: 0.36 },
+      { gait: 'sprint', speed: 6.2, stanceFrac: 0.36 },
+    ];
+    const eps = 1e-4;
+
+    for (const { gait, speed, stanceFrac } of cases) {
+      const before = computeCharacterPose(
+        makeBaseInput({
+          facingAngle: -Math.PI / 4,
+          lookAngle: -Math.PI / 4,
+          gait,
+          speed,
+          stridePhase: (stanceFrac - eps) * Math.PI * 2,
+        }),
+      );
+      const after = computeCharacterPose(
+        makeBaseInput({
+          facingAngle: -Math.PI / 4,
+          lookAngle: -Math.PI / 4,
+          gait,
+          speed,
+          stridePhase: (stanceFrac + eps) * Math.PI * 2,
+        }),
+      );
+
+      const ankleJumpPx = Math.hypot(
+        after.legLeft.end.sx - before.legLeft.end.sx,
+        after.legLeft.end.sy - before.legLeft.end.sy,
+      );
+      const kneeJumpPx = Math.hypot(
+        after.legLeft.mid.sx - before.legLeft.mid.sx,
+        after.legLeft.mid.sy - before.legLeft.mid.sy,
+      );
+      expect(ankleJumpPx).toBeLessThan(0.05);
+      expect(kneeJumpPx).toBeLessThan(0.05);
+    }
+  });
 });

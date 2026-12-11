@@ -119,8 +119,12 @@ export interface LocomotionState {
   gait: GaitState;
   /** Continuous walk/run cycle phase in [0, 2*PI) */
   stridePhase: number;
+  /** Continuous normalized stride amplitude in [0, 1] for smooth start/stop ramping */
+  strideAmplitude: number;
   /** Forward/backward torso lean in [-1, 1] */
   bodyLean: number;
+  /** Centripetal lateral banking lean on turns in [-1, 1] */
+  lateralLean: number;
 }
 
 export type VehicleSurface = 'road' | 'sidewalk' | 'grass' | 'park';
@@ -157,7 +161,9 @@ export interface PlayerState {
   lookAngle: number;
   gait: GaitState;
   stridePhase: number;
+  strideAmplitude: number;
   bodyLean: number;
+  lateralLean: number;
   /** M5 character posture for articulated rendering */
   posture?: PlayerPosture;
   /** Non-null when standing inside a multi-tile building with interior view */

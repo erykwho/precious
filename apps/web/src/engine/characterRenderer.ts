@@ -146,11 +146,32 @@ function drawLeg(
     shinColor,
   );
 
-  // Directional shoe with subtle sole rim
-  const toeX = limb.end.sx + bodyScreenX * 1.15;
-  const toeY = limb.end.sy + 0.7;
-  g.ellipse(toeX, toeY + 0.55, 2.65, 1.35).fill(0x0f172a);
-  g.ellipse(toeX, toeY, 2.5, 1.25).fill(shoeColor);
+  // 3D-projected tapered shoe reflecting heel-strike / flat-foot / toe-off pitch
+  if (limb.foot) {
+    const { heel, toe } = limb.foot;
+    // Sole rim underneath
+    drawTaperedSegment(
+      g,
+      heel.sx,
+      heel.sy + 0.55,
+      toe.sx,
+      toe.sy + 0.55,
+      1.55,
+      1.35,
+      0x0f172a,
+    );
+    g.circle(toe.sx, toe.sy + 0.55, 1.35).fill(0x0f172a);
+    // Upper shoe body
+    drawTaperedSegment(g, heel.sx, heel.sy, toe.sx, toe.sy, 1.45, 1.25, shoeColor);
+    g.circle(heel.sx, heel.sy, 1.4).fill(shoeColor);
+    g.circle(toe.sx, toe.sy, 1.25).fill(shoeColor);
+  } else {
+    // Fallback for lying posture without FootPose
+    const toeX = limb.end.sx + bodyScreenX * 1.15;
+    const toeY = limb.end.sy + 0.7;
+    g.ellipse(toeX, toeY + 0.55, 2.65, 1.35).fill(0x0f172a);
+    g.ellipse(toeX, toeY, 2.5, 1.25).fill(shoeColor);
+  }
 }
 
 function drawArm(
@@ -542,12 +563,34 @@ export function drawArticulatedCharacter(
   const umbrellaHex = desaturateIfDead(appearance.umbrellaHex ?? appearance.accentHex, pose.isDead);
   const hairStyle: HairStyle = appearance.hairStyle ?? 'short';
 
-  // Tight feet contact AO ellipse (never double-shadows with M3 shadowLayer; skip when lying on bed)
+  // Ground contact AO: softer pelvis shadow + per-foot contact AO scaled by foot lift
   if (!pose.isLying) {
     const aoAlpha = options.castShadowActive ? 0.16 : 0.26;
+    const pitchRatio = pose.sinPitch / 0.5;
     const aoX = pose.isSeated ? pose.bodyScreenX * 2.2 : 0;
-    const aoRy = 2.7 * (pose.sinPitch / 0.5);
-    g.ellipse(aoX, 0.8 * pose.zScale, 6.4, aoRy).fill({ color: 0x020617, alpha: aoAlpha });
+    const aoRy = 2.7 * pitchRatio;
+    g.ellipse(aoX, 0.8 * pose.zScale, 6.4, aoRy).fill({
+      color: 0x020617,
+      alpha: aoAlpha * 0.65,
+    });
+
+    const footBaseAlpha = options.castShadowActive ? 0.18 : 0.28;
+    const drawFootShadow = (foot: Limb2Seg['foot']): void => {
+      if (!foot) {
+        return;
+      }
+      const liftRatio = Math.max(0, Math.min(0.85, foot.lift / 4.0));
+      const alpha = footBaseAlpha * (1 - liftRatio);
+      const scale = 1 - liftRatio * 0.28;
+      g.ellipse(
+        foot.groundShadow.sx,
+        foot.groundShadow.sy,
+        2.75 * scale,
+        1.35 * pitchRatio * scale,
+      ).fill({ color: 0x020617, alpha });
+    };
+    drawFootShadow(pose.legLeft.foot);
+    drawFootShadow(pose.legRight.foot);
   }
 
   const torsoDepth = (pose.pelvis.depth + pose.chest.depth) * 0.5;

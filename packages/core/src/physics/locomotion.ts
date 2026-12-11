@@ -9,9 +9,9 @@ export const LOCOMOTION_MAX_SUBSTEPS = 16;
 export const PLAYER_WALK_SPEED = 2.6;
 export const PLAYER_JOG_SPEED = 4.2;
 export const PLAYER_SPRINT_SPEED = 6.2;
-export const PLAYER_ACCEL = 18.0;
-export const PLAYER_DECEL = 22.0;
-export const PLAYER_MAX_TURN_RATE = 10.5;
+export const PLAYER_ACCEL = 11.5;
+export const PLAYER_DECEL = 14.0;
+export const PLAYER_MAX_TURN_RATE = 8.5;
 
 export const NPC_ACCEL = 9.0;
 export const NPC_DECEL = 12.0;
@@ -19,8 +19,16 @@ export const NPC_MAX_TURN_RATE = 6.5;
 
 /** Maximum head-look offset from torso facingAngle (±65°). */
 export const MAX_HEAD_LOOK_OFFSET_RAD = (65 * Math.PI) / 180;
+/** Legacy constant retained for API compatibility; locomotion now uses computeStrideLengthTiles(). */
 export const STRIDE_FREQ_RAD_PER_TILE = 3.4;
 export const LOW_ENERGY_SPRINT_THRESHOLD = 15;
+
+/** Biomechanical Alexander/Grieve speed-dependent stride-length constants (tiles per 2-step cycle). */
+export const BASE_WALK_STRIDE_TILES = 0.85;
+export const STRIDE_REF_SPEED = 1.5;
+export const STRIDE_SPEED_EXPONENT = 0.45;
+export const MIN_STRIDE_TILES = 0.72;
+export const MAX_STRIDE_TILES = 1.4;
 
 export interface PersonLocomotionInput {
   x: number;
@@ -63,6 +71,19 @@ export interface PersonLocomotionResult {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+/**
+ * Computes biomechanical full-cycle stride length (2 steps, in tiles) for a given ground speed
+ * using Alexander/Grieve sub-linear scaling (L ∝ v^0.45).
+ */
+export function computeStrideLengthTiles(speed: number): number {
+  const s = Math.max(0.15, Number.isFinite(speed) ? speed : 0.15);
+  return clamp(
+    BASE_WALK_STRIDE_TILES * Math.pow(s / STRIDE_REF_SPEED, STRIDE_SPEED_EXPONENT),
+    MIN_STRIDE_TILES,
+    MAX_STRIDE_TILES,
+  );
 }
 
 /**
@@ -121,7 +142,9 @@ export function createLocomotionState(facingAngle = -Math.PI / 2): LocomotionSta
     lookAngle: safeAngle,
     gait: 'idle',
     stridePhase: 0,
+    strideAmplitude: 0,
     bodyLean: 0,
+    lateralLean: 0,
   };
 }
 
@@ -130,19 +153,30 @@ export function selectGait(
   angularVelocity: number,
   isSeated: boolean,
   isSprinting: boolean,
-  walkThreshold = 3.1,
-  jogThreshold = 5.0,
+  walkThreshold = 2.95,
+  jogThreshold = 4.9,
+  prevGait?: GaitState,
 ): GaitState {
   if (isSeated) {
     return 'seated';
   }
-  if (speed < 0.15) {
-    return Math.abs(angularVelocity) > 0.5 ? 'turn' : 'idle';
+  if (!Number.isFinite(speed)) {
+    return 'idle';
   }
-  if (isSprinting && speed >= jogThreshold) {
+  const safeAngVel = Number.isFinite(angularVelocity) ? angularVelocity : 0;
+  const safeWalkThreshold = Number.isFinite(walkThreshold) ? walkThreshold : 2.95;
+  const safeJogThreshold = Number.isFinite(jogThreshold) ? jogThreshold : 4.9;
+  const idleExit = prevGait === 'idle' || prevGait === 'turn' ? 0.15 : 0.1;
+  if (speed < idleExit) {
+    return Math.abs(safeAngVel) > 0.5 ? 'turn' : 'idle';
+  }
+  const sprintEnter = prevGait === 'sprint' ? safeJogThreshold - 0.4 : safeJogThreshold;
+  if (isSprinting && speed >= sprintEnter) {
     return 'sprint';
   }
-  if (speed >= walkThreshold) {
+  const jogEnter =
+    prevGait === 'jog' || prevGait === 'sprint' ? safeWalkThreshold - 0.4 : safeWalkThreshold;
+  if (speed >= jogEnter) {
     return 'jog';
   }
   return 'walk';
@@ -206,8 +240,9 @@ export function computeWaypointDesiredVelocity(
   }
 
   const isFinal = path.length === 1;
+  const brakeDecel = decel * 0.55;
   const targetSpeed = isFinal
-    ? Math.min(maxSpeed, Math.max(0.45, Math.sqrt(2 * decel * dist)))
+    ? Math.min(maxSpeed, Math.max(0.12, Math.sqrt(2 * brakeDecel * dist)))
     : maxSpeed;
 
   return {
@@ -224,25 +259,7 @@ export function stepPersonLocomotion(
   input: PersonLocomotionInput,
   dt: number,
 ): PersonLocomotionResult {
-  if (!Number.isFinite(dt) || dt <= 0) {
-    return {
-      x: input.x,
-      y: input.y,
-      state: { ...input.state },
-      arrived: false,
-      collided: false,
-      distanceTraveled: 0,
-    };
-  }
-
-  const maxSub = input.maxSubstep ?? LOCOMOTION_FIXED_SUBSTEP;
-  const substeps = Math.min(
-    LOCOMOTION_MAX_SUBSTEPS,
-    Math.max(1, Math.ceil(dt / maxSub)),
-  );
-  const h = dt / substeps;
   const twoPi = Math.PI * 2;
-
   let x = Number.isFinite(input.x) ? input.x : 6;
   let y = Number.isFinite(input.y) ? input.y : 9;
   let vx = Number.isFinite(input.state.vx) ? input.state.vx : 0;
@@ -252,8 +269,57 @@ export function stepPersonLocomotion(
     ? input.state.angularVelocity
     : 0;
   let lookAngle = clampLookAngle(facingAngle, input.state.lookAngle);
-  let stridePhase = Number.isFinite(input.state.stridePhase) ? input.state.stridePhase : 0;
-  let bodyLean = Number.isFinite(input.state.bodyLean) ? input.state.bodyLean : 0;
+  const rawPhase = Number.isFinite(input.state.stridePhase) ? input.state.stridePhase : 0;
+  let stridePhase = ((rawPhase % twoPi) + twoPi) % twoPi;
+  let strideAmplitude = Number.isFinite(input.state.strideAmplitude)
+    ? clamp(input.state.strideAmplitude, 0, 1)
+    : 0;
+  let bodyLean = Number.isFinite(input.state.bodyLean)
+    ? clamp(input.state.bodyLean, -1, 1)
+    : 0;
+  let lateralLean = Number.isFinite(input.state.lateralLean)
+    ? clamp(input.state.lateralLean, -1, 1)
+    : 0;
+  let gait: GaitState = input.state.gait ?? 'idle';
+
+  if (!Number.isFinite(dt) || dt <= 0) {
+    return {
+      x,
+      y,
+      state: {
+        vx,
+        vy,
+        speed: Math.hypot(vx, vy),
+        facingAngle,
+        angularVelocity,
+        lookAngle,
+        gait,
+        stridePhase,
+        strideAmplitude,
+        bodyLean,
+        lateralLean,
+      },
+      arrived: false,
+      collided: false,
+      distanceTraveled: 0,
+    };
+  }
+
+  const accel = Number.isFinite(input.accel) && input.accel > 0 ? input.accel : PLAYER_ACCEL;
+  const decel = Number.isFinite(input.decel) && input.decel > 0 ? input.decel : PLAYER_DECEL;
+  const maxTurnRate =
+    Number.isFinite(input.maxTurnRate) && input.maxTurnRate > 0
+      ? input.maxTurnRate
+      : PLAYER_MAX_TURN_RATE;
+  const maxSub =
+    input.maxSubstep !== undefined && Number.isFinite(input.maxSubstep) && input.maxSubstep > 0
+      ? input.maxSubstep
+      : LOCOMOTION_FIXED_SUBSTEP;
+  const substeps = Math.min(
+    LOCOMOTION_MAX_SUBSTEPS,
+    Math.max(1, Math.ceil(dt / maxSub)),
+  );
+  const h = dt / substeps;
 
   let arrived = false;
   let collided = false;
@@ -277,18 +343,53 @@ export function stepPersonLocomotion(
     }
     const desiredSpeed = Math.hypot(desiredVx, desiredVy);
 
-    // 1. Velocity inertia
-    const dvx = desiredVx - vx;
-    const dvy = desiredVy - vy;
+    // 1. Heading-coupled turning & turn-speed modulation (eliminates moonwalking/crab-sliding)
+    let targetBodyAngle = facingAngle;
+    let effDesiredVx = desiredVx;
+    let effDesiredVy = desiredVy;
+
+    if (desiredSpeed > 0.08) {
+      const desiredAngle = Math.atan2(desiredVy, desiredVx);
+      targetBodyAngle = desiredAngle;
+
+      const rawAngleDiff = wrapAngle(desiredAngle - facingAngle);
+      const headingError = Math.abs(rawAngleDiff);
+      const turnSpeedFactor =
+        headingError > 0.35 ? clamp(0.25 + 0.75 * Math.cos(headingError), 0.2, 1.0) : 1.0;
+
+      // Clamp propulsion angle within ±81° of current facingAngle so the character
+      // curves into sharp turns/reversals instead of accelerating backward (moonwalking).
+      const maxPropulsionOffset = Math.PI * 0.45;
+      const effAngle = facingAngle + clamp(rawAngleDiff, -maxPropulsionOffset, maxPropulsionOffset);
+      const effSpeed = desiredSpeed * turnSpeedFactor;
+      effDesiredVx = Math.cos(effAngle) * effSpeed;
+      effDesiredVy = Math.sin(effAngle) * effSpeed;
+    } else if (curSpeed > 0.15) {
+      targetBodyAngle = Math.atan2(vy, vx);
+    } else if (input.desiredFacingAngle !== undefined && Number.isFinite(input.desiredFacingAngle)) {
+      targetBodyAngle = wrapAngle(input.desiredFacingAngle);
+    }
+
+    // 2. Smooth 360-degree facingAngle
+    const angleDiff = wrapAngle(targetBodyAngle - facingAngle);
+    const maxTurn = maxTurnRate * h;
+    const stepAngle = clamp(angleDiff, -maxTurn, maxTurn);
+    facingAngle = wrapAngle(facingAngle + stepAngle);
+    angularVelocity = h > 0 ? stepAngle / h : 0;
+
+    // 3. Velocity inertia toward heading-coupled desired velocity
+    const effDesiredSpeed = Math.hypot(effDesiredVx, effDesiredVy);
+    const dvx = effDesiredVx - vx;
+    const dvy = effDesiredVy - vy;
     const dvLen = Math.hypot(dvx, dvy);
     const isAccelerating =
-      desiredSpeed > curSpeed && vx * desiredVx + vy * desiredVy >= -1e-4;
-    const rate = isAccelerating ? input.accel : input.decel;
+      effDesiredSpeed > curSpeed && vx * effDesiredVx + vy * effDesiredVy >= -1e-4;
+    const rate = isAccelerating ? accel : decel;
     const maxDv = rate * h;
 
     if (dvLen <= maxDv) {
-      vx = desiredVx;
-      vy = desiredVy;
+      vx = effDesiredVx;
+      vy = effDesiredVy;
     } else if (dvLen > 1e-6) {
       vx += (dvx / dvLen) * maxDv;
       vy += (dvy / dvLen) * maxDv;
@@ -299,7 +400,7 @@ export function stepPersonLocomotion(
       vy = 0;
     }
 
-    // 2. Exact fractional arrival check
+    // 4. Exact fractional arrival check
     if (arrivalTarget) {
       const distToTarget = Math.hypot(arrivalTarget.tx - x, arrivalTarget.ty - y);
       const stepDist = Math.hypot(vx * h, vy * h);
@@ -322,7 +423,7 @@ export function stepPersonLocomotion(
       }
     }
 
-    // 3. Position integration + collision sliding
+    // 5. Position integration + collision sliding
     if (!arrived) {
       const candX = x + vx * h;
       const candY = y + vy * h;
@@ -353,55 +454,89 @@ export function stepPersonLocomotion(
       distanceTraveled += Math.hypot(x - prevX, y - prevY);
     }
 
-    // 4. Smooth 360-degree facingAngle
     const speed = Math.hypot(vx, vy);
-    let targetBodyAngle = facingAngle;
-    if (speed > 0.15) {
-      targetBodyAngle = Math.atan2(vy, vx);
-    } else if (input.desiredFacingAngle !== undefined && Number.isFinite(input.desiredFacingAngle)) {
-      targetBodyAngle = wrapAngle(input.desiredFacingAngle);
-    }
 
-    const angleDiff = wrapAngle(targetBodyAngle - facingAngle);
-    const maxTurn = input.maxTurnRate * h;
-    const stepAngle = clamp(angleDiff, -maxTurn, maxTurn);
-    facingAngle = wrapAngle(facingAngle + stepAngle);
-    angularVelocity = h > 0 ? stepAngle / h : 0;
-
-    // 5. Clamped head lookAngle (±65° from facingAngle)
+    // 6. Clamped head lookAngle (±65° from facingAngle), leading torso on turns
     const desiredHeadAngle =
       input.lookTargetAngle !== undefined && Number.isFinite(input.lookTargetAngle)
         ? wrapAngle(input.lookTargetAngle)
-        : speed > 0.15
-          ? Math.atan2(vy, vx)
-          : facingAngle;
+        : desiredSpeed > 0.08
+          ? Math.atan2(desiredVy, desiredVx)
+          : speed > 0.15
+            ? Math.atan2(vy, vx)
+            : facingAngle;
     const clampedTargetLook = clampLookAngle(facingAngle, desiredHeadAngle);
     const lookDiff = wrapAngle(clampedTargetLook - lookAngle);
-    const maxLookTurn = input.maxTurnRate * 1.4 * h;
+    const maxLookTurn = maxTurnRate * 1.4 * h;
     lookAngle = clampLookAngle(facingAngle, lookAngle + clamp(lookDiff, -maxLookTurn, maxLookTurn));
 
-    // 6. Stride phase & body lean
-    const gait = selectGait(speed, angularVelocity, Boolean(input.isSeated), Boolean(input.isSprinting));
-    if (speed >= 0.08) {
-      stridePhase = (stridePhase + speed * h * STRIDE_FREQ_RAD_PER_TILE) % twoPi;
-    } else {
-      // Settle smoothly toward 0 along shortest mod-2PI arc
-      const toZero = stridePhase > Math.PI ? twoPi - stridePhase : -stridePhase;
-      const settleStep = 6.0 * h;
-      if (Math.abs(toZero) <= settleStep) {
+    // 7. Biomechanical gait, displacement-coupled stridePhase, strideAmplitude, bodyLean & lateralLean
+    gait = selectGait(
+      speed,
+      angularVelocity,
+      Boolean(input.isSeated),
+      Boolean(input.isSprinting),
+      undefined,
+      undefined,
+      gait,
+    );
+
+    const ds = Math.hypot(x - prevX, y - prevY);
+    if (ds > 1e-4) {
+      const strideLen = computeStrideLengthTiles(speed);
+      stridePhase = (((stridePhase + (ds / strideLen) * twoPi) % twoPi) + twoPi) % twoPi;
+    } else if (gait === 'turn') {
+      stridePhase = (((stridePhase + Math.abs(stepAngle) * 1.4) % twoPi) + twoPi) % twoPi;
+    } else if (speed < 0.08) {
+      // Settle smoothly forward to the next neutral stance (0 or PI, both have sin(phase) === 0)
+      const eps = 1e-4;
+      if (stridePhase === 0 || twoPi - stridePhase <= eps) {
         stridePhase = 0;
+      } else if (
+        stridePhase === Math.PI ||
+        (stridePhase < Math.PI && Math.PI - stridePhase <= eps)
+      ) {
+        stridePhase = Math.PI;
       } else {
-        stridePhase = (((stridePhase + Math.sign(toZero) * settleStep) % twoPi) + twoPi) % twoPi;
+        const target = stridePhase < Math.PI ? Math.PI : twoPi;
+        const distForward = target - stridePhase;
+        const settleStep = 7.5 * h;
+        if (distForward <= settleStep) {
+          stridePhase = target === twoPi ? 0 : Math.PI;
+        } else {
+          stridePhase = (stridePhase + settleStep) % twoPi;
+        }
       }
     }
 
+    const targetStrideAmp =
+      gait === 'seated'
+        ? 0
+        : gait === 'turn'
+          ? 0.25
+          : ds > 1e-4
+            ? clamp(speed / PLAYER_WALK_SPEED, 0, 1)
+            : 0;
+    const ampRate = targetStrideAmp > strideAmplitude ? 7.0 : 10.0;
+    strideAmplitude += (targetStrideAmp - strideAmplitude) * (1 - Math.exp(-ampRate * h));
+    if (targetStrideAmp === 0 && strideAmplitude < 0.004) {
+      strideAmplitude = 0;
+    }
+
     const newForwardSpeed = vx * Math.cos(facingAngle) + vy * Math.sin(facingAngle);
-    const forwardAccel = (newForwardSpeed - prevForwardSpeed) / h;
+    // Avoid artificial backward torso whip from the discrete arrival snap substep
+    const forwardAccel = arrived ? 0 : (newForwardSpeed - prevForwardSpeed) / h;
     const gaitLeanBias = gait === 'sprint' ? 0.35 : gait === 'jog' ? 0.15 : 0;
     const targetLean = clamp(forwardAccel / 20 + gaitLeanBias, -1, 1);
     bodyLean += (targetLean - bodyLean) * (1 - Math.exp(-10 * h));
     if (speed === 0 && Math.abs(bodyLean) < 0.002) {
       bodyLean = 0;
+    }
+
+    const targetLatLean = gait === 'seated' ? 0 : clamp((speed * angularVelocity) / 14, -1, 1);
+    lateralLean += (targetLatLean - lateralLean) * (1 - Math.exp(-8 * h));
+    if (speed === 0 && Math.abs(lateralLean) < 0.002) {
+      lateralLean = 0;
     }
 
     if (arrived) {
@@ -415,6 +550,9 @@ export function stepPersonLocomotion(
     angularVelocity,
     Boolean(input.isSeated),
     Boolean(input.isSprinting),
+    undefined,
+    undefined,
+    gait,
   );
 
   return {
@@ -429,7 +567,9 @@ export function stepPersonLocomotion(
       lookAngle: clampLookAngle(facingAngle, lookAngle),
       gait: finalGait,
       stridePhase,
+      strideAmplitude,
       bodyLean,
+      lateralLean,
     },
     arrived,
     collided,
