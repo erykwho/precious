@@ -319,6 +319,7 @@ export interface GameSnapshot {
   closedCurtains: string[];
   litRooms: string[];
   carFuel: number;
+  devInfiniteFuel: boolean;
   searchedContainers: string[];
   carTrunkStock: InventorySlot[];
   currentCityId: CityId;

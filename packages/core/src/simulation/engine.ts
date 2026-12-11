@@ -271,6 +271,7 @@ export class GameEngine {
   private worldFeedbackEvents: WorldFeedbackEvent[];
   private nextFeedbackId: number;
   private carFuel: number;
+  private devInfiniteFuel: boolean;
   private searchedContainers: Set<string>;
   private carTrunkStock: InventorySlot[];
   private inventoryItems: InventorySlot[];
@@ -367,6 +368,7 @@ export class GameEngine {
     this.worldFeedbackEvents = [];
     this.nextFeedbackId = 1;
     this.carFuel = MAX_CAR_FUEL;
+    this.devInfiniteFuel = false;
     this.searchedContainers = new Set<string>();
     this.carTrunkStock = createStarterCarTrunkStock();
     this.inventoryItems = [{ itemId: 'cereal_bar', quantity: 1 }];
@@ -455,6 +457,10 @@ export class GameEngine {
       typeof saved.carFuel === 'number' && Number.isFinite(saved.carFuel)
         ? Math.max(0, Math.min(MAX_CAR_FUEL, saved.carFuel))
         : MAX_CAR_FUEL;
+    engine.devInfiniteFuel = saved.devInfiniteFuel === true;
+    if (engine.devInfiniteFuel) {
+      engine.carFuel = MAX_CAR_FUEL;
+    }
     engine.lastAtmBonusDay =
       typeof saved.lastAtmBonusDay === 'number' && Number.isFinite(saved.lastAtmBonusDay)
         ? Math.trunc(saved.lastAtmBonusDay)
@@ -697,6 +703,7 @@ export class GameEngine {
       closedCurtains: Array.from(this.closedCurtains),
       litRooms: Array.from(this.litRooms),
       carFuel: this.carFuel,
+      devInfiniteFuel: this.devInfiniteFuel,
       lastAtmBonusDay: this.lastAtmBonusDay,
       searchedContainers: Array.from(this.searchedContainers),
       carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
@@ -842,7 +849,8 @@ export class GameEngine {
       openWindows: Array.from(this.openWindows),
       closedCurtains: Array.from(this.closedCurtains),
       litRooms: Array.from(this.litRooms),
-      carFuel: Math.round(this.carFuel),
+      carFuel: this.devInfiniteFuel ? MAX_CAR_FUEL : Math.round(this.carFuel),
+      devInfiniteFuel: this.devInfiniteFuel,
       searchedContainers: Array.from(this.searchedContainers),
       carTrunkStock: this.carTrunkStock.map((s) => ({ ...s })),
       currentCityId: getCityAtTile(this.player.tileX, this.player.tileY).id,
@@ -1335,7 +1343,7 @@ export class GameEngine {
     if (this.car.inCar) {
       this.car.controlMode = 'autopilot';
       this.vehicleInput = createNeutralVehicleInput();
-      if (this.carFuel <= 0) {
+      if (!this.devInfiniteFuel && this.carFuel <= 0) {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
         return false;
       }
@@ -1492,7 +1500,7 @@ export class GameEngine {
     if (this.car.inCar) {
       this.car.controlMode = 'autopilot';
       this.vehicleInput = createNeutralVehicleInput();
-      if (this.carFuel <= 0) {
+      if (!this.devInfiniteFuel && this.carFuel <= 0) {
         this.pushLog('Sem combustível! Use o galão de emergência ou saia do carro.');
         return false;
       }
@@ -2620,7 +2628,7 @@ export class GameEngine {
     const stepRes = stepVehiclePhysics(this.car, effectiveDt, {
       world: this.world,
       weather: this.weather,
-      hasFuel: this.carFuel > 0,
+      hasFuel: this.devInfiniteFuel || this.carFuel > 0,
       input: controlInput,
       maxForwardSpeedOverride:
         this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
@@ -2643,8 +2651,10 @@ export class GameEngine {
     this.player.facingDir = this.car.facingDir;
     this.player.gait = 'seated';
 
-    // Continuous fuel deduction
-    if (stepRes.distanceTraveled > 0 && this.carFuel > 0) {
+    // Continuous fuel deduction (skipped when Developer Mode infinite fuel is active)
+    if (this.devInfiniteFuel) {
+      this.carFuel = MAX_CAR_FUEL;
+    } else if (stepRes.distanceTraveled > 0 && this.carFuel > 0) {
       this.carFuel = Math.max(
         0,
         Math.round((this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE) * 100) / 100,
@@ -4247,6 +4257,27 @@ export class GameEngine {
     if (need === 'health' && clamped <= 0) {
       this.checkPermadeath();
     }
+    return true;
+  }
+
+  /**
+   * Developer mode helper: toggles infinite car fuel while alive (INV-BIZ-04, INV-BIZ-09).
+   * Enabling immediately refills the tank to 100% and disables fuel deduction while driving.
+   */
+  public devSetInfiniteFuel(enabled: boolean): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    const next = Boolean(enabled);
+    this.devInfiniteFuel = next;
+    if (next) {
+      this.carFuel = MAX_CAR_FUEL;
+    }
+    this.pushLog(
+      next
+        ? '[DEV] Combustível infinito ativado (tanque cheio).'
+        : '[DEV] Combustível infinito desativado.',
+    );
     return true;
   }
 
