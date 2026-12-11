@@ -7,6 +7,8 @@ interface DialogueModalProps {
 }
 
 export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueModalProps) {
+  const rel = dialogue.relationship;
+
   return (
     <div
       className="interaction-dock-layer"
@@ -20,9 +22,15 @@ export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueMod
             <div className="dialogue-name-row">
               <strong className="dialogue-name">{dialogue.npcName}</strong>
               <span className="dialogue-badge">{dialogue.npcProfileLabel}</span>
+              {rel && (
+                <span className={`rel-tier-badge rel-tier-${rel.tier}`}>
+                  {rel.tierLabel} {rel.affinity >= 0 ? `+${rel.affinity}` : rel.affinity}
+                </span>
+              )}
             </div>
             <p className="dialogue-meta">
               {dialogue.npcAge}a · {dialogue.npcOccupation}
+              {rel && rel.meetingsCount > 1 ? ` · ${rel.meetingsCount} encontros` : ''}
             </p>
           </div>
           <button

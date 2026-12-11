@@ -3,6 +3,7 @@ import { ActiveRandomEvent } from '../events/types.js';
 import { InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
+import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { CityId, EdgeSide, PoiKind, TileCoord } from '../world/types.js';
@@ -288,4 +289,5 @@ export interface GameSnapshot {
   weather: WeatherState;
   activeAppliances: string[];
   worldFeedbackEvents: WorldFeedbackEvent[];
+  relationships: NpcRelationshipMemory[];
 }

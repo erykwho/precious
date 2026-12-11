@@ -2140,3 +2140,159 @@ body,
 .shop-sheet .inv-item-stats {
   font-size: 0.7rem;
 }
+
+/* --- NPC Relationships & Memory UI --- */
+.rel-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-tier-hostil {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.rel-tier-desconfiado {
+  background: rgba(249, 115, 22, 0.22);
+  color: #fdba74;
+}
+
+.rel-tier-desconhecido {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.rel-tier-conhecido {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.rel-tier-amigo {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.rel-tier-melhor_amigo {
+  background: rgba(245, 158, 11, 0.26);
+  color: #fde68a;
+}
+
+.dialogue-tone-gift {
+  border-color: rgba(16, 185, 129, 0.42) !important;
+  background: rgba(6, 78, 59, 0.42) !important;
+  color: #a7f3d0 !important;
+}
+
+.dialogue-tone-rude {
+  border-color: rgba(248, 113, 113, 0.32) !important;
+  color: #fecaca !important;
+}
+
+.relationships-modal {
+  max-width: 390px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+}
+
+.rel-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rel-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rel-name {
+  font-size: 0.88rem;
+  color: #f8fafc;
+}
+
+.rel-occ {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.rel-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.75);
+  overflow: hidden;
+}
+
+.rel-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.rel-bar-fill.rel-tier-hostil {
+  background: #ef4444;
+}
+
+.rel-bar-fill.rel-tier-desconfiado {
+  background: #f97316;
+}
+
+.rel-bar-fill.rel-tier-desconhecido {
+  background: #94a3b8;
+}
+
+.rel-bar-fill.rel-tier-conhecido {
+  background: #38bdf8;
+}
+
+.rel-bar-fill.rel-tier-amigo {
+  background: #10b981;
+}
+
+.rel-bar-fill.rel-tier-melhor_amigo {
+  background: #f59e0b;
+}
+
+.rel-memories {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rel-memory-item {
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.rel-mem-day {
+  color: #38bdf8;
+  font-weight: 700;
+  margin-right: 4px;
+}

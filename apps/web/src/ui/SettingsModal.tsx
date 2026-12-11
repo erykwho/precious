@@ -7,6 +7,7 @@ interface SettingsModalProps {
   devMode: boolean;
   needs: Needs | null;
   isAlive: boolean;
+  relationshipsCount: number;
   memorialCount: number;
   canInstallPwa: boolean;
   updatingApp: boolean;
@@ -16,6 +17,7 @@ interface SettingsModalProps {
   onDevAddMoney: (amount: number) => void;
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
   onOpenWorldMap: () => void;
+  onOpenRelationships: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
   onRequestNewLife: () => void;
@@ -44,6 +46,7 @@ export function SettingsModal({
   devMode,
   needs,
   isAlive,
+  relationshipsCount,
   memorialCount,
   canInstallPwa,
   updatingApp,
@@ -53,6 +56,7 @@ export function SettingsModal({
   onDevAddMoney,
   onDevSetNeed,
   onOpenWorldMap,
+  onOpenRelationships,
   onOpenMemorial,
   onOpenChangelog,
   onRequestNewLife,
@@ -109,6 +113,19 @@ export function SettingsModal({
           >
             <span>🗺 Mapa das 3 Cidades</span>
             <span className="settings-chevron">›</span>
+          </button>
+          <button
+            type="button"
+            className="settings-row"
+            onClick={() => {
+              onClose();
+              onOpenRelationships();
+            }}
+          >
+            <span>👥 Relações</span>
+            <span className="settings-meta">
+              {relationshipsCount > 0 ? `${relationshipsCount} ›` : '›'}
+            </span>
           </button>
           <button
             type="button"

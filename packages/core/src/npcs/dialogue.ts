@@ -2,16 +2,32 @@ import type { WeatherKind } from '../weather/weatherSystem.js';
 import type { CityId } from '../world/types.js';
 import type { NpcActivity } from './npcManager.js';
 import { NpcPersona, NpcProfile } from './personas.js';
+import {
+  DialogueRelationshipSummary,
+  NpcRelationshipMemory,
+  toDialogueRelationshipSummary,
+} from './relationships.js';
 
-export type DialogueTone = 'friendly' | 'curious' | 'direct' | 'farewell';
+export type DialogueTone = 'friendly' | 'curious' | 'direct' | 'rude' | 'gift' | 'farewell';
 
-export type DialogueTopic = 'routine' | 'work' | 'hobby' | 'neighborhood' | 'advice' | 'farewell';
+export type DialogueTopic =
+  | 'routine'
+  | 'work'
+  | 'hobby'
+  | 'neighborhood'
+  | 'advice'
+  | 'gift'
+  | 'rude'
+  | 'farewell';
 
 export interface DialogueContext {
   weatherKind?: WeatherKind;
   cityId?: CityId;
   npcActivity?: NpcActivity;
   activityTarget?: string;
+  relationship?: NpcRelationshipMemory;
+  currentDay?: number;
+  giftItemLabel?: string;
 }
 
 export interface DialogueOption {
@@ -32,13 +48,14 @@ export interface ActiveDialogue {
   npcText: string;
   turn: number;
   options: DialogueOption[];
+  relationship?: DialogueRelationshipSummary;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'night';
 
 interface ProfileDialoguePack {
   greetings: Record<DayPeriod, ReadonlyArray<string>>;
-  topics: Record<Exclude<DialogueTopic, 'farewell'>, ReadonlyArray<string>>;
+  topics: Record<Exclude<DialogueTopic, 'farewell' | 'gift' | 'rude'>, ReadonlyArray<string>>;
   farewells: ReadonlyArray<string>;
 }
 
@@ -591,7 +608,11 @@ function formatPersonaText(template: string, persona: NpcPersona): string {
     .replaceAll('{age}', String(persona.age));
 }
 
-function buildOptionsForTurn(turn: number, usedTopics: ReadonlySet<DialogueTopic>): DialogueOption[] {
+function buildOptionsForTurn(
+  turn: number,
+  usedTopics: ReadonlySet<DialogueTopic>,
+  context?: DialogueContext,
+): DialogueOption[] {
   const pool: DialogueOption[] = [
     {
       id: 'topic_routine',
@@ -626,7 +647,25 @@ function buildOptionsForTurn(turn: number, usedTopics: ReadonlySet<DialogueTopic
   ];
 
   const available = pool.filter((opt) => !usedTopics.has(opt.topic));
-  const selected = turn >= 3 ? [] : available.slice(0, 3);
+  const selected = turn >= 3 ? [] : available.slice(0, 2);
+
+  if (turn < 3 && context?.giftItemLabel && !usedTopics.has('gift')) {
+    selected.push({
+      id: 'give_gift',
+      label: `Presentear com ${context.giftItemLabel}`,
+      tone: 'gift',
+      topic: 'gift',
+    });
+  }
+
+  if (turn < 3 && !usedTopics.has('rude')) {
+    selected.push({
+      id: 'tone_rude',
+      label: 'Estou sem paciência agora, fala rápido.',
+      tone: 'rude',
+      topic: 'rude',
+    });
+  }
 
   selected.push({
     id: 'farewell',
@@ -636,6 +675,58 @@ function buildOptionsForTurn(turn: number, usedTopics: ReadonlySet<DialogueTopic
   });
 
   return selected;
+}
+
+const GIFT_REPLIES: ReadonlyArray<string> = [
+  'Nossa, isso é pra mim?! Muito obrigado, você fez meu dia bem melhor!',
+  'Que gesto gentil! Vou lembrar disso com carinho, obrigado mesmo!',
+  'Uau, não esperava por esse presente! Você é uma pessoa incrível!',
+];
+
+const RUDE_REPLIES: ReadonlyArray<string> = [
+  'Nossa, não precisava falar nesse tom comigo. Que grosseria...',
+  'Ei, calma lá! Eu só estava tentando ser educado. Não vou esquecer disso.',
+  'Tudo bem, se está sem paciência nem precisava ter me parado.',
+];
+
+function buildMemoryGreetingPrefix(
+  rel: NpcRelationshipMemory | undefined,
+  currentDay: number | undefined,
+): string | null {
+  if (!rel || rel.meetingsCount <= 1) {
+    return null;
+  }
+
+  const recentMem =
+    rel.memories.length > 0 ? rel.memories[rel.memories.length - 1] : undefined;
+
+  if (rel.tier === 'hostil') {
+    return 'De novo você? Depois do jeito que me tratou, não espere muita simpatia.';
+  }
+  if (recentMem?.kind === 'horn_startled') {
+    return 'Ei, lembrei de você! Vê se pega leve na buzina da próxima vez, hein!';
+  }
+  if (recentMem?.kind === 'rude') {
+    return 'Oi... espero que hoje você esteja mais calmo do que da última vez.';
+  }
+  if (recentMem?.kind === 'gift') {
+    return 'Oi, amigo! Ainda lembro do presente que você me deu — muito obrigado de novo!';
+  }
+  if (rel.tier === 'melhor_amigo') {
+    return 'Meu grande amigo! Que alegria esbarrar com você por aqui!';
+  }
+  if (rel.tier === 'amigo') {
+    return 'E aí, amigo! Sempre bom te encontrar pela cidade!';
+  }
+
+  if (currentDay !== undefined && currentDay > rel.lastMetDay) {
+    const gap = currentDay - rel.lastMetDay;
+    return gap === 1
+      ? 'Oi de novo! Nos falamos ontem, lembra?'
+      : `Quanto tempo! Faz ${gap} dias desde a nossa última conversa.`;
+  }
+
+  return 'Olha só, nos encontramos de novo hoje!';
 }
 
 export const WEATHER_DIALOGUE_REMARKS: Record<
@@ -714,6 +805,11 @@ export function createDialogueSession(
   const rawGreeting = pick(pack.greetings[period], seed);
   let npcText = formatPersonaText(rawGreeting, persona);
 
+  const memoryPrefix = buildMemoryGreetingPrefix(context?.relationship, context?.currentDay);
+  if (memoryPrefix) {
+    npcText = memoryPrefix;
+  }
+
   if (context) {
     const ctxSeed = Math.abs(seed >>> 3);
     if (context.weatherKind === 'rain' || context.weatherKind === 'storm') {
@@ -740,7 +836,10 @@ export function createDialogueSession(
     npcProfileLabel: persona.profileLabel,
     npcText,
     turn: 0,
-    options: buildOptionsForTurn(0, new Set()),
+    options: buildOptionsForTurn(0, new Set(), context),
+    relationship: context?.relationship
+      ? toDialogueRelationshipSummary(context.relationship)
+      : undefined,
   };
 }
 
@@ -751,22 +850,39 @@ export function advanceDialogueSession(
   usedTopics: Set<DialogueTopic>,
   seed: number,
   context?: DialogueContext,
-): { next: ActiveDialogue | null; farewellText: string | null } {
+): {
+  next: ActiveDialogue | null;
+  farewellText: string | null;
+  chosenTone: DialogueTone | null;
+  chosenTopic: DialogueTopic | null;
+} {
   const chosen = session.options.find((o) => o.id === optionId);
   if (!chosen) {
-    return { next: session, farewellText: null };
+    return { next: session, farewellText: null, chosenTone: null, chosenTopic: null };
   }
 
   const pack = DIALOGUE_DICTIONARY[persona.profile];
 
   if (chosen.topic === 'farewell') {
     const rawFarewell = pick(pack.farewells, seed);
-    return { next: null, farewellText: formatPersonaText(rawFarewell, persona) };
+    return {
+      next: null,
+      farewellText: formatPersonaText(rawFarewell, persona),
+      chosenTone: chosen.tone,
+      chosenTopic: chosen.topic,
+    };
   }
 
   usedTopics.add(chosen.topic);
-  const rawReply = pick(pack.topics[chosen.topic], seed);
-  let npcText = formatPersonaText(rawReply, persona);
+  let npcText: string;
+  if (chosen.topic === 'gift') {
+    npcText = pick(GIFT_REPLIES, seed);
+  } else if (chosen.topic === 'rude') {
+    npcText = pick(RUDE_REPLIES, seed);
+  } else {
+    const rawReply = pick(pack.topics[chosen.topic], seed);
+    npcText = formatPersonaText(rawReply, persona);
+  }
 
   if (context) {
     const ctxSeed = Math.abs(seed >>> 2);
@@ -790,8 +906,13 @@ export function advanceDialogueSession(
       ...session,
       npcText,
       turn: nextTurn,
-      options: buildOptionsForTurn(nextTurn, usedTopics),
+      options: buildOptionsForTurn(nextTurn, usedTopics, context),
+      relationship: context?.relationship
+        ? toDialogueRelationshipSummary(context.relationship)
+        : session.relationship,
     },
     farewellText: null,
+    chosenTone: chosen.tone,
+    chosenTopic: chosen.topic,
   };
 }
