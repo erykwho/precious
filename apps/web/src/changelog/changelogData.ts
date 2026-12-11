@@ -5,9 +5,18 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.1.1';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.1.1',
+    date: '11/12/2026',
+    title: 'Interações Discretas com Mapa e Personagem Visíveis',
+    highlights: [
+      'Diálogos com NPCs, eventos aleatórios, murais de avisos e menus de lojas/geladeira/porta-malas agora abrem como cartões compactos e translúcidos na parte inferior da tela.',
+      'Removido o fundo escuro/desfoque em tela cheia durante essas interações para manter o personagem e o mapa sempre visíveis.',
+    ],
+  },
   {
     version: '2.1.0',
     date: '11/12/2026',

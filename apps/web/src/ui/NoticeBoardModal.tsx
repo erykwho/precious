@@ -7,13 +7,18 @@ export interface NoticeBoardModalProps {
 
 export function NoticeBoardModal({ notice, onClose }: NoticeBoardModalProps) {
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={notice.title}>
-      <div className="modal-card memorial-card">
-        <div className="memorial-header">
-          <h2>📌 {notice.title}</h2>
+    <div
+      className="interaction-dock-layer"
+      role="dialog"
+      aria-modal="false"
+      aria-label={notice.title}
+    >
+      <div className="interaction-sheet notice-sheet" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="interaction-sheet-header">
+          <strong className="interaction-sheet-title">📌 {notice.title}</strong>
           <button
             type="button"
-            className="icon-btn small-icon"
+            className="interaction-close-btn"
             onClick={onClose}
             aria-label="Fechar mural"
           >
@@ -28,10 +33,6 @@ export function NoticeBoardModal({ notice, onClose }: NoticeBoardModalProps) {
             </li>
           ))}
         </ul>
-
-        <button type="button" className="primary-btn" onClick={onClose}>
-          Fechar
-        </button>
       </div>
     </div>
   );

@@ -9,23 +9,25 @@ interface DialogueModalProps {
 export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueModalProps) {
   return (
     <div
-      className="event-overlay"
+      className="interaction-dock-layer"
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-label={`Conversa com ${dialogue.npcName}`}
     >
-      <div className="modal-card dialogue-card">
+      <div className="interaction-sheet dialogue-sheet" onPointerDown={(e) => e.stopPropagation()}>
         <div className="dialogue-header">
-          <div>
-            <span className="modal-badge dialogue-badge">{dialogue.npcProfileLabel}</span>
-            <h2 className="dialogue-name">{dialogue.npcName}</h2>
+          <div className="dialogue-identity">
+            <div className="dialogue-name-row">
+              <strong className="dialogue-name">{dialogue.npcName}</strong>
+              <span className="dialogue-badge">{dialogue.npcProfileLabel}</span>
+            </div>
             <p className="dialogue-meta">
-              {dialogue.npcAge} anos · {dialogue.npcOccupation}
+              {dialogue.npcAge}a · {dialogue.npcOccupation}
             </p>
           </div>
           <button
             type="button"
-            className="icon-btn small-icon"
+            className="interaction-close-btn"
             onClick={onClose}
             aria-label="Encerrar conversa"
           >
