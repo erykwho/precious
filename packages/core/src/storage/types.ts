@@ -1,7 +1,8 @@
 import { GameSpeed } from '../clock/clock.js';
 import { PlayerAppearance } from '../entities/appearance.js';
 import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
-import { InventorySlot } from '../inventory/items.js';
+import { BodyInjury } from '../health/injuries.js';
+import { FoodItemId, InventorySlot } from '../inventory/items.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 
@@ -21,6 +22,8 @@ export interface SavedLifeState {
   facingX?: number;
   facingY?: number;
   playerAppearance?: PlayerAppearance;
+  equippedWeaponId?: FoodItemId | null;
+  injuries?: BodyInjury[];
   needs: Needs;
   stepsTaken: number;
   eventRollCounter?: number;

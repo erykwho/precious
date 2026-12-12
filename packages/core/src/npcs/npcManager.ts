@@ -1,4 +1,5 @@
 import type { CityPopulationSummary, GaitState, LocomotionState } from '../entities/types.js';
+import type { InjuryKind } from '../health/injuries.js';
 import { findPath, smoothPath } from '../pathfinding/astar.js';
 import { resolvePersonWorldCollision } from '../physics/collision.js';
 import {
@@ -148,6 +149,36 @@ export interface NpcAvoidanceContext {
   trafficCars?: ReadonlyArray<TrafficCarAvoidanceItem>;
 }
 
+export type NpcCombatState = 'calm' | 'fleeing' | 'fighting' | 'incapacitated';
+
+export interface NpcCombatHitEvent {
+  npcId: string;
+  personaId: string;
+  npcName: string;
+  damage: number;
+  injuryKind: InjuryKind;
+  x: number;
+  y: number;
+}
+
+export interface WitnessNpcInfo {
+  id: string;
+  personaId: string;
+  name: string;
+  occupation: string;
+  profile: NpcProfile;
+}
+
+export interface PlayerMeleeAttackOutcome {
+  target: WitnessNpcInfo;
+  remainingHealth: number;
+  incapacitated: boolean;
+  reaction: NpcCombatState;
+  x: number;
+  y: number;
+  witnesses: WitnessNpcInfo[];
+}
+
 export interface NpcSnapshot {
   id: string;
   personaId: string;
@@ -186,6 +217,10 @@ export interface NpcSnapshot {
   activityTarget?: string;
   /** Seconds remaining on active car-horn / startled alert reaction (> 0 when alerted) */
   alertTimer?: number;
+  /** NPC health in [0, 100] (INV-BIZ-17) */
+  health: number;
+  /** Current combat/reaction state (INV-BIZ-17) */
+  combatState: NpcCombatState;
 }
 
 interface PendingNpcDestination {
@@ -225,6 +260,10 @@ interface InternalNpc {
   alertSourceY: number;
   nodTimer: number;
   nodCooldown: number;
+  health: number;
+  combatState: NpcCombatState;
+  combatTimer: number;
+  attackCooldown: number;
 }
 
 interface DestinationPick {
@@ -277,6 +316,7 @@ export class NpcManager {
   private census: CityPopulationCensus | null = null;
   private poiIndex: CityPoiIndex | null = null;
   private lastStepPathfinds = 0;
+  private pendingCombatHits: NpcCombatHitEvent[] = [];
 
   constructor(seed: string) {
     this.seedHash = hashSeed(seed);
@@ -524,8 +564,156 @@ export class NpcManager {
         alertSourceY: wakeTile.ty,
         nodTimer: 0,
         nodCooldown: 0,
+        health: 100,
+        combatState: 'calm',
+        combatTimer: 0,
+        attackCooldown: 0,
       });
     }
+  }
+
+  public consumeCombatHits(): NpcCombatHitEvent[] {
+    if (this.pendingCombatHits.length === 0) {
+      return [];
+    }
+    const hits = this.pendingCombatHits;
+    this.pendingCombatHits = [];
+    return hits;
+  }
+
+  public findNearestConsciousNpc(x: number, y: number, maxRange: number): NpcSnapshot | null {
+    let best: InternalNpc | null = null;
+    let bestDistSq = maxRange * maxRange;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home' || npc.combatState === 'incapacitated') {
+        continue;
+      }
+      const dx = npc.x - x;
+      const dy = npc.y - y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = npc;
+      }
+    }
+    return best ? this.toSnapshot(best) : null;
+  }
+
+  public hasNearbyConsciousNpc(
+    x: number,
+    y: number,
+    maxRange: number,
+    excludeHostile = true,
+  ): boolean {
+    const maxSq = maxRange * maxRange;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home' || npc.combatState === 'incapacitated') {
+        continue;
+      }
+      if (excludeHostile && npc.combatState === 'fighting') {
+        continue;
+      }
+      const dx = npc.x - x;
+      const dy = npc.y - y;
+      if (dx * dx + dy * dy <= maxSq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public applyPlayerMeleeAttack(
+    npcId: string,
+    damage: number,
+    playerX: number,
+    playerY: number,
+  ): PlayerMeleeAttackOutcome | null {
+    const npc = this.npcs.get(npcId);
+    if (!npc || npc.activity === 'at_home' || npc.combatState === 'incapacitated') {
+      return null;
+    }
+
+    npc.health = Math.max(0, Math.round(npc.health - Math.max(1, damage)));
+    npc.path = [];
+    npc.pendingDest = null;
+    npc.seatFacing = undefined;
+    npc.activity = 'walking';
+
+    if (npc.health <= 0) {
+      npc.combatState = 'incapacitated';
+      npc.combatTimer = 0;
+      npc.locomotion.vx = 0;
+      npc.locomotion.vy = 0;
+      npc.locomotion.speed = 0;
+      npc.locomotion.gait = 'idle';
+      npc.locomotion.strideAmplitude = 0;
+    } else {
+      const profile = npc.persona.profile;
+      let fightsBack = false;
+      if (profile === 'pragmatico' || profile === 'estressado' || profile === 'desconfiado') {
+        fightsBack = true;
+      } else if (
+        profile === 'extrovertido' ||
+        profile === 'curioso' ||
+        profile === 'bem_humorado'
+      ) {
+        fightsBack = (hashSeed(`${npc.id}:${this.seedHash}`) % 10) < 5;
+      }
+      npc.combatState = fightsBack ? 'fighting' : 'fleeing';
+      npc.combatTimer = 18;
+      npc.alertTimer = 4;
+      npc.alertSourceX = playerX;
+      npc.alertSourceY = playerY;
+    }
+
+    // Nearby conscious NPCs witness the assault and flee in panic
+    const witnesses: WitnessNpcInfo[] = [];
+    for (const other of this.npcs.values()) {
+      if (
+        other.id === npc.id ||
+        other.activity === 'at_home' ||
+        other.combatState === 'incapacitated'
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(other.x - npc.x, other.y - npc.y);
+      if (dist <= 10) {
+        if (other.combatState === 'calm') {
+          other.combatState = 'fleeing';
+          other.combatTimer = 14;
+          other.path = [];
+          other.pendingDest = null;
+          other.seatFacing = undefined;
+          other.activity = 'walking';
+        }
+        other.alertTimer = 4;
+        other.alertSourceX = playerX;
+        other.alertSourceY = playerY;
+        witnesses.push({
+          id: other.id,
+          personaId: other.persona.id,
+          name: other.persona.name,
+          occupation: other.persona.occupation,
+          profile: other.persona.profile,
+        });
+      }
+    }
+
+    return {
+      target: {
+        id: npc.id,
+        personaId: npc.persona.id,
+        name: npc.persona.name,
+        occupation: npc.persona.occupation,
+        profile: npc.persona.profile,
+      },
+      remainingHealth: npc.health,
+      incapacitated: npc.combatState === 'incapacitated',
+      reaction: npc.combatState,
+      x: npc.x,
+      y: npc.y,
+      witnesses,
+    };
   }
 
   public step(
@@ -536,6 +724,7 @@ export class NpcManager {
     avoidance?: NpcAvoidanceContext,
   ): void {
     this.ensureWorldIndex(world);
+    this.pendingCombatHits = [];
 
     const isNight = hour >= 22 || hour < 6.5;
     const weatherKind = weather?.kind ?? 'clear';
@@ -564,6 +753,91 @@ export class NpcManager {
 
     for (const npc of this.npcs.values()) {
       if (npc.activity === 'talking') {
+        continue;
+      }
+
+      if (npc.combatState === 'incapacitated') {
+        npc.locomotion.vx = 0;
+        npc.locomotion.vy = 0;
+        npc.locomotion.speed = 0;
+        npc.locomotion.gait = 'idle';
+        npc.locomotion.strideAmplitude = 0;
+        continue;
+      }
+
+      if (npc.combatState === 'fighting' || npc.combatState === 'fleeing') {
+        npc.combatTimer = Math.max(0, npc.combatTimer - effectiveDt);
+        npc.attackCooldown = Math.max(0, npc.attackCooldown - effectiveDt);
+        const px = avoidance?.playerX ?? npc.alertSourceX;
+        const py = avoidance?.playerY ?? npc.alertSourceY;
+        const dx = px - npc.x;
+        const dy = py - npc.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (npc.combatTimer <= 0 || dist > 18 || avoidance?.playerInCar) {
+          npc.combatState = 'calm';
+          npc.activity = 'idle';
+          npc.idleRemainingSec = 1.5;
+          continue;
+        }
+
+        const dirX = dist > 1e-4 ? dx / dist : 1;
+        const dirY = dist > 1e-4 ? dy / dist : 0;
+        const isFighting = npc.combatState === 'fighting';
+        const targetSpeed = isFighting ? 2.15 : 2.65;
+        const desiredVx = isFighting
+          ? dist > 0.95
+            ? dirX * targetSpeed
+            : 0
+          : -dirX * targetSpeed;
+        const desiredVy = isFighting
+          ? dist > 0.95
+            ? dirY * targetSpeed
+            : 0
+          : -dirY * targetSpeed;
+
+        const combatLoc = stepPersonLocomotion(
+          {
+            x: npc.x,
+            y: npc.y,
+            state: npc.locomotion,
+            desiredVx,
+            desiredVy,
+            accel: NPC_ACCEL * 1.4,
+            decel: NPC_DECEL * 1.4,
+            maxTurnRate: NPC_MAX_TURN_RATE * 1.4,
+            isSprinting: !isFighting,
+            desiredFacingAngle: isFighting ? Math.atan2(dy, dx) : Math.atan2(-dy, -dx),
+            resolveCollision: (nx, ny, vx, vy) => resolvePersonWorldCollision(world, nx, ny, vx, vy),
+          },
+          Math.min(effectiveDt, 0.1),
+        );
+
+        npc.x = combatLoc.x;
+        npc.y = combatLoc.y;
+        npc.tileX = Math.round(npc.x);
+        npc.tileY = Math.round(npc.y);
+        npc.locomotion = combatLoc.state;
+        npc.facingDir = vectorToFacingDirection(
+          Math.cos(npc.locomotion.facingAngle),
+          Math.sin(npc.locomotion.facingAngle),
+        );
+
+        if (isFighting && dist <= 1.38 && npc.attackCooldown <= 0 && !avoidance?.playerInCar) {
+          npc.attackCooldown = 1.25;
+          const dmgRoll = hashSeed(`${npc.id}:${Math.round(npc.combatTimer * 10)}:${this.seedHash}`);
+          const damage = 11 + (dmgRoll % 7);
+          const injuryKind: InjuryKind = dmgRoll % 3 === 0 ? 'cut' : 'bruise';
+          this.pendingCombatHits.push({
+            npcId: npc.id,
+            personaId: npc.persona.id,
+            npcName: npc.persona.name,
+            damage,
+            injuryKind,
+            x: npc.x,
+            y: npc.y,
+          });
+        }
         continue;
       }
 
@@ -1580,6 +1854,8 @@ export class NpcManager {
       ...(npc.seatFacing ? { seatFacing: npc.seatFacing } : {}),
       ...(npc.activityTarget ? { activityTarget: npc.activityTarget } : {}),
       ...(npc.alertTimer > 0 ? { alertTimer: Math.round(npc.alertTimer * 100) / 100 } : {}),
+      health: npc.health,
+      combatState: npc.combatState,
     };
   }
 }

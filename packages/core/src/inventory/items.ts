@@ -1,4 +1,6 @@
-export type ItemCategory = 'food' | 'drink' | 'bakery' | 'medical' | 'book';
+import type { InjuryKind } from '../health/injuries.js';
+
+export type ItemCategory = 'food' | 'drink' | 'bakery' | 'medical' | 'book' | 'weapon';
 
 export type FoodItemId =
   // Original 5 (100% preserved)
@@ -24,10 +26,23 @@ export type FoodItemId =
   | 'first_aid_kit'
   // Bookstore (2)
   | 'city_guide'
-  | 'novel_book';
+  | 'novel_book'
+  // Melee Weapons (4)
+  | 'pocket_knife'
+  | 'kitchen_knife'
+  | 'iron_pipe'
+  | 'baseball_bat';
 
 export type ItemId = FoodItemId;
 export type ShopKind = 'market' | 'cafe' | 'bakery' | 'clinic' | 'bookstore';
+
+export interface WeaponStats {
+  damage: number;
+  range: number;
+  cooldownSeconds: number;
+  energyCost: number;
+  injuryKind: InjuryKind;
+}
 
 export interface FoodItemDefinition {
   id: FoodItemId;
@@ -39,6 +54,7 @@ export interface FoodItemDefinition {
   energyRestore: number;
   healthRestore: number;
   description: string;
+  weaponStats?: WeaponStats;
 }
 
 export interface ShopDefinition {
@@ -255,7 +271,83 @@ export const FOOD_CATALOG: Record<FoodItemId, FoodItemDefinition> = {
     healthRestore: 6,
     description: 'Leitura relaxante que renova a mente e o humor.',
   },
+  pocket_knife: {
+    id: 'pocket_knife',
+    name: 'Canivete',
+    icon: '🔪',
+    category: 'weapon',
+    price: 18,
+    hungerRestore: 0,
+    energyRestore: 0,
+    healthRestore: 0,
+    description: 'Lâmina dobrável leve e discreta. Golpe rápido de curto alcance.',
+    weaponStats: {
+      damage: 16,
+      range: 1.45,
+      cooldownSeconds: 0.65,
+      energyCost: 4,
+      injuryKind: 'cut',
+    },
+  },
+  kitchen_knife: {
+    id: 'kitchen_knife',
+    name: 'Faca de Cozinha',
+    icon: '🗡️',
+    category: 'weapon',
+    price: 24,
+    hungerRestore: 0,
+    energyRestore: 0,
+    healthRestore: 0,
+    description: 'Lâmina afiada de aço capaz de causar cortes profundos.',
+    weaponStats: {
+      damage: 24,
+      range: 1.55,
+      cooldownSeconds: 0.75,
+      energyCost: 6,
+      injuryKind: 'bleeding',
+    },
+  },
+  iron_pipe: {
+    id: 'iron_pipe',
+    name: 'Barra de Ferro',
+    icon: '🔧',
+    category: 'weapon',
+    price: 28,
+    hungerRestore: 0,
+    energyRestore: 0,
+    healthRestore: 0,
+    description: 'Cano metálico pesado de alto impacto contundente.',
+    weaponStats: {
+      damage: 28,
+      range: 1.75,
+      cooldownSeconds: 0.95,
+      energyCost: 8,
+      injuryKind: 'bruise',
+    },
+  },
+  baseball_bat: {
+    id: 'baseball_bat',
+    name: 'Taco de Beisebol',
+    icon: '🏏',
+    category: 'weapon',
+    price: 35,
+    hungerRestore: 0,
+    energyRestore: 0,
+    healthRestore: 0,
+    description: 'Taco resistente de madeira com bom alcance e força de impacto.',
+    weaponStats: {
+      damage: 32,
+      range: 1.9,
+      cooldownSeconds: 1.05,
+      energyCost: 9,
+      injuryKind: 'sprain',
+    },
+  },
 };
+
+export function isWeaponItem(itemId: FoodItemId): boolean {
+  return FOOD_CATALOG[itemId]?.category === 'weapon';
+}
 
 export const ITEM_CATALOG = FOOD_CATALOG;
 
@@ -276,7 +368,18 @@ export const SHOP_CATALOGS: Record<ShopKind, ShopDefinition> = {
     kind: 'market',
     title: 'Mercado',
     icon: '🛒',
-    items: ['banana', 'apple', 'cereal_bar', 'chips', 'sandwich', 'water_bottle', 'canned_soup'],
+    items: [
+      'banana',
+      'apple',
+      'cereal_bar',
+      'chips',
+      'sandwich',
+      'water_bottle',
+      'canned_soup',
+      'pocket_knife',
+      'kitchen_knife',
+      'baseball_bat',
+    ],
   },
   cafe: {
     kind: 'cafe',

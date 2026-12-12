@@ -8,11 +8,15 @@ import {
 
 interface InventoryModalProps {
   inventory: InventorySnapshot;
+  equippedWeaponId?: FoodItemId | null;
   onConsume: (itemId: FoodItemId) => void;
   onClose: () => void;
 }
 
 function formatItemEffects(def: FoodItemDefinition): string {
+  if (def.weaponStats) {
+    return `Dano ${def.weaponStats.damage} • Alcance ${def.weaponStats.range.toFixed(1)} • -${def.weaponStats.energyCost} energia`;
+  }
   const parts: string[] = [];
   if (def.hungerRestore > 0) parts.push(`+${def.hungerRestore} fome`);
   if (def.energyRestore > 0) parts.push(`+${def.energyRestore} energia`);
@@ -20,8 +24,10 @@ function formatItemEffects(def: FoodItemDefinition): string {
   return parts.length > 0 ? parts.join(' • ') : def.description;
 }
 
-function getConsumeVerb(category?: ItemCategory): string {
+function getConsumeVerb(category?: ItemCategory, isEquipped = false): string {
   switch (category) {
+    case 'weapon':
+      return isEquipped ? 'Guardar' : 'Equipar';
     case 'drink':
       return 'Beber';
     case 'medical':
@@ -33,7 +39,12 @@ function getConsumeVerb(category?: ItemCategory): string {
   }
 }
 
-export function InventoryModal({ inventory, onConsume, onClose }: InventoryModalProps) {
+export function InventoryModal({
+  inventory,
+  equippedWeaponId = null,
+  onConsume,
+  onClose,
+}: InventoryModalProps) {
   return (
     <div
       className="modal-backdrop"
@@ -80,6 +91,7 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
               if (!def) {
                 return null;
               }
+              const isEquipped = def.category === 'weapon' && equippedWeaponId === slot.itemId;
               return (
                 <li key={slot.itemId} className="inv-row">
                   <div className="inv-item-info">
@@ -87,6 +99,7 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
                     <div>
                       <div className="inv-item-name">
                         {def.name} <span className="inv-qty">×{slot.quantity}</span>
+                        {isEquipped && <span className="inv-qty"> · Equipada</span>}
                       </div>
                       <div className="inv-item-stats">{formatItemEffects(def)}</div>
                     </div>
@@ -96,7 +109,7 @@ export function InventoryModal({ inventory, onConsume, onClose }: InventoryModal
                     className="inv-action-btn"
                     onClick={() => onConsume(slot.itemId)}
                   >
-                    {getConsumeVerb(def.category)}
+                    {getConsumeVerb(def.category, isEquipped)}
                   </button>
                 </li>
               );
