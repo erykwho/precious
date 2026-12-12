@@ -3538,7 +3538,50 @@ export class IsometricRenderer {
   }
 
   private renderResidentNpcs(snapshot: GameSnapshot, castShadowActive: boolean): void {
-    this.lastNpcs = snapshot.npcs;
+    const renderList: NpcSnapshot[] = snapshot.hospitalDoctor
+      ? [
+          ...snapshot.npcs,
+          {
+            id: snapshot.hospitalDoctor.id,
+            personaId: snapshot.hospitalDoctor.id,
+            name: snapshot.hospitalDoctor.name,
+            age: 41,
+            occupation: 'Médico Plantonista',
+            profile: 'pragmatico',
+            profileLabel: 'Hospital Saúde Vital',
+            appearance: snapshot.hospitalDoctor.appearance,
+            homeBuildingId: snapshot.player.currentBuildingId ?? '',
+            homeDoorTile: {
+              tx: Math.round(snapshot.hospitalDoctor.x),
+              ty: Math.round(snapshot.hospitalDoctor.y),
+            },
+            x: snapshot.hospitalDoctor.x,
+            y: snapshot.hospitalDoctor.y,
+            tileX: Math.round(snapshot.hospitalDoctor.x),
+            tileY: Math.round(snapshot.hospitalDoctor.y),
+            facingX: Math.cos(snapshot.hospitalDoctor.facingAngle),
+            facingY: Math.sin(snapshot.hospitalDoctor.facingAngle),
+            facingDir: 'NE',
+            vx: 0,
+            vy: 0,
+            speed: 0,
+            facingAngle: snapshot.hospitalDoctor.facingAngle,
+            angularVelocity: 0,
+            lookAngle: snapshot.hospitalDoctor.facingAngle,
+            gait: 'idle',
+            stridePhase: 0,
+            strideAmplitude: 0,
+            bodyLean: 0,
+            lateralLean: 0,
+            activity: 'talking',
+            isMoving: false,
+            health: 100,
+            combatState: 'calm',
+          },
+        ]
+      : snapshot.npcs;
+
+    this.lastNpcs = renderList;
     const activeIds = this.activeNpcIdsSet;
     activeIds.clear();
     const proj = this.projection;
@@ -3549,8 +3592,8 @@ export class IsometricRenderer {
 
     // First pass: count on-screen NPCs for crowd-aware label LOD
     let visibleOnScreenCount = 0;
-    for (let i = 0; i < snapshot.npcs.length; i += 1) {
-      const npc = snapshot.npcs[i]!;
+    for (let i = 0; i < renderList.length; i += 1) {
+      const npc = renderList[i]!;
       if (npc.activity === 'at_home') continue;
       const pos = tileToWorld(npc.x, npc.y, 0, proj);
       if (
@@ -3564,8 +3607,8 @@ export class IsometricRenderer {
     }
     const showLabels = shouldShowNpcNameLabel(this.zoom, visibleOnScreenCount);
 
-    for (let i = 0; i < snapshot.npcs.length; i += 1) {
-      const npc = snapshot.npcs[i]!;
+    for (let i = 0; i < renderList.length; i += 1) {
+      const npc = renderList[i]!;
       activeIds.add(npc.id);
       let visual = this.residentVisuals.get(npc.id);
 

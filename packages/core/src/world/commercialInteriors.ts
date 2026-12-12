@@ -294,9 +294,12 @@ export function stampCommercialInterior(params: StampCommercialInteriorParams): 
     }
 
     case 'clinic': {
-      // 5x4: exam room (0..2, 0..1), medical supply storage (3..4, 0..1), waiting lobby (0..4, 2..3)
-      paintRect(tiles, rooms, gridWidth, minTx, minTy, 0, 0, 2, 1, 'clinic_room', 'floor_tile');
-      paintRect(tiles, rooms, gridWidth, minTx, minTy, 3, 0, width - 1, 1, 'storage', 'floor_tile');
+      // Hospital 7x5 (or fallback 5x4):
+      // Ward (clinic_room) with 2 medical beds, pharmacy/office (storage), waiting reception (civic_lobby)
+      const splitX = width >= 7 ? 4 : 3;
+      const lobbyY = height >= 5 ? 3 : 2;
+      paintRect(tiles, rooms, gridWidth, minTx, minTy, 0, 0, splitX - 1, lobbyY - 1, 'clinic_room', 'floor_tile');
+      paintRect(tiles, rooms, gridWidth, minTx, minTy, splitX, 0, width - 1, lobbyY - 1, 'storage', 'floor_tile');
       paintRect(
         tiles,
         rooms,
@@ -304,7 +307,7 @@ export function stampCommercialInterior(params: StampCommercialInteriorParams): 
         minTx,
         minTy,
         0,
-        2,
+        lobbyY,
         width - 1,
         height - 1,
         'civic_lobby',
@@ -312,20 +315,36 @@ export function stampCommercialInterior(params: StampCommercialInteriorParams): 
       );
 
       for (let rx = 0; rx < width; rx += 1) {
-        setEdge(edges, minTx + rx, minTy + 2, 'north', rx === 1 || rx === 3 ? 'door_closed' : 'wall');
+        setEdge(
+          edges,
+          minTx + rx,
+          minTy + lobbyY,
+          'north',
+          rx === 1 || rx === splitX ? 'door_closed' : 'wall',
+        );
       }
-      setEdge(edges, minTx + 3, minTy + 0, 'west', 'wall');
-      setEdge(edges, minTx + 3, minTy + 1, 'west', 'wall');
+      for (let ry = 0; ry < lobbyY; ry += 1) {
+        setEdge(edges, minTx + splitX, minTy + ry, 'west', 'wall');
+      }
 
+      // Ward beds with clear bedside tiles for doctor & patient
       addProp(furniture, buildingId, minTx, minTy, 0, 0, 'medical_bed');
-      addProp(furniture, buildingId, minTx, minTy, 2, 0, 'sink');
-      addProp(furniture, buildingId, minTx, minTy, 0, 1, 'cabinet');
-      addProp(furniture, buildingId, minTx, minTy, 4, 0, 'cabinet');
-      addProp(furniture, buildingId, minTx, minTy, 4, 1, 'desk');
-      addProp(furniture, buildingId, minTx, minTy, 0, 2, 'counter');
-      addProp(furniture, buildingId, minTx, minTy, 0, 3, 'chair');
-      addProp(furniture, buildingId, minTx, minTy, 4, 3, 'chair');
-      addProp(furniture, buildingId, minTx, minTy, 3, 3, 'plant_pot');
+      if (width >= 7) {
+        addProp(furniture, buildingId, minTx, minTy, 2, 0, 'medical_bed');
+        addProp(furniture, buildingId, minTx, minTy, 3, 0, 'sink');
+        addProp(furniture, buildingId, minTx, minTy, 0, 2, 'cabinet');
+      } else {
+        addProp(furniture, buildingId, minTx, minTy, 2, 0, 'sink');
+        addProp(furniture, buildingId, minTx, minTy, 0, 1, 'cabinet');
+      }
+      // Pharmacy & doctor's office
+      addProp(furniture, buildingId, minTx, minTy, width - 1, 0, 'cabinet');
+      addProp(furniture, buildingId, minTx, minTy, width - 1, 1, 'desk');
+      // Reception & waiting area (front entry at Math.floor(width / 2), height - 1 stays unobstructed)
+      addProp(furniture, buildingId, minTx, minTy, 0, lobbyY, 'counter');
+      addProp(furniture, buildingId, minTx, minTy, 0, height - 1, 'chair');
+      addProp(furniture, buildingId, minTx, minTy, width - 1, height - 1, 'chair');
+      addProp(furniture, buildingId, minTx, minTy, width - 2, height - 1, 'plant_pot');
       break;
     }
 

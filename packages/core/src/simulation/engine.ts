@@ -45,6 +45,18 @@ import {
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
 import {
+  CollapseCause,
+  DOCTOR_APPEARANCE,
+  FAINT_HEALTH_THRESHOLD,
+  HOSPITAL_DOCTOR_NPC_ID,
+  HOSPITAL_FEE,
+  HOSPITAL_RESCUE_NPC_RADIUS,
+  HospitalDoctorSnapshot,
+  buildDiagnosisFollowUp,
+  createHospitalDoctorDialogue,
+  pickDoctorName,
+} from '../health/hospital.js';
+import {
   InjuryKind,
   MAX_ACTIVE_INJURIES,
   computeBleedingDrainPerMinute,
@@ -317,6 +329,9 @@ export class GameEngine {
   private interactionCounter: number;
   private lastAtmBonusDay: number;
   private activeDialogue: ActiveDialogue | null;
+  private hospitalDoctor: HospitalDoctorSnapshot | null;
+  private lastHospitalCollapseCause: CollapseCause | null;
+  private hospitalBedsideTile: TileCoord | null;
   private dialogueContext: DialogueContext | null;
   private dialogueUsedTopics: Set<DialogueTopic>;
   private dialogueCounter: number;
@@ -367,6 +382,7 @@ export class GameEngine {
       facingDir: 'NE',
       ...initialLoc,
       posture: 'standing',
+      consciousness: 'awake',
       appearance: computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears),
       equippedWeaponId: null,
       injuries: [],
@@ -423,6 +439,9 @@ export class GameEngine {
     this.interactionCounter = 0;
     this.lastAtmBonusDay = -1;
     this.activeDialogue = null;
+    this.hospitalDoctor = null;
+    this.lastHospitalCollapseCause = null;
+    this.hospitalBedsideTile = null;
     this.dialogueContext = null;
     this.dialogueUsedTopics = new Set<DialogueTopic>();
     this.dialogueCounter = 0;
@@ -642,6 +661,7 @@ export class GameEngine {
       ),
       ...restoredLoc,
       posture: inCar ? 'seated' : 'standing',
+      consciousness: 'awake',
       appearance: computeAgedAppearance(engine.basePlayerAppearance, engine.clock.ageYears),
       equippedWeaponId: restoredEquippedWeapon,
       injuries: restoredInjuries,
@@ -935,6 +955,9 @@ export class GameEngine {
       activeAppliances: Array.from(this.activeAppliances),
       worldFeedbackEvents: this.worldFeedbackEvents.map((e) => ({ ...e })),
       relationships: this.getSortedRelationships(),
+      hospitalDoctor: this.hospitalDoctor
+        ? { ...this.hospitalDoctor, appearance: { ...this.hospitalDoctor.appearance } }
+        : null,
     };
   }
 
@@ -1946,6 +1969,28 @@ export class GameEngine {
       return false;
     }
 
+    if (this.activeDialogue.npcId === HOSPITAL_DOCTOR_NPC_ID) {
+      if (optionId === 'hospital:ask_advice') {
+        const advice = buildDiagnosisFollowUp(this.lastHospitalCollapseCause ?? 'health_failure');
+        this.activeDialogue = {
+          ...this.activeDialogue,
+          npcText: advice,
+          turn: this.activeDialogue.turn + 1,
+          options: [
+            {
+              id: 'hospital:discharge',
+              label: 'Obrigado, doutor. Já consigo levantar.',
+              tone: 'farewell',
+              topic: 'farewell',
+            },
+          ],
+        };
+        return true;
+      }
+      this.closeDialogue();
+      return true;
+    }
+
     const entry = this.npcManager.getNpcById(this.activeDialogue.npcId);
     if (!entry) {
       this.closeDialogue();
@@ -2060,6 +2105,21 @@ export class GameEngine {
     this.activeDialogue = null;
     this.dialogueContext = null;
     this.dialogueUsedTopics.clear();
+    if (npcId === HOSPITAL_DOCTOR_NPC_ID) {
+      this.player.consciousness = 'awake';
+      this.player.posture = 'standing';
+      if (this.hospitalBedsideTile) {
+        this.player.x = this.hospitalBedsideTile.tx;
+        this.player.y = this.hospitalBedsideTile.ty;
+        this.player.tileX = this.hospitalBedsideTile.tx;
+        this.player.tileY = this.hospitalBedsideTile.ty;
+      }
+      this.hospitalDoctor = null;
+      this.hospitalBedsideTile = null;
+      this.recomputeVisibility();
+      this.pushLog('Você levantou da maca e recebeu alta do Hospital Saúde Vital.');
+      return;
+    }
     this.npcManager.setTalking(npcId, false);
   }
 
@@ -3330,26 +3390,185 @@ export class GameEngine {
     }
   }
 
-  private checkPermadeath(): void {
+  private isInsideLockedHome(): boolean {
+    if (this.player.currentBuildingId === null || this.lockedDoors.size === 0) {
+      return false;
+    }
+    const home = this.world.getFixedWorldData().buildings.find((b) => b.kind === 'player_home');
+    if (!home || this.player.currentBuildingId !== home.id) {
+      return false;
+    }
+    // Check if the front door of player_home is currently locked
+    const frontEdgeKey = getEdgeKeyBetween(
+      home.doorTile.tx,
+      home.doorTile.ty,
+      home.doorTile.tx,
+      home.doorTile.ty - 1,
+    );
+    return frontEdgeKey !== null && this.lockedDoors.has(frontEdgeKey);
+  }
+
+  private triggerHospitalRescue(cause: CollapseCause): void {
+    const fixed = this.world.getFixedWorldData();
+    const clinic = fixed.buildings.find((b) => b.kind === 'clinic');
+    if (!clinic) {
+      this.triggerPermadeath(
+        cause === 'starvation'
+          ? 'starvation'
+          : cause === 'exhaustion'
+            ? 'exhaustion'
+            : cause === 'combat_injury'
+              ? 'npc_attack'
+              : 'health_failure',
+      );
+      return;
+    }
+
+    // Advance clock 4..6 hours deterministically for rescue transport & treatment
+    const extraHours = 4 + (hashSeed(`${this.world.seed}:rescue:${this.clock.day}:${this.clock.hour}`) % 3);
+    this.clock = advanceClock(this.clock, extraHours * 60);
+    this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
+
+    // Find medical_bed inside the Hospital
+    const bed = fixed.furniture.find(
+      (f) => f.buildingId === clinic.id && f.kind === 'medical_bed',
+    );
+    const bedTx = bed ? bed.tx : clinic.minTx;
+    const bedTy = bed ? bed.ty : clinic.minTy;
+    const bedsideTx = Math.min(clinic.maxTx, bedTx + 1);
+    const bedsideTy = bedTy;
+    const doctorTx = bedsideTx;
+    const doctorTy = Math.min(clinic.maxTy, bedTy + 1);
+
+    // Exit car if driving, cancel actions/events, position player lying on the hospital bed
+    if (this.car.inCar) {
+      this.car.inCar = false;
+      this.car.speed = 0;
+      this.car.vx = 0;
+      this.car.vy = 0;
+    }
+    this.activeEvent = null;
+    this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
+    this.player.path = [];
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = null;
+    this.player.pendingBoardCar = false;
+    this.player.activeAction = null;
+    this.player.insidePoiId = null;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.player.gait = 'idle';
+    this.player.posture = 'lying';
+    this.player.consciousness = 'hospital_recovery';
+    this.player.x = bedTx;
+    this.player.y = bedTy;
+    this.player.tileX = bedTx;
+    this.player.tileY = bedTy;
+    this.player.facingAngle = Math.PI / 2;
+    this.player.lookAngle = Math.PI / 2;
+    this.player.facingX = 0;
+    this.player.facingY = 1;
+    this.player.facingDir = 'SW';
+    this.player.currentBuildingId = clinic.id;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.vehicleInput = createNeutralVehicleInput();
+
+    // Stabilize vitals and treat all injuries
+    const hadInjuries = this.player.injuries.length > 0;
+    this.player.injuries = [];
+    this.player.limpFactor = 0;
+    this.player.needs.health = 42;
+    this.player.needs.energy = Math.max(this.player.needs.energy, 35);
+    this.player.needs.hunger = Math.max(this.player.needs.hunger, 30);
+
+    // Symbolic fee (or free public care if out of money — zero soft-lock)
+    const feeCharged =
+      this.player.needs.money >= HOSPITAL_FEE
+        ? HOSPITAL_FEE
+        : Math.max(0, Math.floor(this.player.needs.money));
+    if (feeCharged > 0) {
+      this.player.needs.money = Math.max(0, this.player.needs.money - feeCharged);
+    }
+
+    const doctorName = pickDoctorName(this.world.seed, this.clock.day);
+    this.lastHospitalCollapseCause = cause;
+    this.hospitalBedsideTile = { tx: bedsideTx, ty: bedsideTy };
+    this.hospitalDoctor = {
+      id: HOSPITAL_DOCTOR_NPC_ID,
+      name: doctorName,
+      x: doctorTx,
+      y: doctorTy,
+      facingAngle: Math.atan2(bedTy - doctorTy, bedTx - doctorTx),
+      appearance: { ...DOCTOR_APPEARANCE },
+    };
+
+    // Light up the clinic room and update visibility
+    this.litRooms.add(`${clinic.id}:clinic_room`);
+    this.recomputeVisibility();
+
+    this.activeDialogue = createHospitalDoctorDialogue(doctorName, cause, feeCharged, hadInjuries);
+    this.pushLog(
+      `Você desmaiou e foi socorrido por moradores até o Hospital Saúde Vital (${doctorName} cuidou de você).`,
+    );
+  }
+
+  private checkPermadeath(allowHospitalRescue = true): void {
     if (this.status === 'dead') {
       return;
     }
 
-    let cause: DeathCause | null = null;
     if (this.clock.ageYears >= MAX_AGE_YEARS) {
-      cause = 'old_age';
-    } else if (this.player.needs.health <= 0) {
-      if (this.player.needs.hunger <= 0) {
-        cause = 'starvation';
-      } else if (this.player.needs.energy <= 0) {
-        cause = 'exhaustion';
-      } else {
-        cause = 'health_failure';
-      }
+      this.triggerPermadeath('old_age');
+      return;
     }
 
-    if (cause) {
-      this.triggerPermadeath(cause);
+    const health = this.player.needs.health;
+    if (health > FAINT_HEALTH_THRESHOLD) {
+      return;
+    }
+
+    const hasBleeding = this.player.injuries.some((i) => i.kind === 'bleeding' && !i.treated);
+    const hasInjuries = this.player.injuries.length > 0;
+    const collapseCause: CollapseCause =
+      hasBleeding
+        ? 'bleeding'
+        : this.player.needs.hunger <= 0
+          ? 'starvation'
+          : this.player.needs.energy <= 0
+            ? 'exhaustion'
+            : hasInjuries
+              ? 'combat_injury'
+              : 'health_failure';
+
+    if (
+      allowHospitalRescue &&
+      this.player.consciousness === 'awake' &&
+      !this.isInsideLockedHome() &&
+      this.npcManager.hasNearbyConsciousNpc(
+        this.player.x,
+        this.player.y,
+        HOSPITAL_RESCUE_NPC_RADIUS,
+        true,
+      )
+    ) {
+      this.triggerHospitalRescue(collapseCause);
+      return;
+    }
+
+    if (health <= 0) {
+      const deathCause: DeathCause =
+        this.player.needs.hunger <= 0
+          ? 'starvation'
+          : this.player.needs.energy <= 0
+            ? 'exhaustion'
+            : hasInjuries
+              ? 'npc_attack'
+              : 'health_failure';
+      this.triggerPermadeath(deathCause);
     }
   }
 
@@ -4774,7 +4993,7 @@ export class GameEngine {
     const clamped = clampNeed(value);
     this.player.needs[need] = clamped;
     if (need === 'health' && clamped <= 0) {
-      this.checkPermadeath();
+      this.checkPermadeath(false);
     }
     return true;
   }
