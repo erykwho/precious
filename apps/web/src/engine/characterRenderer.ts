@@ -1,5 +1,11 @@
 import type { Graphics } from 'pixi.js';
-import type { NpcAppearance } from '@precious/core';
+import type {
+  BodyBuild,
+  FacialHairStyle,
+  GlassesStyle,
+  HairStyle,
+  NpcAppearance,
+} from '@precious/core';
 import {
   type CharacterPose,
   type CharacterPoseInput,
@@ -9,13 +15,18 @@ import {
 } from './characterMath';
 import { shadeHex } from './streetscapeRenderer';
 
-export type HairStyle = 'short' | 'parted' | 'bob' | 'bun';
+export type { HairStyle };
 
 export interface CharacterAppearance extends NpcAppearance {
   jacketHex?: number;
   shoeHex?: number;
   umbrellaHex?: number;
   hairStyle?: HairStyle;
+  bodyBuild?: BodyBuild;
+  heightScale?: number;
+  shoulderScale?: number;
+  facialHair?: FacialHairStyle;
+  glasses?: GlassesStyle;
 }
 
 export interface ArticulatedCharacterOptions {
@@ -360,6 +371,8 @@ function drawHead(
   skinHex: number,
   hairHex: number,
   hairStyle: HairStyle,
+  facialHair: FacialHairStyle = 'none',
+  glasses: GlassesStyle = 'none',
 ): void {
   const neckColor = shadeHex(skinHex, 0.86);
   const skinShadow = shadeHex(skinHex, 0.88);
@@ -380,9 +393,15 @@ function drawHead(
     );
   }
 
-  // Back hair volume (for bob/bun or when looking away)
+  // Back hair volume (for bob/bun/long/curly or when looking away)
   if (hairStyle === 'bob') {
     g.ellipse(pose.hairBack.sx, pose.hairBack.sy + 1.6 * pose.zScale, 5.4, 4.4).fill(hairDark);
+  } else if (hairStyle === 'long') {
+    g.ellipse(pose.hairBack.sx, pose.hairBack.sy + 3.4 * pose.zScale, 5.5, 5.8).fill(hairDark);
+  } else if (hairStyle === 'curly') {
+    g.circle(pose.hairBack.sx - 2.2, pose.hairBack.sy + 0.8 * pose.zScale, 3.2).fill(hairDark);
+    g.circle(pose.hairBack.sx + 2.2, pose.hairBack.sy + 0.8 * pose.zScale, 3.2).fill(hairDark);
+    g.circle(pose.hairBack.sx, pose.hairBack.sy - 0.8 * pose.zScale, 3.5).fill(hairDark);
   } else if (hairStyle === 'bun') {
     g.circle(pose.hairBack.sx, pose.hairBack.sy - 0.6 * pose.zScale, 2.5).fill(hairDark);
   }
@@ -395,12 +414,35 @@ function drawHead(
   // Subtle volumetric shadow crescent on right side of head
   g.ellipse(hx + 1.9, hy + 0.8, 2.8, 4.1).fill({ color: skinShadow, alpha: 0.45 });
 
-  // Eyes & subtle brow when head lookAngle faces camera (smooth fade with both yaw & top-down pitch)
+  // Eyes, facial hair & glasses when head lookAngle faces camera
   const pitchFaceVisibility = 1 - pose.topDownBlend * 0.85;
   if (pose.faceFacingCam >= 0.08 && pitchFaceVisibility > 0.12) {
     const eyeAlpha = Math.min(1, (pose.faceFacingCam - 0.08) / 0.32) * pitchFaceVisibility;
     const lEye = pose.leftEye;
     const rEye = pose.rightEye;
+    const midEyeX = (lEye.sx + rEye.sx) * 0.5;
+    const midEyeY = (lEye.sy + rEye.sy) * 0.5;
+
+    if (facialHair !== 'none') {
+      const chinY = midEyeY + 2.4 * pose.zScale;
+      if (facialHair === 'beard') {
+        g.ellipse(midEyeX, chinY + 0.4 * pose.zScale, 3.1, 2.1 * Math.max(0.45, pose.zScale)).fill({
+          color: hairDark,
+          alpha: eyeAlpha * 0.88,
+        });
+      } else if (facialHair === 'stubble') {
+        g.ellipse(midEyeX, chinY + 0.2 * pose.zScale, 2.7, 1.5 * Math.max(0.45, pose.zScale)).fill({
+          color: hairDark,
+          alpha: eyeAlpha * 0.38,
+        });
+      } else if (facialHair === 'mustache') {
+        g.ellipse(midEyeX, midEyeY + 1.65 * pose.zScale, 1.8, 0.55).fill({
+          color: hairDark,
+          alpha: eyeAlpha * 0.88,
+        });
+      }
+    }
+
     if (pose.isLying) {
       // Closed resting eyes
       g.moveTo(lEye.sx - 1.0, lEye.sy)
@@ -421,37 +463,81 @@ function drawHead(
         .lineTo(rEye.sx + 1.0, rEye.sy - 1.35 * pose.zScale)
         .stroke({ color: hairDark, width: 0.75, alpha: eyeAlpha * 0.72 });
     }
+
+    if (glasses !== 'none') {
+      const frameColor = 0x1e293b;
+      if (glasses === 'round') {
+        g.circle(lEye.sx, lEye.sy, 1.35).stroke({ color: frameColor, width: 0.65, alpha: eyeAlpha });
+        g.circle(rEye.sx, rEye.sy, 1.35).stroke({ color: frameColor, width: 0.65, alpha: eyeAlpha });
+      } else {
+        g.rect(lEye.sx - 1.4, lEye.sy - 1.15, 2.8, 2.3).stroke({
+          color: frameColor,
+          width: 0.65,
+          alpha: eyeAlpha,
+        });
+        g.rect(rEye.sx - 1.4, rEye.sy - 1.15, 2.8, 2.3).stroke({
+          color: frameColor,
+          width: 0.65,
+          alpha: eyeAlpha,
+        });
+      }
+      g.moveTo(lEye.sx + 1.3, lEye.sy)
+        .lineTo(rEye.sx - 1.3, rEye.sy)
+        .stroke({ color: frameColor, width: 0.6, alpha: eyeAlpha });
+    }
   }
+
+  if (hairStyle === 'bald') {
+    // Subtle sunlit scalp sheen for bald characters
+    g.ellipse(pose.hairCrown.sx - 1.1, pose.hairCrown.sy - 0.6 * pose.zScale, 2.2, 1.1).fill({
+      color: 0xffffff,
+      alpha: 0.22,
+    });
+    return;
+  }
+
+  const hairCapAlpha = hairStyle === 'buzz' ? 0.75 : 1;
 
   // Hair crown & directional cap (blends smoothly to full top-down crown with directional forehead cue at 90°)
   if (pose.topDownBlend > 0.55) {
-    // Top-down crown view: full circular hair crown + subtle skin nose/forehead cue along lookAngle
-    g.circle(hx, hy, 5.15).fill(hairHex);
+    g.circle(hx, hy, hairStyle === 'curly' ? 5.6 : 5.15).fill({
+      color: hairHex,
+      alpha: hairCapAlpha,
+    });
     g.ellipse(pose.hairCrown.sx - 0.8, pose.hairCrown.sy - 0.6, 3.1, 2.2).fill({
       color: hairHighlight,
       alpha: 0.42,
     });
-    // Small directional brow/fringe highlight showing look direction from directly above
     g.circle(pose.hairFringe.sx, pose.hairFringe.sy, 1.85).fill({
       color: skinHex,
       alpha: 0.45 * pose.topDownBlend,
     });
   } else if (pose.faceFacingCam < 0.05) {
-    // Facing away from camera: full back hair coverage
-    g.circle(hx, hy - 0.4 * pose.zScale, 5.25).fill(hairHex);
+    g.circle(hx, hy - 0.4 * pose.zScale, hairStyle === 'curly' ? 5.7 : 5.25).fill({
+      color: hairHex,
+      alpha: hairCapAlpha,
+    });
     g.ellipse(pose.hairCrown.sx - 0.6, pose.hairCrown.sy, 3.6, 1.9 + pose.topDownBlend * 1.4).fill({
       color: hairHighlight,
       alpha: 0.45,
     });
   } else {
-    // Top hair cap + sideburns/fringe oriented by lookAngle
-    const capRy = 3.1 + pose.topDownBlend * 1.9;
-    g.ellipse(pose.hairCrown.sx, pose.hairCrown.sy + 0.4 * pose.zScale, 5.25, capRy).fill(hairHex);
-    if (hairStyle === 'parted' || hairStyle === 'bob') {
+    const capRy = (hairStyle === 'buzz' ? 2.4 : 3.1) + pose.topDownBlend * 1.9;
+    g.ellipse(
+      pose.hairCrown.sx,
+      pose.hairCrown.sy + 0.4 * pose.zScale,
+      hairStyle === 'curly' ? 5.7 : 5.25,
+      capRy,
+    ).fill({ color: hairHex, alpha: hairCapAlpha });
+    if (hairStyle === 'parted' || hairStyle === 'bob' || hairStyle === 'long') {
       g.ellipse(pose.hairFringe.sx, pose.hairFringe.sy + 0.6 * pose.zScale, 3.2, 1.5).fill(hairHex);
     }
-    // Sunlit hair highlight
-    g.ellipse(pose.hairCrown.sx - 1.2, pose.hairCrown.sy - 0.6 * pose.zScale, 2.6, 1.2 + pose.topDownBlend * 0.8).fill({
+    g.ellipse(
+      pose.hairCrown.sx - 1.2,
+      pose.hairCrown.sy - 0.6 * pose.zScale,
+      2.6,
+      1.2 + pose.topDownBlend * 0.8,
+    ).fill({
       color: hairHighlight,
       alpha: 0.42,
     });
@@ -622,7 +708,15 @@ export function drawArticulatedCharacter(
         drawTorso(g, pose, shirtHex, jacketHex, accentHex);
         break;
       case 'head':
-        drawHead(g, pose, skinHex, hairHex, hairStyle);
+        drawHead(
+          g,
+          pose,
+          skinHex,
+          hairHex,
+          hairStyle,
+          appearance.facialHair ?? 'none',
+          appearance.glasses ?? 'none',
+        );
         break;
       case 'bag':
         drawShoppingBag(g, pose);
@@ -648,11 +742,15 @@ export function updateArticulatedCharacter(
   input: CharacterPoseInput,
   options: ArticulatedCharacterOptions,
 ): boolean {
-  const poseKey = computeCharacterPoseKey(input);
+  const sx = appearance.shoulderScale ? 0.5 + appearance.shoulderScale * 0.5 : 1;
+  const sy = appearance.heightScale ?? 1;
+  const appearanceKey = `${appearance.skinHex}:${appearance.hairHex}:${appearance.hairStyle ?? ''}:${appearance.facialHair ?? ''}:${appearance.glasses ?? ''}:${appearance.shirtHex}:${sx.toFixed(2)}:${sy.toFixed(2)}`;
+  const poseKey = `${computeCharacterPoseKey(input)}|${appearanceKey}`;
   if (poseKey === state.lastPoseKey) {
     return false;
   }
   state.lastPoseKey = poseKey;
+  state.graphics.scale.set(sx, sy);
   const pose = computeCharacterPose(input);
   drawArticulatedCharacter(state.graphics, appearance, pose, options);
   return true;

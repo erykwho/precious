@@ -1,4 +1,5 @@
 import { GameSpeed } from '../clock/clock.js';
+import { PlayerAppearance } from '../entities/appearance.js';
 import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
 import { InventorySlot } from '../inventory/items.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
@@ -19,6 +20,7 @@ export interface SavedLifeState {
   playerFacingAngle?: number;
   facingX?: number;
   facingY?: number;
+  playerAppearance?: PlayerAppearance;
   needs: Needs;
   stepsTaken: number;
   eventRollCounter?: number;

@@ -9,6 +9,13 @@ import {
   isValidGameSpeed,
 } from '../clock/clock.js';
 import {
+  PlayerAppearance,
+  computeAgeMovementFactor,
+  computeAgedAppearance,
+  generatePlayerAppearance,
+  sanitizePlayerAppearance,
+} from '../entities/appearance.js';
+import {
   ActionKind,
   ActiveAction,
   ActiveFoodMenu,
@@ -269,6 +276,7 @@ export class GameEngine {
   private speed: GameSpeed;
   private clock: GameClock;
   private weather: WeatherState;
+  private basePlayerAppearance: PlayerAppearance;
   private player: PlayerState;
   private car: CarState;
   private visibleTiles: Set<string>;
@@ -337,6 +345,7 @@ export class GameEngine {
       : this.world.findNearestSafeRoadTile(6, 12);
 
     const initialLoc = createLocomotionState(-Math.PI / 2);
+    this.basePlayerAppearance = generatePlayerAppearance(options.seed);
     this.player = {
       x: initialSpawn.tx,
       y: initialSpawn.ty,
@@ -347,6 +356,7 @@ export class GameEngine {
       facingDir: 'NE',
       ...initialLoc,
       posture: 'standing',
+      appearance: computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears),
       currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -592,6 +602,7 @@ export class GameEngine {
       restoredLoc.gait = 'seated';
     }
 
+    engine.basePlayerAppearance = sanitizePlayerAppearance(saved.playerAppearance, saved.seed);
     engine.player = {
       x: playerX,
       y: playerY,
@@ -605,6 +616,7 @@ export class GameEngine {
       ),
       ...restoredLoc,
       posture: inCar ? 'seated' : 'standing',
+      appearance: computeAgedAppearance(engine.basePlayerAppearance, engine.clock.ageYears),
       currentBuildingId: building?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -714,6 +726,7 @@ export class GameEngine {
       playerFacingAngle: this.player.facingAngle,
       facingX: this.player.facingX,
       facingY: this.player.facingY,
+      playerAppearance: { ...this.basePlayerAppearance },
       needs: { ...this.player.needs },
       stepsTaken: this.player.stepsTaken,
       eventRollCounter: this.eventRollCounter,
@@ -2819,14 +2832,17 @@ export class GameEngine {
     let isSprinting = false;
     const isIndoors = this.player.currentBuildingId !== null;
 
+    const ageSpeedFactor = computeAgeMovementFactor(this.clock.ageYears);
+    this.player.appearance = computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears);
+
     if (hasManualInput) {
       isSprinting =
         this.playerMoveInput.sprint && this.player.needs.energy > LOW_ENERGY_SPRINT_THRESHOLD;
-      const baseManualSpeed = isSprinting
+      const baseManualSpeed = (isSprinting
         ? PLAYER_SPRINT_SPEED
         : isIndoors || manualMag <= 0.65
           ? PLAYER_WALK_SPEED
-          : PLAYER_JOG_SPEED;
+          : PLAYER_JOG_SPEED) * ageSpeedFactor;
       const dirX = this.playerMoveInput.dx / manualMag;
       const dirY = this.playerMoveInput.dy / manualMag;
       const speedScale = manualMag <= 0.65 ? Math.min(1, manualMag / 0.65) : Math.min(1, manualMag);
@@ -3110,6 +3126,7 @@ export class GameEngine {
       finalMoney: Math.round(this.player.needs.money),
       stepsTaken: this.player.stepsTaken,
       causeOfDeath: cause,
+      appearance: { ...this.basePlayerAppearance },
     };
     this.pushLog('Fim da vida. Sua história foi registrada.');
   }
