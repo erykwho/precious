@@ -65,11 +65,14 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - **Mercado (`market` / `market_building`)**: prédio comercial multi-cômodo **entrável** (`4×4`) presente nas 3 cidades (*Mercado da Esquina*, *Mercado do Porto* e *Empório da Serra*) com área de loja, depósito, prateleiras e caixa registradora. O jogador pode abrir o menu de compras tanto tocando no POI/entrada quanto entrando na loja e tocando no caixa registradora (`cash_register`).
 - O jogador precisa estar na porta do prédio, dentro do estabelecimento ou adjacente ao móvel para executar sua ação (ao tocar em um destino distante, o personagem caminha até lá automaticamente e interage ao chegar).
 
-### INV-BIZ-04: Permadeath (Roguelike de Vida Real)
-- Quando `health <= 0` (ou ao atingir a expectativa máxima de vida configurada para a run), o status da vida transita **irreversivelmente** para `'dead'`.
+### INV-BIZ-04: Desmaio em Saúde Crítica, Resgate Hospitalar e Permadeath (Roguelike de Vida Real)
+- Ao atingir **saúde crítica (`health <= 5`)** enquanto consciente:
+  - Se houver **ao menos um NPC consciente e não-hostil por perto** (raio `<= 14` tiles) e o jogador não estiver trancado dentro de casa (`isInsideLockedHome() === false`), o personagem **desmaia** e é socorrido até o **Hospital Saúde Vital** (`7×5` em Porto Sol com 2 leitos `medical_bed`).
+  - O relógio avança deterministicamente (`4–6` horas), os ferimentos são tratados, a saúde é estabilizada (`42%`), cobra-se taxa simbólica (`$25`, ou gratuito se sem saldo — zero soft-lock), o jogador acorda **deitado na maca (`posture = 'lying'`)** e o **Médico Plantonista** (`hospitalDoctor`) inicia automaticamente diálogo explicando o diagnóstico real (`starvation`, `exhaustion`, `bleeding`, `combat_injury`, `health_failure`) antes da alta.
+  - Se o personagem chegar a `health <= 0` **completamente sozinho** (sem NPCs por perto ou trancado em casa), ou atingir a expectativa máxima de vida (`MAX_AGE_YEARS`), o status transita **irreversivelmente** para `'dead'`.
 - Ao morrer:
   - A causa da morte é registrada (`'starvation'`, `'exhaustion'`, `'old_age'`, `'health_failure'`, `'npc_attack'`).
-  - Um resumo imutável (`LifeSummary`) é gerado com seed, dias vividos, idade final, dinheiro acumulado, passos dados e causa da morte.
+  - Um resumo imutável (`LifeSummary`) é gerado com seed, dias vividos, idade final, dinheiro acumulado, passos dados, aparência e causa da morte.
   - Nenhuma ação de movimento, trabalho ou cura altera o estado de uma vida com status `'dead'`.
   - O jogador só pode prosseguir iniciando uma **Nova Vida** (nova run com nova seed).
 
@@ -279,6 +282,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-12 | PR 1.1 | Sistema de **Colisão Sub-Tile por Formato Real (`INV-BIZ-12`)**: catálogo `colliders.ts` (`circle`/`aabb`/`capsule`) + grids O(1) `furnitureGrid`/`parkedVehicleGrid` em `fixedWorld.ts`, bloqueio físico de props urbanos finos (postes, hidrantes, lixeiras, caixas de correio, semáforos, placas), móveis e veículos estacionados, além de colisão do jogador a pé com seu carro, tráfego e corpos de NPCs. |
 | 2026-12-12 | PR 1.2 | **Características Físicas Procedurais por Nova Vida e Envelhecimento Visual (`INV-BIZ-16`)**: `appearance.ts` determinístico por seed (pele, 8 estilos de cabelo, porte físico/altura, barba, óculos e roupas), envelhecimento grisalho/velocidade por idade, renderização articulada atualizada em `characterRenderer.ts` e mini-retrato SVG no `MemorialModal`. |
 | 2026-12-12 | PR 2.1 | **Armas Brancas, Ferimentos Corporais e Combate com NPCs (`INV-BIZ-17`)**: 4 armas brancas equipáveis (`pocket_knife`, `kitchen_knife`, `iron_pipe`, `baseball_bat`), sistema `injuries.ts` (contusão/corte/sangramento/trauma, mancada e tratamento com curativos), combate mobile-first (`melee_attack` + botão tátil), revide/fuga/incapacitação de NPCs por perfil e memórias permanentes de agressão/testemunha. |
+| 2026-12-12 | PR 3.1 | **Desmaio em Saúde Crítica, Hospital Expandido e Médico Plantonista (`INV-BIZ-04`)**: expansão de `clinic` para *Hospital Saúde Vital* (`7×5` com 2 leitos `medical_bed`), `hospital.ts` com resgate automático quando há NPCs próximos (acordando deitado na maca com diagnóstico médico contextual e taxa simbólica anti-soft-lock), renderização do Médico ao lado da maca e permadeath preservado ao colapsar sozinho. |
 
 
 

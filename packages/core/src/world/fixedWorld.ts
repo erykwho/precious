@@ -933,16 +933,16 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
-  // 5. Clínica Saúde Vital (Porto Sol): (250..254, 24..27), door at (252, 28)
+  // 5. Hospital Saúde Vital (Porto Sol): (249..255, 23..27), door at (252, 28)
   stampCommercialBuilding({
     originTx: 0,
     originTy: 0,
-    slotLocalX: 250,
-    slotLocalY: 24,
+    slotLocalX: 249,
+    slotLocalY: 23,
     kind: 'clinic',
-    name: 'Clínica Saúde Vital',
-    width: 5,
-    height: 4,
+    name: 'Hospital Saúde Vital',
+    width: 7,
+    height: 5,
     cityId: 'porto_sol',
     gridWidth: WORLD_SIZE_TILES,
     tiles,

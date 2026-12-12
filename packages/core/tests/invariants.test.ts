@@ -250,9 +250,13 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
 });
 
 describe('INV-BIZ-04: Permadeath and irreversible dead state', () => {
-  it('transitions irreversibly to dead when health reaches 0 from starvation', () => {
+  it('transitions irreversibly to dead when health reaches 0 from starvation while alone', () => {
     const engine = new GameEngine({ seed: 'permadeath-starve', enableRandomEvents: false });
     const saved = engine.serialize();
+    saved.playerX = 110;
+    saved.playerY = 110;
+    saved.tileX = 110;
+    saved.tileY = 110;
     saved.needs.hunger = 0;
     saved.needs.health = 2;
     const dying = GameEngine.deserialize(saved, { enableRandomEvents: false });

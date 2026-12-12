@@ -1,5 +1,6 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
+import { HospitalDoctorSnapshot, PlayerConsciousness } from '../health/hospital.js';
 import { BodyInjury } from '../health/injuries.js';
 import { FoodItemId, InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
@@ -174,6 +175,8 @@ export interface PlayerState {
   lateralLean: number;
   /** M5 character posture for articulated rendering */
   posture?: PlayerPosture;
+  /** Consciousness state for fainting & hospital recovery (INV-BIZ-04) */
+  consciousness: PlayerConsciousness;
   /** Procedural physical appearance for this life, progressively aged with clock.age (INV-BIZ-16) */
   appearance: PlayerAppearance;
   /** Currently equipped melee weapon from inventory, or null */
@@ -355,4 +358,6 @@ export interface GameSnapshot {
   activeAppliances: string[];
   worldFeedbackEvents: WorldFeedbackEvent[];
   relationships: NpcRelationshipMemory[];
+  /** Resident hospital doctor standing beside the player's bed during hospital recovery */
+  hospitalDoctor: HospitalDoctorSnapshot | null;
 }
