@@ -81,4 +81,46 @@ describe('INV-BIZ-13: NPC Memory & Relationships', () => {
     expect(after.relationships[0]!.tier).toBe('desconfiado');
     expect(after.relationships[0]!.memories.some((m) => m.kind === 'rude')).toBe(true);
   });
+
+  it('supports hidden NPC gift tastes, daily diminishing returns, absence decay, and subjective impressions', async () => {
+    const {
+      applyAbsenceDecay,
+      computeGiftReaction,
+      computeScaledDialogueDelta,
+      deriveNpcTastes,
+      getSubjectiveImpression,
+    } = await import('../src/index.js');
+
+    const tastes = deriveNpcTastes('npc_0001');
+    expect(tastes.likedCategory).not.toBe(tastes.dislikedCategory);
+
+    const loved = computeGiftReaction('npc_0001', tastes.likedCategory);
+    expect(loved.delta).toBe(20);
+    expect(loved.sentiment).toBe('loved');
+    expect(loved.traitNote).toBeDefined();
+
+    const disliked = computeGiftReaction('npc_0001', tastes.dislikedCategory);
+    expect(disliked.delta).toBeLessThan(0);
+    expect(disliked.sentiment).toBe('disliked');
+
+    const weaponGift = computeGiftReaction('npc_0001', 'weapon');
+    expect(weaponGift.delta).toBe(-18);
+
+    // Same-day diminishing returns and absence decay
+    const engine = new GameEngine({ seed: 'subtle-rel-test', enableRandomEvents: false });
+    startDialogueWithFirstNpc(engine);
+    const snap = engine.getSnapshot();
+    const rec = { ...snap.relationships[0]!, affinity: 50, lastMetDay: 1, lastInteractionDay: 2, interactionsToday: 4 };
+    const fullDelta = computeScaledDialogueDelta({ ...rec, interactionsToday: 0 }, 8, 2, 'neutral');
+    const diminishedDelta = computeScaledDialogueDelta(rec, 8, 2, 'neutral');
+    expect(diminishedDelta).toBeLessThan(fullDelta);
+
+    const decayed = applyAbsenceDecay(rec, 10);
+    expect(decayed).toBeLessThan(0);
+    expect(rec.affinity).toBeGreaterThanOrEqual(5);
+
+    const impression = getSubjectiveImpression(rec);
+    expect(impression.length).toBeGreaterThan(10);
+    expect(impression).not.toMatch(/[+-]\d+/);
+  });
 });

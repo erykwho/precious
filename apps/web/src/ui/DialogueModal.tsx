@@ -21,17 +21,19 @@ export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueMod
           <div className="dialogue-identity">
             <div className="dialogue-name-row">
               <strong className="dialogue-name">{dialogue.npcName}</strong>
-              <span className="dialogue-badge">{dialogue.npcProfileLabel}</span>
-              {rel && (
-                <span className={`rel-tier-badge rel-tier-${rel.tier}`}>
-                  {rel.tierLabel} {rel.affinity >= 0 ? `+${rel.affinity}` : rel.affinity}
-                </span>
-              )}
             </div>
             <p className="dialogue-meta">
               {dialogue.npcAge}a · {dialogue.npcOccupation}
               {rel && rel.meetingsCount > 1 ? ` · ${rel.meetingsCount} encontros` : ''}
             </p>
+            {rel?.impression && (
+              <p
+                className="dialogue-meta"
+                style={{ fontStyle: 'italic', opacity: 0.82, marginTop: '2px' }}
+              >
+                {rel.impression}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -52,7 +54,7 @@ export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueMod
             <button
               key={opt.id}
               type="button"
-              className={`choice-btn dialogue-choice dialogue-tone-${opt.tone}`}
+              className="choice-btn dialogue-choice"
               onClick={() => onSelectOption(opt.id)}
             >
               <span className="choice-label">{opt.label}</span>
