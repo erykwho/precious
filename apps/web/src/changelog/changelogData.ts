@@ -5,9 +5,24 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.5.0';
+export const APP_VERSION = '2.6.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.6.0',
+    date: '12/12/2026',
+    title: 'Grande Atualização de Imersão: Relações Sutis, Hospital, Armas Brancas, Colisão Real e Áudio',
+    highlights: [
+      'Relacionamentos menos óbvios: números de afinidade, barras de progresso, perfil psicológico e cores de tom foram removidos dos diálogos e do diário. Cada morador possui gostos/desgostos ocultos, humor diário influenciado pelo clima, decaimento natural por ausência e impressões subjetivas qualitativas.',
+      'Linguagem corporal viva no mapa: amigos acenam ao avistar você na rua, conhecidos cumprimentam e moradores reagem com tensão ou recuo ao ver você armado ou após agressões.',
+      'Colisão sub-tile por formato real: postes, hidrantes, lixeiras, caixas de correio, semáforos, placas, troncos de árvores, móveis e carros estacionados agora têm colisores físicos ajustados, e o personagem a pé colide fisicamente com seu carro, carros de tráfego e corpos de NPCs.',
+      'Armas brancas e sistema de ferimentos: 4 armas equipáveis (Canivete, Faca de Cozinha, Barra de Ferro e Taco de Beisebol) com controles mobile-first, lesões corporais (contusão, corte, sangramento e trauma) que causam mancada e exigem curativos, além de reação por perfil dos NPCs (fuga, revide ou desacordo) e testemunhas.',
+      'Desmaio em saúde crítica e Hospital Saúde Vital: chegar à saúde crítica (<= 5%) não mata mais instantaneamente se houver moradores por perto — você desmaia e acorda deitado na maca do Hospital (ampliado para 7×5 com 2 leitos) com o Médico Plantonista explicando seu diagnóstico. Colapsar completamente sozinho ou trancado em casa mantém a morte permanente.',
+      'Aparência física única por Nova Vida e envelhecimento progressivo: cada nova vida nasce deterministicamente com pele, 8 estilos de cabelo, porte físico, altura, barba/bigode, óculos e vestuário próprios, com cabelos grisalhos progressivos na maturidade e mini-retrato no Memorial.',
+      'Soundscape e áudio procedural offline-first (Web Audio API): passos sincronizados à passada, chuva abafada em interiores, portas, buzina, golpes e batimento cardíaco em saúde crítica, com opção de ativar/silenciar nas Configurações.',
+      'Exposição climática e custos semanais: ficar na chuva/tempestade encharca o personagem e pode causar resfriado (curável com descanso ou vitaminas), e contas semanais da casa ($45 a cada 7 dias) trazem peso econômico realista sem soft-lock.',
+    ],
+  },
   {
     version: '2.5.0',
     date: '11/12/2026',
