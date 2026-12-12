@@ -7,6 +7,7 @@ import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, TileCoord } from '../world/types.js';
+import { PlayerAppearance } from './appearance.js';
 
 export interface Needs {
   /** [0, 100] */
@@ -30,6 +31,8 @@ export interface LifeSummary {
   finalMoney: number;
   stepsTaken: number;
   causeOfDeath: DeathCause;
+  /** Physical appearance of the character during this life (INV-BIZ-16) */
+  appearance?: PlayerAppearance;
 }
 
 export type ActionKind = PoiKind | 'bed' | 'fridge';
@@ -168,6 +171,8 @@ export interface PlayerState {
   lateralLean: number;
   /** M5 character posture for articulated rendering */
   posture?: PlayerPosture;
+  /** Procedural physical appearance for this life, progressively aged with clock.age (INV-BIZ-16) */
+  appearance: PlayerAppearance;
   /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
   /** Non-null when inside a commercial building without interior view (work/market) */

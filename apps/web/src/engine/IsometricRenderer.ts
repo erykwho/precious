@@ -3433,7 +3433,7 @@ export class IsometricRenderer {
     if (playerVisible) {
       updateArticulatedCharacter(
         this.playerCharState,
-        PLAYER_APPEARANCE,
+        snapshot.player.appearance ?? PLAYER_APPEARANCE,
         {
           facingAngle: snapshot.player.facingAngle,
           lookAngle: snapshot.player.lookAngle,
