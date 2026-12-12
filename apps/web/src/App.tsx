@@ -25,6 +25,7 @@ import { DrivingControls } from './ui/DrivingControls';
 import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
+import { ProceduralSoundEngine } from './audio/soundEngine';
 import { InventoryModal } from './ui/InventoryModal';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
 
@@ -91,9 +92,26 @@ export function App() {
 
   const [minimapVisible, setMinimapVisible] = useState<boolean>(() => loadUiPref('minimapVisible'));
   const [showLogs, setShowLogs] = useState<boolean>(() => loadUiPref('showLogs'));
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadUiPref('soundEnabled'));
   const [devMode, setDevMode] = useState<boolean>(() => loadUiPref('devMode'));
+  const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
+
+  useEffect(() => {
+    const audio = new ProceduralSoundEngine();
+    audio.setEnabled(loadUiPref('soundEnabled'));
+    soundEngineRef.current = audio;
+    const onGesture = () => audio.unlock();
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+      audio.destroy();
+      soundEngineRef.current = null;
+    };
+  }, []);
 
   const publishSnapshot = useCallback((next: GameSnapshot) => {
     lastPublishedSpeedRef.current = next.speed;
@@ -120,6 +138,18 @@ export function App() {
     setShowLogs((prev) => {
       const next = !prev;
       saveUiPref('showLogs', next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveUiPref('soundEnabled', next);
+      soundEngineRef.current?.setEnabled(next);
+      if (next) {
+        soundEngineRef.current?.unlock();
+      }
       return next;
     });
   }, []);
@@ -405,6 +435,7 @@ export function App() {
             currentEngine.getVisibleChunks(chunkRadius, camCenter.tx, camCenter.ty),
             dt,
           );
+          soundEngineRef.current?.sync(current, dt);
 
           if (
             current.status === 'dead' &&
@@ -1180,6 +1211,7 @@ export function App() {
           <SettingsModal
             minimapVisible={minimapVisible}
             showLogs={showLogs}
+            soundEnabled={soundEnabled}
             devMode={devMode}
             devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
             carHealth={snapshot?.carHealth ?? 100}
@@ -1191,6 +1223,7 @@ export function App() {
             updatingApp={updatingApp}
             onToggleMinimap={handleToggleMinimap}
             onToggleLogs={handleToggleLogs}
+            onToggleSound={handleToggleSound}
             onToggleDevMode={handleToggleDevMode}
             onDevAddMoney={handleDevAddMoney}
             onDevSetNeed={handleDevSetNeed}

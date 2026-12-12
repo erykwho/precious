@@ -192,16 +192,19 @@ describe('uiPrefsStorage', () => {
       minimapVisible: true,
       showLogs: true,
       devMode: false,
+      soundEnabled: true,
     });
 
     expect(saveUiPref('minimapVisible', false, store)).toBe(true);
     expect(saveUiPref('showLogs', false, store)).toBe(true);
     expect(saveUiPref('devMode', true, store)).toBe(true);
+    expect(saveUiPref('soundEnabled', false, store)).toBe(true);
 
     expect(loadUiPrefs(store)).toEqual({
       minimapVisible: false,
       showLogs: false,
       devMode: true,
+      soundEnabled: false,
     });
   });
 
@@ -214,6 +217,7 @@ describe('uiPrefsStorage', () => {
       minimapVisible: true,
       showLogs: true,
       devMode: false,
+      soundEnabled: true,
     });
   });
 
@@ -226,6 +230,7 @@ describe('uiPrefsStorage', () => {
         minimapVisible: true,
         showLogs: true,
         devMode: false,
+        soundEnabled: true,
       });
       expect(saveUiPref('devMode', true)).toBe(false);
     });

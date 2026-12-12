@@ -4,6 +4,7 @@ import { APP_VERSION } from '../changelog/changelogData';
 interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
+  soundEnabled?: boolean;
   devMode: boolean;
   devInfiniteFuel: boolean;
   carHealth: number;
@@ -15,6 +16,7 @@ interface SettingsModalProps {
   updatingApp: boolean;
   onToggleMinimap: () => void;
   onToggleLogs: () => void;
+  onToggleSound?: () => void;
   onToggleDevMode: () => void;
   onDevAddMoney: (amount: number) => void;
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
@@ -47,6 +49,7 @@ const DEV_MONEY_PACKS: ReadonlyArray<{ label: string; amount: number }> = [
 export function SettingsModal({
   minimapVisible,
   showLogs,
+  soundEnabled = true,
   devMode,
   devInfiniteFuel,
   carHealth,
@@ -58,6 +61,7 @@ export function SettingsModal({
   updatingApp,
   onToggleMinimap,
   onToggleLogs,
+  onToggleSound,
   onToggleDevMode,
   onDevAddMoney,
   onDevSetNeed,
@@ -94,7 +98,7 @@ export function SettingsModal({
         </div>
 
         <div className="settings-section">
-          <div className="settings-section-title">Interface</div>
+          <div className="settings-section-title">Interface &amp; Áudio</div>
           <button type="button" className="settings-row" onClick={onToggleMinimap}>
             <span>📍 Mini Mapa</span>
             <span className={`settings-pill ${minimapVisible ? 'on' : 'off'}`}>
@@ -107,6 +111,14 @@ export function SettingsModal({
               {showLogs ? 'Visível' : 'Oculto'}
             </span>
           </button>
+          {onToggleSound && (
+            <button type="button" className="settings-row" onClick={onToggleSound}>
+              <span>🔊 Áudio Ambiente &amp; Efeitos</span>
+              <span className={`settings-pill ${soundEnabled ? 'on' : 'off'}`}>
+                {soundEnabled ? 'Ativo' : 'Mudo'}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="settings-section">
