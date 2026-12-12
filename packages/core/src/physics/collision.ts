@@ -9,6 +9,14 @@ import {
   isInteriorFloorTile,
   tileKey,
 } from '../world/types.js';
+import {
+  type PersonObstacleCollider,
+  type VehicleObstacleCollider,
+  type WorldObjectCollider,
+  getFurnitureCollider,
+  getParkedVehicleCollider,
+  getStreetPropCollider,
+} from './colliders.js';
 
 export const PERSON_COLLISION_RADIUS = 0.28;
 export const DOOR_AUTO_OPEN_RADIUS = 0.45;
@@ -25,6 +33,10 @@ export interface PersonCollisionOptions {
   radius?: number;
   /** Called when player approaches a 'door_closed' edge within DOOR_AUTO_OPEN_RADIUS */
   onAutoOpenDoor?: (key: string, tx: number, ty: number, side: EdgeSide) => void;
+  /** Active dynamic vehicles (player's car when on foot + nearby traffic vehicles) */
+  dynamicVehicles?: ReadonlyArray<VehicleObstacleCollider>;
+  /** Active dynamic human bodies (nearby NPCs) */
+  dynamicPersons?: ReadonlyArray<PersonObstacleCollider>;
 }
 
 export interface PersonCollisionResult {
@@ -40,6 +52,90 @@ export interface PersonCollisionResult {
 export interface VehicleCollisionResult {
   collided: boolean;
   impactSpeed: number;
+}
+
+interface CirclePushResult {
+  hit: boolean;
+  nx: number;
+  ny: number;
+  pen: number;
+}
+
+function resolveCircleVsColliderGeometry(
+  x: number,
+  y: number,
+  radius: number,
+  collider: WorldObjectCollider,
+  fallbackFromX: number,
+  fallbackFromY: number,
+): CirclePushResult {
+  if (collider.shape === 'circle') {
+    const dx = x - collider.cx;
+    const dy = y - collider.cy;
+    const minDist = radius + collider.radius;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= minDist * minDist) {
+      return { hit: false, nx: 0, ny: 0, pen: 0 };
+    }
+    if (distSq > 1e-8) {
+      const dist = Math.sqrt(distSq);
+      return { hit: true, nx: dx / dist, ny: dy / dist, pen: minDist - dist };
+    }
+    const fdx = fallbackFromX - collider.cx;
+    const fdy = fallbackFromY - collider.cy;
+    const fLen = Math.hypot(fdx, fdy);
+    if (fLen > 1e-6) {
+      return { hit: true, nx: fdx / fLen, ny: fdy / fLen, pen: minDist };
+    }
+    return { hit: true, nx: 1, ny: 0, pen: minDist };
+  }
+
+  if (collider.shape === 'aabb') {
+    const qx = clamp(x, collider.minX, collider.maxX);
+    const qy = clamp(y, collider.minY, collider.maxY);
+    const dx = x - qx;
+    const dy = y - qy;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= radius * radius) {
+      return { hit: false, nx: 0, ny: 0, pen: 0 };
+    }
+    if (distSq > 1e-8) {
+      const dist = Math.sqrt(distSq);
+      return { hit: true, nx: dx / dist, ny: dy / dist, pen: radius - dist };
+    }
+    const leftPen = x - collider.minX;
+    const rightPen = collider.maxX - x;
+    const topPen = y - collider.minY;
+    const botPen = collider.maxY - y;
+    const minPen = Math.min(leftPen, rightPen, topPen, botPen);
+    if (minPen === leftPen) return { hit: true, nx: -1, ny: 0, pen: leftPen + radius };
+    if (minPen === rightPen) return { hit: true, nx: 1, ny: 0, pen: rightPen + radius };
+    if (minPen === topPen) return { hit: true, nx: 0, ny: -1, pen: topPen + radius };
+    return { hit: true, nx: 0, ny: 1, pen: botPen + radius };
+  }
+
+  // Capsule collider (dual-endpoint segment + radius)
+  const seg = pointToSegmentClosest(x, y, collider.ax, collider.ay, collider.bx, collider.by);
+  const minDist = radius + collider.radius;
+  if (seg.distSq >= minDist * minDist) {
+    return { hit: false, nx: 0, ny: 0, pen: 0 };
+  }
+  if (seg.distSq > 1e-8) {
+    const dist = Math.sqrt(seg.distSq);
+    return {
+      hit: true,
+      nx: (x - seg.qx) / dist,
+      ny: (y - seg.qy) / dist,
+      pen: minDist - dist,
+    };
+  }
+  const fdx = fallbackFromX - seg.qx;
+  const fdy = fallbackFromY - seg.qy;
+  const fLen = Math.hypot(fdx, fdy);
+  if (fLen > 1e-6) {
+    return { hit: true, nx: fdx / fLen, ny: fdy / fLen, pen: minDist };
+  }
+  return { hit: true, nx: 1, ny: 0, pen: minDist };
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -155,77 +251,88 @@ export function resolvePersonWorldCollision(
       normalY -= 1;
     }
 
+    const fixed = getFixedWorld();
     const baseTx = Math.round(x);
     const baseTy = Math.round(y);
 
-    // Step C: Circle vs Non-Walkable Tile AABBs (with distance pre-filter before chunk lookup)
-    const reach = 0.5 + radius;
+    // Step C: Circle vs Sub-Tile Object Colliders (street props, furniture, parked vehicles)
+    // and Non-Walkable Terrain Tile AABBs (buildings, water, out-of-bounds)
+    const reach = 0.55 + radius;
     for (let ny = baseTy - 1; ny <= baseTy + 1; ny += 1) {
-      if (Math.abs(y - ny) >= reach) {
+      if (Math.abs(y - ny) >= reach + 0.35) {
         continue;
       }
       for (let nx = baseTx - 1; nx <= baseTx + 1; nx += 1) {
-        if (Math.abs(x - nx) >= reach) {
+        if (Math.abs(x - nx) >= reach + 0.35) {
           continue;
         }
-        if (world.isWalkable(nx, ny)) {
-          continue;
-        }
-        const minX = nx - 0.5;
-        const maxX = nx + 0.5;
-        const minY = ny - 0.5;
-        const maxY = ny + 0.5;
-        const qx = clamp(x, minX, maxX);
-        const qy = clamp(y, minY, maxY);
-        const dx = x - qx;
-        const dy = y - qy;
-        const distSq = dx * dx + dy * dy;
 
-        if (distSq < radiusSq) {
-          let pushNx = 0;
-          let pushNy = 0;
-          let pen = 0;
-
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            pushNx = dx / dist;
-            pushNy = dy / dist;
-            pen = radius - dist;
+        let tileCollider: WorldObjectCollider | null = null;
+        if (!isInsideFixedWorld(nx, ny)) {
+          tileCollider = {
+            shape: 'aabb',
+            minX: nx - 0.5,
+            maxX: nx + 0.5,
+            minY: ny - 0.5,
+            maxY: ny + 0.5,
+          };
+        } else {
+          const idx = ny * WORLD_SIZE_TILES + nx;
+          const tileKind = fixed.tiles[idx];
+          if (tileKind === 'building' || tileKind === 'water') {
+            tileCollider = {
+              shape: 'aabb',
+              minX: nx - 0.5,
+              maxX: nx + 0.5,
+              minY: ny - 0.5,
+              maxY: ny + 0.5,
+            };
           } else {
-            // Center inside AABB: push out along shallowest face
-            const leftPen = x - minX;
-            const rightPen = maxX - x;
-            const topPen = y - minY;
-            const botPen = maxY - y;
-            const minPen = Math.min(leftPen, rightPen, topPen, botPen);
-            if (minPen === leftPen) {
-              pushNx = -1;
-              pen = leftPen + radius;
-            } else if (minPen === rightPen) {
-              pushNx = 1;
-              pen = rightPen + radius;
-            } else if (minPen === topPen) {
-              pushNy = -1;
-              pen = topPen + radius;
+            const parked = fixed.parkedVehicleGrid[idx];
+            if (parked) {
+              tileCollider = getParkedVehicleCollider(parked);
             } else {
-              pushNy = 1;
-              pen = botPen + radius;
+              const furn = fixed.furnitureGrid[idx];
+              if (furn) {
+                tileCollider = getFurnitureCollider(furn);
+              } else {
+                const prop = fixed.streetPropGrid[idx];
+                if (prop) {
+                  tileCollider = getStreetPropCollider(prop);
+                }
+              }
+            }
+            if (!tileCollider && !world.isWalkable(nx, ny)) {
+              tileCollider = {
+                shape: 'aabb',
+                minX: nx - 0.5,
+                maxX: nx + 0.5,
+                minY: ny - 0.5,
+                maxY: ny + 0.5,
+              };
             }
           }
+        }
 
-          x += pushNx * pen;
-          y += pushNy * pen;
+        if (!tileCollider) {
+          continue;
+        }
 
-          const vn = vx * pushNx + vy * pushNy;
+        const push = resolveCircleVsColliderGeometry(x, y, radius, tileCollider, startX, startY);
+        if (push.hit) {
+          x += push.nx * push.pen;
+          y += push.ny * push.pen;
+
+          const vn = vx * push.nx + vy * push.ny;
           if (vn < 0) {
-            vx -= vn * pushNx;
-            vy -= vn * pushNy;
+            vx -= vn * push.nx;
+            vy -= vn * push.ny;
           }
 
           collided = true;
           iterHit = true;
-          normalX += pushNx;
-          normalY += pushNy;
+          normalX += push.nx;
+          normalY += push.ny;
         }
       }
     }
@@ -309,6 +416,84 @@ export function resolvePersonWorldCollision(
             normalX += pushNx;
             normalY += pushNy;
           }
+        }
+      }
+    }
+
+    // Step E: Dynamic Vehicles (player car when on foot + nearby traffic vehicles)
+    const dynamicVehicles = options?.dynamicVehicles;
+    if (dynamicVehicles && dynamicVehicles.length > 0) {
+      for (let i = 0; i < dynamicVehicles.length; i += 1) {
+        const v = dynamicVehicles[i]!;
+        const vRadius = v.radius ?? VEHICLE_COLLIDER_RADIUS;
+        const vAxle = v.axleOffset ?? VEHICLE_AXLE_OFFSET;
+        const maxRange = radius + vRadius + vAxle + 0.1;
+        if (Math.abs(x - v.x) >= maxRange || Math.abs(y - v.y) >= maxRange) {
+          continue;
+        }
+        const cosH = Math.cos(v.heading);
+        const sinH = Math.sin(v.heading);
+        const push = resolveCircleVsColliderGeometry(
+          x,
+          y,
+          radius,
+          {
+            shape: 'capsule',
+            ax: v.x + cosH * vAxle,
+            ay: v.y + sinH * vAxle,
+            bx: v.x - cosH * vAxle,
+            by: v.y - sinH * vAxle,
+            radius: vRadius,
+          },
+          startX,
+          startY,
+        );
+        if (push.hit) {
+          x += push.nx * push.pen;
+          y += push.ny * push.pen;
+          const vn = vx * push.nx + vy * push.ny;
+          if (vn < 0) {
+            vx -= vn * push.nx;
+            vy -= vn * push.ny;
+          }
+          collided = true;
+          iterHit = true;
+          normalX += push.nx;
+          normalY += push.ny;
+        }
+      }
+    }
+
+    // Step F: Dynamic Persons (nearby NPC bodies — soft separation without trapping)
+    const dynamicPersons = options?.dynamicPersons;
+    if (dynamicPersons && dynamicPersons.length > 0) {
+      for (let i = 0; i < dynamicPersons.length; i += 1) {
+        const p = dynamicPersons[i]!;
+        const pRadius = p.radius ?? 0.24;
+        const maxRange = radius + pRadius;
+        if (Math.abs(x - p.x) >= maxRange || Math.abs(y - p.y) >= maxRange) {
+          continue;
+        }
+        const push = resolveCircleVsColliderGeometry(
+          x,
+          y,
+          radius,
+          { shape: 'circle', cx: p.x, cy: p.y, radius: pRadius },
+          startX,
+          startY,
+        );
+        if (push.hit) {
+          x += push.nx * push.pen;
+          y += push.ny * push.pen;
+          const vn = vx * push.nx + vy * push.ny;
+          if (vn < 0) {
+            vx -= vn * push.nx;
+            vy -= vn * push.ny;
+          }
+          collided = true;
+          iterHit = true;
+          normalX += push.nx;
+          normalY += push.ny;
         }
       }
     }
@@ -440,52 +625,63 @@ export function resolveVehicleWorldCollision(
         else rearHit = true;
       }
 
+      const fixed = getFixedWorld();
       const baseTx = Math.round(cx);
       const baseTy = Math.round(cy);
 
-      // Blocking tile AABBs
+      // Blocking tiles & sub-tile street prop / parked vehicle colliders
       for (let ty = baseTy - 1; ty <= baseTy + 1; ty += 1) {
         for (let tx = baseTx - 1; tx <= baseTx + 1; tx += 1) {
-          if (!isVehicleBlockedTile(world, tx, ty)) {
+          let tileCollider: WorldObjectCollider | null = null;
+          if (!isInsideFixedWorld(tx, ty)) {
+            tileCollider = {
+              shape: 'aabb',
+              minX: tx - 0.5,
+              maxX: tx + 0.5,
+              minY: ty - 0.5,
+              maxY: ty + 0.5,
+            };
+          } else {
+            const idx = ty * WORLD_SIZE_TILES + tx;
+            const tileKind = fixed.tiles[idx];
+            if (
+              tileKind === 'building' ||
+              tileKind === 'water' ||
+              isInteriorFloorTile(tileKind ?? 'grass') ||
+              fixed.interiorGrid[idx] === 1
+            ) {
+              tileCollider = {
+                shape: 'aabb',
+                minX: tx - 0.5,
+                maxX: tx + 0.5,
+                minY: ty - 0.5,
+                maxY: ty + 0.5,
+              };
+            } else {
+              const parked = fixed.parkedVehicleGrid[idx];
+              if (parked) {
+                tileCollider = getParkedVehicleCollider(parked);
+              } else {
+                const prop = fixed.streetPropGrid[idx];
+                if (prop && (prop.blocksMovement || car.controlMode === 'manual')) {
+                  tileCollider = getStreetPropCollider(prop);
+                }
+              }
+            }
+          }
+
+          if (!tileCollider) {
             continue;
           }
-          const minX = tx - 0.5;
-          const maxX = tx + 0.5;
-          const minY = ty - 0.5;
-          const maxY = ty + 0.5;
-          const qx = clamp(cx, minX, maxX);
-          const qy = clamp(cy, minY, maxY);
-          const dx = cx - qx;
-          const dy = cy - qy;
-          const distSq = dx * dx + dy * dy;
 
-          if (distSq < radiusSq) {
-            let nx = 0;
-            let ny = 0;
-            let pen = 0;
-            if (distSq > 1e-8) {
-              const dist = Math.sqrt(distSq);
-              nx = dx / dist;
-              ny = dy / dist;
-              pen = radius - dist;
-            } else {
-              const backDx = prevX - tx;
-              const backDy = prevY - ty;
-              const backLen = Math.hypot(backDx, backDy);
-              if (backLen > 1e-6) {
-                nx = backDx / backLen;
-                ny = backDy / backLen;
-              } else {
-                nx = 1;
-              }
-              pen = radius;
-            }
-            car.x += nx * pen;
-            car.y += ny * pen;
-            cx += nx * pen;
-            cy += ny * pen;
-            sumNx += nx;
-            sumNy += ny;
+          const push = resolveCircleVsColliderGeometry(cx, cy, radius, tileCollider, prevX, prevY);
+          if (push.hit) {
+            car.x += push.nx * push.pen;
+            car.y += push.ny * push.pen;
+            cx += push.nx * push.pen;
+            cy += push.ny * push.pen;
+            sumNx += push.nx;
+            sumNy += push.ny;
             iterHit = true;
             anyCollided = true;
             if (circle.isFront) frontHit = true;
