@@ -189,6 +189,10 @@ export interface PlayerState {
   attackCooldown: number;
   /** Visual swing timer in real seconds (> 0 while swinging melee weapon) */
   attackSwingTimer: number;
+  /** Rain/storm exposure wetness in [0, 100] (INV-BIZ-11) */
+  wetness: number;
+  /** True when the character has caught a mild cold from rain exposure (INV-BIZ-11) */
+  hasCold: boolean;
   /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
   /** Non-null when inside a commercial building without interior view (work/market) */

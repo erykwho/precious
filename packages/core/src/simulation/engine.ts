@@ -158,6 +158,10 @@ import {
   vectorToFacingDirection,
 } from '../vision/visibility.js';
 import {
+  evaluateWeeklyLivingCost,
+  stepWeatherExposure,
+} from '../weather/exposureAndCosts.js';
+import {
   WeatherState,
   createInitialWeather,
   sanitizeWeatherState,
@@ -333,6 +337,8 @@ export class GameEngine {
   private activeNotice: ActiveNotice | null;
   private interactionCounter: number;
   private lastAtmBonusDay: number;
+  private coldMinutesRemaining: number;
+  private lastLivingCostDay: number;
   private activeDialogue: ActiveDialogue | null;
   private hospitalDoctor: HospitalDoctorSnapshot | null;
   private lastHospitalCollapseCause: CollapseCause | null;
@@ -394,6 +400,8 @@ export class GameEngine {
       limpFactor: 0,
       attackCooldown: 0,
       attackSwingTimer: 0,
+      wetness: 0,
+      hasCold: false,
       currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -443,6 +451,8 @@ export class GameEngine {
     this.activeNotice = null;
     this.interactionCounter = 0;
     this.lastAtmBonusDay = -1;
+    this.coldMinutesRemaining = 0;
+    this.lastLivingCostDay = 0;
     this.activeDialogue = null;
     this.hospitalDoctor = null;
     this.lastHospitalCollapseCause = null;
@@ -537,6 +547,14 @@ export class GameEngine {
       typeof saved.lastAtmBonusDay === 'number' && Number.isFinite(saved.lastAtmBonusDay)
         ? Math.trunc(saved.lastAtmBonusDay)
         : -1;
+    engine.coldMinutesRemaining =
+      typeof saved.coldMinutesRemaining === 'number' && Number.isFinite(saved.coldMinutesRemaining)
+        ? Math.max(0, saved.coldMinutesRemaining)
+        : 0;
+    engine.lastLivingCostDay =
+      typeof saved.lastLivingCostDay === 'number' && Number.isFinite(saved.lastLivingCostDay)
+        ? Math.max(0, Math.trunc(saved.lastLivingCostDay))
+        : 0;
     engine.carTrunkStock =
       saved.carTrunkStock !== undefined
         ? sanitizeInventorySlots(saved.carTrunkStock, CAR_TRUNK_MAX_ITEMS)
@@ -673,6 +691,11 @@ export class GameEngine {
       limpFactor: computeLimpFactor(restoredInjuries),
       attackCooldown: 0,
       attackSwingTimer: 0,
+      wetness:
+        typeof saved.wetness === 'number' && Number.isFinite(saved.wetness)
+          ? Math.max(0, Math.min(100, saved.wetness))
+          : 0,
+      hasCold: Boolean(saved.hasCold),
       currentBuildingId: building?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -785,6 +808,10 @@ export class GameEngine {
       playerAppearance: { ...this.basePlayerAppearance },
       equippedWeaponId: this.player.equippedWeaponId,
       injuries: this.player.injuries.map((inj) => ({ ...inj })),
+      wetness: this.player.wetness,
+      hasCold: this.player.hasCold,
+      coldMinutesRemaining: this.coldMinutesRemaining,
+      lastLivingCostDay: this.lastLivingCostDay,
       needs: { ...this.player.needs },
       stepsTaken: this.player.stepsTaken,
       eventRollCounter: this.eventRollCounter,
@@ -2330,6 +2357,65 @@ export class GameEngine {
         this.player.limpFactor = computeLimpFactor(this.player.injuries);
       }
 
+      const isSheltered =
+        this.car.inCar ||
+        this.player.currentBuildingId !== null ||
+        this.player.insidePoiId !== null;
+      const isRestingNow =
+        this.player.activeAction?.kind === 'bed' || this.player.posture === 'lying';
+      const expRes = stepWeatherExposure(
+        {
+          wetness: this.player.wetness,
+          hasCold: this.player.hasCold,
+          coldMinutesRemaining: this.coldMinutesRemaining,
+        },
+        this.weather.kind,
+        this.weather.intensity,
+        isSheltered,
+        isRestingNow,
+        deltaGameMinutes,
+      );
+      this.player.wetness = expRes.wetness;
+      this.player.hasCold = expRes.hasCold;
+      this.coldMinutesRemaining = expRes.coldMinutesRemaining;
+      if (expRes.extraEnergyDrainPerHour > 0) {
+        this.player.needs.energy = clampNeed(
+          this.player.needs.energy - expRes.extraEnergyDrainPerHour * deltaHours,
+        );
+      }
+      if (expRes.justCaughtCold) {
+        this.pushLog('Você ficou tempo demais na chuva e pegou um resfriado. Descanse em casa ou tome vitaminas.');
+      } else if (expRes.justRecovered) {
+        this.pushLog('Seu resfriado melhorou e você se sente bem novamente.');
+      }
+
+      const bill = evaluateWeeklyLivingCost(
+        this.clock.day,
+        this.lastLivingCostDay,
+        this.player.needs.money,
+      );
+      if (bill.due) {
+        this.lastLivingCostDay = this.clock.day;
+        if (bill.amountCharged > 0) {
+          this.player.needs.money = Math.max(0, this.player.needs.money - bill.amountCharged);
+        }
+        if (bill.powerCut) {
+          const home = this.world.getFixedWorldData().buildings.find((b) => b.kind === 'player_home');
+          if (home) {
+            for (const roomKey of Array.from(this.litRooms)) {
+              if (roomKey.startsWith(`${home.id}:`)) {
+                this.litRooms.delete(roomKey);
+              }
+            }
+          }
+          this.pushLog(
+            `Contas semanais da casa ($45): saldo insuficiente (-$${bill.amountCharged}). A luz de casa foi desligada temporariamente.`,
+          );
+        } else {
+          this.pushLog(`Contas semanais da casa pagas automaticamente (-$${bill.amountCharged}).`);
+        }
+      }
+
       this.applyNeedChanges(deltaHours);
       this.checkPermadeath();
 
@@ -2610,6 +2696,11 @@ export class GameEngine {
       this.player.needs.health = clampNeed(this.player.needs.health + item.healthRestore);
     }
     let treatedMsg = '';
+    if (itemId === 'vitamins' && this.player.hasCold) {
+      this.player.hasCold = false;
+      this.coldMinutesRemaining = 0;
+      treatedMsg = ', resfriado aliviado';
+    }
     if (itemId === 'bandage' || itemId === 'first_aid_kit') {
       const res = treatInjuriesWithMedicalItem(this.player.injuries, itemId);
       this.player.injuries = res.injuries;

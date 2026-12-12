@@ -149,6 +149,9 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - O núcleo gerencia o clima de forma 100% pura e determinística em `packages/core/src/weather/weatherSystem.ts` (zero `Math.random()`/`Date.now()`), com quatro estados (`WeatherKind = 'clear' | 'overcast' | 'rain' | 'storm'`) e `WeatherState { kind, intensity, nextChangeMinute }` dirigido por `clock.elapsedMinutes` via PRNG seeded.
 - Toda nova vida inicia o Dia 1 às 08:00 com tempo seco (`'clear'` ou `'overcast'`); transições climáticas ocorrem deterministicamente a cada `120–360` minutos de jogo com `intensity` sempre clamped em `[0, 1]`, e permanecem congeladas quando `speed === 0` (`INV-SIM-01`).
 - O estado atual é exposto em `GameSnapshot.weather` e persistido de forma opcional em `SavedLifeState.weather` (100% retrocompatível com saves v1/v1.4 e com sanitização determinística via `sanitizeWeatherState` para entradas ausentes ou malformadas).
+- **Exposição Climática e Custos Semanais (`packages/core/src/weather/exposureAndCosts.ts`)**:
+  - Ficar ao ar livre sob `'rain'` ou `'storm'` acumula `wetness` (`[0, 100]`); ao atingir `>= 80`, o personagem contrai resfriado leve (`hasCold = true`, 8 horas de jogo) com gasto extra de energia até secar/descansar em abrigo, tomar `vitamins` ou ser atendido no Hospital.
+  - A cada `7` dias de jogo, há cobrança semanal de manutenção/contas da casa (`WEEKLY_LIVING_COST = $45`); se o saldo for insuficiente, cobra apenas o disponível (sem saldo negativo/soft-lock) e desliga temporariamente as luzes de `player_home`.
 
 ### INV-BIZ-12: Física Multi-DOF de Veículo, Locomoção Contínua e Desvio Local de NPCs (`M1` / `v1.6.0`)
 - **Veículo Multi-DOF (`packages/core/src/physics/vehiclePhysics.ts` + `collision.ts`)**:
@@ -291,6 +294,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-12 | PR 4.1 | **Relacionamentos Sutis Sem Números (`INV-BIZ-13`)**: gostos e desgostos ocultos por NPC (`deriveNpcTastes`, `computeGiftReaction`), humor diário/climático (`computeNpcDailyMood`), diminishing returns no mesmo dia, decaimento suave por ausência (`applyAbsenceDecay`), traços descobertos e remoção completa de números, barras de afinidade, badges de perfil e cores de tom em `DialogueModal` e `RelationshipsModal`. |
 | 2026-12-12 | PR 4.2 | **Linguagem Corporal e Reações Vivas de NPCs no Mapa (`INV-BIZ-08` / `INV-BIZ-13`)**: `NpcSocialCue` (`wave`, `nod`, `avoid`, `flinch`, `shiver`) calculado deterministicamente em `NpcManager.step()` conforme proximidade, vínculo, porte de arma e clima, com renderização sutil em `characterRenderer.ts` e `IsometricRenderer.ts`. |
 | 2026-12-12 | PR 5.1 | **Soundscape e Áudio Procedural Offline-First (`apps/web`)**: `ProceduralSoundEngine` via Web Audio API 100% na camada de apresentação (`INV-ARCH-01`), sintetizando passos sincronizados à passada, chuva abafada em interiores, portas, buzina, golpes e batimento cardíaco em saúde crítica, com toggle persistido (`soundEnabled`) em `SettingsModal`. |
+| 2026-12-12 | PR 5.2 | **Exposição Climática e Custos Semanais de Vida (`INV-BIZ-02` / `INV-BIZ-11`)**: `exposureAndCosts.ts` determinístico com `wetness` (`[0, 100]`), resfriado (`hasCold`) curável com descanso/vitaminas, indicador sutil no HUD e contas semanais da casa (`$45`/7 dias) com corte temporário de luz sem soft-lock em saldo insuficiente. |
 
 
 
