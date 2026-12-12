@@ -25,6 +25,7 @@ export * from './physics/vehiclePhysics.js';
 export * from './physics/locomotion.js';
 export * from './clock/clock.js';
 export * from './weather/weatherSystem.js';
+export * from './weather/exposureAndCosts.js';
 export * from './entities/appearance.js';
 export * from './entities/types.js';
 export * from './health/hospital.js';

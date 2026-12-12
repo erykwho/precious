@@ -24,6 +24,10 @@ export interface SavedLifeState {
   playerAppearance?: PlayerAppearance;
   equippedWeaponId?: FoodItemId | null;
   injuries?: BodyInjury[];
+  wetness?: number;
+  hasCold?: boolean;
+  coldMinutesRemaining?: number;
+  lastLivingCostDay?: number;
   needs: Needs;
   stepsTaken: number;
   eventRollCounter?: number;

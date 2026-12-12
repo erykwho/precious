@@ -1338,6 +1338,29 @@ export function App() {
           </div>
         )}
 
+      {snapshot &&
+        snapshot.status === 'alive' &&
+        (snapshot.player.hasCold || snapshot.player.wetness >= 65) &&
+        !anyModalOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              left: 'calc(14px + env(safe-area-inset-left))',
+              top: `calc(${snapshot.player.injuries.length > 0 ? 122 : 92}px + env(safe-area-inset-top))`,
+              padding: '4px 10px',
+              borderRadius: '999px',
+              background: 'rgba(30, 58, 138, 0.85)',
+              color: '#dbeafe',
+              fontSize: '12px',
+              fontWeight: 600,
+              zIndex: 22,
+              pointerEvents: 'none',
+            }}
+          >
+            {snapshot.player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
+          </div>
+        )}
+
       {inventoryOpen && snapshot?.status === 'alive' && (
         <InventoryModal
           inventory={snapshot.inventory}
