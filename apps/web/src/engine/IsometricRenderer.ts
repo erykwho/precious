@@ -3698,7 +3698,7 @@ export class IsometricRenderer {
           camYaw: proj.yaw,
           camPitch: proj.pitch,
         },
-        { castShadowActive },
+        { castShadowActive, socialCue: npc.socialCue },
       );
 
       visual.container.position.set(pos.x, pos.y);

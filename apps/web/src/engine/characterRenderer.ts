@@ -6,6 +6,7 @@ import type {
   GlassesStyle,
   HairStyle,
   NpcAppearance,
+  NpcSocialCue,
 } from '@precious/core';
 import {
   type CharacterPose,
@@ -34,6 +35,7 @@ export interface ArticulatedCharacterOptions {
   castShadowActive: boolean;
   equippedWeaponId?: FoodItemId | null;
   isSwinging?: boolean;
+  socialCue?: NpcSocialCue;
 }
 
 export interface ArticulatedCharacterState {
@@ -786,6 +788,23 @@ export function drawArticulatedCharacter(
 
   if (pose.speechMode !== 'none') {
     drawSpeechBubble(g, pose);
+  } else if (options.socialCue === 'wave' && !pose.isLying) {
+    // Subtle warm wave gesture arc above shoulder
+    const hx = pose.headCenter.sx;
+    const hy = pose.headCenter.sy - 8.5 * pose.zScale;
+    g.circle(hx + 4.5, hy, 2.0).fill({ color: 0xfef08a, alpha: 0.85 });
+    g.moveTo(hx + 3.6, hy + 0.2)
+      .lineTo(hx + 5.4, hy - 0.8)
+      .stroke({ color: 0x92400e, width: 0.85, alpha: 0.9 });
+  } else if ((options.socialCue === 'flinch' || options.socialCue === 'avoid') && !pose.isLying) {
+    // Subtle tension/avoidance cue
+    const hx = pose.headCenter.sx;
+    const hy = pose.headCenter.sy - 9.5 * pose.zScale;
+    const cueColor = options.socialCue === 'flinch' ? 0xf87171 : 0xfbbf24;
+    g.moveTo(hx, hy - 2.6)
+      .lineTo(hx, hy + 0.5)
+      .stroke({ color: cueColor, width: 1.4, alpha: 0.9 });
+    g.circle(hx, hy + 2.1, 0.8).fill({ color: cueColor, alpha: 0.9 });
   }
 }
 
@@ -801,7 +820,7 @@ export function updateArticulatedCharacter(
 ): boolean {
   const sx = appearance.shoulderScale ? 0.5 + appearance.shoulderScale * 0.5 : 1;
   const sy = appearance.heightScale ?? 1;
-  const appearanceKey = `${appearance.skinHex}:${appearance.hairHex}:${appearance.hairStyle ?? ''}:${appearance.facialHair ?? ''}:${appearance.glasses ?? ''}:${appearance.shirtHex}:${sx.toFixed(2)}:${sy.toFixed(2)}:${options.equippedWeaponId ?? ''}:${options.isSwinging ? 1 : 0}`;
+  const appearanceKey = `${appearance.skinHex}:${appearance.hairHex}:${appearance.hairStyle ?? ''}:${appearance.facialHair ?? ''}:${appearance.glasses ?? ''}:${appearance.shirtHex}:${sx.toFixed(2)}:${sy.toFixed(2)}:${options.equippedWeaponId ?? ''}:${options.isSwinging ? 1 : 0}:${options.socialCue ?? ''}`;
   const poseKey = `${computeCharacterPoseKey(input)}|${appearanceKey}`;
   if (poseKey === state.lastPoseKey) {
     return false;
