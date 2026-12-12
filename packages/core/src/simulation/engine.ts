@@ -2295,6 +2295,9 @@ export class GameEngine {
           carVy: this.car.vy,
           carSpeed: this.car.speed,
           trafficCars: this.trafficManager.getAvoidanceList(),
+          playerArmed: this.player.equippedWeaponId !== null,
+          getRelationshipTier: (personaId: string) =>
+            this.npcMemories.get(personaId)?.tier ?? null,
         },
       );
 

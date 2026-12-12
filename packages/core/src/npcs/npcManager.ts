@@ -28,6 +28,7 @@ import {
   TileCoord,
 } from '../world/types.js';
 import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
+import type { RelationshipTier } from './relationships.js';
 import {
   CityPopulationCensus,
   ResidentRecord,
@@ -137,6 +138,8 @@ export interface TrafficCarAvoidanceItem {
   speed: number;
 }
 
+export type NpcSocialCue = 'none' | 'wave' | 'nod' | 'avoid' | 'flinch' | 'shiver';
+
 export interface NpcAvoidanceContext {
   playerX: number;
   playerY: number;
@@ -147,6 +150,8 @@ export interface NpcAvoidanceContext {
   carVy: number;
   carSpeed: number;
   trafficCars?: ReadonlyArray<TrafficCarAvoidanceItem>;
+  playerArmed?: boolean;
+  getRelationshipTier?: (personaId: string) => RelationshipTier | null;
 }
 
 export type NpcCombatState = 'calm' | 'fleeing' | 'fighting' | 'incapacitated';
@@ -221,6 +226,8 @@ export interface NpcSnapshot {
   health: number;
   /** Current combat/reaction state (INV-BIZ-17) */
   combatState: NpcCombatState;
+  /** Subtle live body-language cue on the map (INV-BIZ-08 / INV-BIZ-13) */
+  socialCue?: NpcSocialCue;
 }
 
 interface PendingNpcDestination {
@@ -264,6 +271,7 @@ interface InternalNpc {
   combatState: NpcCombatState;
   combatTimer: number;
   attackCooldown: number;
+  socialCue: NpcSocialCue;
 }
 
 interface DestinationPick {
@@ -568,6 +576,7 @@ export class NpcManager {
         combatState: 'calm',
         combatTimer: 0,
         attackCooldown: 0,
+        socialCue: 'none',
       });
     }
   }
@@ -841,7 +850,33 @@ export class NpcManager {
         continue;
       }
 
+      // Compute subtle live body-language cue for calm outdoor NPCs
+      if (npc.activity !== 'at_home') {
+        let nextCue: NpcSocialCue = isRain || isStorm ? 'shiver' : 'none';
+        if (avoidance && !avoidance.playerInCar) {
+          const distToPlayer = Math.hypot(avoidance.playerX - npc.x, avoidance.playerY - npc.y);
+          if (distToPlayer <= 7.5) {
+            const tier = avoidance.getRelationshipTier?.(npc.persona.id) ?? null;
+            if (avoidance.playerArmed || tier === 'hostil') {
+              nextCue = 'flinch';
+            } else if (tier === 'desconfiado') {
+              nextCue = 'avoid';
+            } else if (tier === 'amigo' || tier === 'melhor_amigo') {
+              nextCue = 'wave';
+              npc.locomotion.lookAngle = clampLookAngle(
+                npc.locomotion.facingAngle,
+                Math.atan2(avoidance.playerY - npc.y, avoidance.playerX - npc.x),
+              );
+            } else if (tier === 'conhecido' && distToPlayer <= 5.0) {
+              nextCue = 'nod';
+            }
+          }
+        }
+        npc.socialCue = nextCue;
+      }
+
       if (npc.activity === 'at_home') {
+        npc.socialCue = 'none';
         if (!shouldShelter) {
           // Morning or dry weather: step out of home and resume daytime activities
           npc.x = npc.homeDoorTile.tx;
@@ -1856,6 +1891,7 @@ export class NpcManager {
       ...(npc.alertTimer > 0 ? { alertTimer: Math.round(npc.alertTimer * 100) / 100 } : {}),
       health: npc.health,
       combatState: npc.combatState,
+      ...(npc.socialCue !== 'none' ? { socialCue: npc.socialCue } : {}),
     };
   }
 }
