@@ -2848,6 +2848,36 @@ export class GameEngine {
       lateralLean: this.player.lateralLean,
     };
 
+    const dynamicVehicles: Array<{ x: number; y: number; heading: number }> = [];
+    if (!this.car.inCar) {
+      const distToOwnCar = Math.hypot(this.player.x - this.car.x, this.player.y - this.car.y);
+      if (distToOwnCar < 3.5 && !(this.player.pendingBoardCar && distToOwnCar < 1.5)) {
+        dynamicVehicles.push({
+          x: this.car.x,
+          y: this.car.y,
+          heading: this.car.heading,
+        });
+      }
+    }
+    for (const tv of this.trafficManager.getSnapshots()) {
+      if (Math.abs(tv.x - this.player.x) < 3.5 && Math.abs(tv.y - this.player.y) < 3.5) {
+        dynamicVehicles.push({ x: tv.x, y: tv.y, heading: tv.heading });
+      }
+    }
+
+    const dynamicPersons: Array<{ x: number; y: number; radius?: number }> = [];
+    for (const npc of this.npcManager.getSnapshots()) {
+      if (npc.activity === 'at_home' || npc.activity === 'sitting') {
+        continue;
+      }
+      if (this.player.pendingNpcId && npc.id === this.player.pendingNpcId) {
+        continue;
+      }
+      if (Math.abs(npc.x - this.player.x) < 2.2 && Math.abs(npc.y - this.player.y) < 2.2) {
+        dynamicPersons.push({ x: npc.x, y: npc.y, radius: 0.24 });
+      }
+    }
+
     const res = stepPersonLocomotion(
       {
         x: this.player.x,
@@ -2881,6 +2911,8 @@ export class GameEngine {
             : undefined,
         resolveCollision: (nx, ny, vx, vy) =>
           resolvePersonWorldCollision(this.world, nx, ny, vx, vy, {
+            dynamicVehicles,
+            dynamicPersons,
             onAutoOpenDoor: (eKey) => {
               if (this.world.getEdgeByKey(eKey) === 'door_closed') {
                 this.world.setEdgeByKey(eKey, 'door_open');

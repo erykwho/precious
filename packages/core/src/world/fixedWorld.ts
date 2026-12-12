@@ -125,6 +125,10 @@ export interface FixedWorldData {
   buildingGrid: ReadonlyArray<BuildingFootprint | null>;
   /** Precomputed O(1) street prop grid, indexed by ty * width + tx. */
   streetPropGrid: ReadonlyArray<StreetProp | null>;
+  /** Precomputed O(1) blocking furniture grid, indexed by ty * width + tx. */
+  furnitureGrid: ReadonlyArray<FurnitureProp | null>;
+  /** Precomputed O(1) parked vehicle grid, indexed by ty * width + tx. */
+  parkedVehicleGrid: ReadonlyArray<ParkedVehicle | null>;
 }
 
 /**
@@ -1340,6 +1344,37 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
+  const furnitureGrid = new Array<FurnitureProp | null>(totalTiles).fill(null);
+  for (const furn of furniture) {
+    if (
+      furn.tx >= 0 &&
+      furn.tx < WORLD_SIZE_TILES &&
+      furn.ty >= 0 &&
+      furn.ty < WORLD_SIZE_TILES &&
+      (furn.blocksMovement ?? isFurnitureBlockingMovement(furn.kind))
+    ) {
+      const idx = furn.ty * WORLD_SIZE_TILES + furn.tx;
+      if (furnitureGrid[idx] === null) {
+        furnitureGrid[idx] = furn;
+      }
+    }
+  }
+
+  const parkedVehicleGrid = new Array<ParkedVehicle | null>(totalTiles).fill(null);
+  for (const vehicle of parkedVehicles) {
+    if (
+      vehicle.tx >= 0 &&
+      vehicle.tx < WORLD_SIZE_TILES &&
+      vehicle.ty >= 0 &&
+      vehicle.ty < WORLD_SIZE_TILES
+    ) {
+      const idx = vehicle.ty * WORLD_SIZE_TILES + vehicle.tx;
+      if (parkedVehicleGrid[idx] === null) {
+        parkedVehicleGrid[idx] = vehicle;
+      }
+    }
+  }
+
   cachedFixedWorld = {
     width: WORLD_SIZE_TILES,
     height: WORLD_SIZE_TILES,
@@ -1361,6 +1396,8 @@ export function getFixedWorld(): FixedWorldData {
     interiorGrid,
     buildingGrid,
     streetPropGrid,
+    furnitureGrid,
+    parkedVehicleGrid,
   };
 
   return cachedFixedWorld;
