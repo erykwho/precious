@@ -89,9 +89,14 @@ import {
 import { NpcManager } from '../npcs/npcManager.js';
 import {
   NpcRelationshipMemory,
+  applyAbsenceDecay,
   applyAffinityDelta,
+  computeGiftReaction,
+  computeNpcDailyMood,
+  computeScaledDialogueDelta,
   computeToneAffinityDelta,
   createInitialRelationship,
+  pushDiscoveredTrait,
   pushNpcMemory,
   sanitizeNpcMemories,
   toDialogueRelationshipSummary,
@@ -1929,6 +1934,8 @@ export class GameEngine {
         city.name,
       );
       this.npcMemories.set(entry.persona.id, rel);
+    } else {
+      applyAbsenceDecay(rel, this.clock.day);
     }
     rel.meetingsCount += 1;
 
@@ -2012,24 +2019,36 @@ export class GameEngine {
     );
 
     if (rel && chosenTone && chosenTopic && chosenTopic !== 'farewell') {
-      const delta = computeToneAffinityDelta(entry.persona.profile, chosenTone);
-      applyAffinityDelta(rel, delta);
-      this.relationshipsDirty = true;
-
+      const mood = computeNpcDailyMood(entry.persona.id, this.clock.day, this.weather.kind);
       if (chosenTopic === 'gift') {
         const giftSlot = this.inventoryItems.find((s) => s.quantity > 0);
         const giftDef = giftSlot ? FOOD_CATALOG[giftSlot.itemId] : undefined;
         if (giftSlot && giftDef) {
           this.removeItemFromSlots(this.inventoryItems, giftSlot.itemId, 1);
+          const reaction = computeGiftReaction(entry.persona.id, giftDef.category);
+          applyAffinityDelta(rel, reaction.delta);
+          if (reaction.traitNote) {
+            pushDiscoveredTrait(rel, reaction.traitNote);
+          }
+          const summaryText =
+            reaction.sentiment === 'loved'
+              ? `Adorou receber ${giftDef.icon} ${giftDef.name}!`
+              : reaction.sentiment === 'disliked'
+                ? `Ficou sem graça ao receber ${giftDef.icon} ${giftDef.name}.`
+                : `Me presenteou com ${giftDef.icon} ${giftDef.name}.`;
           pushNpcMemory(rel, {
             day: this.clock.day,
             kind: 'gift',
-            summary: `Me presenteou com ${giftDef.icon} ${giftDef.name}!`,
+            summary: summaryText,
           });
           this.emitWorldFeedback(
-            'health',
-            '❤️',
-            `+${delta} relação`,
+            'info',
+            reaction.sentiment === 'disliked' ? '😕' : '✨',
+            reaction.sentiment === 'loved'
+              ? 'Adorou!'
+              : reaction.sentiment === 'disliked'
+                ? 'Estranhou...'
+                : 'Agradeceu',
             entry.npc.x,
             entry.npc.y,
             1.6,
@@ -2043,15 +2062,27 @@ export class GameEngine {
             ? `${nextGiftDef.icon} ${nextGiftDef.name}`
             : undefined;
         }
-      } else if (chosenTopic === 'rude') {
-        pushNpcMemory(rel, {
-          day: this.clock.day,
-          kind: 'rude',
-          summary: 'Foi impaciente e ríspido durante a conversa.',
-        });
-        this.emitWorldFeedback('info', '💢', `${delta} relação`, entry.npc.x, entry.npc.y, 1.5);
       } else {
-        if (!rel.knownTopics.includes(chosenTopic)) {
+        const rawDelta = computeToneAffinityDelta(entry.persona.profile, chosenTone);
+        const delta = computeScaledDialogueDelta(rel, rawDelta, this.clock.day, mood);
+        applyAffinityDelta(rel, delta);
+        if (rel.lastInteractionDay === this.clock.day) {
+          rel.interactionsToday = (rel.interactionsToday ?? 0) + 1;
+        } else {
+          rel.lastInteractionDay = this.clock.day;
+          rel.interactionsToday = 1;
+          if (delta > 0) {
+            rel.trust = Math.min(100, (rel.trust ?? 0) + 6);
+          }
+        }
+        if (chosenTopic === 'rude') {
+          pushNpcMemory(rel, {
+            day: this.clock.day,
+            kind: 'rude',
+            summary: 'Foi impaciente e ríspido durante a conversa.',
+          });
+          this.emitWorldFeedback('info', '💢', 'Incomodou', entry.npc.x, entry.npc.y, 1.5);
+        } else if (!rel.knownTopics.includes(chosenTopic)) {
           rel.knownTopics.push(chosenTopic);
           const topicLabels: Record<string, string> = {
             routine: 'rotina',
@@ -2066,17 +2097,8 @@ export class GameEngine {
             summary: `Conversamos sobre ${topicLabels[chosenTopic] ?? chosenTopic}.`,
           });
         }
-        if (delta > 0) {
-          this.emitWorldFeedback(
-            'info',
-            '💬',
-            `+${delta} relação`,
-            entry.npc.x,
-            entry.npc.y,
-            1.3,
-          );
-        }
       }
+      this.relationshipsDirty = true;
     }
 
     if (next === null) {

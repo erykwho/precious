@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { NpcRelationshipMemory } from '@precious/core';
+import { type NpcRelationshipMemory, getSubjectiveImpression } from '@precious/core';
 
 export type RelationshipFilterTier = 'all' | 'friends' | 'acquaintances' | 'tense';
 
@@ -142,7 +142,6 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
             ) : (
               <ul className="rel-list">
                 {filtered.map((rel) => {
-                  const barPct = Math.round(((rel.affinity + 100) / 200) * 100);
                   const isExpanded = expandedIds.has(rel.personaId);
                   const allMemoriesReversed = [...rel.memories].reverse();
                   const visibleMemories = isExpanded
@@ -160,17 +159,46 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
                             {rel.meetingsCount === 1 ? 'encontro' : 'encontros'}
                           </div>
                         </div>
-                        <span className={`rel-tier-badge rel-tier-${rel.tier}`}>
-                          {rel.tierLabel} ({rel.affinity >= 0 ? `+${rel.affinity}` : rel.affinity})
-                        </span>
                       </div>
 
-                      <div className="rel-bar-track" aria-hidden="true">
+                      <p
+                        className="rel-impression"
+                        style={{
+                          fontSize: '12.5px',
+                          fontStyle: 'italic',
+                          opacity: 0.88,
+                          margin: '4px 0 6px',
+                        }}
+                      >
+                        {getSubjectiveImpression(rel)}
+                      </p>
+
+                      {rel.discoveredTraits && rel.discoveredTraits.length > 0 && (
                         <div
-                          className={`rel-bar-fill rel-tier-${rel.tier}`}
-                          style={{ width: `${barPct}%` }}
-                        />
-                      </div>
+                          className="rel-traits"
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '4px',
+                            marginBottom: '6px',
+                          }}
+                        >
+                          {rel.discoveredTraits.map((trait) => (
+                            <span
+                              key={trait}
+                              style={{
+                                fontSize: '11px',
+                                padding: '2px 7px',
+                                borderRadius: '999px',
+                                background: 'rgba(148, 163, 184, 0.16)',
+                                color: '#e2e8f0',
+                              }}
+                            >
+                              {trait}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       {visibleMemories.length > 0 && (
                         <ul className="rel-memories">

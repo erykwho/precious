@@ -168,11 +168,16 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - `speed === 0`, `status === 'dead'`, `activeEvent !== null` e `activeDialogue !== null` congelam toda física/velocidade (`INV-SIM-01`).
   - Campos novos de posição/orientação contínua em `SavedLifeState` (`playerX?`, `playerY?`, `playerFacingAngle?`, `carX?`, `carY?`, `carHeading?`) são opcionais com defaults determinísticos (`INV-ARCH-03`).
 
-### INV-BIZ-13: Memória Persistente de NPCs e Sistema de Relações (`v2.2.0`)
-- **Afinidade e Níveis de Relação (`packages/core/src/npcs/relationships.ts`)**:
-  - Cada persona de NPC encontrada (curada ou procedural do censo urbano) possui pontuação de afinidade inteira estritamente clamped em `[-100, +100]` (`clampAffinity`), mapeada deterministicamente para 6 níveis (`RelationshipTier`): `hostil` (`<= -40`), `desconfiado` (`<= -10`), `desconhecido` (`< 15`), `conhecido` (`< 40`), `amigo` (`< 70`) e `melhor_amigo` (`>= 70`).
+### INV-BIZ-13: Memória Persistente de NPCs e Sistema de Relações Sutis (`v2.2.0` / PR 4.1)
+- **Afinidade Interna, Confiança e Impressão Subjetiva (`packages/core/src/npcs/relationships.ts`)**:
+  - Cada persona de NPC encontrada mantém pontuação interna de afinidade clamped em `[-100, +100]` (`clampAffinity`), confiança acumulada ao longo de dias diferentes (`trust` em `[0, 100]`) e mapeamento interno para 6 níveis (`RelationshipTier`).
+  - **UI Sem Spoilers:** `DialogueModal` e `RelationshipsModal` **não exibem** números de afinidade, barras de progresso, perfil psicológico ou cores de tom nos botões — exibem apenas impressões subjetivas qualitativas (`getSubjectiveImpression`), traços descobertos (`discoveredTraits`) e o diário de memórias.
+- **Gostos Ocultos, Humor Diário, Diminishing Returns e Decaimento por Ausência**:
+  - Cada NPC possui gostos e desgostos ocultos determinísticos (`deriveNpcTastes`, `computeGiftReaction`): presentear a categoria preferida rende `+20` e registra um traço descoberto; presentear algo que o NPC não gosta (`-6`) ou uma arma (`-18`) gera estranhamento e queda de vínculo.
+  - Conversas repetidas no mesmo dia sofrem `diminishing returns` (`computeScaledDialogueDelta`), moduladas pelo humor diário/climático (`computeNpcDailyMood`).
+  - Ficar `>= 5` dias sem encontrar um conhecido esfria gradualmente a proximidade (`applyAbsenceDecay`, piso `+5`, nunca gerando hostilidade).
 - **Ring Buffer de Memórias**:
-  - Cada registro mantém no máximo `MAX_NPC_MEMORIES = 8` memórias persistentes (`NpcMemoryKind`: `'first_meeting'`, `'talked_topic'`, `'compliment'`, `'gift'`, `'rude'`, `'horn_startled'`), descartando as entradas mais antigas quando o limite é excedido.
+  - Cada registro mantém no máximo `MAX_NPC_MEMORIES = 8` memórias persistentes (`NpcMemoryKind`: `'first_meeting'`, `'talked_topic'`, `'compliment'`, `'gift'`, `'rude'`, `'horn_startled'`, `'assaulted'`, `'witnessed_assault'`), descartando as entradas mais antigas quando o limite é excedido.
 - **Interações Sociais e Buzina**:
   - Presentear um item do inventário durante o diálogo consome 1 unidade do item, concede `+15` de afinidade e registra memória `'gift'`.
   - Respostas ríspidas (`'rude'`) reduzem a afinidade (`-12`, ou `-16` para perfis `'desconfiado'`/`'estressado'`) e registram memória `'rude'`.
@@ -283,6 +288,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-12 | PR 1.2 | **Características Físicas Procedurais por Nova Vida e Envelhecimento Visual (`INV-BIZ-16`)**: `appearance.ts` determinístico por seed (pele, 8 estilos de cabelo, porte físico/altura, barba, óculos e roupas), envelhecimento grisalho/velocidade por idade, renderização articulada atualizada em `characterRenderer.ts` e mini-retrato SVG no `MemorialModal`. |
 | 2026-12-12 | PR 2.1 | **Armas Brancas, Ferimentos Corporais e Combate com NPCs (`INV-BIZ-17`)**: 4 armas brancas equipáveis (`pocket_knife`, `kitchen_knife`, `iron_pipe`, `baseball_bat`), sistema `injuries.ts` (contusão/corte/sangramento/trauma, mancada e tratamento com curativos), combate mobile-first (`melee_attack` + botão tátil), revide/fuga/incapacitação de NPCs por perfil e memórias permanentes de agressão/testemunha. |
 | 2026-12-12 | PR 3.1 | **Desmaio em Saúde Crítica, Hospital Expandido e Médico Plantonista (`INV-BIZ-04`)**: expansão de `clinic` para *Hospital Saúde Vital* (`7×5` com 2 leitos `medical_bed`), `hospital.ts` com resgate automático quando há NPCs próximos (acordando deitado na maca com diagnóstico médico contextual e taxa simbólica anti-soft-lock), renderização do Médico ao lado da maca e permadeath preservado ao colapsar sozinho. |
+| 2026-12-12 | PR 4.1 | **Relacionamentos Sutis Sem Números (`INV-BIZ-13`)**: gostos e desgostos ocultos por NPC (`deriveNpcTastes`, `computeGiftReaction`), humor diário/climático (`computeNpcDailyMood`), diminishing returns no mesmo dia, decaimento suave por ausência (`applyAbsenceDecay`), traços descobertos e remoção completa de números, barras de afinidade, badges de perfil e cores de tom em `DialogueModal` e `RelationshipsModal`. |
 
 
 
