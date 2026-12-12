@@ -3455,7 +3455,11 @@ export class IsometricRenderer {
           camYaw: proj.yaw,
           camPitch: proj.pitch,
         },
-        { castShadowActive: castShadowActive && isPlayerOutdoors },
+        {
+          castShadowActive: castShadowActive && isPlayerOutdoors,
+          equippedWeaponId: snapshot.player.equippedWeaponId,
+          isSwinging: snapshot.player.attackSwingTimer > 0,
+        },
       );
     }
 
@@ -3609,14 +3613,17 @@ export class IsometricRenderer {
         this.residentVisuals.set(npc.id, visual);
       }
 
-      const isSitting = npc.activity === 'sitting' || npc.gait === 'seated';
-      const hasUmbrella = isRaining && npc.activity !== 'at_home';
+      const isIncapacitated = npc.combatState === 'incapacitated';
+      const isSitting = !isIncapacitated && (npc.activity === 'sitting' || npc.gait === 'seated');
+      const hasUmbrella = isRaining && npc.activity !== 'at_home' && !isIncapacitated;
       const speechMode =
-        npc.activity === 'talking'
-          ? 'talking'
-          : npc.activity === 'plaza_social'
-            ? 'plaza_social'
-            : 'none';
+        isIncapacitated
+          ? 'none'
+          : npc.activity === 'talking'
+            ? 'talking'
+            : npc.activity === 'plaza_social'
+              ? 'plaza_social'
+              : 'none';
 
       visual.label.visible = showLabels || npc.activity === 'talking';
       if (visual.label.visible) {
@@ -3637,8 +3644,9 @@ export class IsometricRenderer {
           idleBreathPhase: this.simEffectTime * 2.1 + (npc.homeDoorTile.tx * 1.7 + npc.homeDoorTile.ty * 2.3),
           gait: npc.gait,
           isSeated: isSitting,
+          posture: isIncapacitated ? 'lying' : isSitting ? 'seated' : 'standing',
           hasUmbrella,
-          hasShoppingBag: npc.activity === 'visiting_shop',
+          hasShoppingBag: npc.activity === 'visiting_shop' && !isIncapacitated,
           isDead: false,
           castShadowActive,
           speechMode,

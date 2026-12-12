@@ -98,7 +98,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - Eventos aleatórios hostis de rua (`hostile_stranger`) nunca emboscam o jogador enquanto ele estiver dentro de qualquer edificação (`currentBuildingId !== null`) ou de uma ação comercial (`insidePoiId !== null`).
 
 ### INV-BIZ-07: Inventário Portátil, Catálogo Expandido, Lojas Especializadas e Contêineres
-- O personagem carrega um **inventário portátil** com **dinheiro** e um catálogo de **18 itens** em 5 categorias (`food`, `drink`, `bakery`, `medical`, `book`), preservando os 5 alimentos originais (`banana`, `apple`, `cereal_bar`, `chips`, `sandwich`), limitado a `INVENTORY_MAX_ITEMS = 12` itens.
+- O personagem carrega um **inventário portátil** com **dinheiro** e um catálogo de **22 itens** em 6 categorias (`food`, `drink`, `bakery`, `medical`, `book`, `weapon`), preservando os 5 alimentos originais (`banana`, `apple`, `cereal_bar`, `chips`, `sandwich`), limitado a `INVENTORY_MAX_ITEMS = 12` itens.
 - Existem **5 lojas especializadas** (`SHOP_CATALOGS`: `market`, `cafe`, `bakery`, `clinic`, `bookstore`) acessíveis via balcão/caixa ou `buyShopItem(shopKind, itemId)` (com `buyFoodItem` mantido compatível), bloqueando compra se saldo insuficiente ou inventário cheio.
 - **Contêineres vasculháveis e Porta-Malas (`M4`):** o jogador pode vasculhar deterministicamente 6+ tipos de contêineres (`fridge`, `cabinet`, `bookshelf`, `mailbox`, `trash_bin`/`dumpster`, além do `car_trunk`), com estado `searchedContainers` persistido, e guardar/retirar itens no **porta-malas do carro** (`carTrunkStock`, limite `CAR_TRUNK_MAX_ITEMS = 8`).
 - O jogador pode consumir/usar/ler qualquer item do inventário a qualquer momento (exceto morto ou durante evento aleatório ativo), restaurando `hunger`, `energy` e/ou `health` conforme o item, sempre clamped em `[0, 100]`.
@@ -205,6 +205,16 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - **Persistência e Memorial**:
   - `SavedLifeState.playerAppearance` e `LifeSummary.appearance` são opcionais para total retrocompatibilidade (`SAVE_SCHEMA_VERSION = 1`), sanitizados via `sanitizePlayerAppearance` em `GameEngine.deserialize()` e exibidos como mini-retrato no `MemorialModal`.
 
+### INV-BIZ-17: Armas Brancas, Ferimentos Corporais e Combate com Reação de NPCs
+- **Catálogo e Porte (`packages/core/src/inventory/items.ts`)**:
+  - Categoria `'weapon'` com 4 armas brancas realistas (`pocket_knife`, `kitchen_knife`, `iron_pipe`, `baseball_bat`), equipáveis pelo inventário (`equipWeapon` / `consumeInventoryItem`) sem consumo, exibidas visualmente na mão do personagem e persistidas em `SavedLifeState.equippedWeaponId`.
+- **Ferimentos e Sinais Corporais (`packages/core/src/health/injuries.ts`)**:
+  - 4 tipos de lesão (`bruise`, `cut`, `bleeding`, `sprain`, máximo `MAX_ACTIVE_INJURIES = 4`) com severidade `1..3`, mancada proporcional (`computeLimpFactor`, reduzindo velocidade e bloqueando sprint em `>= 0.25`), drenagem de saúde por sangramento não tratado (`computeBleedingDrainPerMinute`) e tratamento via `bandage` (1 lesão) ou `first_aid_kit` (todas + cura acelerada).
+- **Combate Mobile-First e Reação de NPCs (`npcManager.ts` + `engine.ts`)**:
+  - Com arma equipada, o jogador pode golpear NPCs próximos via barra contextual (`melee_attack`) ou botão tátil dedicado (`>= 48×48px`), consumindo energia e respeitando alcance e cooldown.
+  - NPCs ativos possuem `health` (`[0, 100]`) e `combatState` (`calm`/`fleeing`/`fighting`/`incapacitated`): ao serem feridos, reagem deterministicamente conforme seu perfil (perfis `pragmatico`/`estressado`/`desconfiado` revidam e causam dano e ferimentos ao jogador; outros fogem em pânico; em `health <= 0` caem desacordados em postura `lying`).
+  - Testemunhas em raio `<= 10` tiles fogem em pânico e registram memória permanente `'witnessed_assault'` (`-35` afinidade), enquanto a vítima registra `'assaulted'` (`-60` afinidade).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -268,6 +278,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-11 | PR 63 (`v2.5.0`) | Adicionada dinâmica de **Saúde e Qualidade do Carro (`INV-BIZ-15`)**: `carCondition.ts`, dano por batidas estáticas/tráfego, desgaste contínuo por uso/off-road/clima/freio de mão, impacto na velocidade/aceleração/direção/consumo, motor quebrado em `0%`, reparo em postos (`car_repair`), reparo de emergência anti-soft-lock (`car_emergency_repair`), fumaça no capô (`vehicleMath.ts`), HUD, `DrivingControls` e slider no Modo Dev (`devSetCarHealth`). |
 | 2026-12-12 | PR 1.1 | Sistema de **Colisão Sub-Tile por Formato Real (`INV-BIZ-12`)**: catálogo `colliders.ts` (`circle`/`aabb`/`capsule`) + grids O(1) `furnitureGrid`/`parkedVehicleGrid` em `fixedWorld.ts`, bloqueio físico de props urbanos finos (postes, hidrantes, lixeiras, caixas de correio, semáforos, placas), móveis e veículos estacionados, além de colisão do jogador a pé com seu carro, tráfego e corpos de NPCs. |
 | 2026-12-12 | PR 1.2 | **Características Físicas Procedurais por Nova Vida e Envelhecimento Visual (`INV-BIZ-16`)**: `appearance.ts` determinístico por seed (pele, 8 estilos de cabelo, porte físico/altura, barba, óculos e roupas), envelhecimento grisalho/velocidade por idade, renderização articulada atualizada em `characterRenderer.ts` e mini-retrato SVG no `MemorialModal`. |
+| 2026-12-12 | PR 2.1 | **Armas Brancas, Ferimentos Corporais e Combate com NPCs (`INV-BIZ-17`)**: 4 armas brancas equipáveis (`pocket_knife`, `kitchen_knife`, `iron_pipe`, `baseball_bat`), sistema `injuries.ts` (contusão/corte/sangramento/trauma, mancada e tratamento com curativos), combate mobile-first (`melee_attack` + botão tátil), revide/fuga/incapacitação de NPCs por perfil e memórias permanentes de agressão/testemunha. |
 
 
 

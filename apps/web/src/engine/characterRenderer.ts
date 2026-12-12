@@ -2,6 +2,7 @@ import type { Graphics } from 'pixi.js';
 import type {
   BodyBuild,
   FacialHairStyle,
+  FoodItemId,
   GlassesStyle,
   HairStyle,
   NpcAppearance,
@@ -31,6 +32,8 @@ export interface CharacterAppearance extends NpcAppearance {
 
 export interface ArticulatedCharacterOptions {
   castShadowActive: boolean;
+  equippedWeaponId?: FoodItemId | null;
+  isSwinging?: boolean;
 }
 
 export interface ArticulatedCharacterState {
@@ -727,6 +730,60 @@ export function drawArticulatedCharacter(
     }
   }
 
+  if (options.equippedWeaponId && !pose.isLying && !pose.isSeated) {
+    const hand = pose.armRight.end;
+    const swingAngle = options.isSwinging ? -0.9 : 0.25;
+    const dirX = Math.cos(swingAngle) * (pose.bodyScreenX >= 0 ? 1 : -1);
+    const dirY = Math.sin(swingAngle) - 0.35;
+    const weaponId = options.equippedWeaponId;
+    if (weaponId === 'baseball_bat') {
+      drawTaperedSegment(
+        g,
+        hand.sx,
+        hand.sy,
+        hand.sx + dirX * 11,
+        hand.sy + dirY * 11,
+        0.9,
+        1.75,
+        0xb45309,
+      );
+    } else if (weaponId === 'iron_pipe') {
+      drawTaperedSegment(
+        g,
+        hand.sx,
+        hand.sy,
+        hand.sx + dirX * 10,
+        hand.sy + dirY * 10,
+        1.15,
+        1.15,
+        0x64748b,
+      );
+    } else {
+      // pocket_knife / kitchen_knife
+      const bladeLen = weaponId === 'kitchen_knife' ? 7.5 : 5.2;
+      drawTaperedSegment(
+        g,
+        hand.sx,
+        hand.sy,
+        hand.sx + dirX * 2.2,
+        hand.sy + dirY * 2.2,
+        1.0,
+        0.95,
+        0x1e293b,
+      );
+      drawTaperedSegment(
+        g,
+        hand.sx + dirX * 2.0,
+        hand.sy + dirY * 2.0,
+        hand.sx + dirX * bladeLen,
+        hand.sy + dirY * bladeLen,
+        0.9,
+        0.35,
+        0xe2e8f0,
+      );
+    }
+  }
+
   if (pose.speechMode !== 'none') {
     drawSpeechBubble(g, pose);
   }
@@ -744,7 +801,7 @@ export function updateArticulatedCharacter(
 ): boolean {
   const sx = appearance.shoulderScale ? 0.5 + appearance.shoulderScale * 0.5 : 1;
   const sy = appearance.heightScale ?? 1;
-  const appearanceKey = `${appearance.skinHex}:${appearance.hairHex}:${appearance.hairStyle ?? ''}:${appearance.facialHair ?? ''}:${appearance.glasses ?? ''}:${appearance.shirtHex}:${sx.toFixed(2)}:${sy.toFixed(2)}`;
+  const appearanceKey = `${appearance.skinHex}:${appearance.hairHex}:${appearance.hairStyle ?? ''}:${appearance.facialHair ?? ''}:${appearance.glasses ?? ''}:${appearance.shirtHex}:${sx.toFixed(2)}:${sy.toFixed(2)}:${options.equippedWeaponId ?? ''}:${options.isSwinging ? 1 : 0}`;
   const poseKey = `${computeCharacterPoseKey(input)}|${appearanceKey}`;
   if (poseKey === state.lastPoseKey) {
     return false;

@@ -192,9 +192,9 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
     }
   });
 
-  it('provides 18 items across 5 categories and 5 working specialty shops', () => {
+  it('provides 22 items across 6 categories and 5 working specialty shops', () => {
     expect(ALL_ITEMS_LIST.length).toBeGreaterThanOrEqual(16);
-    expect(ALL_ITEMS_LIST.length).toBe(18);
+    expect(ALL_ITEMS_LIST.length).toBe(22);
 
     // Original 5 items preserved
     for (const id of ['banana', 'apple', 'cereal_bar', 'chips', 'sandwich'] as const) {

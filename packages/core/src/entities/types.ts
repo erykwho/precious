@@ -1,6 +1,7 @@
 import { GameClock, GameSpeed } from '../clock/clock.js';
 import { ActiveRandomEvent } from '../events/types.js';
-import { InventorySlot, ShopKind } from '../inventory/items.js';
+import { BodyInjury } from '../health/injuries.js';
+import { FoodItemId, InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
@@ -83,7 +84,8 @@ export type WorldInteractionKind =
   | 'bed_rest'
   | 'work_shift'
   | 'car_horn'
-  | 'car_headlights';
+  | 'car_headlights'
+  | 'melee_attack';
 
 export interface WorldInteractionOption {
   id: string;
@@ -97,6 +99,7 @@ export interface WorldInteractionOption {
   disabled?: boolean;
   detail?: string;
   shopKind?: ShopKind;
+  targetNpcId?: string;
   noticeTitle?: string;
   noticeLines?: string[];
 }
@@ -173,6 +176,16 @@ export interface PlayerState {
   posture?: PlayerPosture;
   /** Procedural physical appearance for this life, progressively aged with clock.age (INV-BIZ-16) */
   appearance: PlayerAppearance;
+  /** Currently equipped melee weapon from inventory, or null */
+  equippedWeaponId: FoodItemId | null;
+  /** Active bodily injuries affecting locomotion and bleeding drain (INV-BIZ-17) */
+  injuries: BodyInjury[];
+  /** Normalized limp severity in [0, 0.45] computed from active injuries */
+  limpFactor: number;
+  /** Remaining melee swing cooldown in real seconds */
+  attackCooldown: number;
+  /** Visual swing timer in real seconds (> 0 while swinging melee weapon) */
+  attackSwingTimer: number;
   /** Non-null when standing inside a multi-tile building with interior view */
   currentBuildingId: string | null;
   /** Non-null when inside a commercial building without interior view (work/market) */
@@ -253,6 +266,7 @@ export type WorldFeedbackKind =
   | 'appliance'
   | 'horn'
   | 'headlights'
+  | 'combat'
   | 'info';
 
 export interface WorldFeedbackEvent {

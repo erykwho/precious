@@ -1245,9 +1245,70 @@ export function App() {
           <NoticeBoardModal notice={snapshot.activeNotice} onClose={handleCloseNotice} />
         )}
 
+      {snapshot &&
+        snapshot.status === 'alive' &&
+        !snapshot.car.inCar &&
+        !mapNavMode &&
+        !anyModalOpen &&
+        snapshot.player.equippedWeaponId && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Golpear com arma equipada"
+            onClick={() => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              engine.attackNearestNpc();
+              setSnapshot(engine.getSnapshot());
+            }}
+            style={{
+              position: 'fixed',
+              right: 'calc(16px + env(safe-area-inset-right))',
+              bottom: 'calc(148px + env(safe-area-inset-bottom))',
+              minWidth: '52px',
+              minHeight: '52px',
+              borderRadius: '50%',
+              background: 'rgba(185, 28, 28, 0.9)',
+              border: '1.5px solid rgba(254, 202, 202, 0.7)',
+              color: '#fff',
+              fontSize: '20px',
+              zIndex: 25,
+              boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+            }}
+          >
+            ⚔️
+          </button>
+        )}
+
+      {snapshot &&
+        snapshot.status === 'alive' &&
+        snapshot.player.injuries.length > 0 &&
+        !anyModalOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              left: 'calc(14px + env(safe-area-inset-left))',
+              top: 'calc(92px + env(safe-area-inset-top))',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              background: 'rgba(127, 29, 29, 0.85)',
+              color: '#fecaca',
+              fontSize: '12px',
+              fontWeight: 600,
+              zIndex: 22,
+              pointerEvents: 'none',
+            }}
+          >
+            {snapshot.player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
+              ? '🩸 Sangramento'
+              : `🩹 ${snapshot.player.injuries.length} ${snapshot.player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
+          </div>
+        )}
+
       {inventoryOpen && snapshot?.status === 'alive' && (
         <InventoryModal
           inventory={snapshot.inventory}
+          equippedWeaponId={snapshot.player.equippedWeaponId}
           onConsume={handleConsumeItem}
           onClose={() => setInventoryOpen(false)}
         />

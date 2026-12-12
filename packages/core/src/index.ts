@@ -27,6 +27,7 @@ export * from './clock/clock.js';
 export * from './weather/weatherSystem.js';
 export * from './entities/appearance.js';
 export * from './entities/types.js';
+export * from './health/injuries.js';
 export * from './inventory/items.js';
 export * from './npcs/personas.js';
 export * from './npcs/population.js';

@@ -45,6 +45,16 @@ import {
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
 import {
+  InjuryKind,
+  MAX_ACTIVE_INJURIES,
+  computeBleedingDrainPerMinute,
+  computeLimpFactor,
+  createInjury,
+  sanitizeInjuries,
+  stepInjuries,
+  treatInjuriesWithMedicalItem,
+} from '../health/injuries.js';
+import {
   CAR_TRUNK_MAX_ITEMS,
   FOOD_CATALOG,
   FoodItemId,
@@ -55,6 +65,7 @@ import {
   countInventoryItems,
   createStarterCarTrunkStock,
   createStarterFridgeStock,
+  isWeaponItem,
 } from '../inventory/items.js';
 import {
   ActiveDialogue,
@@ -357,6 +368,11 @@ export class GameEngine {
       ...initialLoc,
       posture: 'standing',
       appearance: computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears),
+      equippedWeaponId: null,
+      injuries: [],
+      limpFactor: 0,
+      attackCooldown: 0,
+      attackSwingTimer: 0,
       currentBuildingId: this.world.getBuildingAt(initialSpawn.tx, initialSpawn.ty)?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -602,6 +618,16 @@ export class GameEngine {
       restoredLoc.gait = 'seated';
     }
 
+    const restoredInjuries = sanitizeInjuries(saved.injuries);
+    const restoredEquippedWeapon =
+      typeof saved.equippedWeaponId === 'string' &&
+      isWeaponItem(saved.equippedWeaponId as FoodItemId) &&
+      (saved.inventoryItems ?? []).some(
+        (s) => s.itemId === saved.equippedWeaponId && s.quantity > 0,
+      )
+        ? (saved.equippedWeaponId as FoodItemId)
+        : null;
+
     engine.basePlayerAppearance = sanitizePlayerAppearance(saved.playerAppearance, saved.seed);
     engine.player = {
       x: playerX,
@@ -617,6 +643,11 @@ export class GameEngine {
       ...restoredLoc,
       posture: inCar ? 'seated' : 'standing',
       appearance: computeAgedAppearance(engine.basePlayerAppearance, engine.clock.ageYears),
+      equippedWeaponId: restoredEquippedWeapon,
+      injuries: restoredInjuries,
+      limpFactor: computeLimpFactor(restoredInjuries),
+      attackCooldown: 0,
+      attackSwingTimer: 0,
       currentBuildingId: building?.id ?? null,
       insidePoiId: null,
       path: [],
@@ -727,6 +758,8 @@ export class GameEngine {
       facingX: this.player.facingX,
       facingY: this.player.facingY,
       playerAppearance: { ...this.basePlayerAppearance },
+      equippedWeaponId: this.player.equippedWeaponId,
+      injuries: this.player.injuries.map((inj) => ({ ...inj })),
       needs: { ...this.player.needs },
       stepsTaken: this.player.stepsTaken,
       eventRollCounter: this.eventRollCounter,
@@ -2183,6 +2216,35 @@ export class GameEngine {
         },
       );
 
+      if (this.player.attackCooldown > 0) {
+        this.player.attackCooldown = Math.max(0, this.player.attackCooldown - clampedDt);
+      }
+      if (this.player.attackSwingTimer > 0) {
+        this.player.attackSwingTimer = Math.max(0, this.player.attackSwingTimer - clampedDt);
+      }
+
+      const npcHits = this.npcManager.consumeCombatHits();
+      for (const hit of npcHits) {
+        if (this.car.inCar) {
+          break;
+        }
+        this.player.needs.health = clampNeed(this.player.needs.health - hit.damage);
+        this.addPlayerInjury(hit.injuryKind, hit.damage >= 15 ? 2 : 1);
+        this.emitWorldFeedback('combat', '💥', `-${hit.damage} ❤️`);
+        this.pushLog(`${hit.npcName} revidou e feriu você (-${hit.damage} saúde)!`);
+      }
+
+      if (this.player.injuries.length > 0) {
+        const bleedDrain = computeBleedingDrainPerMinute(this.player.injuries) * deltaGameMinutes;
+        if (bleedDrain > 0) {
+          this.player.needs.health = clampNeed(this.player.needs.health - bleedDrain);
+        }
+        const isResting =
+          this.player.activeAction?.kind === 'bed' || this.player.posture === 'lying';
+        this.player.injuries = stepInjuries(this.player.injuries, deltaGameMinutes, isResting);
+        this.player.limpFactor = computeLimpFactor(this.player.injuries);
+      }
+
       this.applyNeedChanges(deltaHours);
       this.checkPermadeath();
 
@@ -2444,6 +2506,9 @@ export class GameEngine {
     if (!item) {
       return false;
     }
+    if (isWeaponItem(itemId)) {
+      return this.equipWeapon(this.player.equippedWeaponId === itemId ? null : itemId);
+    }
     const slot = this.inventoryItems.find((s) => s.itemId === itemId);
     if (!slot || slot.quantity <= 0) {
       return false;
@@ -2459,6 +2524,15 @@ export class GameEngine {
     if (item.healthRestore > 0) {
       this.player.needs.health = clampNeed(this.player.needs.health + item.healthRestore);
     }
+    let treatedMsg = '';
+    if (itemId === 'bandage' || itemId === 'first_aid_kit') {
+      const res = treatInjuriesWithMedicalItem(this.player.injuries, itemId);
+      this.player.injuries = res.injuries;
+      this.player.limpFactor = computeLimpFactor(this.player.injuries);
+      if (res.treatedCount > 0) {
+        treatedMsg = res.treatedCount === 1 ? ', 1 ferimento tratado' : `, ${res.treatedCount} ferimentos tratados`;
+      }
+    }
     const verb =
       item.category === 'drink'
         ? 'Tomou'
@@ -2471,9 +2545,183 @@ export class GameEngine {
     if (item.hungerRestore > 0) parts.push(`+${item.hungerRestore} fome`);
     if (item.energyRestore > 0) parts.push(`+${item.energyRestore} energia`);
     if (item.healthRestore > 0) parts.push(`+${item.healthRestore} saúde`);
-    const suffix = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    const suffix = parts.length > 0 || treatedMsg ? ` (${parts.join(', ')}${treatedMsg})` : '';
     this.pushLog(`${verb} ${item.icon} ${item.name}${suffix}.`);
     return true;
+  }
+
+  public equipWeapon(itemId: FoodItemId | null): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    if (itemId === null) {
+      if (this.player.equippedWeaponId !== null) {
+        const prev = FOOD_CATALOG[this.player.equippedWeaponId];
+        this.player.equippedWeaponId = null;
+        this.pushLog(`Guardou ${prev?.icon ?? ''} ${prev?.name ?? 'arma'}.`);
+      }
+      return true;
+    }
+    if (!isWeaponItem(itemId)) {
+      return false;
+    }
+    const slot = this.inventoryItems.find((s) => s.itemId === itemId);
+    if (!slot || slot.quantity <= 0) {
+      return false;
+    }
+    this.player.equippedWeaponId = itemId;
+    const item = FOOD_CATALOG[itemId];
+    this.pushLog(`Equipou ${item.icon} ${item.name}.`);
+    return true;
+  }
+
+  public attackNearestNpc(targetNpcId?: string): boolean {
+    if (
+      this.status === 'dead' ||
+      this.car.inCar ||
+      this.activeEvent !== null ||
+      this.activeDialogue !== null
+    ) {
+      return false;
+    }
+    const weaponId = this.player.equippedWeaponId;
+    if (!weaponId || !isWeaponItem(weaponId)) {
+      return false;
+    }
+    const weapon = FOOD_CATALOG[weaponId];
+    const stats = weapon.weaponStats;
+    if (!stats || this.player.attackCooldown > 0) {
+      return false;
+    }
+    if (this.player.needs.energy < stats.energyCost) {
+      this.pushLog('Sem energia suficiente para golpear.');
+      return false;
+    }
+
+    let targetId = targetNpcId;
+    if (!targetId) {
+      const nearest = this.npcManager.findNearestConsciousNpc(
+        this.player.x,
+        this.player.y,
+        stats.range + 0.45,
+      );
+      if (!nearest) {
+        this.player.attackCooldown = stats.cooldownSeconds * 0.5;
+        this.player.attackSwingTimer = 0.28;
+        this.player.needs.energy = clampNeed(this.player.needs.energy - Math.ceil(stats.energyCost * 0.5));
+        return false;
+      }
+      targetId = nearest.id;
+    }
+
+    const targetSnap = this.npcManager.getSnapshots().find((n) => n.id === targetId);
+    if (!targetSnap || targetSnap.combatState === 'incapacitated') {
+      return false;
+    }
+    const dist = Math.hypot(targetSnap.x - this.player.x, targetSnap.y - this.player.y);
+    if (dist > stats.range + 0.65) {
+      this.pushLog('Alvo fora de alcance.');
+      return false;
+    }
+
+    this.player.attackCooldown = stats.cooldownSeconds;
+    this.player.attackSwingTimer = 0.32;
+    this.player.needs.energy = clampNeed(this.player.needs.energy - stats.energyCost);
+    this.playerDesiredFacingAngle = Math.atan2(
+      targetSnap.y - this.player.y,
+      targetSnap.x - this.player.x,
+    );
+
+    const outcome = this.npcManager.applyPlayerMeleeAttack(
+      targetId,
+      stats.damage,
+      this.player.x,
+      this.player.y,
+    );
+    if (!outcome) {
+      return false;
+    }
+
+    this.emitWorldFeedback('combat', weapon.icon, `-${stats.damage}`);
+    const city = getCityAtTile(this.player.tileX, this.player.tileY);
+
+    // Record permanent assault memory on victim
+    const victimPersona = this.npcManager
+      .getPopulationCensus(this.world)
+      .residents.find((r) => r.persona.id === outcome.target.personaId)?.persona;
+    if (victimPersona) {
+      let rec = this.npcMemories.get(victimPersona.id);
+      if (!rec) {
+        rec = createInitialRelationship(
+          victimPersona,
+          this.clock.day,
+          this.clock.elapsedMinutes,
+          city.name,
+        );
+        this.npcMemories.set(victimPersona.id, rec);
+      }
+      applyAffinityDelta(rec, -60);
+      rec.lastMetDay = this.clock.day;
+      rec.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+      pushNpcMemory(rec, {
+        day: this.clock.day,
+        kind: 'assaulted',
+        summary: `Foi agredido por você no Dia ${this.clock.day} com ${weapon.name}.`,
+      });
+      this.relationshipsDirty = true;
+    }
+
+    // Record witness memories
+    for (const witness of outcome.witnesses) {
+      const wPersona = this.npcManager
+        .getPopulationCensus(this.world)
+        .residents.find((r) => r.persona.id === witness.personaId)?.persona;
+      if (wPersona) {
+        let wRec = this.npcMemories.get(wPersona.id);
+        if (!wRec) {
+          wRec = createInitialRelationship(
+            wPersona,
+            this.clock.day,
+            this.clock.elapsedMinutes,
+            city.name,
+          );
+          this.npcMemories.set(wPersona.id, wRec);
+        }
+        applyAffinityDelta(wRec, -35);
+        wRec.lastMetDay = this.clock.day;
+        wRec.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+        pushNpcMemory(wRec, {
+          day: this.clock.day,
+          kind: 'witnessed_assault',
+          summary: `Presenciou você agredindo ${outcome.target.name} no Dia ${this.clock.day}.`,
+        });
+        this.relationshipsDirty = true;
+      }
+    }
+
+    if (outcome.incapacitated) {
+      this.pushLog(`Você atingiu ${outcome.target.name} com ${weapon.name} e o deixou desacordado.`);
+    } else if (outcome.reaction === 'fighting') {
+      this.pushLog(`Você feriu ${outcome.target.name} (-${stats.damage}) — ele está revidando!`);
+    } else {
+      this.pushLog(`Você feriu ${outcome.target.name} (-${stats.damage}) — ele fugiu em pânico!`);
+    }
+
+    return true;
+  }
+
+  private addPlayerInjury(kind: InjuryKind, severity: 1 | 2 | 3 = 1): void {
+    const existing = this.player.injuries.find((i) => i.kind === kind && !i.treated);
+    if (existing) {
+      existing.severity = Math.min(3, Math.max(existing.severity, severity) + 1) as 1 | 2 | 3;
+      existing.remainingMinutes = Math.min(1440, existing.remainingMinutes + 180);
+    } else if (this.player.injuries.length < MAX_ACTIVE_INJURIES) {
+      this.interactionCounter += 1;
+      this.player.injuries.push(
+        createInjury(`inj:${this.clock.day}:${this.interactionCounter}`, kind, severity),
+      );
+    }
+    this.player.limpFactor = computeLimpFactor(this.player.injuries);
   }
 
   private addItemToSlots(slots: InventorySlot[], itemId: FoodItemId, qty: number): void {
@@ -2833,16 +3081,20 @@ export class GameEngine {
     const isIndoors = this.player.currentBuildingId !== null;
 
     const ageSpeedFactor = computeAgeMovementFactor(this.clock.ageYears);
+    const limpSpeedFactor = 1 - this.player.limpFactor * 0.55;
+    const totalSpeedFactor = ageSpeedFactor * limpSpeedFactor;
     this.player.appearance = computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears);
 
     if (hasManualInput) {
       isSprinting =
-        this.playerMoveInput.sprint && this.player.needs.energy > LOW_ENERGY_SPRINT_THRESHOLD;
+        this.playerMoveInput.sprint &&
+        this.player.needs.energy > LOW_ENERGY_SPRINT_THRESHOLD &&
+        this.player.limpFactor < 0.25;
       const baseManualSpeed = (isSprinting
         ? PLAYER_SPRINT_SPEED
         : isIndoors || manualMag <= 0.65
           ? PLAYER_WALK_SPEED
-          : PLAYER_JOG_SPEED) * ageSpeedFactor;
+          : PLAYER_JOG_SPEED) * totalSpeedFactor;
       const dirX = this.playerMoveInput.dx / manualMag;
       const dirY = this.playerMoveInput.dy / manualMag;
       const speedScale = manualMag <= 0.65 ? Math.min(1, manualMag / 0.65) : Math.min(1, manualMag);
@@ -3166,6 +3418,26 @@ export class GameEngine {
     const options: WorldInteractionOption[] = [];
     const px = this.player.tileX;
     const py = this.player.tileY;
+
+    if (!this.car.inCar && this.player.equippedWeaponId && isWeaponItem(this.player.equippedWeaponId)) {
+      const weapon = FOOD_CATALOG[this.player.equippedWeaponId];
+      const range = (weapon.weaponStats?.range ?? 1.5) + 0.55;
+      const targetNpc = this.npcManager.findNearestConsciousNpc(this.player.x, this.player.y, range);
+      if (targetNpc) {
+        options.push({
+          id: `melee:attack:${targetNpc.id}`,
+          kind: 'melee_attack',
+          label: `Golpear ${targetNpc.name}`,
+          icon: weapon.icon,
+          targetTx: targetNpc.tileX,
+          targetTy: targetNpc.tileY,
+          targetNpcId: targetNpc.id,
+          priority: 98,
+          disabled: this.player.attackCooldown > 0,
+          detail: weapon.name,
+        });
+      }
+    }
 
     if (this.car.inCar) {
       // Scan for fuel_pump within Manhattan distance <= 3
@@ -4281,6 +4553,10 @@ export class GameEngine {
       case 'car_horn': {
         this.honkCarHorn();
         return true;
+      }
+
+      case 'melee_attack': {
+        return this.attackNearestNpc(option.targetNpcId);
       }
 
       case 'bench_rest': {
