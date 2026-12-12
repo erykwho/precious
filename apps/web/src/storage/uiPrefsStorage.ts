@@ -8,6 +8,7 @@ export interface UiPrefs {
   minimapVisible: boolean;
   showLogs: boolean;
   devMode: boolean;
+  soundEnabled: boolean;
 }
 
 export type UiPrefKey = keyof UiPrefs;
@@ -16,12 +17,14 @@ const UI_PREF_KEYS: Record<UiPrefKey, string> = {
   minimapVisible: 'precious:minimapVisible',
   showLogs: 'precious:showLogs',
   devMode: 'precious:devMode',
+  soundEnabled: 'precious:soundEnabled',
 };
 
 const DEFAULT_UI_PREFS: UiPrefs = {
   minimapVisible: true,
   showLogs: true,
   devMode: false,
+  soundEnabled: true,
 };
 
 function resolveStorage(override?: StorageLike | null): StorageLike | null {
@@ -59,6 +62,7 @@ export function loadUiPrefs(storage?: StorageLike | null): UiPrefs {
     minimapVisible: loadUiPref('minimapVisible', storage),
     showLogs: loadUiPref('showLogs', storage),
     devMode: loadUiPref('devMode', storage),
+    soundEnabled: loadUiPref('soundEnabled', storage),
   };
 }
 
