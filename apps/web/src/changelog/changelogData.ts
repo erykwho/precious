@@ -5,9 +5,22 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.7.0';
+export const APP_VERSION = '3.0.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.0.0',
+    date: '23/12/2026',
+    title: 'Era 3D, Colisões Realistas, Carreira, Entregas e UI Comercial',
+    highlights: [
+      'Novo motor 3D real em Three.js (INV-ARCH-06) com 3 câmeras a pé (Isométrica, 3ª Pessoa e 1ª Pessoa), horizonte contínuo, iluminação dia/noite/clima e VirtualJoystick mobile.',
+      'Regra estrita de câmera no carro: a visão isométrica fica bloqueada ao dirigir, alternando entre Chase Cam (3ª Pessoa) e Cockpit 3D real com volante giratório, painel digital ao vivo, capô, trincas de para-brisa e visor realinhado.',
+      'Física veicular de corpo rígido (INV-BIZ-19): impulso/torque com spin-out, transferência de momento para carros de tráfego, 6 zonas de dano (dianteira, traseira, laterais, motor e para-brisa), desalinhamento, falha intermitente de motor e farol piscando com dano frontal.',
+      'Props urbanos destrutíveis (incluindo hidrante com jorro de água animado em 3D), cinto de segurança (tecla B e botão 48×48px, reduzindo trauma em ~70%), trauma apenas em impactos rígidos/veiculares >= 5.0 tiles/s, reação de testemunhas e multas.',
+      'Progressão e vida real (INV-BIZ-20): 5 habilidades orgânicas (níveis 1–10), carreira de Estagiário ($35) a Diretor ($98), 3 metas diárias, 3 contratos de entrega intermunicipal, 5 níveis de veículo refletidos em 3D, 3 melhorias da casa, seguro semanal (-50% em reparos), nutrição vs junk food, radar urbano, quitação de multas no ATM e 4 novos eventos cotidianos.',
+      'UI/UX comercial e áudio refinado: controles adaptativos (Auto/Sempre/Oculto com barra compacta no desktop vs toque 48×48px no mobile), micro-barras vitais sempre visíveis, toasts multi-linha sem corte, nova Central CareerHubModal (💼 / tecla J), Menu Principal sem versão duplicada, falha de motor e derrapagem sensível à chuva, além do polimento de espaçamento do HUD móvel ao dirigir.',
+    ],
+  },
   {
     version: '2.7.0',
     date: '23/12/2026',
