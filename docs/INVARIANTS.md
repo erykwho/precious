@@ -255,6 +255,12 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - **Cinto de Segurança e Trauma (`vehicleSimulation.ts`):** `toggleCarSeatbelt()` (tecla `B` / botão `>= 48px`). Impactos rígidos/veiculares `>= 5.0` tiles/s geram trauma/ferimentos e `crashDazeTimer`; cinto afivelado reduz trauma em **~70%** e corta atordoamento pela metade.
 - **Atropelamento e Multas (`unpaidFines`):** atingir pedestres conscientes (`|speed| >= 1.6`) aplica dano/queda, pânico em testemunhas (`<= 10` tiles), memórias permanentes (`'assaulted'` / `'witnessed_assault'`) e multa de `$75`, quitável via `payTrafficFines()`.
 
+### INV-BIZ-20: Habilidades, Carreira, Metas Diárias, Entregas Intermunicipais e Melhorias
+- **Habilidades Orgânicas e Carreira (`packages/core/src/progression/skills.ts`):** 5 habilidades (`driving`, `work`, `social`, `fitness`, `survival`, níveis `1..10`) com multiplicadores estritamente neutros (`1.0` / `0%`) no nível 1. O nível de `work` define o cargo e salário por turno (`estagiario $35` até `diretor $98`).
+- **Metas Diárias e Entregas (`contracts.ts`):** 3 metas diárias determinísticas renovadas por dia com recompensa em dinheiro/XP; 3 contratos intermunicipais entre edificações comerciais reais de Vila Aurora, Porto Sol e Serra Verde (`$40..$90` + bônus `+$15` para carga frágil sem dano no trajeto).
+- **Melhorias de Veículo/Casa, Seguro e Nutrição (`upgrades.ts`):** 5 níveis de veículo (`compact_sedan` a `executive_sedan`) refletidos em 3D, 3 melhorias da casa (`quality_bed`, `chef_kitchen`, `solar_panels`), seguro semanal (`$30`, `-50%` em reparos), bônus de saúde/XP em alimentos nutritivos e leve queda de energia em ultraprocessados.
+- **Radar Urbano e Eventos Emergentes:** velocidade `> 9.8` tiles/s dentro de cidade (fora de rodovia) gera multa de `$30` (cooldown `180` min) quitável no caixa eletrônico (`pay_fines`). Adicionados 4 eventos cotidianos não-letais (`power_outage`, `urgent_delivery_offer`, `highway_breakdown`, `neighbor_emergency`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -331,6 +337,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-23 | PR 77 | **Marcos de Vida & Eventos Emergentes Cotidianos (`INV-BIZ-18`)**: `milestones.ts` (10 marcos determinísticos com persistência opcional v1), expansão de `randomEvents.ts` (`lost_wallet`, `street_musician`, `neighbor_favor` + `resolveRandomEventChoice`), `MilestonesModal` e toast sonoro. |
 | 2026-12-23 | PR 80 | **Motor 3D Real e Sistema de Câmeras (`INV-ARCH-06`)**: `apps/web/src/engine3d/` (Three.js) com 3 câmeras a pé (`isometric`, `third_person`, `first_person`), bloqueio estrito da isométrica dentro do carro (`third_person` Chase Cam e `first_person` Cockpit), `VirtualJoystick` mobile-first e atalhos `V`/`C`. |
 | 2026-12-23 | PR 81 | **Colisões Veiculares de Corpo Rígido, Dano Direcional e Cinto (`INV-BIZ-19`)**: impulso/torque com razão de massa e transferência para tráfego, zonas de dano (`front`/`rear`/`left`/`right`/`engine`/`windshield`), desalinhamento e falha de motor, props destrutíveis (hidrante com jorro 3D), cinto de segurança (~70% redução de trauma), atropelamentos/testemunhas e multas (`unpaidFines`). |
+| 2026-12-23 | PR 82 | **Habilidades, Carreira, Metas Diárias, Entregas & Melhorias (`INV-BIZ-20`)**: `skills.ts` (5 habilidades, cargos `$35..$98`, multiplicadores neutros no Nv.1), `contracts.ts` (3 metas diárias + 3 entregas intermunicipais), `upgrades.ts` (5 veículos em 3D, 3 melhorias da casa, seguro `-50%`, nutrição), radar urbano (`$30`), `pay_fines` no ATM e 4 novos eventos cotidianos. |
 
 
 

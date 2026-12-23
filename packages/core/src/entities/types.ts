@@ -9,6 +9,9 @@ import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { CarDamageZone, CarDamageZones } from '../physics/carCondition.js';
 import { ObstacleMaterial } from '../physics/colliders.js';
 import { LifeMilestoneState } from '../progression/milestones.js';
+import { CareerRankDef, PlayerSkills } from '../progression/skills.js';
+import { ActiveDelivery, DailyObjective, DeliveryContract } from '../progression/contracts.js';
+import { HomeUpgradeId, VehicleTierId } from '../progression/upgrades.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, StreetPropKind, TileCoord } from '../world/types.js';
@@ -89,7 +92,8 @@ export type WorldInteractionKind =
   | 'work_shift'
   | 'car_horn'
   | 'car_headlights'
-  | 'melee_attack';
+  | 'melee_attack'
+  | 'pay_fines';
 
 export interface WorldInteractionOption {
   id: string;
@@ -405,4 +409,15 @@ export interface GameSnapshot {
   crashDazeTimer: number;
   /** Pillar 2: Accumulated unpaid traffic fines */
   unpaidFines: number;
+  /** Pillar 4: Organic skills, career progression, daily objectives, deliveries & upgrades (INV-BIZ-20) */
+  skills: PlayerSkills;
+  careerRank: CareerRankDef;
+  careerSalary: number;
+  dailyObjectives: DailyObjective[];
+  availableDeliveries: DeliveryContract[];
+  activeDelivery: ActiveDelivery | null;
+  vehicleTierId: VehicleTierId;
+  ownedVehicleTiers: VehicleTierId[];
+  homeUpgrades: HomeUpgradeId[];
+  hasCarInsurance: boolean;
 }

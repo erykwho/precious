@@ -6,6 +6,9 @@ import { FoodItemId, InventorySlot } from '../inventory/items.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { CarDamageZones } from '../physics/carCondition.js';
 import { LifeProgressStats } from '../progression/milestones.js';
+import { ActiveDelivery, DailyObjective } from '../progression/contracts.js';
+import { PlayerSkills } from '../progression/skills.js';
+import { HomeUpgradeId, VehicleTierId } from '../progression/upgrades.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { BrokenPropRecord } from '../entities/types.js';
 
@@ -64,6 +67,13 @@ export interface SavedLifeState {
   npcMemories?: NpcRelationshipMemory[];
   lifeProgressStats?: LifeProgressStats;
   unlockedMilestones?: Record<string, number>;
+  skills?: PlayerSkills;
+  dailyObjectives?: DailyObjective[];
+  activeDelivery?: ActiveDelivery | null;
+  vehicleTierId?: VehicleTierId;
+  ownedVehicleTiers?: VehicleTierId[];
+  homeUpgrades?: HomeUpgradeId[];
+  hasCarInsurance?: boolean;
   weather?: WeatherState;
   summary: LifeSummary | null;
   logs: LogEntry[];

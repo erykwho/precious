@@ -70,7 +70,7 @@ Auditoria realizada sobre o build `v2.7.0` (`a9cc35d`) no navegador real em **12
   - Cinto de segurança, trauma físico real de ocupantes (`injuries.ts`), impacto em NPCs/testemunhas.
   - Correção de spawn/estacionamento do carro do jogador, postes na pista, carro na parede da padaria e NPCs em faixas de trânsito.
   - Camera shake, micro hit-stop, faíscas/estilhaços/fumaça/marcas de frenagem e modularização de `engine.ts`.
-- [ ] **PR 4 (`feat/gameplay-depth-careers`)** — Profundidade de vida real e progressão (Pilar 4):
+- [x] **PR 4 (`feat/gameplay-depth-careers`)** — Profundidade de vida real e progressão (Pilar 4):
   - Habilidades orgânicas (Condução, Ofício, Comunicação, Físico, Culinária/Sobrevivência).
   - Carreira/promoções, objetivos diários/semanais e bicos/entregas de carro entre cidades.
   - Alimentação nutritiva vs fast-food, upgrades de carro/casa e seguro.
@@ -89,4 +89,5 @@ Auditoria realizada sobre o build `v2.7.0` (`a9cc35d`) no navegador real em **12
 | :--- | :--- | :--- | :--- |
 | PR 1 (`#79`) | `chore/audit-overhaul-plan` | Diagnóstico completo da Fase 0 (desktop `1280×720` e mobile `390×844`) e plano mestre em 6 PRs. | Mergeado (`de5758c`) |
 | PR 2 (`#80`) | `feat/3d-renderer-cameras` | Motor 3D Three.js (`apps/web/src/engine3d/`), 3 câmeras a pé (`isometric`, `third_person`, `first_person`), bloqueio estrito da isométrica no carro (`Chase Cam` + `Cockpit 3D`), `VirtualJoystick`, `INV-ARCH-06`. | `typecheck`, `lint`, 212 core + 115 web tests, `build` + auditoria visual (`1280×720` & `390×844`) — Mergeado (`0ec7e9e`) |
-| PR 3 | `feat/realistic-vehicle-collisions` | Colisões rígidas com impulso/torque e transferência para tráfego, 6 zonas de dano, props destrutíveis (hidrante com jorro 3D), cinto de segurança (~70% redução de trauma), atropelamentos/multas (`INV-BIZ-19`). | `typecheck`, `lint`, 218 core + 115 web tests, `build` + auditoria de colisão/cinto |
+| PR 3 (`#81`) | `feat/realistic-vehicle-collisions` | Colisões rígidas com impulso/torque e transferência para tráfego, 6 zonas de dano, props destrutíveis (hidrante com jorro 3D), cinto de segurança (`48×48px`, ~70% redução de trauma), atropelamentos/multas (`INV-BIZ-19`). | `typecheck`, `lint`, 218 core + 115 web tests, `build` + auditoria de colisão/cinto (`1280×720` & `390×844`) — Mergeado (`406b5c3`) |
+| PR 4 | `feat/gameplay-depth-careers` | Habilidades orgânicas (5), cargos/salários (`$35..$98`), metas diárias, entregas intermunicipais, 5 níveis de veículo (3D), 3 melhorias da casa, seguro, nutrição, radar urbano e 4 novos eventos (`INV-BIZ-20`). | `typecheck`, `lint`, 224 core + 115 web tests, `build` ✅ |
