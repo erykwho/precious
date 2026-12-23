@@ -10,9 +10,11 @@ import {
   DEFAULT_AUDIO_VOLUMES,
   StorageLike,
   loadAudioVolumes,
+  loadOnboardingDismissed,
   loadUiPref,
   loadUiPrefs,
   saveAudioVolume,
+  saveOnboardingDismissed,
   saveUiPref,
 } from '../src/storage/uiPrefsStorage';
 import { formatCompactMoney } from '../src/ui/Hud';
@@ -260,6 +262,17 @@ describe('uiPrefsStorage', () => {
       ui: 0,
     });
     expect(loadAudioVolumes(null)).toEqual(DEFAULT_AUDIO_VOLUMES);
+  });
+
+  it('persists onboarding dismissal flag and defaults to false safely', () => {
+    const store = createMemoryStorage();
+    expect(loadOnboardingDismissed(store)).toBe(false);
+    expect(saveOnboardingDismissed(true, store)).toBe(true);
+    expect(loadOnboardingDismissed(store)).toBe(true);
+    expect(saveOnboardingDismissed(false, store)).toBe(true);
+    expect(loadOnboardingDismissed(store)).toBe(false);
+    expect(loadOnboardingDismissed(null)).toBe(false);
+    expect(saveOnboardingDismissed(true, null)).toBe(false);
   });
 });
 

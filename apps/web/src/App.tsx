@@ -19,8 +19,10 @@ import {
   AudioChannel,
   AudioVolumes,
   loadAudioVolumes,
+  loadOnboardingDismissed,
   loadUiPref,
   saveAudioVolume,
+  saveOnboardingDismissed,
   saveUiPref,
 } from './storage/uiPrefsStorage';
 import {
@@ -36,7 +38,9 @@ import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
 import { ProceduralSoundEngine } from './audio/soundEngine';
 import { InventoryModal } from './ui/InventoryModal';
+import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
+import { OnboardingCard } from './ui/OnboardingCard';
 
 const ChangelogModal = lazy(() =>
   import('./ui/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
@@ -74,6 +78,10 @@ export function App() {
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(true);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
+    loadOnboardingDismissed(),
+  );
   const [mapNavMode, setMapNavMode] = useState(false);
   const [cameraAngles, setCameraAngles] = useState<{ yaw: number; pitch: number }>(() => ({
     yaw: DEFAULT_YAW,
@@ -81,6 +89,7 @@ export function App() {
   }));
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const anyModalOpenRef = useRef(false);
+  const menuOpenRef = useRef(true);
   const activeEventRef = useRef(false);
   const uiDirtyRef = useRef(false);
   const lastPublishedSpeedRef = useRef<GameSpeed | null>(null);
@@ -261,28 +270,53 @@ export function App() {
     [persistEngine, publishSnapshot, storage],
   );
 
-  const startNewLife = useCallback(() => {
-    clearTransitionTimers();
-    transitionInProgressRef.current = false;
-    setActivityTransition(null);
-    const fresh = new GameEngine({ seed: generateRandomSeed() });
-    engineRef.current = fresh;
-    recordedDeathSeedRef.current = null;
-    setInventoryOpen(false);
-    setSettingsOpen(false);
-    setRelationshipsOpen(false);
-    setMemorialOpen(false);
-    setChangelogOpen(false);
-    setWorldMapOpen(false);
-    setConfirmNewLifeOpen(false);
-    setMapNavMode(false);
-    rendererRef.current?.setMapNavigationMode(false);
-    const snap = fresh.getSnapshot();
-    publishSnapshot(snap);
-    rendererRef.current?.recenterOnPlayer();
-    rendererRef.current?.resetCameraView();
-    void storage.saveCurrentLife(fresh.serialize());
-  }, [clearTransitionTimers, publishSnapshot, storage]);
+  const startNewLife = useCallback(
+    (customSeed?: string) => {
+      clearTransitionTimers();
+      transitionInProgressRef.current = false;
+      setActivityTransition(null);
+      const seed = customSeed && customSeed.trim() ? customSeed.trim() : generateRandomSeed();
+      const fresh = new GameEngine({ seed });
+      engineRef.current = fresh;
+      recordedDeathSeedRef.current = null;
+      setMenuOpen(false);
+      setInventoryOpen(false);
+      setSettingsOpen(false);
+      setRelationshipsOpen(false);
+      setMemorialOpen(false);
+      setChangelogOpen(false);
+      setWorldMapOpen(false);
+      setConfirmNewLifeOpen(false);
+      setMapNavMode(false);
+      soundEngineRef.current?.unlock();
+      soundEngineRef.current?.playUiOpen();
+      rendererRef.current?.setMapNavigationMode(false);
+      const snap = fresh.getSnapshot();
+      publishSnapshot(snap);
+      rendererRef.current?.recenterOnPlayer();
+      rendererRef.current?.resetCameraView();
+      void storage.saveCurrentLife(fresh.serialize());
+    },
+    [clearTransitionTimers, publishSnapshot, storage],
+  );
+
+  const handleContinueFromMenu = useCallback(() => {
+    setMenuOpen(false);
+    soundEngineRef.current?.unlock();
+    soundEngineRef.current?.playUiOpen();
+  }, []);
+
+  const handleReturnToMenu = useCallback(() => {
+    persistEngine();
+    setMenuOpen(true);
+    soundEngineRef.current?.playUiClose();
+  }, [persistEngine]);
+
+  const handleDismissOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+    saveOnboardingDismissed(true);
+    soundEngineRef.current?.playUiClick();
+  }, []);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -446,7 +480,7 @@ export function App() {
             }
           }
 
-          if (!transitionInProgressRef.current) {
+          if (!menuOpenRef.current && !transitionInProgressRef.current) {
             currentEngine.step(dt);
           }
           const current = currentEngine.getSnapshot();
@@ -475,6 +509,7 @@ export function App() {
           soundEngineRef.current?.sync(current, dt, surfaceTile);
 
           if (
+            !menuOpenRef.current &&
             current.status === 'dead' &&
             current.summary &&
             recordedDeathSeedRef.current !== current.seed
@@ -502,10 +537,12 @@ export function App() {
               }
             }
 
-            saveAccumulator += dt;
-            if (saveAccumulator >= 3.0) {
-              saveAccumulator = 0;
-              void storage.saveCurrentLife(currentEngine.serialize());
+            if (!menuOpenRef.current) {
+              saveAccumulator += dt;
+              if (saveAccumulator >= 3.0) {
+                saveAccumulator = 0;
+                void storage.saveCurrentLife(currentEngine.serialize());
+              }
             }
           }
         }
@@ -785,24 +822,28 @@ export function App() {
 
   const handleOpenSettings = useCallback(() => {
     if (!activeEventRef.current) {
+      soundEngineRef.current?.playUiOpen();
       setSettingsOpen(true);
     }
   }, []);
 
   const handleOpenInventory = useCallback(() => {
     if (!activeEventRef.current) {
+      soundEngineRef.current?.playUiOpen();
       setInventoryOpen(true);
     }
   }, []);
 
   const handleOpenWorldMap = useCallback(() => {
     if (!activeEventRef.current) {
+      soundEngineRef.current?.playUiOpen();
       setWorldMapOpen(true);
     }
   }, []);
 
   const handleOpenRelationships = useCallback(() => {
     if (!activeEventRef.current) {
+      soundEngineRef.current?.playUiOpen();
       setRelationshipsOpen(true);
     }
   }, []);
@@ -921,7 +962,7 @@ export function App() {
     storage,
   ]);
 
-  const anyModalOpen =
+  const anyGameplayModalOpen =
     settingsOpen ||
     inventoryOpen ||
     relationshipsOpen ||
@@ -935,7 +976,10 @@ export function App() {
     Boolean(snapshot?.activeMenu) ||
     Boolean(snapshot?.activeNotice);
 
+  const anyModalOpen = menuOpen || anyGameplayModalOpen;
+
   anyModalOpenRef.current = anyModalOpen;
+  menuOpenRef.current = menuOpen;
 
   // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
   useEffect(() => {
@@ -1186,7 +1230,7 @@ export function App() {
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
 
-      {snapshot && (
+      {!menuOpen && snapshot && (
         <Hud
           snapshot={snapshot}
           minimapVisible={minimapVisible}
@@ -1212,6 +1256,34 @@ export function App() {
           onOpenSettings={handleOpenSettings}
         />
       )}
+
+      {menuOpen && (
+        <MainMenu
+          activeSaveSnapshot={snapshot}
+          memorialCount={memorial.length}
+          onContinue={handleContinueFromMenu}
+          onStartNewLifeWithSeed={(seed) => startNewLife(seed)}
+          onOpenMemorial={() => {
+            soundEngineRef.current?.playUiOpen();
+            setMemorialOpen(true);
+          }}
+          onOpenSettings={() => {
+            soundEngineRef.current?.playUiOpen();
+            setSettingsOpen(true);
+          }}
+          onOpenChangelog={() => {
+            soundEngineRef.current?.playUiOpen();
+            setChangelogOpen(true);
+          }}
+        />
+      )}
+
+      {!menuOpen &&
+        !anyGameplayModalOpen &&
+        !onboardingDismissed &&
+        snapshot &&
+        snapshot.status === 'alive' &&
+        snapshot.clock.day === 1 && <OnboardingCard onDismiss={handleDismissOnboarding} />}
 
       {snapshot &&
         snapshot.status === 'alive' &&
@@ -1276,6 +1348,7 @@ export function App() {
             onOpenRelationships={handleOpenRelationships}
             onOpenMemorial={() => setMemorialOpen(true)}
             onOpenChangelog={() => setChangelogOpen(true)}
+            onReturnToMenu={!menuOpen ? handleReturnToMenu : undefined}
             onRequestNewLife={() => setConfirmNewLifeOpen(true)}
             onForceUpdate={handleForceUpdate}
             onInstallPwa={() => void promptInstall()}
@@ -1284,19 +1357,23 @@ export function App() {
         )}
       </Suspense>
 
-      {snapshot?.status === 'alive' && snapshot.activeEvent && (
+      {!menuOpen && snapshot?.status === 'alive' && snapshot.activeEvent && (
         <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
       )}
 
-      {snapshot?.status === 'alive' && !snapshot.activeEvent && snapshot.activeDialogue && (
-        <DialogueModal
-          dialogue={snapshot.activeDialogue}
-          onSelectOption={handleSelectDialogueOption}
-          onClose={handleCloseDialogue}
-        />
-      )}
+      {!menuOpen &&
+        snapshot?.status === 'alive' &&
+        !snapshot.activeEvent &&
+        snapshot.activeDialogue && (
+          <DialogueModal
+            dialogue={snapshot.activeDialogue}
+            onSelectOption={handleSelectDialogueOption}
+            onClose={handleCloseDialogue}
+          />
+        )}
 
-      {snapshot?.status === 'alive' &&
+      {!menuOpen &&
+        snapshot?.status === 'alive' &&
         !snapshot.activeEvent &&
         !snapshot.activeDialogue &&
         snapshot.activeMenu && (
@@ -1313,7 +1390,8 @@ export function App() {
           />
         )}
 
-      {snapshot?.status === 'alive' &&
+      {!menuOpen &&
+        snapshot?.status === 'alive' &&
         !snapshot.activeEvent &&
         !snapshot.activeDialogue &&
         !snapshot.activeMenu &&
@@ -1329,27 +1407,13 @@ export function App() {
         snapshot.player.equippedWeaponId && (
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn melee-fab-btn"
             aria-label="Golpear com arma equipada"
             onClick={() => {
               const engine = engineRef.current;
               if (!engine) return;
               engine.attackNearestNpc();
               setSnapshot(engine.getSnapshot());
-            }}
-            style={{
-              position: 'fixed',
-              right: 'calc(16px + env(safe-area-inset-right))',
-              bottom: 'calc(148px + env(safe-area-inset-bottom))',
-              minWidth: '52px',
-              minHeight: '52px',
-              borderRadius: '50%',
-              background: 'rgba(185, 28, 28, 0.9)',
-              border: '1.5px solid rgba(254, 202, 202, 0.7)',
-              color: '#fff',
-              fontSize: '20px',
-              zIndex: 25,
-              boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
             }}
           >
             ⚔️
@@ -1358,49 +1422,23 @@ export function App() {
 
       {snapshot &&
         snapshot.status === 'alive' &&
-        snapshot.player.injuries.length > 0 &&
-        !anyModalOpen && (
-          <div
-            style={{
-              position: 'fixed',
-              left: 'calc(14px + env(safe-area-inset-left))',
-              top: 'calc(92px + env(safe-area-inset-top))',
-              padding: '4px 10px',
-              borderRadius: '999px',
-              background: 'rgba(127, 29, 29, 0.85)',
-              color: '#fecaca',
-              fontSize: '12px',
-              fontWeight: 600,
-              zIndex: 22,
-              pointerEvents: 'none',
-            }}
-          >
-            {snapshot.player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
-              ? '🩸 Sangramento'
-              : `🩹 ${snapshot.player.injuries.length} ${snapshot.player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
-          </div>
-        )}
-
-      {snapshot &&
-        snapshot.status === 'alive' &&
-        (snapshot.player.hasCold || snapshot.player.wetness >= 65) &&
-        !anyModalOpen && (
-          <div
-            style={{
-              position: 'fixed',
-              left: 'calc(14px + env(safe-area-inset-left))',
-              top: `calc(${snapshot.player.injuries.length > 0 ? 122 : 92}px + env(safe-area-inset-top))`,
-              padding: '4px 10px',
-              borderRadius: '999px',
-              background: 'rgba(30, 58, 138, 0.85)',
-              color: '#dbeafe',
-              fontSize: '12px',
-              fontWeight: 600,
-              zIndex: 22,
-              pointerEvents: 'none',
-            }}
-          >
-            {snapshot.player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
+        !anyModalOpen &&
+        (snapshot.player.injuries.length > 0 ||
+          snapshot.player.hasCold ||
+          snapshot.player.wetness >= 65) && (
+          <div className="status-chips-stack" role="status" aria-live="polite">
+            {snapshot.player.injuries.length > 0 && (
+              <div className="status-chip status-chip-injury">
+                {snapshot.player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
+                  ? '🩸 Sangramento'
+                  : `🩹 ${snapshot.player.injuries.length} ${snapshot.player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
+              </div>
+            )}
+            {(snapshot.player.hasCold || snapshot.player.wetness >= 65) && (
+              <div className="status-chip status-chip-weather">
+                {snapshot.player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
+              </div>
+            )}
           </div>
         )}
 
@@ -1422,8 +1460,8 @@ export function App() {
         )}
       </Suspense>
 
-      {snapshot?.status === 'dead' && snapshot.summary && (
-        <DeathModal summary={snapshot.summary} onStartNewLife={startNewLife} />
+      {!menuOpen && snapshot?.status === 'dead' && snapshot.summary && (
+        <DeathModal summary={snapshot.summary} onStartNewLife={() => startNewLife()} />
       )}
 
       <Suspense fallback={null}>
