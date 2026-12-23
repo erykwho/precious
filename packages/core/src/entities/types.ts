@@ -6,6 +6,7 @@ import { FoodItemId, InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
+import { LifeMilestoneState } from '../progression/milestones.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, TileCoord } from '../world/types.js';
@@ -364,4 +365,6 @@ export interface GameSnapshot {
   relationships: NpcRelationshipMemory[];
   /** Resident hospital doctor standing beside the player's bed during hospital recovery */
   hospitalDoctor: HospitalDoctorSnapshot | null;
+  /** Life milestones and progression goals evaluated deterministically (INV-BIZ-18) */
+  milestones: LifeMilestoneState[];
 }

@@ -3088,6 +3088,166 @@ body,
   }
 }
 
+/* --- Life Milestones & Everyday Events (Pillar E) --- */
+.event-badge-everyday {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+.milestones-card {
+  max-width: 420px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.milestones-subtitle {
+  margin: 2px 0 0;
+  text-align: left;
+}
+
+.milestones-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+}
+
+.milestone-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.milestone-row.unlocked {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14) 0%, rgba(15, 23, 42, 0.8) 100%);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.milestone-icon {
+  font-size: 1.35rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+  filter: grayscale(0.75) opacity(0.65);
+}
+
+.milestone-row.unlocked .milestone-icon {
+  filter: none;
+}
+
+.milestone-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.milestone-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.milestone-title {
+  font-size: 0.88rem;
+  color: #f8fafc;
+}
+
+.milestone-day-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.milestone-progress-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.milestone-desc {
+  margin: 2px 0 6px;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.milestone-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.milestone-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #fbbf24);
+  transition: width 0.25s ease;
+}
+
+.milestone-toast {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 58px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  max-width: min(320px, calc(100vw - 120px));
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.68);
+  background: rgba(15, 23, 42, 0.92);
+  color: #fef3c7;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+
+.milestone-toast-icon {
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.milestone-toast-text {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  min-width: 0;
+}
+
+.milestone-toast-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.milestone-toast-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
 
 
 

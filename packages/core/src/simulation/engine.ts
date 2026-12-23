@@ -35,15 +35,26 @@ import {
   WorldInteractionOption,
 } from '../entities/types.js';
 import {
+  EVERYDAY_EVENT_CHANCE,
   EVENT_CHECK_INTERVAL_MINUTES,
   EVENT_COOLDOWN_MINUTES,
   HOSTILE_STRANGER_CHANCE,
+  createEverydayEvent,
   createHostileStrangerEvent,
   deterministicEventRoll,
   findNpcSpawnTile,
-  resolveHostileStrangerChoice,
+  pickEverydayEventId,
+  resolveRandomEventChoice,
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
+import {
+  LifeMilestoneState,
+  LifeProgressStats,
+  createInitialLifeProgressStats,
+  evaluateLifeMilestones,
+  sanitizeLifeProgressStats,
+  sanitizeUnlockedMilestones,
+} from '../progression/milestones.js';
 import {
   CollapseCause,
   DOCTOR_APPEARANCE,
@@ -294,6 +305,7 @@ export interface CreateEngineOptions {
   seed: string;
   enableRandomEvents?: boolean;
   randomEventChance?: number;
+  everydayEventChance?: number;
 }
 
 export class GameEngine {
@@ -303,6 +315,7 @@ export class GameEngine {
   private readonly seedHash: number;
   private readonly enableRandomEvents: boolean;
   private readonly randomEventChance: number;
+  private readonly everydayEventChance: number;
   private readonly staticMinimapMarkers: ReadonlyArray<MinimapMarker>;
   private status: LifeStatus;
   private speed: GameSpeed;
@@ -349,6 +362,8 @@ export class GameEngine {
   private npcMemories: Map<string, NpcRelationshipMemory>;
   private relationshipsDirty: boolean;
   private cachedSortedRelationships: NpcRelationshipMemory[];
+  private lifeProgressStats: LifeProgressStats;
+  private unlockedMilestoneDays: Record<string, number>;
   private activeEvent: ActiveRandomEvent | null;
   private eventRollCounter: number;
   private nextEventCheckMinute: number;
@@ -368,6 +383,10 @@ export class GameEngine {
     this.seedHash = hashSeed(options.seed);
     this.enableRandomEvents = options.enableRandomEvents ?? true;
     this.randomEventChance = options.randomEventChance ?? HOSTILE_STRANGER_CHANCE;
+    // Preserve strict determinism for existing tests that override randomEventChance
+    this.everydayEventChance =
+      options.everydayEventChance ??
+      (options.randomEventChance !== undefined ? 0 : EVERYDAY_EVENT_CHANCE);
     this.staticMinimapMarkers = this.computeMinimapMarkers();
     this.status = 'alive';
     this.speed = 1;
@@ -463,6 +482,10 @@ export class GameEngine {
     this.npcMemories = new Map<string, NpcRelationshipMemory>();
     this.relationshipsDirty = true;
     this.cachedSortedRelationships = [];
+    this.lifeProgressStats = createInitialLifeProgressStats(
+      getCityContainingTile(initialSpawn.tx, initialSpawn.ty)?.id ?? 'vila_aurora',
+    );
+    this.unlockedMilestoneDays = {};
     this.activeEvent = null;
     this.eventRollCounter = 0;
     this.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
@@ -748,6 +771,11 @@ export class GameEngine {
     engine.worldFeedbackEvents = [];
     engine.nextFeedbackId = 1;
     engine.dialogueContext = null;
+    engine.lifeProgressStats = sanitizeLifeProgressStats(
+      saved.lifeProgressStats,
+      getCityContainingTile(engine.player.tileX, engine.player.tileY)?.id ?? null,
+    );
+    engine.unlockedMilestoneDays = sanitizeUnlockedMilestones(saved.unlockedMilestones);
     engine.vehicleInput = createNeutralVehicleInput();
     engine.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     engine.lastVisibilityFacingAngle = engine.player.facingAngle;
@@ -843,6 +871,14 @@ export class GameEngine {
         knownTopics: [...r.knownTopics],
         memories: r.memories.map((m) => ({ ...m })),
       })),
+      lifeProgressStats: {
+        shiftsCompleted: this.lifeProgressStats.shiftsCompleted,
+        visitedCityIds: [...this.lifeProgressStats.visitedCityIds],
+        carTilesDriven: this.lifeProgressStats.carTilesDriven,
+        visitedBuildingIds: [...this.lifeProgressStats.visitedBuildingIds],
+        eventsResolved: this.lifeProgressStats.eventsResolved,
+      },
+      unlockedMilestones: { ...this.unlockedMilestoneDays },
       weather: { ...this.weather },
       summary: this.summary ? { ...this.summary } : null,
       logs: this.logs.map((l) => ({ ...l })),
@@ -908,6 +944,23 @@ export class GameEngine {
 
   public isInCar(): boolean {
     return this.car.inCar;
+  }
+
+  private evaluateMilestones(recordNew: boolean): LifeMilestoneState[] {
+    const res = evaluateLifeMilestones(this.unlockedMilestoneDays, {
+      day: this.clock.day,
+      money: this.player.needs.money,
+      relationships: this.getSortedRelationships(),
+      stats: this.lifeProgressStats,
+    });
+    if (recordNew && res.newlyUnlocked.length > 0 && this.status === 'alive') {
+      for (const m of res.newlyUnlocked) {
+        this.unlockedMilestoneDays[m.id] = m.unlockedDay ?? this.clock.day;
+        this.pushLog(`🏆 Marco de vida alcançado: ${m.title} — ${m.description}`);
+        this.emitWorldFeedback('info', m.icon, m.title);
+      }
+    }
+    return res.milestones;
   }
 
   public getSnapshot(): GameSnapshot {
@@ -990,6 +1043,7 @@ export class GameEngine {
       hospitalDoctor: this.hospitalDoctor
         ? { ...this.hospitalDoctor, appearance: { ...this.hospitalDoctor.appearance } }
         : null,
+      milestones: this.evaluateMilestones(false),
     };
   }
 
@@ -2181,14 +2235,10 @@ export class GameEngine {
     }
 
     const current = this.activeEvent;
-    if (current.id !== 'hostile_stranger') {
-      return false;
-    }
-
     const roll = deterministicEventRoll(this.world.seed, this.eventRollCounter, 919);
     this.eventRollCounter += 1;
 
-    const outcome = resolveHostileStrangerChoice(choiceId, this.player.needs, roll);
+    const outcome = resolveRandomEventChoice(current.id, choiceId, this.player.needs, roll);
     if (!outcome) {
       return false;
     }
@@ -2196,6 +2246,7 @@ export class GameEngine {
     this.player.needs.health = clampNeed(this.player.needs.health + outcome.healthDelta);
     this.player.needs.energy = clampNeed(this.player.needs.energy + outcome.energyDelta);
     this.player.needs.money = Math.max(0, this.player.needs.money + outcome.moneyDelta);
+    this.lifeProgressStats.eventsResolved += 1;
     this.pushLog(outcome.message);
 
     this.activeEvent = null;
@@ -2203,6 +2254,8 @@ export class GameEngine {
 
     if (outcome.killed || this.player.needs.health <= 0) {
       this.triggerPermadeath(outcome.deathCause ?? 'npc_attack');
+    } else {
+      this.evaluateMilestones(true);
     }
 
     return true;
@@ -2421,6 +2474,7 @@ export class GameEngine {
 
       if (this.status === 'alive') {
         this.checkRandomEvents();
+        this.evaluateMilestones(true);
       }
     }
   }
@@ -2428,6 +2482,22 @@ export class GameEngine {
   private recomputeVisibility(): void {
     const building = this.world.getBuildingAt(this.player.tileX, this.player.tileY);
     this.player.currentBuildingId = building?.id ?? null;
+
+    if (
+      this.player.currentBuildingId !== null &&
+      !this.lifeProgressStats.visitedBuildingIds.includes(this.player.currentBuildingId) &&
+      this.lifeProgressStats.visitedBuildingIds.length < 64
+    ) {
+      this.lifeProgressStats.visitedBuildingIds.push(this.player.currentBuildingId);
+    }
+
+    const containingCity = getCityContainingTile(this.player.tileX, this.player.tileY);
+    if (
+      containingCity &&
+      !this.lifeProgressStats.visitedCityIds.includes(containingCity.id)
+    ) {
+      this.lifeProgressStats.visitedCityIds.push(containingCity.id);
+    }
 
     const radius = this.player.currentBuildingId ? VISION_RADIUS_INDOOR : VISION_RADIUS_OUTDOOR;
 
@@ -2457,6 +2527,32 @@ export class GameEngine {
     }
   }
 
+  private haltPlayerAndCarForEvent(): void {
+    this.player.path = [];
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.activeAction = null;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.speed = 0;
+    this.player.angularVelocity = 0;
+    this.player.strideAmplitude = 0;
+    this.player.bodyLean = 0;
+    this.player.lateralLean = 0;
+    this.player.gait = this.car.inCar ? 'seated' : 'idle';
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
+    this.car.speed = 0;
+    this.car.vx = 0;
+    this.car.vy = 0;
+    this.car.lateralVelocity = 0;
+    this.car.angularVelocity = 0;
+    this.car.brakeLightsOn = false;
+    this.car.reverseLightsOn = false;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.vehicleInput = createNeutralVehicleInput();
+  }
+
   private checkRandomEvents(): void {
     if (!this.enableRandomEvents || this.activeEvent !== null) {
       return;
@@ -2470,6 +2566,7 @@ export class GameEngine {
     }
 
     const roll = deterministicEventRoll(this.world.seed, this.eventRollCounter, 313);
+    const currentRollCounter = this.eventRollCounter;
     this.eventRollCounter += 1;
     this.nextEventCheckMinute = this.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
 
@@ -2478,31 +2575,21 @@ export class GameEngine {
         { tx: this.player.tileX, ty: this.player.tileY },
         (tx, ty) => this.world.canStepBetween(this.player.tileX, this.player.tileY, tx, ty),
       );
-      this.player.path = [];
-      this.player.pendingPoiId = null;
-      this.player.pendingFurnitureId = null;
-      this.player.activeAction = null;
-      this.player.vx = 0;
-      this.player.vy = 0;
-      this.player.speed = 0;
-      this.player.angularVelocity = 0;
-      this.player.strideAmplitude = 0;
-      this.player.bodyLean = 0;
-      this.player.lateralLean = 0;
-      this.player.gait = this.car.inCar ? 'seated' : 'idle';
-      this.playerDesiredFacingAngle = null;
-      this.playerLookTargetAngle = null;
-      this.car.speed = 0;
-      this.car.vx = 0;
-      this.car.vy = 0;
-      this.car.lateralVelocity = 0;
-      this.car.angularVelocity = 0;
-      this.car.brakeLightsOn = false;
-      this.car.reverseLightsOn = false;
-      this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
-      this.vehicleInput = createNeutralVehicleInput();
+      this.haltPlayerAndCarForEvent();
       this.activeEvent = createHostileStrangerEvent(npcTile, this.player.needs);
       this.pushLog('Um desconhecido armado surgiu no seu caminho!');
+      return;
+    }
+
+    if (this.everydayEventChance > 0 && !this.car.inCar) {
+      const everydayRoll = deterministicEventRoll(this.world.seed, currentRollCounter, 709);
+      if (everydayRoll < this.everydayEventChance) {
+        const everydayId = pickEverydayEventId(this.world.seed, currentRollCounter);
+        const ev = createEverydayEvent(everydayId, this.player.needs);
+        this.haltPlayerAndCarForEvent();
+        this.activeEvent = ev;
+        this.pushLog(`Momento inesperado: ${ev.title}.`);
+      }
     }
   }
 
@@ -3020,8 +3107,10 @@ export class GameEngine {
     if (action.remainingMinutes <= 0.001) {
       if (action.kind === 'work') {
         needs.money += WORK_SHIFT_PAY;
+        this.lifeProgressStats.shiftsCompleted += 1;
         this.emitWorldFeedback('money', '💵', `+$${WORK_SHIFT_PAY}`);
         this.pushLog(`Turno concluído em ${action.poiName} (+$${WORK_SHIFT_PAY}).`);
+        this.evaluateMilestones(true);
       } else if (action.kind === 'home' || action.kind === 'bed') {
         this.emitWorldFeedback('energy', '⚡', 'Descansado');
         this.pushLog('Descanso concluído. Você se sente revigorado.');
@@ -5093,6 +5182,7 @@ export class GameEngine {
       Math.max(0, this.player.needs.money + safeAmount),
     );
     this.pushLog(`[DEV] +$${formatBrInteger(safeAmount)} adicionados.`);
+    this.evaluateMilestones(true);
     return true;
   }
 

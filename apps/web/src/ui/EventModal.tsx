@@ -6,6 +6,7 @@ interface EventModalProps {
 }
 
 export function EventModal({ event, onSelectChoice }: EventModalProps) {
+  const isDanger = event.id === 'hostile_stranger';
   return (
     <div
       className="interaction-dock-layer"
@@ -15,7 +16,9 @@ export function EventModal({ event, onSelectChoice }: EventModalProps) {
     >
       <div className="interaction-sheet event-sheet" onPointerDown={(e) => e.stopPropagation()}>
         <div className="event-header">
-          <span className="modal-badge event-badge">EVENTO</span>
+          <span className={`modal-badge ${isDanger ? 'event-badge' : 'event-badge-everyday'}`}>
+            {isDanger ? 'PERIGO' : 'COTIDIANO'}
+          </span>
           <strong className="event-title">{event.title}</strong>
         </div>
         <p className="event-desc">{event.description}</p>

@@ -6,6 +6,7 @@ import {
   GameEngine,
   GameSnapshot,
   GameSpeed,
+  LifeMilestoneState,
   LifeSummary,
   TileKind,
   VehicleControlInput,
@@ -48,6 +49,9 @@ const ChangelogModal = lazy(() =>
 const MemorialModal = lazy(() =>
   import('./ui/MemorialModal').then((m) => ({ default: m.MemorialModal })),
 );
+const MilestonesModal = lazy(() =>
+  import('./ui/MilestonesModal').then((m) => ({ default: m.MilestonesModal })),
+);
 const RelationshipsModal = lazy(() =>
   import('./ui/RelationshipsModal').then((m) => ({ default: m.RelationshipsModal })),
 );
@@ -73,6 +77,11 @@ export function App() {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [relationshipsOpen, setRelationshipsOpen] = useState(false);
+  const [milestonesOpen, setMilestonesOpen] = useState(false);
+  const [milestoneToast, setMilestoneToast] = useState<LifeMilestoneState | null>(null);
+  const prevMilestoneSeedRef = useRef<string | null>(null);
+  const prevUnlockedIdsRef = useRef<Set<string>>(new Set());
+  const milestoneToastTimerRef = useRef<number | null>(null);
   const [memorialOpen, setMemorialOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [worldMapOpen, setWorldMapOpen] = useState(false);
@@ -136,6 +145,33 @@ export function App() {
   const publishSnapshot = useCallback((next: GameSnapshot) => {
     lastPublishedSpeedRef.current = next.speed;
     uiDirtyRef.current = false;
+    const unlockedNow = new Set<string>();
+    let newlyUnlocked: LifeMilestoneState | null = null;
+    for (const m of next.milestones) {
+      if (m.unlocked) {
+        unlockedNow.add(m.id);
+        if (
+          prevMilestoneSeedRef.current === next.seed &&
+          !prevUnlockedIdsRef.current.has(m.id) &&
+          next.status === 'alive'
+        ) {
+          newlyUnlocked = m;
+        }
+      }
+    }
+    prevMilestoneSeedRef.current = next.seed;
+    prevUnlockedIdsRef.current = unlockedNow;
+    if (newlyUnlocked) {
+      setMilestoneToast(newlyUnlocked);
+      soundEngineRef.current?.playMilestone();
+      if (milestoneToastTimerRef.current !== null) {
+        window.clearTimeout(milestoneToastTimerRef.current);
+      }
+      milestoneToastTimerRef.current = window.setTimeout(() => {
+        milestoneToastTimerRef.current = null;
+        setMilestoneToast(null);
+      }, 4200);
+    }
     setSnapshot(next);
   }, []);
 
@@ -283,6 +319,8 @@ export function App() {
       setInventoryOpen(false);
       setSettingsOpen(false);
       setRelationshipsOpen(false);
+      setMilestonesOpen(false);
+      setMilestoneToast(null);
       setMemorialOpen(false);
       setChangelogOpen(false);
       setWorldMapOpen(false);
@@ -848,6 +886,14 @@ export function App() {
     }
   }, []);
 
+  const handleOpenMilestones = useCallback(() => {
+    if (!activeEventRef.current) {
+      soundEngineRef.current?.playUiOpen();
+      setMilestoneToast(null);
+      setMilestonesOpen(true);
+    }
+  }, []);
+
   const dismissActivityTransition = useCallback(() => {
     clearTransitionTimers();
     setActivityTransition((prev) => (prev ? { ...prev, phase: 'exiting' } : null));
@@ -861,6 +907,10 @@ export function App() {
   useEffect(() => {
     return () => {
       clearTransitionTimers();
+      if (milestoneToastTimerRef.current !== null) {
+        window.clearTimeout(milestoneToastTimerRef.current);
+        milestoneToastTimerRef.current = null;
+      }
     };
   }, [clearTransitionTimers]);
 
@@ -872,6 +922,7 @@ export function App() {
       setSettingsOpen(false);
       setInventoryOpen(false);
       setRelationshipsOpen(false);
+      setMilestonesOpen(false);
       setWorldMapOpen(false);
       setMemorialOpen(false);
       setChangelogOpen(false);
@@ -966,6 +1017,7 @@ export function App() {
     settingsOpen ||
     inventoryOpen ||
     relationshipsOpen ||
+    milestonesOpen ||
     memorialOpen ||
     changelogOpen ||
     worldMapOpen ||
@@ -1008,6 +1060,11 @@ export function App() {
       if (memorialOpen) {
         e.preventDefault();
         setMemorialOpen(false);
+        return;
+      }
+      if (milestonesOpen) {
+        e.preventDefault();
+        setMilestonesOpen(false);
         return;
       }
       if (relationshipsOpen) {
@@ -1060,6 +1117,7 @@ export function App() {
     worldMapOpen,
     changelogOpen,
     memorialOpen,
+    milestonesOpen,
     relationshipsOpen,
     inventoryOpen,
     settingsOpen,
@@ -1333,6 +1391,8 @@ export function App() {
             isAlive={snapshot?.status === 'alive'}
             relationshipsCount={snapshot?.relationships.length ?? 0}
             memorialCount={memorial.length}
+            milestonesUnlocked={snapshot?.milestones.filter((m) => m.unlocked).length ?? 0}
+            milestonesTotal={snapshot?.milestones.length ?? 0}
             canInstallPwa={canInstall}
             updatingApp={updatingApp}
             onToggleMinimap={handleToggleMinimap}
@@ -1346,6 +1406,7 @@ export function App() {
             onDevSetCarHealth={handleDevSetCarHealth}
             onOpenWorldMap={handleOpenWorldMap}
             onOpenRelationships={handleOpenRelationships}
+            onOpenMilestones={handleOpenMilestones}
             onOpenMemorial={() => setMemorialOpen(true)}
             onOpenChangelog={() => setChangelogOpen(true)}
             onReturnToMenu={!menuOpen ? handleReturnToMenu : undefined}
@@ -1459,6 +1520,32 @@ export function App() {
           />
         )}
       </Suspense>
+
+      <Suspense fallback={null}>
+        {milestonesOpen && snapshot && (
+          <MilestonesModal
+            milestones={snapshot.milestones}
+            onClose={() => setMilestonesOpen(false)}
+          />
+        )}
+      </Suspense>
+
+      {!menuOpen && milestoneToast && (
+        <button
+          type="button"
+          className="milestone-toast"
+          onClick={handleOpenMilestones}
+          aria-label={`Marco alcançado: ${milestoneToast.title}. Abrir Marcos de Vida`}
+        >
+          <span className="milestone-toast-icon" aria-hidden="true">
+            {milestoneToast.icon}
+          </span>
+          <span className="milestone-toast-text">
+            <span className="milestone-toast-label">Marco Alcançado</span>
+            <span className="milestone-toast-title">{milestoneToast.title}</span>
+          </span>
+        </button>
+      )}
 
       {!menuOpen && snapshot?.status === 'dead' && snapshot.summary && (
         <DeathModal summary={snapshot.summary} onStartNewLife={() => startNewLife()} />

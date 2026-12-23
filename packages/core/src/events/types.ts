@@ -1,4 +1,8 @@
-export type RandomEventId = 'hostile_stranger';
+export type RandomEventId =
+  | 'hostile_stranger'
+  | 'lost_wallet'
+  | 'street_musician'
+  | 'neighbor_favor';
 
 export interface EventChoice {
   id: string;

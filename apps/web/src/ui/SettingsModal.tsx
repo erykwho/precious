@@ -14,6 +14,8 @@ interface SettingsModalProps {
   isAlive: boolean;
   relationshipsCount: number;
   memorialCount: number;
+  milestonesUnlocked?: number;
+  milestonesTotal?: number;
   canInstallPwa: boolean;
   updatingApp: boolean;
   onToggleMinimap: () => void;
@@ -27,6 +29,7 @@ interface SettingsModalProps {
   onDevSetCarHealth: (value: number) => void;
   onOpenWorldMap: () => void;
   onOpenRelationships: () => void;
+  onOpenMilestones?: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
   onReturnToMenu?: () => void;
@@ -69,6 +72,8 @@ export function SettingsModal({
   isAlive,
   relationshipsCount,
   memorialCount,
+  milestonesUnlocked = 0,
+  milestonesTotal = 0,
   canInstallPwa,
   updatingApp,
   onToggleMinimap,
@@ -82,6 +87,7 @@ export function SettingsModal({
   onDevSetCarHealth,
   onOpenWorldMap,
   onOpenRelationships,
+  onOpenMilestones,
   onOpenMemorial,
   onOpenChangelog,
   onReturnToMenu,
@@ -186,6 +192,21 @@ export function SettingsModal({
               {relationshipsCount > 0 ? `${relationshipsCount} ›` : '›'}
             </span>
           </button>
+          {onOpenMilestones && (
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => {
+                onClose();
+                onOpenMilestones();
+              }}
+            >
+              <span>🏆 Marcos de Vida</span>
+              <span className="settings-meta">
+                {milestonesTotal > 0 ? `${milestonesUnlocked}/${milestonesTotal} ›` : '›'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="settings-row"
