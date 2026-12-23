@@ -39,6 +39,7 @@ export * from './npcs/npcManager.js';
 export * from './traffic/trafficManager.js';
 export * from './events/types.js';
 export * from './events/randomEvents.js';
+export * from './progression/milestones.js';
 export * from './storage/types.js';
 export * from './simulation/worldInteractions.js';
 export * from './simulation/engine.js';

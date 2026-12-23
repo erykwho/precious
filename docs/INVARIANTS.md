@@ -227,6 +227,16 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - NPCs ativos possuem `health` (`[0, 100]`) e `combatState` (`calm`/`fleeing`/`fighting`/`incapacitated`): ao serem feridos, reagem deterministicamente conforme seu perfil (perfis `pragmatico`/`estressado`/`desconfiado` revidam e causam dano e ferimentos ao jogador; outros fogem em pânico; em `health <= 0` caem desacordados em postura `lying`).
   - Testemunhas em raio `<= 10` tiles fogem em pânico e registram memória permanente `'witnessed_assault'` (`-35` afinidade), enquanto a vítima registra `'assaulted'` (`-60` afinidade).
 
+### INV-BIZ-18: Marcos de Vida e Eventos Emergentes Cotidianos
+- **Marcos de Vida Determinísticos (`packages/core/src/progression/milestones.ts`)**:
+  - Catálogo puro de 10 marcos (`MILESTONE_CATALOG`: `first_shift`, `steady_worker`, `savings_100`, `savings_500`, `first_friend`, `social_circle`, `three_cities`, `road_trip`, `city_explorer`, `week_survivor`), avaliados deterministicamente sem DOM, `Math.random()` ou `Date.now()`.
+  - Progresso e dias de desbloqueio são persistidos opcionalmente em `SavedLifeState` (`lifeProgressStats`, `unlockedMilestones`), mantendo 100% de retrocompatibilidade (`SAVE_SCHEMA_VERSION = 1`) com sanitização estrita em `GameEngine.deserialize()`.
+  - Expostos em `GameSnapshot.milestones`; ao desbloquear em jogo, o motor registra log e feedback diegético.
+- **Eventos Emergentes Cotidianos (`packages/core/src/events/randomEvents.ts`)**:
+  - Além do encontro letal raro (`hostile_stranger`, preservado integralmente em `INV-BIZ-05`), adiciona 3 encontros cotidianos não-letais ao ar livre e a pé (`lost_wallet`, `street_musician`, `neighbor_favor`) com `EVERYDAY_EVENT_CHANCE = 0.05` por hora in-game (salt independente `709` e seleção via `pickEverydayEventId`).
+  - Quando `randomEventChance` é explicitamente sobrescrito em testes sem informar `everydayEventChance`, `everydayEventChance` assume `0` para preservar determinismo estrito da suíte legada.
+  - Resolução unificada via `resolveRandomEventChoice()`, incrementando `eventsResolved` e congelando movimento/tempo durante a escolha (`INV-SIM-01`).
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -297,6 +307,10 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-12 | PR 5.1 | **Soundscape e Áudio Procedural Offline-First (`apps/web`)**: `ProceduralSoundEngine` via Web Audio API 100% na camada de apresentação (`INV-ARCH-01`), sintetizando passos sincronizados à passada, chuva abafada em interiores, portas, buzina, golpes e batimento cardíaco em saúde crítica, com toggle persistido (`soundEnabled`) em `SettingsModal`. |
 | 2026-12-12 | PR 5.2 | **Exposição Climática e Custos Semanais de Vida (`INV-BIZ-02` / `INV-BIZ-11`)**: `exposureAndCosts.ts` determinístico com `wetness` (`[0, 100]`), resfriado (`hasCold`) curável com descanso/vitaminas, indicador sutil no HUD e contas semanais da casa (`$45`/7 dias) com corte temporário de luz sem soft-lock em saldo insuficiente. |
 | 2026-12-23 | PR 73 | **Reformulação Humana Realista & Retratos (`INV-BIZ-16`)**: `deriveNpcCharacterAppearance` determinístico para NPCs e médico, `ActiveDialogue.npcAppearance`, anatomia 1:7.25 com sombreamento volumétrico e mancada por ferimento, motorista realista na cabine e retratos pictóricos em cache no HUD, diálogos e memorial/morte. |
+| 2026-12-23 | PR 74 | **Mundo, Iluminação & Atmosfera (`apps/web`)**: materiais procedurais refinados, identidade arquitetônica das 3 cidades, brilho aditivo de golden hour, relâmpago duplo com bifurcação e partículas ambientais congeladas na pausa (`INV-SIM-01`). |
+| 2026-12-23 | PR 75 | **Soundscape & Mixer Multi-Bus (`apps/web`)**: passos diferenciados por superfície, chuva abafada em interiores, ambiente por bioma/horário, áudio contínuo de veículo, UI foley e 4 controles de volume persistidos. |
+| 2026-12-23 | PR 76 | **UI/UX Comercial (`apps/web`)**: Menu Principal cinematográfico com prévia de identidade/seed, onboarding do Dia 1 persistido, botão `Menu Principal`, tokens editoriais e chips seguros abaixo da bússola. |
+| 2026-12-23 | PR 77 | **Marcos de Vida & Eventos Emergentes Cotidianos (`INV-BIZ-18`)**: `milestones.ts` (10 marcos determinísticos com persistência opcional v1), expansão de `randomEvents.ts` (`lost_wallet`, `street_musician`, `neighbor_favor` + `resolveRandomEventChoice`), `MilestonesModal` e toast sonoro. |
 
 
 

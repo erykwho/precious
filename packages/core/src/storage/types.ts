@@ -4,6 +4,7 @@ import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
 import { BodyInjury } from '../health/injuries.js';
 import { FoodItemId, InventorySlot } from '../inventory/items.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
+import { LifeProgressStats } from '../progression/milestones.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -55,6 +56,8 @@ export interface SavedLifeState {
   carHeadlightsOn?: boolean;
   activeAppliances?: string[];
   npcMemories?: NpcRelationshipMemory[];
+  lifeProgressStats?: LifeProgressStats;
+  unlockedMilestones?: Record<string, number>;
   weather?: WeatherState;
   summary: LifeSummary | null;
   logs: LogEntry[];
