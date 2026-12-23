@@ -1,11 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CHUNK_SIZE,
   DevNeedKey,
   FoodItemId,
   GameEngine,
   GameSnapshot,
   GameSpeed,
   LifeSummary,
+  TileKind,
   VehicleControlInput,
 } from '@precious/core';
 import { IsometricRenderer } from './engine/IsometricRenderer';
@@ -13,7 +15,14 @@ import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engin
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
-import { loadUiPref, saveUiPref } from './storage/uiPrefsStorage';
+import {
+  AudioChannel,
+  AudioVolumes,
+  loadAudioVolumes,
+  loadUiPref,
+  saveAudioVolume,
+  saveUiPref,
+} from './storage/uiPrefsStorage';
 import {
   ActivityTransitionOverlay,
   ActivityTransitionView,
@@ -93,6 +102,7 @@ export function App() {
   const [minimapVisible, setMinimapVisible] = useState<boolean>(() => loadUiPref('minimapVisible'));
   const [showLogs, setShowLogs] = useState<boolean>(() => loadUiPref('showLogs'));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadUiPref('soundEnabled'));
+  const [audioVolumes, setAudioVolumes] = useState<AudioVolumes>(() => loadAudioVolumes());
   const [devMode, setDevMode] = useState<boolean>(() => loadUiPref('devMode'));
   const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -101,6 +111,7 @@ export function App() {
   useEffect(() => {
     const audio = new ProceduralSoundEngine();
     audio.setEnabled(loadUiPref('soundEnabled'));
+    audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
     const onGesture = () => audio.unlock();
     window.addEventListener('pointerdown', onGesture, { passive: true });
@@ -149,7 +160,18 @@ export function App() {
       soundEngineRef.current?.setEnabled(next);
       if (next) {
         soundEngineRef.current?.unlock();
+        soundEngineRef.current?.playUiClick();
       }
+      return next;
+    });
+  }, []);
+
+  const handleChangeAudioVolume = useCallback((channel: AudioChannel, value: number) => {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
+    setAudioVolumes((prev) => {
+      const next: AudioVolumes = { ...prev, [channel]: clamped };
+      saveAudioVolume(channel, clamped);
+      soundEngineRef.current?.setVolumes(next);
       return next;
     });
   }, []);
@@ -430,12 +452,27 @@ export function App() {
           const current = currentEngine.getSnapshot();
           const chunkRadius = renderer.getRequiredChunkRadius();
           const camCenter = renderer.getCameraTileCenter();
-          renderer.render(
-            current,
-            currentEngine.getVisibleChunks(chunkRadius, camCenter.tx, camCenter.ty),
-            dt,
+          const visibleChunks = currentEngine.getVisibleChunks(
+            chunkRadius,
+            camCenter.tx,
+            camCenter.ty,
           );
-          soundEngineRef.current?.sync(current, dt);
+          renderer.render(current, visibleChunks, dt);
+          let surfaceTile: TileKind | null = null;
+          const ptx = current.player.tileX;
+          const pty = current.player.tileY;
+          const pcx = Math.floor(ptx / CHUNK_SIZE);
+          const pcy = Math.floor(pty / CHUNK_SIZE);
+          for (let i = 0; i < visibleChunks.length; i += 1) {
+            const c = visibleChunks[i]!;
+            if (c.cx === pcx && c.cy === pcy) {
+              const lx = ptx - pcx * CHUNK_SIZE;
+              const ly = pty - pcy * CHUNK_SIZE;
+              surfaceTile = c.tiles[ly * CHUNK_SIZE + lx] ?? null;
+              break;
+            }
+          }
+          soundEngineRef.current?.sync(current, dt, surfaceTile);
 
           if (
             current.status === 'dead' &&
@@ -569,7 +606,9 @@ export function App() {
       if (!engine) {
         return;
       }
-      engine.consumeInventoryItem(itemId);
+      if (engine.consumeInventoryItem(itemId)) {
+        soundEngineRef.current?.playConsumeItem();
+      }
       publishSnapshot(engine.getSnapshot());
       persistEngine();
     },
@@ -582,7 +621,9 @@ export function App() {
       if (!engine) {
         return;
       }
-      engine.buyFoodItem(itemId);
+      if (engine.buyFoodItem(itemId)) {
+        soundEngineRef.current?.playPurchase();
+      }
       publishSnapshot(engine.getSnapshot());
       persistEngine();
     },
@@ -1212,6 +1253,7 @@ export function App() {
             minimapVisible={minimapVisible}
             showLogs={showLogs}
             soundEnabled={soundEnabled}
+            audioVolumes={audioVolumes}
             devMode={devMode}
             devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
             carHealth={snapshot?.carHealth ?? 100}
@@ -1224,6 +1266,7 @@ export function App() {
             onToggleMinimap={handleToggleMinimap}
             onToggleLogs={handleToggleLogs}
             onToggleSound={handleToggleSound}
+            onChangeAudioVolume={handleChangeAudioVolume}
             onToggleDevMode={handleToggleDevMode}
             onDevAddMoney={handleDevAddMoney}
             onDevSetNeed={handleDevSetNeed}

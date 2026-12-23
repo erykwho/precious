@@ -1,10 +1,12 @@
 import { DevNeedKey, Needs } from '@precious/core';
 import { APP_VERSION } from '../changelog/changelogData';
+import type { AudioChannel, AudioVolumes } from '../storage/uiPrefsStorage';
 
 interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
   soundEnabled?: boolean;
+  audioVolumes?: AudioVolumes;
   devMode: boolean;
   devInfiniteFuel: boolean;
   carHealth: number;
@@ -17,6 +19,7 @@ interface SettingsModalProps {
   onToggleMinimap: () => void;
   onToggleLogs: () => void;
   onToggleSound?: () => void;
+  onChangeAudioVolume?: (channel: AudioChannel, value: number) => void;
   onToggleDevMode: () => void;
   onDevAddMoney: (amount: number) => void;
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
@@ -31,6 +34,13 @@ interface SettingsModalProps {
   onInstallPwa: () => void;
   onClose: () => void;
 }
+
+const AUDIO_CHANNEL_SPECS: ReadonlyArray<{ key: AudioChannel; label: string }> = [
+  { key: 'master', label: 'Geral (Master)' },
+  { key: 'ambience', label: 'Ambiente & Clima' },
+  { key: 'sfx', label: 'Efeitos & Passos' },
+  { key: 'ui', label: 'Interface (UI)' },
+];
 
 const DEV_NEED_SPECS: ReadonlyArray<{ key: DevNeedKey; icon: string; label: string }> = [
   { key: 'health', icon: '♥', label: 'Saúde' },
@@ -50,6 +60,7 @@ export function SettingsModal({
   minimapVisible,
   showLogs,
   soundEnabled = true,
+  audioVolumes,
   devMode,
   devInfiniteFuel,
   carHealth,
@@ -62,6 +73,7 @@ export function SettingsModal({
   onToggleMinimap,
   onToggleLogs,
   onToggleSound,
+  onChangeAudioVolume,
   onToggleDevMode,
   onDevAddMoney,
   onDevSetNeed,
@@ -118,6 +130,31 @@ export function SettingsModal({
                 {soundEnabled ? 'Ativo' : 'Mudo'}
               </span>
             </button>
+          )}
+          {soundEnabled && audioVolumes && onChangeAudioVolume && (
+            <div className="audio-mixer-panel">
+              {AUDIO_CHANNEL_SPECS.map((ch) => {
+                const pct = Math.round(audioVolumes[ch.key] * 100);
+                return (
+                  <label key={ch.key} className="audio-slider-row">
+                    <div className="audio-slider-top">
+                      <span>{ch.label}</span>
+                      <span className="audio-slider-pct">{pct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      className="dev-slider"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={pct}
+                      aria-label={`Volume ${ch.label}`}
+                      onChange={(e) => onChangeAudioVolume(ch.key, Number(e.target.value) / 100)}
+                    />
+                  </label>
+                );
+              })}
+            </div>
           )}
         </div>
 
