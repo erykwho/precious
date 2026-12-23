@@ -41,6 +41,8 @@ function makeCar(overrides: Partial<CarState> = {}): CarState {
     controlMode: 'manual',
     headlightsOn: false,
     hornTimer: 0,
+    seatbeltFastened: false,
+    damageZones: { front: 100, rear: 100, left: 100, right: 100, engine: 100, windshield: 100 },
     ...overrides,
   };
 }

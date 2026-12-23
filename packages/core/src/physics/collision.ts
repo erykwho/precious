@@ -3,6 +3,7 @@ import { WorldMap } from '../world/chunkGenerator.js';
 import { getFixedWorld, isInsideFixedWorld } from '../world/fixedWorld.js';
 import {
   EdgeSide,
+  StreetPropKind,
   WORLD_SIZE_TILES,
   edgeKey,
   isEdgeBlockingMovement,
@@ -10,12 +11,15 @@ import {
   tileKey,
 } from '../world/types.js';
 import {
+  type ObstacleMaterial,
   type PersonObstacleCollider,
   type VehicleObstacleCollider,
   type WorldObjectCollider,
   getFurnitureCollider,
   getParkedVehicleCollider,
   getStreetPropCollider,
+  getStreetPropMaterial,
+  getVehicleMass,
 } from './colliders.js';
 
 export const PERSON_COLLISION_RADIUS = 0.28;
@@ -25,8 +29,39 @@ export const WORLD_PERSON_MAX_COORD = WORLD_SIZE_TILES - 0.7;
 
 export const VEHICLE_COLLIDER_RADIUS = 0.38;
 export const VEHICLE_AXLE_OFFSET = 0.34;
+export const VEHICLE_INV_INERTIA = 1.65;
+export const PROP_BREAK_MIN_SPEED = 3.0;
 export const WORLD_VEHICLE_MIN_COORD = 0.5;
 export const WORLD_VEHICLE_MAX_COORD = WORLD_SIZE_TILES - 1.5;
+
+export interface BrokenPropHit {
+  id: string;
+  kind: StreetPropKind;
+  tx: number;
+  ty: number;
+  dirX: number;
+  dirY: number;
+}
+
+export interface DynamicTrafficImpulse {
+  id: string;
+  dvx: number;
+  dvy: number;
+  dOmega: number;
+  damage: number;
+}
+
+export interface VehicleCollisionEventData {
+  impactSpeed: number;
+  impactX: number;
+  impactY: number;
+  normalX: number;
+  normalY: number;
+  zone: 'front' | 'rear' | 'left' | 'right';
+  material: ObstacleMaterial;
+  brokenProp?: BrokenPropHit;
+  hitTrafficId?: string;
+}
 
 export interface PersonCollisionOptions {
   /** Circle radius in tiles (default PERSON_COLLISION_RADIUS = 0.28) */
@@ -37,6 +72,8 @@ export interface PersonCollisionOptions {
   dynamicVehicles?: ReadonlyArray<VehicleObstacleCollider>;
   /** Active dynamic human bodies (nearby NPCs) */
   dynamicPersons?: ReadonlyArray<PersonObstacleCollider>;
+  /** Prop IDs already knocked down / broken (cease blocking movement) */
+  brokenPropIds?: ReadonlySet<string>;
 }
 
 export interface PersonCollisionResult {
@@ -52,6 +89,27 @@ export interface PersonCollisionResult {
 export interface VehicleCollisionResult {
   collided: boolean;
   impactSpeed: number;
+  event?: VehicleCollisionEventData;
+  brokenProps?: BrokenPropHit[];
+  trafficImpulses?: DynamicTrafficImpulse[];
+}
+
+function classifyLocalImpactZone(
+  cosH: number,
+  sinH: number,
+  contactX: number,
+  contactY: number,
+  carX: number,
+  carY: number,
+): 'front' | 'rear' | 'left' | 'right' {
+  const rx = contactX - carX;
+  const ry = contactY - carY;
+  const localFwd = rx * cosH + ry * sinH;
+  const localRight = -rx * sinH + ry * cosH;
+  if (Math.abs(localFwd) >= Math.abs(localRight) * 0.9) {
+    return localFwd >= 0 ? 'front' : 'rear';
+  }
+  return localRight >= 0 ? 'right' : 'left';
 }
 
 interface CirclePushResult {
@@ -297,7 +355,7 @@ export function resolvePersonWorldCollision(
                 tileCollider = getFurnitureCollider(furn);
               } else {
                 const prop = fixed.streetPropGrid[idx];
-                if (prop) {
+                if (prop && !options?.brokenPropIds?.has(prop.id)) {
                   tileCollider = getStreetPropCollider(prop);
                 }
               }
@@ -552,6 +610,7 @@ export function resolveVehicleWorldCollision(
   prevY: number,
   world: WorldMap,
   dt: number,
+  brokenPropIds?: ReadonlySet<string>,
 ): VehicleCollisionResult {
   const radius = VEHICLE_COLLIDER_RADIUS;
   const radiusSq = radius * radius;
@@ -561,8 +620,15 @@ export function resolveVehicleWorldCollision(
   let anyCollided = false;
   let sumNx = 0;
   let sumNy = 0;
+  let contactSumX = 0;
+  let contactSumY = 0;
+  let contactCount = 0;
+  let hitMaterial: ObstacleMaterial = 'rigid_structure';
   let frontHit = false;
   let rearHit = false;
+  const brokenProps: BrokenPropHit[] = [];
+  const newlyBrokenIds = new Set<string>();
+  const carSpeedNow = Math.hypot(car.vx, car.vy);
 
   for (let iter = 0; iter < 4; iter += 1) {
     let iterHit = false;
@@ -590,6 +656,9 @@ export function resolveVehicleWorldCollision(
         car.x += pen;
         cx += pen;
         sumNx += 1;
+        contactSumX += WORLD_VEHICLE_MIN_COORD;
+        contactSumY += cy;
+        contactCount += 1;
         iterHit = true;
         anyCollided = true;
         if (circle.isFront) frontHit = true;
@@ -599,6 +668,9 @@ export function resolveVehicleWorldCollision(
         car.x -= pen;
         cx -= pen;
         sumNx -= 1;
+        contactSumX += WORLD_VEHICLE_MAX_COORD;
+        contactSumY += cy;
+        contactCount += 1;
         iterHit = true;
         anyCollided = true;
         if (circle.isFront) frontHit = true;
@@ -610,6 +682,9 @@ export function resolveVehicleWorldCollision(
         car.y += pen;
         cy += pen;
         sumNy += 1;
+        contactSumX += cx;
+        contactSumY += WORLD_VEHICLE_MIN_COORD;
+        contactCount += 1;
         iterHit = true;
         anyCollided = true;
         if (circle.isFront) frontHit = true;
@@ -619,6 +694,9 @@ export function resolveVehicleWorldCollision(
         car.y -= pen;
         cy -= pen;
         sumNy -= 1;
+        contactSumX += cx;
+        contactSumY += WORLD_VEHICLE_MAX_COORD;
+        contactCount += 1;
         iterHit = true;
         anyCollided = true;
         if (circle.isFront) frontHit = true;
@@ -633,6 +711,9 @@ export function resolveVehicleWorldCollision(
       for (let ty = baseTy - 1; ty <= baseTy + 1; ty += 1) {
         for (let tx = baseTx - 1; tx <= baseTx + 1; tx += 1) {
           let tileCollider: WorldObjectCollider | null = null;
+          let propRef = null;
+          let cellMat: ObstacleMaterial = 'rigid_structure';
+
           if (!isInsideFixedWorld(tx, ty)) {
             tileCollider = {
               shape: 'aabb',
@@ -661,9 +742,17 @@ export function resolveVehicleWorldCollision(
               const parked = fixed.parkedVehicleGrid[idx];
               if (parked) {
                 tileCollider = getParkedVehicleCollider(parked);
+                cellMat = 'vehicle';
               } else {
                 const prop = fixed.streetPropGrid[idx];
-                if (prop && (prop.blocksMovement || car.controlMode === 'manual')) {
+                if (
+                  prop &&
+                  !brokenPropIds?.has(prop.id) &&
+                  !newlyBrokenIds.has(prop.id) &&
+                  (prop.blocksMovement || car.controlMode === 'manual')
+                ) {
+                  propRef = prop;
+                  cellMat = getStreetPropMaterial(prop.kind);
                   tileCollider = getStreetPropCollider(prop);
                 }
               }
@@ -676,12 +765,45 @@ export function resolveVehicleWorldCollision(
 
           const push = resolveCircleVsColliderGeometry(cx, cy, radius, tileCollider, prevX, prevY);
           if (push.hit) {
+            // Deformable urban prop knocked down when hit above speed threshold
+            if (propRef && cellMat === 'deformable_prop' && carSpeedNow >= PROP_BREAK_MIN_SPEED) {
+              newlyBrokenIds.add(propRef.id);
+              const dLen = Math.max(0.01, carSpeedNow);
+              brokenProps.push({
+                id: propRef.id,
+                kind: propRef.kind,
+                tx: propRef.tx,
+                ty: propRef.ty,
+                dirX: car.vx / dLen,
+                dirY: car.vy / dLen,
+              });
+              // Plow through with reduced momentum bleed instead of full concrete stop
+              car.vx *= 0.8;
+              car.vy *= 0.8;
+              car.speed = car.vx * cosH + car.vy * sinH;
+              car.lateralVelocity = -car.vx * sinH + car.vy * cosH;
+              hitMaterial = 'deformable_prop';
+              anyCollided = true;
+              contactSumX += propRef.tx;
+              contactSumY += propRef.ty;
+              contactCount += 1;
+              sumNx += push.nx * 0.35;
+              sumNy += push.ny * 0.35;
+              continue;
+            }
+
             car.x += push.nx * push.pen;
             car.y += push.ny * push.pen;
             cx += push.nx * push.pen;
             cy += push.ny * push.pen;
             sumNx += push.nx;
             sumNy += push.ny;
+            contactSumX += cx - push.nx * radius;
+            contactSumY += cy - push.ny * radius;
+            contactCount += 1;
+            if (hitMaterial !== 'rigid_structure' || cellMat === 'rigid_structure') {
+              hitMaterial = cellMat;
+            }
             iterHit = true;
             anyCollided = true;
             if (circle.isFront) frontHit = true;
@@ -719,6 +841,10 @@ export function resolveVehicleWorldCollision(
               cy += ny * pen;
               sumNx += nx;
               sumNy += ny;
+              contactSumX += seg.qx;
+              contactSumY += seg.qy;
+              contactCount += 1;
+              hitMaterial = 'rigid_structure';
               iterHit = true;
               anyCollided = true;
               if (circle.isFront) frontHit = true;
@@ -747,6 +873,10 @@ export function resolveVehicleWorldCollision(
               cy += ny * pen;
               sumNx += nx;
               sumNy += ny;
+              contactSumX += seg.qx;
+              contactSumY += seg.qy;
+              contactCount += 1;
+              hitMaterial = 'rigid_structure';
               iterHit = true;
               anyCollided = true;
               if (circle.isFront) frontHit = true;
@@ -763,25 +893,53 @@ export function resolveVehicleWorldCollision(
   }
 
   let impactSpeed = 0;
+  let event: VehicleCollisionEventData | undefined;
 
-  if (anyCollided) {
+  if (anyCollided && brokenProps.length > 0 && contactCount === brokenProps.length) {
+    // Only broke deformable prop(s) — keep plowing with partial impact telemetry
+    const bp = brokenProps[0]!;
+    impactSpeed = Math.max(PROP_BREAK_MIN_SPEED, carSpeedNow);
+    event = {
+      impactSpeed,
+      impactX: bp.tx,
+      impactY: bp.ty,
+      normalX: -bp.dirX,
+      normalY: -bp.dirY,
+      zone: 'front',
+      material: 'deformable_prop',
+      brokenProp: bp,
+    };
+  } else if (anyCollided) {
     const nLen = Math.hypot(sumNx, sumNy);
     if (nLen > 1e-6) {
       const nx = sumNx / nLen;
       const ny = sumNy / nLen;
+      const impactX = contactCount > 0 ? contactSumX / contactCount : car.x - nx * 0.4;
+      const impactY = contactCount > 0 ? contactSumY / contactCount : car.y - ny * 0.4;
+      const rx = impactX - car.x;
+      const ry = impactY - car.y;
       const vn = car.vx * nx + car.vy * ny;
 
       if (vn < 0) {
         impactSpeed = -vn;
-        const restitution = 0.12;
-        car.vx -= (1 + restitution) * vn * nx;
-        car.vy -= (1 + restitution) * vn * ny;
+        const invMass = 1 / getVehicleMass('player_car');
+        const rCrossN = rx * ny - ry * nx;
+        const denom = invMass + rCrossN * rCrossN * VEHICLE_INV_INERTIA;
+        const restitution = hitMaterial === 'deformable_prop' ? 0.05 : 0.12;
+        const impulseJ = (-(1 + restitution) * vn) / Math.max(0.1, denom);
+
+        car.vx += impulseJ * nx * invMass;
+        car.vy += impulseJ * ny * invMass;
+
+        // Real rigid-body torque / spin-out from off-center corner impacts
+        const torque = rx * (impulseJ * ny) - ry * (impulseJ * nx);
+        car.angularVelocity = clamp(car.angularVelocity + torque * VEHICLE_INV_INERTIA * 0.42, -3.5, 3.5);
 
         // Tangential scrape friction
         const newVn = car.vx * nx + car.vy * ny;
         const vtX = car.vx - newVn * nx;
         const vtY = car.vy - newVn * ny;
-        const damp = Math.exp(-3.5 * Math.max(0, dt));
+        const damp = Math.exp(-3.2 * Math.max(0, dt));
         car.vx = newVn * nx + vtX * damp;
         car.vy = newVn * ny + vtY * damp;
 
@@ -789,11 +947,21 @@ export function resolveVehicleWorldCollision(
         car.speed = car.vx * cosH + car.vy * sinH;
         car.lateralVelocity = -car.vx * sinH + car.vy * cosH;
 
-        // Subtle glancing yaw deflection on front-only hit
         if (frontHit && !rearHit) {
           const cross = cosH * ny - sinH * nx;
-          car.heading = wrapAngleRad(car.heading + cross * Math.min(0.08, impactSpeed * 0.015));
+          car.heading = wrapAngleRad(car.heading + cross * Math.min(0.14, impactSpeed * 0.022));
         }
+
+        event = {
+          impactSpeed,
+          impactX,
+          impactY,
+          normalX: nx,
+          normalY: ny,
+          zone: classifyLocalImpactZone(cosH, sinH, impactX, impactY, car.x, car.y),
+          material: hitMaterial,
+          brokenProp: brokenProps[0],
+        };
       }
     }
   }
@@ -812,10 +980,17 @@ export function resolveVehicleWorldCollision(
     anyCollided = true;
   }
 
-  return { collided: anyCollided, impactSpeed };
+  return {
+    collided: anyCollided,
+    impactSpeed,
+    event,
+    brokenProps: brokenProps.length > 0 ? brokenProps : undefined,
+  };
 }
 
 export interface DynamicVehicleCollider {
+  id?: string;
+  mass?: number;
   x: number;
   y: number;
   heading: number;
@@ -825,8 +1000,8 @@ export interface DynamicVehicleCollider {
 
 /**
  * Resolves dual-circle capsule collision between the player's car and dynamic NPC traffic vehicles
- * (`VEHICLE_COLLIDER_RADIUS = 0.38`, `VEHICLE_AXLE_OFFSET = 0.34`), pushing out overlap and
- * applying deterministic relative-velocity restitution, tangential scrape damping, and subtle yaw deflection.
+ * using two-body rigid impulse resolution (mass ratios, controlled restitution, off-center torque/spin)
+ * and returning `trafficImpulses` so struck vehicles react physically.
  */
 export function resolveVehicleDynamicVehicleCollision(
   car: CarState,
@@ -848,15 +1023,19 @@ export function resolveVehicleDynamicVehicleCollision(
   let sumNy = 0;
   let sumOtherVx = 0;
   let sumOtherVy = 0;
+  let sumOtherMass = 0;
+  let contactSumX = 0;
+  let contactSumY = 0;
   let contactCount = 0;
   let frontHit = false;
   let rearHit = false;
+  let primaryHitOther: DynamicVehicleCollider | null = null;
+  const hitOthers = new Set<DynamicVehicleCollider>();
 
   for (let iter = 0; iter < 3; iter += 1) {
     let iterHit = false;
 
     for (const other of dynamicVehicles) {
-      // Quick broadphase AABB rejection (two capsules max center distance < 2 * (0.34 + 0.38) = 1.44)
       if (Math.abs(car.x - other.x) > 2.0 || Math.abs(car.y - other.y) > 2.0) {
         continue;
       }
@@ -897,18 +1076,28 @@ export function resolveVehicleDynamicVehicleCollision(
               }
             }
 
-            car.x += nx * pen;
-            car.y += ny * pen;
-            cc.cx += nx * pen;
-            cc.cy += ny * pen;
+            // Share positional pushout inversely by mass
+            const mA = getVehicleMass('player_car');
+            const mB = other.mass ?? 1.0;
+            const shareA = mB / (mA + mB);
+
+            car.x += nx * pen * Math.max(0.55, shareA);
+            car.y += ny * pen * Math.max(0.55, shareA);
+            cc.cx += nx * pen * Math.max(0.55, shareA);
+            cc.cy += ny * pen * Math.max(0.55, shareA);
 
             sumNx += nx;
             sumNy += ny;
             sumOtherVx += other.vx;
             sumOtherVy += other.vy;
+            sumOtherMass += mB;
+            contactSumX += (cc.cx + oc.cx) * 0.5;
+            contactSumY += (cc.cy + oc.cy) * 0.5;
             contactCount += 1;
             iterHit = true;
             anyCollided = true;
+            primaryHitOther = other;
+            hitOthers.add(other);
             if (cc.isFront) frontHit = true;
             else rearHit = true;
           }
@@ -922,6 +1111,8 @@ export function resolveVehicleDynamicVehicleCollision(
   }
 
   let impactSpeed = 0;
+  let event: VehicleCollisionEventData | undefined;
+  const trafficImpulses: DynamicTrafficImpulse[] = [];
 
   if (anyCollided && contactCount > 0) {
     const nLen = Math.hypot(sumNx, sumNy);
@@ -930,15 +1121,32 @@ export function resolveVehicleDynamicVehicleCollision(
       const ny = sumNy / nLen;
       const avgOtherVx = sumOtherVx / contactCount;
       const avgOtherVy = sumOtherVy / contactCount;
+      const avgOtherMass = Math.max(0.6, sumOtherMass / contactCount);
+      const impactX = contactSumX / contactCount;
+      const impactY = contactSumY / contactCount;
+
       const relVx = car.vx - avgOtherVx;
       const relVy = car.vy - avgOtherVy;
       const relVn = relVx * nx + relVy * ny;
 
       if (relVn < 0) {
         impactSpeed = -relVn;
-        const restitution = 0.15;
-        car.vx -= (1 + restitution) * relVn * nx;
-        car.vy -= (1 + restitution) * relVn * ny;
+        const mA = getVehicleMass('player_car');
+        const invMA = 1 / mA;
+        const invMB = 1 / avgOtherMass;
+        const rAx = impactX - car.x;
+        const rAy = impactY - car.y;
+        const rACrossN = rAx * ny - rAy * nx;
+        const denom = invMA + invMB + rACrossN * rACrossN * VEHICLE_INV_INERTIA * 0.5;
+        const restitution = 0.14;
+        const j = (-(1 + restitution) * relVn) / Math.max(0.1, denom);
+
+        car.vx += j * nx * invMA;
+        car.vy += j * ny * invMA;
+
+        // Player car angular spin from glancing/PIT impact
+        const torqueA = rAx * (j * ny) - rAy * (j * nx);
+        car.angularVelocity = clamp(car.angularVelocity + torqueA * VEHICLE_INV_INERTIA * 0.48, -3.5, 3.5);
 
         // Tangential scrape friction
         const newVn = car.vx * nx + car.vy * ny;
@@ -954,8 +1162,36 @@ export function resolveVehicleDynamicVehicleCollision(
 
         if (frontHit && !rearHit) {
           const cross = cosH * ny - sinH * nx;
-          car.heading = wrapAngleRad(car.heading + cross * Math.min(0.08, impactSpeed * 0.015));
+          car.heading = wrapAngleRad(car.heading + cross * Math.min(0.12, impactSpeed * 0.02));
         }
+
+        // Transfer real momentum & angular spin to struck dynamic traffic vehicles
+        for (const other of hitOthers) {
+          if (!other.id) continue;
+          const oMass = other.mass ?? 1.0;
+          const invMO = 1 / oMass;
+          const rBx = impactX - other.x;
+          const rBy = impactY - other.y;
+          const torqueB = rBx * (-j * ny) - rBy * (-j * nx);
+          trafficImpulses.push({
+            id: other.id,
+            dvx: -j * nx * invMO,
+            dvy: -j * ny * invMO,
+            dOmega: clamp(torqueB * VEHICLE_INV_INERTIA * 0.55, -3.5, 3.5),
+            damage: Math.min(40, Math.round(impactSpeed * 4)),
+          });
+        }
+
+        event = {
+          impactSpeed,
+          impactX,
+          impactY,
+          normalX: nx,
+          normalY: ny,
+          zone: classifyLocalImpactZone(cosH, sinH, impactX, impactY, car.x, car.y),
+          material: 'vehicle',
+          hitTrafficId: primaryHitOther?.id,
+        };
       }
     }
   }
@@ -963,5 +1199,10 @@ export function resolveVehicleDynamicVehicleCollision(
   car.x = clamp(car.x, WORLD_VEHICLE_MIN_COORD, WORLD_VEHICLE_MAX_COORD);
   car.y = clamp(car.y, WORLD_VEHICLE_MIN_COORD, WORLD_VEHICLE_MAX_COORD);
 
-  return { collided: anyCollided, impactSpeed };
+  return {
+    collided: anyCollided,
+    impactSpeed,
+    event,
+    trafficImpulses: trafficImpulses.length > 0 ? trafficImpulses : undefined,
+  };
 }

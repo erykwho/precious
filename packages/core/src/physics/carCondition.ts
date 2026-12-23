@@ -109,15 +109,123 @@ export function getCarConditionModifiers(health: number): CarConditionModifiers 
   }
 }
 
+export type CarDamageZone = 'front' | 'rear' | 'left' | 'right' | 'engine' | 'windshield';
+
+export interface CarDamageZones {
+  front: number;
+  rear: number;
+  left: number;
+  right: number;
+  engine: number;
+  windshield: number;
+}
+
+export function createDefaultCarDamageZones(initialHealth = MAX_CAR_HEALTH): CarDamageZones {
+  const h = clampCarHealth(initialHealth);
+  return {
+    front: h,
+    rear: h,
+    left: h,
+    right: h,
+    engine: h,
+    windshield: h,
+  };
+}
+
+export function sanitizeCarDamageZones(raw: unknown, fallbackHealth = MAX_CAR_HEALTH): CarDamageZones {
+  const base = clampCarHealth(fallbackHealth);
+  if (!raw || typeof raw !== 'object') {
+    return createDefaultCarDamageZones(base);
+  }
+  const src = raw as Partial<Record<CarDamageZone, unknown>>;
+  const read = (k: CarDamageZone) => {
+    const v = src[k];
+    return typeof v === 'number' && Number.isFinite(v) ? clampCarHealth(v) : base;
+  };
+  return {
+    front: read('front'),
+    rear: read('rear'),
+    left: read('left'),
+    right: read('right'),
+    engine: read('engine'),
+    windshield: read('windshield'),
+  };
+}
+
 /**
- * Computes structural damage from a static obstacle or vehicle-vs-vehicle collision.
+ * Computes overall carHealth [0, 100] weighted across all directional zones so
+ * directional damage stays 100% compatible with legacy carHealth & SAVE_SCHEMA_VERSION = 1.
  */
-export function computeCollisionDamage(impactSpeed: number): number {
+export function computeZoneWeightedHealth(zones: Readonly<CarDamageZones>): number {
+  const weighted =
+    zones.front * 0.2 +
+    zones.rear * 0.1 +
+    zones.left * 0.14 +
+    zones.right * 0.14 +
+    zones.engine * 0.3 +
+    zones.windshield * 0.12;
+  return clampCarHealth(Math.round(weighted * 100) / 100);
+}
+
+/**
+ * Applies directional impact damage to the struck zone plus realistic secondary
+ * bleed into engine/windshield on frontal collisions.
+ */
+export function applyDirectionalZoneDamage(
+  zones: CarDamageZones,
+  zone: 'front' | 'rear' | 'left' | 'right',
+  damageAmount: number,
+): void {
+  const d = Math.max(0, Number.isFinite(damageAmount) ? damageAmount : 0);
+  if (d <= 0) return;
+  zones[zone] = clampCarHealth(Math.round((zones[zone] - d * 1.45) * 100) / 100);
+  if (zone === 'front') {
+    zones.engine = clampCarHealth(Math.round((zones.engine - d * 1.1) * 100) / 100);
+    zones.windshield = clampCarHealth(Math.round((zones.windshield - d * 0.95) * 100) / 100);
+  } else if (zone === 'left' || zone === 'right') {
+    zones.engine = clampCarHealth(Math.round((zones.engine - d * 0.35) * 100) / 100);
+    zones.windshield = clampCarHealth(Math.round((zones.windshield - d * 0.25) * 100) / 100);
+  } else {
+    zones.engine = clampCarHealth(Math.round((zones.engine - d * 0.2) * 100) / 100);
+  }
+}
+
+/**
+ * Returns deterministic lateral steering alignment pull (radians) when left/right
+ * suspension zones are unevenly damaged.
+ */
+export function computeSteeringAlignmentPull(zones: Readonly<CarDamageZones>): number {
+  const imbalance = (zones.right - zones.left) / 100; // positive -> left is more damaged -> pulls left
+  if (Math.abs(imbalance) < 0.08) return 0;
+  return Math.max(-0.14, Math.min(0.14, -imbalance * 0.14));
+}
+
+/**
+ * Deterministic intermittent engine misfire when engine integrity drops below 30%.
+ */
+export function isEngineSputtering(zones: Readonly<CarDamageZones>, simSeconds: number): boolean {
+  if (zones.engine >= 30 || zones.engine <= 0) return false;
+  const severity = 1 - zones.engine / 30;
+  const wave = Math.sin(simSeconds * 9.3) * 0.5 + Math.sin(simSeconds * 17.7) * 0.5;
+  return wave > 0.72 - severity * 0.52;
+}
+
+/**
+ * Computes structural damage from a static obstacle, deformable prop, or vehicle collision.
+ * Recalibrated so low-speed scrapes lose ~1-2%, medium crashes ~6-12%, and severe slams up to 28%.
+ */
+export function computeCollisionDamage(
+  impactSpeed: number,
+  material: 'rigid_structure' | 'deformable_prop' | 'vehicle' = 'rigid_structure',
+): number {
   if (!Number.isFinite(impactSpeed) || impactSpeed < CAR_COLLISION_DAMAGE_THRESHOLD) {
     return 0;
   }
-  const raw = (impactSpeed - 1.0) * CAR_COLLISION_DAMAGE_SCALE;
-  return Math.max(1, Math.min(CAR_COLLISION_DAMAGE_MAX, Math.round(raw * 10) / 10));
+  const over = impactSpeed - CAR_COLLISION_DAMAGE_THRESHOLD;
+  const raw = Math.pow(over, 1.45) * 1.6 + over * 0.75;
+  const matMult = material === 'deformable_prop' ? 0.42 : material === 'vehicle' ? 0.8 : 1.0;
+  const scaled = raw * matMult;
+  return Math.max(0.5, Math.min(CAR_COLLISION_DAMAGE_MAX, Math.round(scaled * 10) / 10));
 }
 
 /**

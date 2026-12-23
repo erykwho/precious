@@ -4,8 +4,10 @@ import { LifeStatus, LifeSummary, LogEntry, Needs } from '../entities/types.js';
 import { BodyInjury } from '../health/injuries.js';
 import { FoodItemId, InventorySlot } from '../inventory/items.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
+import { CarDamageZones } from '../physics/carCondition.js';
 import { LifeProgressStats } from '../progression/milestones.js';
 import { WeatherState } from '../weather/weatherSystem.js';
+import { BrokenPropRecord } from '../entities/types.js';
 
 export const SAVE_SCHEMA_VERSION = 1;
 
@@ -41,6 +43,10 @@ export interface SavedLifeState {
   litRooms?: string[];
   carFuel?: number;
   carHealth?: number;
+  carDamageZones?: CarDamageZones;
+  carSeatbeltFastened?: boolean;
+  brokenProps?: BrokenPropRecord[];
+  unpaidFines?: number;
   devInfiniteFuel?: boolean;
   lastAtmBonusDay?: number;
   searchedContainers?: string[];

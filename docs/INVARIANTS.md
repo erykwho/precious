@@ -248,6 +248,13 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
   - Quando `randomEventChance` é explicitamente sobrescrito em testes sem informar `everydayEventChance`, `everydayEventChance` assume `0` para preservar determinismo estrito da suíte legada.
   - Resolução unificada via `resolveRandomEventChoice()`, incrementando `eventsResolved` e congelando movimento/tempo durante a escolha (`INV-SIM-01`).
 
+### INV-BIZ-19: Colisões Veiculares de Corpo Rígido, Dano Direcional, Props Destrutíveis, Cinto e Consequências
+- **Dinâmica de Corpo Rígido (`collision.ts` + `vehiclePhysics.ts`):** colisões resolvem impulso linear e torque angular com razão de massa (`getVehicleMass`), restituição controlada (`0.12–0.14`) e transferência real de momento/giro para veículos de tráfego (`TrafficManager.applyCollisionImpulse`).
+- **Dano Direcional por Zona (`carCondition.ts`):** rastreia `front`, `rear`, `left`, `right`, `engine` e `windshield`, sincronizando `carHealth` por média ponderada (`SAVE_SCHEMA_VERSION = 1`), com desalinhamento lateral (`computeSteeringAlignmentPull`), falha intermitente de motor (`isEngineSputtering`) e curva de dano recalibrada.
+- **Props Deformáveis/Destrutíveis (`brokenProps`):** placas, caixas de correio, lixeiras, balizadores, cercas de madeira e hidrantes tombam/quebram acima de `PROP_BREAK_MIN_SPEED = 3.0` tiles/s, deixam de bloquear movimento e persistem opcionalmente no save. Hidrantes quebrados emitem jorro de água animado em 3D.
+- **Cinto de Segurança e Trauma (`vehicleSimulation.ts`):** `toggleCarSeatbelt()` (tecla `B` / botão `>= 48px`). Impactos rígidos/veiculares `>= 5.0` tiles/s geram trauma/ferimentos e `crashDazeTimer`; cinto afivelado reduz trauma em **~70%** e corta atordoamento pela metade.
+- **Atropelamento e Multas (`unpaidFines`):** atingir pedestres conscientes (`|speed| >= 1.6`) aplica dano/queda, pânico em testemunhas (`<= 10` tiles), memórias permanentes (`'assaulted'` / `'witnessed_assault'`) e multa de `$75`, quitável via `payTrafficFines()`.
+
 ---
 
 ## 4. Histórico de Alterações de Invariantes
@@ -322,6 +329,8 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-23 | PR 75 | **Soundscape & Mixer Multi-Bus (`apps/web`)**: passos diferenciados por superfície, chuva abafada em interiores, ambiente por bioma/horário, áudio contínuo de veículo, UI foley e 4 controles de volume persistidos. |
 | 2026-12-23 | PR 76 | **UI/UX Comercial (`apps/web`)**: Menu Principal cinematográfico com prévia de identidade/seed, onboarding do Dia 1 persistido, botão `Menu Principal`, tokens editoriais e chips seguros abaixo da bússola. |
 | 2026-12-23 | PR 77 | **Marcos de Vida & Eventos Emergentes Cotidianos (`INV-BIZ-18`)**: `milestones.ts` (10 marcos determinísticos com persistência opcional v1), expansão de `randomEvents.ts` (`lost_wallet`, `street_musician`, `neighbor_favor` + `resolveRandomEventChoice`), `MilestonesModal` e toast sonoro. |
+| 2026-12-23 | PR 80 | **Motor 3D Real e Sistema de Câmeras (`INV-ARCH-06`)**: `apps/web/src/engine3d/` (Three.js) com 3 câmeras a pé (`isometric`, `third_person`, `first_person`), bloqueio estrito da isométrica dentro do carro (`third_person` Chase Cam e `first_person` Cockpit), `VirtualJoystick` mobile-first e atalhos `V`/`C`. |
+| 2026-12-23 | PR 81 | **Colisões Veiculares de Corpo Rígido, Dano Direcional e Cinto (`INV-BIZ-19`)**: impulso/torque com razão de massa e transferência para tráfego, zonas de dano (`front`/`rear`/`left`/`right`/`engine`/`windshield`), desalinhamento e falha de motor, props destrutíveis (hidrante com jorro 3D), cinto de segurança (~70% redução de trauma), atropelamentos/testemunhas e multas (`unpaidFines`). |
 
 
 

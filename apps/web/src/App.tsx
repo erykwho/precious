@@ -833,6 +833,17 @@ export function App() {
     persistEngine();
   }, [persistEngine, publishSnapshot]);
 
+  const handleToggleCarSeatbelt = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || activeEventRef.current) {
+      return;
+    }
+    if (engine.toggleCarSeatbelt()) {
+      publishSnapshot(engine.getSnapshot());
+      persistEngine();
+    }
+  }, [persistEngine, publishSnapshot]);
+
   const handleExecuteInteraction = useCallback(
     (interactionId: string) => {
       const engine = engineRef.current;
@@ -1266,6 +1277,13 @@ export function App() {
         }
         return;
       }
+      if (e.code === 'KeyB' && !e.repeat) {
+        if (engineRef.current?.isInCar()) {
+          e.preventDefault();
+          handleToggleCarSeatbelt();
+        }
+        return;
+      }
       if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
         e.preventDefault();
         handleCycleCameraMode();
@@ -1336,11 +1354,19 @@ export function App() {
       window.removeEventListener('blur', clearAllInputs);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [anyModalOpen, handleCycleCameraMode, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn]);
+  }, [anyModalOpen, handleCycleCameraMode, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn, handleToggleCarSeatbelt]);
 
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
+
+      {!menuOpen && snapshot && snapshot.crashDazeTimer > 0 && (
+        <div
+          className="crash-daze-overlay"
+          aria-hidden="true"
+          style={{ opacity: Math.min(1, snapshot.crashDazeTimer * 0.45) }}
+        />
+      )}
 
       {!menuOpen &&
         !anyModalOpen &&
@@ -1425,6 +1451,7 @@ export function App() {
             onControlsChange={handleVehicleControls}
             onToggleHeadlights={handleToggleCarHeadlights}
             onHonkHorn={handleHonkCarHorn}
+            onToggleSeatbelt={handleToggleCarSeatbelt}
           />
         )}
 

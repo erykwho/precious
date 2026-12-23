@@ -62,7 +62,7 @@ Auditoria realizada sobre o build `v2.7.0` (`a9cc35d`) no navegador real em **12
   - Terreno elevado, estradas curvas contínuas, horizonte com colinas suaves (zero vazio preto), edificações 3D com interiores completos (25 móveis, cutaway só na isométrica, teto/paredes reais em 1P/3P), placas acima dos toldos, personagens 3D proporcionais e veículos 3D detalhados.
   - Iluminação dinâmica dia/noite/golden hour com sombras suaves, faróis `SpotLight`, chuva 3D e relâmpago.
   - Virtual Joystick mobile + controles coerentes relativos à câmera + `INV-ARCH-06` + testes unitários + validação visual desktop `1280×720` e mobile `390×844`.
-- [ ] **PR 3 (`feat/realistic-vehicle-collisions`)** — Física veicular e colisões realistas (Pilar 2):
+- [x] **PR 3 (`feat/realistic-vehicle-collisions`)** — Física veicular e colisões realistas (Pilar 2):
   - Impulso rígido real (normal vs tangencial, massa, restituição controlada, torque/spin-out).
   - Transferência de momento e dano para carros de tráfego/estacionados.
   - Dano direcional por zona (`front`, `rear`, `left`, `right`, `engine`, `windshield`) compatível com `carHealth` e `SAVE_SCHEMA_VERSION = 1`, desalinhamento de roda e falhas de motor.
@@ -87,4 +87,6 @@ Auditoria realizada sobre o build `v2.7.0` (`a9cc35d`) no navegador real em **12
 ## 3. Registro de Entregas e Evidências
 | PR | Branch | Resumo | Verificações |
 | :--- | :--- | :--- | :--- |
-| PR 1 | `chore/audit-overhaul-plan` | Diagnóstico completo da Fase 0 e plano mestre em 6 PRs. | Em andamento |
+| PR 1 (`#79`) | `chore/audit-overhaul-plan` | Diagnóstico completo da Fase 0 (desktop `1280×720` e mobile `390×844`) e plano mestre em 6 PRs. | Mergeado (`de5758c`) |
+| PR 2 (`#80`) | `feat/3d-renderer-cameras` | Motor 3D Three.js (`apps/web/src/engine3d/`), 3 câmeras a pé (`isometric`, `third_person`, `first_person`), bloqueio estrito da isométrica no carro (`Chase Cam` + `Cockpit 3D`), `VirtualJoystick`, `INV-ARCH-06`. | `typecheck`, `lint`, 212 core + 115 web tests, `build` + auditoria visual (`1280×720` & `390×844`) — Mergeado (`0ec7e9e`) |
+| PR 3 | `feat/realistic-vehicle-collisions` | Colisões rígidas com impulso/torque e transferência para tráfego, 6 zonas de dano, props destrutíveis (hidrante com jorro 3D), cinto de segurança (~70% redução de trauma), atropelamentos/multas (`INV-BIZ-19`). | `typecheck`, `lint`, 218 core + 115 web tests, `build` + auditoria de colisão/cinto |

@@ -283,3 +283,45 @@ export function getParkedVehicleCollider(vehicle: ParkedVehicle): CapsuleCollide
     radius,
   };
 }
+
+export type ObstacleMaterial = 'rigid_structure' | 'deformable_prop' | 'vehicle';
+
+const DEFORMABLE_PROP_KINDS: ReadonlySet<StreetPropKind> = new Set<StreetPropKind>([
+  'street_sign',
+  'traffic_sign',
+  'welcome_sign',
+  'mailbox',
+  'trash_bin',
+  'bollard',
+  'wood_fence',
+  'fire_hydrant',
+]);
+
+/**
+ * Classifies street props for differentiated collision physics:
+ * deformable props bend/break above impact threshold and absorb partial momentum.
+ */
+export function getStreetPropMaterial(kind: StreetPropKind): ObstacleMaterial {
+  return DEFORMABLE_PROP_KINDS.has(kind) ? 'deformable_prop' : 'rigid_structure';
+}
+
+/**
+ * Relative vehicle mass used in rigid-body impulse & momentum transfer resolution.
+ */
+export function getVehicleMass(kind: ParkedVehicleKind | 'player_car'): number {
+  switch (kind) {
+    case 'delivery_truck':
+      return 2.4;
+    case 'van':
+      return 1.5;
+    case 'pickup':
+      return 1.35;
+    case 'taxi':
+      return 1.05;
+    case 'sedan':
+    case 'player_car':
+    default:
+      return 1.0;
+  }
+}
+

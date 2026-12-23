@@ -32,6 +32,8 @@ import {
   VehicleControlInput,
   WorldFeedbackEvent,
   WorldFeedbackKind,
+  BrokenPropRecord,
+  CollisionFeedbackEvent,
   WorldInteractionOption,
 } from '../entities/types.js';
 import {
@@ -125,14 +127,24 @@ import {
   CAR_EMERGENCY_REPAIR_TARGET,
   CAR_EMERGENCY_REPAIR_THRESHOLD,
   MAX_CAR_HEALTH,
+  applyDirectionalZoneDamage,
   clampCarHealth,
   computeCarRepairCost,
   computeCollisionDamage,
   computeDrivingWear,
+  computeZoneWeightedHealth,
+  createDefaultCarDamageZones,
   getCarConditionModifiers,
   getCarQualityLabel,
   getCarQualityTier,
+  sanitizeCarDamageZones,
 } from '../physics/carCondition.js';
+import {
+  PEDESTRIAN_HIT_FINE,
+  computeOccupantCrashTrauma,
+  getBrokenPropLabel,
+  sanitizeBrokenProps,
+} from './vehicleSimulation.js';
 import { isVehicleBlockedTile, resolvePersonWorldCollision } from '../physics/collision.js';
 import {
   LOW_ENERGY_SPRINT_THRESHOLD,
@@ -340,6 +352,14 @@ export class GameEngine {
   private carFuel: number;
   private carHealth: number;
   private carCollisionCooldown: number;
+  private brokenProps: Map<string, BrokenPropRecord>;
+  private brokenPropIds: Set<string>;
+  private collisionEvents: CollisionFeedbackEvent[];
+  private nextCollisionEventId: number;
+  private crashDazeTimer: number;
+  private unpaidFines: number;
+  private unbuckledWarnCooldown: number;
+  private simElapsedSec: number;
   private devInfiniteFuel: boolean;
   private searchedContainers: Set<string>;
   private carTrunkStock: InventorySlot[];
@@ -460,6 +480,14 @@ export class GameEngine {
     this.carFuel = MAX_CAR_FUEL;
     this.carHealth = MAX_CAR_HEALTH;
     this.carCollisionCooldown = 0;
+    this.brokenProps = new Map<string, BrokenPropRecord>();
+    this.brokenPropIds = new Set<string>();
+    this.collisionEvents = [];
+    this.nextCollisionEventId = 1;
+    this.crashDazeTimer = 0;
+    this.unpaidFines = 0;
+    this.unbuckledWarnCooldown = 0;
+    this.simElapsedSec = 0;
     this.devInfiniteFuel = false;
     this.searchedContainers = new Set<string>();
     this.carTrunkStock = createStarterCarTrunkStock();
@@ -751,6 +779,20 @@ export class GameEngine {
     engine.car.tileX = safeCar.tx;
     engine.car.tileY = safeCar.ty;
     engine.car.hornTimer = 0;
+    engine.car.seatbeltFastened = Boolean(saved.carSeatbeltFastened);
+    engine.car.damageZones = sanitizeCarDamageZones(saved.carDamageZones, engine.carHealth);
+    const restoredBroken = sanitizeBrokenProps(saved.brokenProps);
+    engine.brokenProps = new Map(restoredBroken.map((b) => [b.id, b]));
+    engine.brokenPropIds = new Set(restoredBroken.map((b) => b.id));
+    engine.collisionEvents = [];
+    engine.nextCollisionEventId = 1;
+    engine.crashDazeTimer = 0;
+    engine.unbuckledWarnCooldown = 0;
+    engine.simElapsedSec = 0;
+    engine.unpaidFines =
+      typeof saved.unpaidFines === 'number' && Number.isFinite(saved.unpaidFines)
+        ? Math.max(0, Math.round(saved.unpaidFines))
+        : 0;
     const autoHeadlights = engine.isDuskOrNight();
     engine.car.headlightsOn = inCar
       ? typeof saved.carHeadlightsOn === 'boolean'
@@ -852,6 +894,10 @@ export class GameEngine {
       litRooms: Array.from(this.litRooms),
       carFuel: this.carFuel,
       carHealth: this.carHealth,
+      carDamageZones: { ...this.car.damageZones },
+      carSeatbeltFastened: this.car.seatbeltFastened,
+      brokenProps: Array.from(this.brokenProps.values()).map((b) => ({ ...b })),
+      unpaidFines: this.unpaidFines,
       devInfiniteFuel: this.devInfiniteFuel,
       lastAtmBonusDay: this.lastAtmBonusDay,
       searchedContainers: Array.from(this.searchedContainers),
@@ -1044,6 +1090,10 @@ export class GameEngine {
         ? { ...this.hospitalDoctor, appearance: { ...this.hospitalDoctor.appearance } }
         : null,
       milestones: this.evaluateMilestones(false),
+      brokenProps: Array.from(this.brokenProps.values()).map((b) => ({ ...b })),
+      collisionEvents: this.collisionEvents.map((e) => ({ ...e })),
+      crashDazeTimer: Math.max(0, Math.round(this.crashDazeTimer * 100) / 100),
+      unpaidFines: this.unpaidFines,
     };
   }
 
@@ -1274,6 +1324,7 @@ export class GameEngine {
     this.car.reverseLightsOn = false;
     this.car.headlightsOn = false;
     this.car.hornTimer = 0;
+    this.car.seatbeltFastened = false;
     this.headlightsManualOverride = false;
 
     this.player.vx = 0;
@@ -1286,7 +1337,30 @@ export class GameEngine {
     this.player.bodyLean = 0;
     this.player.lateralLean = 0;
 
-    // Place player on nearest escapable outdoor sidewalk/road tile adjacent to the car
+    // Prefer stepping out clearly beside the car (1.25 tiles laterally) so 3rd-person camera isn't blocked by the roof
+    const rightX = -Math.sin(this.car.heading);
+    const rightY = Math.cos(this.car.heading);
+    const sideCandidates: ReadonlyArray<[number, number]> = [
+      [this.car.x - rightX * 1.25, this.car.y - rightY * 1.25],
+      [this.car.x + rightX * 1.25, this.car.y + rightY * 1.25],
+    ];
+    let placed = false;
+    for (const [cx, cy] of sideCandidates) {
+      const tx = Math.round(cx);
+      const ty = Math.round(cy);
+      if (
+        this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+        !this.world.isInteriorTile(tx, ty)
+      ) {
+        this.player.x = cx;
+        this.player.y = cy;
+        this.player.tileX = tx;
+        this.player.tileY = ty;
+        placed = true;
+        break;
+      }
+    }
+
     const offsets: ReadonlyArray<[number, number]> = [
       [0, -1],
       [0, 1],
@@ -1297,20 +1371,21 @@ export class GameEngine {
       [-1, 1],
       [1, 1],
     ];
-    let placed = false;
-    for (const [dx, dy] of offsets) {
-      const tx = this.car.tileX + dx;
-      const ty = this.car.tileY + dy;
-      if (
-        this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
-        !this.world.isInteriorTile(tx, ty)
-      ) {
-        this.player.x = tx;
-        this.player.y = ty;
-        this.player.tileX = tx;
-        this.player.tileY = ty;
-        placed = true;
-        break;
+    if (!placed) {
+      for (const [dx, dy] of offsets) {
+        const tx = this.car.tileX + dx;
+        const ty = this.car.tileY + dy;
+        if (
+          this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+          !this.world.isInteriorTile(tx, ty)
+        ) {
+          this.player.x = tx;
+          this.player.y = ty;
+          this.player.tileX = tx;
+          this.player.tileY = ty;
+          placed = true;
+          break;
+        }
       }
     }
     if (!placed) {
@@ -1328,6 +1403,53 @@ export class GameEngine {
 
   public toggleCar(): boolean {
     return this.car.inCar ? this.exitCar() : this.enterCar();
+  }
+
+  /**
+   * Toggles the driver seatbelt inside the car. Fastened seatbelt mitigates ~70% of crash trauma.
+   */
+  public toggleCarSeatbelt(): boolean {
+    if (this.status === 'dead' || !this.car.inCar) {
+      return false;
+    }
+    this.car.seatbeltFastened = !this.car.seatbeltFastened;
+    this.emitWorldFeedback(
+      'info',
+      this.car.seatbeltFastened ? '🔒' : '⚠',
+      this.car.seatbeltFastened ? 'Cinto colocado' : 'Sem cinto',
+      this.car.x,
+      this.car.y,
+      1.3,
+    );
+    this.pushLog(
+      this.car.seatbeltFastened
+        ? 'Cinto de segurança colocado.'
+        : 'Você retirou o cinto de segurança.',
+    );
+    return true;
+  }
+
+  /**
+   * Pays accumulated unpaid traffic fines using available cash.
+   */
+  public payTrafficFines(): boolean {
+    if (this.status === 'dead' || this.unpaidFines <= 0) {
+      return false;
+    }
+    if (this.player.needs.money <= 0) {
+      this.pushLog(`Você precisa de $${this.unpaidFines} para quitar suas multas.`);
+      return false;
+    }
+    const paid = Math.min(this.unpaidFines, Math.round(this.player.needs.money));
+    this.player.needs.money = Math.max(0, Math.round((this.player.needs.money - paid) * 100) / 100);
+    this.unpaidFines = Math.max(0, this.unpaidFines - paid);
+    this.emitWorldFeedback('money', '🧾', `-$${paid} multas`, this.player.x, this.player.y, 1.5);
+    this.pushLog(
+      this.unpaidFines === 0
+        ? `Multas quitadas (-$${paid}). Situação regularizada!`
+        : `Pagamento parcial de multas (-$${paid}). Restante: $${this.unpaidFines}.`,
+    );
+    return true;
   }
 
   private isDuskOrNight(): boolean {
@@ -2320,6 +2442,21 @@ export class GameEngine {
 
       this.clock = advanceClock(this.clock, deltaGameMinutes);
       this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
+      this.simElapsedSec += sliceRealDt;
+      if (this.crashDazeTimer > 0) {
+        this.crashDazeTimer = Math.max(0, this.crashDazeTimer - sliceRealDt);
+      }
+      if (this.unbuckledWarnCooldown > 0) {
+        this.unbuckledWarnCooldown = Math.max(0, this.unbuckledWarnCooldown - sliceRealDt);
+      }
+      if (this.collisionEvents.length > 0) {
+        for (let ci = this.collisionEvents.length - 1; ci >= 0; ci -= 1) {
+          this.collisionEvents[ci]!.ttl -= sliceRealDt;
+          if (this.collisionEvents[ci]!.ttl <= 0) {
+            this.collisionEvents.splice(ci, 1);
+          }
+        }
+      }
       if (this.car.hornTimer > 0) {
         this.car.hornTimer = Math.max(0, this.car.hornTimer - sliceDt);
       }
@@ -3208,7 +3345,42 @@ export class GameEngine {
       maxForwardSpeedOverride:
         this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
       dynamicVehicles: this.trafficManager.getDynamicColliders(),
+      brokenPropIds: this.brokenPropIds,
+      simSeconds: this.simElapsedSec,
     });
+
+    // Apply real rigid-body momentum transfer to struck traffic vehicles
+    if (stepRes.trafficImpulses) {
+      for (const imp of stepRes.trafficImpulses) {
+        this.trafficManager.applyCollisionImpulse(imp.id, imp.dvx, imp.dvy, imp.dOmega);
+      }
+    }
+
+    // Persist newly knocked-down / broken deformable urban props
+    if (stepRes.brokenProps) {
+      for (const bp of stepRes.brokenProps) {
+        if (!this.brokenPropIds.has(bp.id)) {
+          this.brokenPropIds.add(bp.id);
+          this.brokenProps.set(bp.id, {
+            ...bp,
+            brokenAtMinute: this.clock.elapsedMinutes,
+          });
+          const label = getBrokenPropLabel(bp.kind);
+          this.emitWorldFeedback('info', bp.kind === 'fire_hydrant' ? '💦' : '💥', label, bp.tx, bp.ty, 1.8);
+          this.pushLog(label);
+        }
+      }
+    }
+
+    // Unbuckled driving reminder
+    if (
+      !this.car.seatbeltFastened &&
+      Math.abs(this.car.speed) > 2.5 &&
+      this.unbuckledWarnCooldown <= 0
+    ) {
+      this.unbuckledWarnCooldown = 25;
+      this.pushLog('Aviso: você está dirigindo sem cinto de segurança (tecla B).');
+    }
 
     // Sync player position & facing to car
     this.player.x = this.car.x;
@@ -3245,22 +3417,120 @@ export class GameEngine {
       }
     }
 
-    // Car health: collision damage + continuous mechanical wear (surface, weather, handbrake)
+    // Car health: directional zone collision damage, feedback events & occupant crash trauma
     if (stepRes.collided && this.carCollisionCooldown <= 0) {
-      const dmg = computeCollisionDamage(stepRes.impactSpeed);
+      const primaryEv = stepRes.events?.[0];
+      const mat = primaryEv?.material ?? 'rigid_structure';
+      const zone = primaryEv?.zone ?? 'front';
+      const dmg = computeCollisionDamage(stepRes.impactSpeed, mat);
       if (dmg > 0) {
-        this.carHealth = clampCarHealth(Math.round((this.carHealth - dmg) * 100) / 100);
+        applyDirectionalZoneDamage(this.car.damageZones, zone, dmg);
+        this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
         this.carCollisionCooldown = CAR_COLLISION_COOLDOWN_SECONDS;
+
+        this.collisionEvents.push({
+          id: this.nextCollisionEventId++,
+          x: primaryEv?.impactX ?? this.car.x,
+          y: primaryEv?.impactY ?? this.car.y,
+          normalX: primaryEv?.normalX ?? 0,
+          normalY: primaryEv?.normalY ?? -1,
+          magnitude: stepRes.impactSpeed,
+          material: mat,
+          zone,
+          brokenPropKind: primaryEv?.brokenProp?.kind,
+          hitTraffic: Boolean(primaryEv?.hitTrafficId),
+          ttl: 0.65,
+        });
+
         this.emitWorldFeedback(
           'info',
           '💥',
-          `-${Math.round(dmg)}% carro`,
+          `-${Math.round(dmg)}% (${zone})`,
           this.car.x,
           this.car.y,
           1.6,
         );
         this.pushLog(
-          `Batida com o carro (-${Math.round(dmg)}% de saúde, condição: ${getCarQualityLabel(getCarQualityTier(this.carHealth))}).`,
+          `Batida (${zone}) — dano ${Math.round(dmg)}%, condição: ${getCarQualityLabel(getCarQualityTier(this.carHealth))}.`,
+        );
+
+        // Occupant physical crash trauma on rigid/vehicle impacts, mitigated by seatbelt
+        const trauma =
+          mat !== 'deformable_prop'
+            ? computeOccupantCrashTrauma(stepRes.impactSpeed, this.car.seatbeltFastened)
+            : { healthLoss: 0, injuryKind: null, injurySeverity: 1 as const, dazeSeconds: 0 };
+        if (trauma.healthLoss > 0) {
+          this.player.needs.health = Math.max(0, this.player.needs.health - trauma.healthLoss);
+          this.crashDazeTimer = Math.max(this.crashDazeTimer, trauma.dazeSeconds);
+          if (trauma.injuryKind) {
+            this.addPlayerInjury(trauma.injuryKind, trauma.injurySeverity);
+          }
+          this.pushLog(
+            this.car.seatbeltFastened
+              ? `O cinto protegeu você na batida (-${trauma.healthLoss} saúde).`
+              : `Impacto sem cinto! Você se feriu (-${trauma.healthLoss} saúde).`,
+          );
+          this.checkPermadeath(true);
+        }
+      }
+    }
+
+    // Pedestrian hit check (active outdoor NPCs)
+    if (Math.abs(this.car.speed) >= 1.6) {
+      const hitRes = this.npcManager.applyVehiclePedestrianHit(
+        this.car.x,
+        this.car.y,
+        this.car.vx,
+        this.car.vy,
+        this.car.speed,
+      );
+      if (hitRes) {
+        this.unpaidFines += PEDESTRIAN_HIT_FINE;
+        this.collisionEvents.push({
+          id: this.nextCollisionEventId++,
+          x: hitRes.x,
+          y: hitRes.y,
+          normalX: -Math.cos(this.car.heading),
+          normalY: -Math.sin(this.car.heading),
+          magnitude: Math.abs(this.car.speed),
+          material: 'deformable_prop',
+          zone: 'front',
+          hitPedestrian: true,
+          ttl: 0.65,
+        });
+        const cityNow = getCityAtTile(this.player.tileX, this.player.tileY);
+        const allResidents = this.npcManager.getPopulationCensus(this.world).residents;
+        const recordHitMemory = (personaId: string, kind: 'assaulted' | 'witnessed_assault', delta: number, summary: string) => {
+          const persona = allResidents.find((r) => r.persona.id === personaId)?.persona;
+          if (!persona) return;
+          let rec = this.npcMemories.get(persona.id);
+          if (!rec) {
+            rec = createInitialRelationship(persona, this.clock.day, this.clock.elapsedMinutes, cityNow.name);
+            this.npcMemories.set(persona.id, rec);
+          }
+          applyAffinityDelta(rec, delta);
+          rec.lastMetDay = this.clock.day;
+          rec.lastMetMinute = Math.round(this.clock.elapsedMinutes);
+          pushNpcMemory(rec, { day: this.clock.day, kind, summary });
+          this.relationshipsDirty = true;
+        };
+        recordHitMemory(
+          hitRes.target.personaId,
+          'assaulted',
+          -60,
+          `Foi atropelado por você no Dia ${this.clock.day}.`,
+        );
+        for (const w of hitRes.witnesses) {
+          recordHitMemory(
+            w.personaId,
+            'witnessed_assault',
+            -35,
+            `Testemunhou um atropelamento de ${hitRes.target.name} no Dia ${this.clock.day}.`,
+          );
+        }
+        this.emitWorldFeedback('health', '🚨', `Multa +$${PEDESTRIAN_HIT_FINE}`, hitRes.x, hitRes.y, 2.0);
+        this.pushLog(
+          `Atropelamento! ${hitRes.target.name} foi atingido${hitRes.incapacitated ? ' gravemente' : ''}. Multa de trânsito: +$${PEDESTRIAN_HIT_FINE}.`,
         );
       }
     }
@@ -3444,6 +3714,7 @@ export class GameEngine {
             : undefined,
         resolveCollision: (nx, ny, vx, vy) =>
           resolvePersonWorldCollision(this.world, nx, ny, vx, vy, {
+            brokenPropIds: this.brokenPropIds,
             dynamicVehicles,
             dynamicPersons,
             onAutoOpenDoor: (eKey) => {
@@ -4941,6 +5212,7 @@ export class GameEngine {
         }
         this.player.needs.money = Math.max(0, this.player.needs.money - cost);
         this.carHealth = MAX_CAR_HEALTH;
+        this.car.damageZones = createDefaultCarDamageZones(MAX_CAR_HEALTH);
         this.emitWorldFeedback('info', '🔧', 'Carro 100%!', this.car.x, this.car.y, 1.8);
         this.pushLog(`Carro consertado até 100% (Excelente) por $${cost}.`);
         return true;
@@ -4953,6 +5225,12 @@ export class GameEngine {
           this.player.needs.money = Math.max(0, this.player.needs.money - fee);
         }
         this.carHealth = Math.max(this.carHealth, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.front = Math.max(this.car.damageZones.front, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.rear = Math.max(this.car.damageZones.rear, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.left = Math.max(this.car.damageZones.left, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.right = Math.max(this.car.damageZones.right, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.engine = Math.max(this.car.damageZones.engine, CAR_EMERGENCY_REPAIR_TARGET);
+        this.car.damageZones.windshield = Math.max(this.car.damageZones.windshield, CAR_EMERGENCY_REPAIR_TARGET);
         this.emitWorldFeedback(
           'info',
           '🛠️',
@@ -5233,6 +5511,7 @@ export class GameEngine {
       return false;
     }
     this.carHealth = clampCarHealth(value);
+    this.car.damageZones = createDefaultCarDamageZones(this.carHealth);
     return true;
   }
 

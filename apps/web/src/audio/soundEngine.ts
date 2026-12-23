@@ -68,6 +68,8 @@ export class ProceduralSoundEngine {
   private lastInCar: boolean | null = null;
   private lastMoney: number | null = null;
   private lastBrakeActive = false;
+  private seenCollisionIds = new Set<number>();
+  private lastSeatbeltState: boolean | null = null;
 
   private heartbeatAccumulator = 0;
   private thunderAccumulator = 4.0;
@@ -311,6 +313,25 @@ export class ProceduralSoundEngine {
       this.playBrakeScreech();
     }
     this.lastBrakeActive = brakeActive;
+
+    // 5b. Layered collision impacts & seatbelt click
+    for (const ev of snapshot.collisionEvents) {
+      if (!this.seenCollisionIds.has(ev.id)) {
+        this.seenCollisionIds.add(ev.id);
+        this.playCrashImpact(ev.magnitude, ev.material, ev.brokenPropKind);
+      }
+    }
+    if (this.seenCollisionIds.size > 128) {
+      this.seenCollisionIds.clear();
+    }
+    if (
+      snapshot.car.inCar &&
+      this.lastSeatbeltState !== null &&
+      this.lastSeatbeltState !== snapshot.car.seatbeltFastened
+    ) {
+      this.playSeatbeltClick(snapshot.car.seatbeltFastened);
+    }
+    this.lastSeatbeltState = snapshot.car.inCar ? snapshot.car.seatbeltFastened : null;
 
     // 6. Periodic storm thunder rumble
     if (weatherKind === 'storm') {
@@ -723,6 +744,82 @@ export class ProceduralSoundEngine {
       osc.start(t);
       osc.stop(t + 0.38);
     }
+  }
+
+  public playCrashImpact(
+    magnitude: number,
+    material: 'rigid_structure' | 'deformable_prop' | 'vehicle',
+    brokenPropKind?: string,
+  ): void {
+    if (!this.enabled || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const intensity = clampUnit(magnitude / 7.5);
+
+    // 1. Deep metallic/chassis thud
+    const thudOsc = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thudOsc.type = 'sawtooth';
+    thudOsc.frequency.setValueAtTime(material === 'deformable_prop' ? 140 : 95, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(28, now + 0.19);
+    thudGain.gain.setValueAtTime(0.18 + intensity * 0.28, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    const thudFilter = this.ctx.createBiquadFilter();
+    thudFilter.type = 'lowpass';
+    thudFilter.frequency.value = 340;
+    thudOsc.connect(thudFilter);
+    thudFilter.connect(thudGain);
+    thudGain.connect(this.sfxGain);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.26);
+
+    // 2. Crunch / metallic scrape burst
+    const crunchSrc = this.ctx.createBufferSource();
+    crunchSrc.buffer = this.noiseBuffer;
+    const crunchFilter = this.ctx.createBiquadFilter();
+    crunchFilter.type = 'bandpass';
+    crunchFilter.frequency.value = brokenPropKind === 'fire_hydrant' ? 2200 : 880 + intensity * 1200;
+    crunchFilter.Q.value = 1.2;
+    const crunchGain = this.ctx.createGain();
+    crunchGain.gain.setValueAtTime(0.12 + intensity * 0.22, now);
+    crunchGain.gain.exponentialRampToValueAtTime(0.001, now + (brokenPropKind === 'fire_hydrant' ? 0.55 : 0.28));
+    crunchSrc.connect(crunchFilter);
+    crunchFilter.connect(crunchGain);
+    crunchGain.connect(this.sfxGain);
+    crunchSrc.start(now);
+    crunchSrc.stop(now + 0.6);
+
+    // 3. Glass shatter layer on heavy impacts
+    if (intensity >= 0.55 && material !== 'deformable_prop') {
+      const glassSrc = this.ctx.createBufferSource();
+      glassSrc.buffer = this.noiseBuffer;
+      const glassFilter = this.ctx.createBiquadFilter();
+      glassFilter.type = 'highpass';
+      glassFilter.frequency.value = 3600;
+      const glassGain = this.ctx.createGain();
+      glassGain.gain.setValueAtTime(0.11 * intensity, now + 0.04);
+      glassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      glassSrc.connect(glassFilter);
+      glassFilter.connect(glassGain);
+      glassGain.connect(this.sfxGain);
+      glassSrc.start(now + 0.04);
+      glassSrc.stop(now + 0.36);
+    }
+  }
+
+  public playSeatbeltClick(fastened: boolean): void {
+    if (!this.enabled || !this.ctx || !this.uiGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(fastened ? 620 : 410, now);
+    osc.frequency.exponentialRampToValueAtTime(fastened ? 980 : 280, now + 0.06);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.uiGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
   }
 
   public destroy(): void {
