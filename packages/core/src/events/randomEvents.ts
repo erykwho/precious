@@ -165,12 +165,23 @@ export function resolveHostileStrangerChoice(
 /** Probability per in-game hour for a non-lethal everyday emergent encounter. */
 export const EVERYDAY_EVENT_CHANCE = 0.05;
 
-export type EverydayEventId = 'lost_wallet' | 'street_musician' | 'neighbor_favor';
+export type EverydayEventId =
+  | 'lost_wallet'
+  | 'street_musician'
+  | 'neighbor_favor'
+  | 'power_outage'
+  | 'urgent_delivery_offer'
+  | 'highway_breakdown'
+  | 'neighbor_emergency';
 
 export const EVERYDAY_EVENT_IDS: ReadonlyArray<EverydayEventId> = [
   'lost_wallet',
   'street_musician',
   'neighbor_favor',
+  'power_outage',
+  'urgent_delivery_offer',
+  'highway_breakdown',
+  'neighbor_emergency',
 ];
 
 export function pickEverydayEventId(seed: string, rollCounter: number): EverydayEventId {
@@ -232,6 +243,114 @@ export function createEverydayEvent(id: EverydayEventId, needs: Readonly<Needs>)
           id: 'walk_past',
           label: 'Seguir caminho',
           description: 'Nada muda',
+        },
+      ],
+    };
+  }
+
+  if (id === 'power_outage') {
+    return {
+      id: 'power_outage',
+      title: 'Queda de Energia no Bairro',
+      description:
+        'A luz pisca e apaga em metade do quarteirão. Um técnico comunitário pede ajuda para improvisar iluminação.',
+      npc: null,
+      choices: [
+        {
+          id: 'help_crew',
+          label: 'Ajudar na checagem do poste',
+          description: '-10 energia • +$26 pela colaboração',
+        },
+        {
+          id: 'wait_out',
+          label: 'Aguardar o retorno da luz',
+          description: '+6 energia descansando em silêncio',
+        },
+        {
+          id: 'buy_candles',
+          label: 'Comprar velas e lanterna ($6)',
+          description: needs.money >= 6 ? '-$6 • +12 energia (casa segura)' : 'Sem saldo: apenas observa',
+        },
+      ],
+    };
+  }
+
+  if (id === 'urgent_delivery_offer') {
+    return {
+      id: 'urgent_delivery_offer',
+      title: 'Encomenda Urgente',
+      description:
+        'Um comerciante acena da calçada oferecendo um bico rápido: levar uma caixa lacrada até o outro lado do bairro.',
+      npc: null,
+      choices: [
+        {
+          id: 'accept_rush',
+          label: 'Aceitar o bico rápido',
+          description: '-14 energia • +$32 imediato',
+        },
+        {
+          id: 'negotiate',
+          label: 'Negociar valor maior',
+          description: '60% de fechar por +$45 • -10 energia',
+        },
+        {
+          id: 'pass_offer',
+          label: 'Recusar por agora',
+          description: 'Economiza energia',
+        },
+      ],
+    };
+  }
+
+  if (id === 'highway_breakdown') {
+    return {
+      id: 'highway_breakdown',
+      title: 'Pane no Acostamento',
+      description:
+        'Um motorista está parado com o capô aberto e pisca-alerta ligado perto da saída para a rodovia.',
+      npc: null,
+      choices: [
+        {
+          id: 'help_jumpstart',
+          label: 'Ajudar a empurrar / revisar',
+          description: '-15 energia • +$30 de gratidão',
+        },
+        {
+          id: 'call_tow',
+          label: 'Emprestar celular para o guincho',
+          description: '-2 energia • +$10 de agradecimento',
+        },
+        {
+          id: 'drive_on',
+          label: 'Seguir viagem',
+          description: 'Nada muda',
+        },
+      ],
+    };
+  }
+
+  if (id === 'neighbor_emergency') {
+    return {
+      id: 'neighbor_emergency',
+      title: 'Vizinho Precisando de Ajuda',
+      description:
+        'Um morador idoso torceu o tornozelo na calçada e precisa de apoio para voltar para casa ou chamar ajuda.',
+      npc: null,
+      choices: [
+        {
+          id: 'escort_home',
+          label: 'Apoiar até a porta de casa',
+          description: '-12 energia • +$20 e +5 saúde (gratidão)',
+        },
+        {
+          id: 'call_clinic',
+          label: 'Avisar o Hospital Saúde Vital',
+          description: '-4 energia • +$8 de agradecimento',
+        },
+        {
+          id: 'keep_going',
+          label: 'Dizer que está atrasado',
+          description: '-4 energia (consciência pesada)',
         },
       ],
     };
@@ -381,6 +500,156 @@ export function resolveRandomEventChoice(
         message: 'Você se desculpou pela pressa e continuou seu trajeto.',
         healthDelta: 0,
         energyDelta: 0,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'power_outage') {
+    if (choiceId === 'help_crew') {
+      return {
+        message: 'Você auxiliou o técnico na checagem e recebeu +$26 (-10 energia).',
+        healthDelta: 0,
+        energyDelta: -10,
+        moneyDelta: 26,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'wait_out') {
+      return {
+        message: 'Você aproveitou o silêncio da noite para descansar (+6 energia).',
+        healthDelta: 0,
+        energyDelta: 6,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'buy_candles') {
+      const paid = needs.money >= 6 ? 6 : 0;
+      return {
+        message:
+          paid > 0
+            ? 'Você comprou velas e uma lanterna (-$6, +12 energia).'
+            : 'Sem saldo para velas, você aguardou a energia voltar em segurança.',
+        healthDelta: 0,
+        energyDelta: paid > 0 ? 12 : 2,
+        moneyDelta: -paid,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'urgent_delivery_offer') {
+    if (choiceId === 'accept_rush') {
+      return {
+        message: 'Entrega rápida concluída! Você recebeu +$32 (-14 energia).',
+        healthDelta: 0,
+        energyDelta: -14,
+        moneyDelta: 32,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'negotiate') {
+      if (roll < 0.6) {
+        return {
+          message: 'Você negociou bem e fechou a entrega por +$45 (-10 energia)!',
+          healthDelta: 0,
+          energyDelta: -10,
+          moneyDelta: 45,
+          killed: false,
+          deathCause: null,
+        };
+      }
+      return {
+        message: 'O comerciante achou caro demais e seguiu procurando outro motorista (-4 energia).',
+        healthDelta: 0,
+        energyDelta: -4,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'pass_offer') {
+      return {
+        message: 'Você recusou o bico e preservou suas forças.',
+        healthDelta: 0,
+        energyDelta: 0,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'highway_breakdown') {
+    if (choiceId === 'help_jumpstart') {
+      return {
+        message: 'Você ajudou a religar o carro no acostamento e ganhou +$30 (-15 energia).',
+        healthDelta: 0,
+        energyDelta: -15,
+        moneyDelta: 30,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'call_tow') {
+      return {
+        message: 'Você emprestou o celular para o guincho e recebeu +$10 (-2 energia).',
+        healthDelta: 0,
+        energyDelta: -2,
+        moneyDelta: 10,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'drive_on') {
+      return {
+        message: 'Você seguiu viagem mantendo o foco na estrada.',
+        healthDelta: 0,
+        energyDelta: 0,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'neighbor_emergency') {
+    if (choiceId === 'escort_home') {
+      return {
+        message: 'Você acompanhou o morador até a porta e recebeu +$20 e um sorriso sincero (-12 energia, +5 saúde).',
+        healthDelta: 5,
+        energyDelta: -12,
+        moneyDelta: 20,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'call_clinic') {
+      return {
+        message: 'O hospital enviou atendimento rápido e você ganhou +$8 (-4 energia).',
+        healthDelta: 0,
+        energyDelta: -4,
+        moneyDelta: 8,
+        killed: false,
+        deathCause: null,
+      };
+    }
+    if (choiceId === 'keep_going') {
+      return {
+        message: 'Você seguiu apressado, mas a cena pesou no seu humor (-4 energia).',
+        healthDelta: 0,
+        energyDelta: -4,
         moneyDelta: 0,
         killed: false,
         deathCause: null,

@@ -163,6 +163,7 @@ import {
 } from '../physics/locomotion.js';
 import {
   VEHICLE_AUTOPILOT_CRUISE_SPEED,
+  VEHICLE_MAX_FORWARD_SPEED,
   computeAutopilotInput,
   createDefaultCarState,
   createNeutralVehicleInput,
@@ -171,6 +172,42 @@ import {
   tileKindToVehicleSurface,
   wrapVehicleAngle,
 } from '../physics/vehiclePhysics.js';
+import {
+  PlayerSkills,
+  SkillId,
+  addSkillXp,
+  cloneSkills,
+  createInitialSkills,
+  getCareerRank,
+  getDrivingFuelMultiplier,
+  getFitnessEnergyDrainMultiplier,
+  getSocialShopDiscount,
+  getSurvivalRecoveryMultiplier,
+  sanitizeSkills,
+} from '../progression/skills.js';
+import {
+  ActiveDelivery,
+  DailyObjective,
+  DailyObjectiveKind,
+  DeliveryContract,
+  generateDailyObjectives,
+  generateDeliveryContracts,
+  sanitizeActiveDelivery,
+  sanitizeDailyObjectives,
+} from '../progression/contracts.js';
+import {
+  HOME_UPGRADES,
+  HomeUpgradeId,
+  VEHICLE_TIERS,
+  VehicleTierId,
+  WEEKLY_CAR_INSURANCE_COST,
+  getVehicleTierDef,
+  isJunkFood,
+  isNutritiousFood,
+  sanitizeHomeUpgrades,
+  sanitizeOwnedVehicleTiers,
+  sanitizeVehicleTierId,
+} from '../progression/upgrades.js';
 import { hashCoords, hashSeed } from '../rng/prng.js';
 import { SAVE_SCHEMA_VERSION, SavedLifeState } from '../storage/types.js';
 import { TrafficManager } from '../traffic/trafficManager.js';
@@ -358,6 +395,16 @@ export class GameEngine {
   private nextCollisionEventId: number;
   private crashDazeTimer: number;
   private unpaidFines: number;
+  private skills: PlayerSkills;
+  private dailyObjectivesDay: number;
+  private dailyObjectives: DailyObjective[];
+  private availableDeliveries: DeliveryContract[];
+  private activeDelivery: ActiveDelivery | null;
+  private vehicleTierId: VehicleTierId;
+  private ownedVehicleTiers: VehicleTierId[];
+  private homeUpgrades: HomeUpgradeId[];
+  private hasCarInsurance: boolean;
+  private lastSpeedingFineMinute: number;
   private unbuckledWarnCooldown: number;
   private simElapsedSec: number;
   private devInfiniteFuel: boolean;
@@ -486,6 +533,16 @@ export class GameEngine {
     this.nextCollisionEventId = 1;
     this.crashDazeTimer = 0;
     this.unpaidFines = 0;
+    this.skills = createInitialSkills();
+    this.dailyObjectivesDay = 1;
+    this.dailyObjectives = generateDailyObjectives(this.world.seed, 1);
+    this.availableDeliveries = generateDeliveryContracts(this.world.seed, 1);
+    this.activeDelivery = null;
+    this.vehicleTierId = 'compact_sedan';
+    this.ownedVehicleTiers = ['compact_sedan'];
+    this.homeUpgrades = [];
+    this.hasCarInsurance = false;
+    this.lastSpeedingFineMinute = -999;
     this.unbuckledWarnCooldown = 0;
     this.simElapsedSec = 0;
     this.devInfiniteFuel = false;
@@ -793,6 +850,23 @@ export class GameEngine {
       typeof saved.unpaidFines === 'number' && Number.isFinite(saved.unpaidFines)
         ? Math.max(0, Math.round(saved.unpaidFines))
         : 0;
+    engine.skills = sanitizeSkills(saved.skills);
+    engine.dailyObjectivesDay = engine.clock.day;
+    engine.dailyObjectives = sanitizeDailyObjectives(
+      saved.dailyObjectives,
+      saved.seed,
+      engine.clock.day,
+    );
+    engine.availableDeliveries = generateDeliveryContracts(saved.seed, engine.clock.day);
+    engine.activeDelivery = sanitizeActiveDelivery(saved.activeDelivery);
+    engine.vehicleTierId = sanitizeVehicleTierId(saved.vehicleTierId);
+    engine.ownedVehicleTiers = sanitizeOwnedVehicleTiers(
+      saved.ownedVehicleTiers,
+      engine.vehicleTierId,
+    );
+    engine.homeUpgrades = sanitizeHomeUpgrades(saved.homeUpgrades);
+    engine.hasCarInsurance = Boolean(saved.hasCarInsurance);
+    engine.lastSpeedingFineMinute = -999;
     const autoHeadlights = engine.isDuskOrNight();
     engine.car.headlightsOn = inCar
       ? typeof saved.carHeadlightsOn === 'boolean'
@@ -898,6 +972,13 @@ export class GameEngine {
       carSeatbeltFastened: this.car.seatbeltFastened,
       brokenProps: Array.from(this.brokenProps.values()).map((b) => ({ ...b })),
       unpaidFines: this.unpaidFines,
+      skills: cloneSkills(this.skills),
+      dailyObjectives: this.dailyObjectives.map((d) => ({ ...d })),
+      activeDelivery: this.activeDelivery ? { ...this.activeDelivery } : null,
+      vehicleTierId: this.vehicleTierId,
+      ownedVehicleTiers: [...this.ownedVehicleTiers],
+      homeUpgrades: [...this.homeUpgrades],
+      hasCarInsurance: this.hasCarInsurance,
       devInfiniteFuel: this.devInfiniteFuel,
       lastAtmBonusDay: this.lastAtmBonusDay,
       searchedContainers: Array.from(this.searchedContainers),
@@ -1094,6 +1175,16 @@ export class GameEngine {
       collisionEvents: this.collisionEvents.map((e) => ({ ...e })),
       crashDazeTimer: Math.max(0, Math.round(this.crashDazeTimer * 100) / 100),
       unpaidFines: this.unpaidFines,
+      skills: cloneSkills(this.skills),
+      careerRank: getCareerRank(this.skills.work.level),
+      careerSalary: getCareerRank(this.skills.work.level).salary,
+      dailyObjectives: this.dailyObjectives.map((d) => ({ ...d })),
+      availableDeliveries: this.availableDeliveries.map((c) => ({ ...c })),
+      activeDelivery: this.activeDelivery ? { ...this.activeDelivery } : null,
+      vehicleTierId: this.vehicleTierId,
+      ownedVehicleTiers: [...this.ownedVehicleTiers],
+      homeUpgrades: [...this.homeUpgrades],
+      hasCarInsurance: this.hasCarInsurance,
     };
   }
 
@@ -1448,6 +1539,159 @@ export class GameEngine {
       this.unpaidFines === 0
         ? `Multas quitadas (-$${paid}). Situação regularizada!`
         : `Pagamento parcial de multas (-$${paid}). Restante: $${this.unpaidFines}.`,
+    );
+    return true;
+  }
+
+  private gainSkillXp(id: SkillId, amount: number): void {
+    const res = addSkillXp(this.skills, id, amount);
+    if (res.leveledUp) {
+      const label =
+        id === 'driving'
+          ? 'Condução'
+          : id === 'work'
+            ? 'Ofício'
+            : id === 'social'
+              ? 'Comunicação'
+              : id === 'fitness'
+                ? 'Preparo Físico'
+                : 'Sobrevivência';
+      this.emitWorldFeedback('info', '⭐', `${label} Nv.${res.newLevel}`, this.player.x, this.player.y, 1.8);
+      this.pushLog(`Habilidade evoluída: ${label} alcançou o nível ${res.newLevel}!`);
+      if (id === 'work') {
+        const rank = getCareerRank(res.newLevel);
+        this.pushLog(`Carreira atual: ${rank.label} (salário $${rank.salary}/turno).`);
+      }
+    }
+  }
+
+  private advanceDailyObjective(kind: DailyObjectiveKind, amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return;
+    }
+    for (const obj of this.dailyObjectives) {
+      if (obj.kind !== kind || obj.completed) continue;
+      obj.progress = Math.min(obj.target, Math.round((obj.progress + amount) * 100) / 100);
+      if (obj.progress >= obj.target) {
+        obj.completed = true;
+        this.player.needs.money += obj.rewardMoney;
+        this.gainSkillXp(obj.rewardSkill, obj.rewardXp);
+        this.emitWorldFeedback('money', '🎯', `+$${obj.rewardMoney} meta!`, this.player.x, this.player.y, 1.9);
+        this.pushLog(`Meta diária concluída: ${obj.title} (+$${obj.rewardMoney}, +${obj.rewardXp} XP)!`);
+      }
+    }
+  }
+
+  private checkDeliveryCompletion(): void {
+    const d = this.activeDelivery;
+    if (!d || this.status === 'dead') {
+      return;
+    }
+    const dist = Math.hypot(this.player.x - (d.toDoorTx + 0.5), this.player.y - (d.toDoorTy + 0.5));
+    const currentBuilding = this.world.getBuildingAt(this.player.tileX, this.player.tileY);
+    if (dist <= 4.5 || currentBuilding?.id === d.toBuildingId) {
+      const bonus = d.fragile && !d.damagedDuringTrip ? d.fragileBonus : 0;
+      const total = d.payout + bonus;
+      this.player.needs.money += total;
+      this.activeDelivery = null;
+      this.gainSkillXp('driving', 30);
+      this.advanceDailyObjective('complete_delivery', 1);
+      this.emitWorldFeedback('money', '📦', `+$${total}`, this.player.x, this.player.y, 2.0);
+      this.pushLog(
+        bonus > 0
+          ? `Entrega concluída em ${d.toName}! +$${d.payout} + $${bonus} bônus intacto.`
+          : `Entrega concluída em ${d.toName}! +$${total}.`,
+      );
+      this.evaluateMilestones(true);
+    }
+  }
+
+  public acceptDeliveryContract(contractId: string): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    if (this.activeDelivery) {
+      this.pushLog('Conclua ou cancele a entrega atual antes de aceitar outra.');
+      return false;
+    }
+    const contract = this.availableDeliveries.find((c) => c.id === contractId);
+    if (!contract) {
+      return false;
+    }
+    this.activeDelivery = {
+      ...contract,
+      acceptedAtCarHealth: this.carHealth,
+      damagedDuringTrip: false,
+    };
+    this.pushLog(
+      `Entrega aceita: ${contract.cargoLabel} até ${contract.toName} (${contract.toCityName}) por $${contract.payout}.`,
+    );
+    return true;
+  }
+
+  public cancelDeliveryContract(): boolean {
+    if (!this.activeDelivery) {
+      return false;
+    }
+    const prev = this.activeDelivery;
+    this.activeDelivery = null;
+    this.pushLog(`Entrega para ${prev.toName} cancelada.`);
+    return true;
+  }
+
+  public buyVehicleTier(tierId: VehicleTierId): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    const tier = VEHICLE_TIERS.find((t) => t.id === tierId);
+    if (!tier) {
+      return false;
+    }
+    if (this.ownedVehicleTiers.includes(tierId)) {
+      this.vehicleTierId = tierId;
+      this.pushLog(`Veículo selecionado: ${tier.name}.`);
+      return true;
+    }
+    if (this.player.needs.money < tier.price) {
+      this.pushLog(`Você precisa de $${tier.price} para adquirir ${tier.name}.`);
+      return false;
+    }
+    this.player.needs.money = Math.max(0, Math.round((this.player.needs.money - tier.price) * 100) / 100);
+    this.ownedVehicleTiers.push(tierId);
+    this.vehicleTierId = tierId;
+    this.emitWorldFeedback('info', '🚗', tier.name, this.player.x, this.player.y, 1.9);
+    this.pushLog(`Novo veículo adquirido: ${tier.name} (-$${tier.price})!`);
+    return true;
+  }
+
+  public buyHomeUpgrade(upgradeId: HomeUpgradeId): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    const up = HOME_UPGRADES.find((u) => u.id === upgradeId);
+    if (!up || this.homeUpgrades.includes(upgradeId)) {
+      return false;
+    }
+    if (this.player.needs.money < up.price) {
+      this.pushLog(`Você precisa de $${up.price} para instalar ${up.name}.`);
+      return false;
+    }
+    this.player.needs.money = Math.max(0, Math.round((this.player.needs.money - up.price) * 100) / 100);
+    this.homeUpgrades.push(upgradeId);
+    this.emitWorldFeedback('info', up.icon, up.name, this.player.x, this.player.y, 1.9);
+    this.pushLog(`Melhoria instalada na casa: ${up.icon} ${up.name} (-$${up.price})!`);
+    return true;
+  }
+
+  public toggleCarInsurance(): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    this.hasCarInsurance = !this.hasCarInsurance;
+    this.pushLog(
+      this.hasCarInsurance
+        ? `Seguro automotivo ativado ($${WEEKLY_CAR_INSURANCE_COST}/semana, -50% em reparos).`
+        : 'Seguro automotivo cancelado.',
     );
     return true;
   }
@@ -2170,6 +2414,8 @@ export class GameEngine {
     rel.lastMetMinute = Math.round(this.clock.elapsedMinutes);
     this.relationshipsDirty = true;
 
+    this.gainSkillXp('social', 8);
+    this.advanceDailyObjective('talk_npcs', 1);
     this.pushLog(`Você começou a conversar com ${entry.persona.name}.`);
     return true;
   }
@@ -2579,6 +2825,12 @@ export class GameEngine {
         this.pushLog('Seu resfriado melhorou e você se sente bem novamente.');
       }
 
+      if (this.clock.day !== this.dailyObjectivesDay) {
+        this.dailyObjectivesDay = this.clock.day;
+        this.dailyObjectives = generateDailyObjectives(this.world.seed, this.clock.day);
+        this.availableDeliveries = generateDeliveryContracts(this.world.seed, this.clock.day);
+      }
+
       const bill = evaluateWeeklyLivingCost(
         this.clock.day,
         this.lastLivingCostDay,
@@ -2586,10 +2838,14 @@ export class GameEngine {
       );
       if (bill.due) {
         this.lastLivingCostDay = this.clock.day;
-        if (bill.amountCharged > 0) {
-          this.player.needs.money = Math.max(0, this.player.needs.money - bill.amountCharged);
+        const hasSolar = this.homeUpgrades.includes('solar_panels');
+        const adjustedBill = hasSolar
+          ? Math.round(bill.amountCharged * 0.6)
+          : bill.amountCharged;
+        if (adjustedBill > 0) {
+          this.player.needs.money = Math.max(0, this.player.needs.money - adjustedBill);
         }
-        if (bill.powerCut) {
+        if (bill.powerCut && !hasSolar) {
           const home = this.world.getFixedWorldData().buildings.find((b) => b.kind === 'player_home');
           if (home) {
             for (const roomKey of Array.from(this.litRooms)) {
@@ -2599,13 +2855,27 @@ export class GameEngine {
             }
           }
           this.pushLog(
-            `Contas semanais da casa ($45): saldo insuficiente (-$${bill.amountCharged}). A luz de casa foi desligada temporariamente.`,
+            `Contas semanais da casa ($45): saldo insuficiente (-$${adjustedBill}). A luz de casa foi desligada temporariamente.`,
           );
         } else {
-          this.pushLog(`Contas semanais da casa pagas automaticamente (-$${bill.amountCharged}).`);
+          this.pushLog(
+            hasSolar
+              ? `Contas semanais da casa com desconto solar (-40%): -$${adjustedBill}.`
+              : `Contas semanais da casa pagas automaticamente (-$${adjustedBill}).`,
+          );
+        }
+        if (this.hasCarInsurance) {
+          if (this.player.needs.money >= WEEKLY_CAR_INSURANCE_COST) {
+            this.player.needs.money -= WEEKLY_CAR_INSURANCE_COST;
+            this.pushLog(`Seguro automotivo semanal renovado (-$${WEEKLY_CAR_INSURANCE_COST}).`);
+          } else {
+            this.hasCarInsurance = false;
+            this.pushLog('Seguro automotivo cancelado por saldo insuficiente.');
+          }
         }
       }
 
+      this.checkDeliveryCompletion();
       this.applyNeedChanges(deltaHours);
       this.checkPermadeath();
 
@@ -2791,8 +3061,11 @@ export class GameEngine {
     if (!item) {
       return false;
     }
-    if (this.player.needs.money < item.price) {
-      this.pushLog(`Sem dinheiro suficiente ($${item.price}) para comprar ${item.name}.`);
+    const discount = getSocialShopDiscount(this.skills.social.level);
+    const effectivePrice =
+      discount > 0 ? Math.max(1, Math.round(item.price * (1 - discount))) : item.price;
+    if (this.player.needs.money < effectivePrice) {
+      this.pushLog(`Sem dinheiro suficiente ($${effectivePrice}) para comprar ${item.name}.`);
       return false;
     }
     if (countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS) {
@@ -2800,9 +3073,13 @@ export class GameEngine {
       return false;
     }
 
-    this.player.needs.money = Math.max(0, this.player.needs.money - item.price);
+    this.player.needs.money = Math.max(0, this.player.needs.money - effectivePrice);
     this.addItemToSlots(this.inventoryItems, itemId, 1);
-    this.pushLog(`Comprou ${item.icon} ${item.name} (-$${item.price}).`);
+    this.pushLog(
+      discount > 0
+        ? `Comprou ${item.icon} ${item.name} (-$${effectivePrice}, desconto social!).`
+        : `Comprou ${item.icon} ${item.name} (-$${effectivePrice}).`,
+    );
     return true;
   }
 
@@ -2910,14 +3187,35 @@ export class GameEngine {
     }
 
     this.removeItemFromSlots(this.inventoryItems, itemId, 1);
-    if (item.hungerRestore > 0) {
-      this.player.needs.hunger = clampNeed(this.player.needs.hunger + item.hungerRestore);
+    const nutritious = isNutritiousFood(itemId);
+    const junk = isJunkFood(itemId);
+    const kitchenMult =
+      this.homeUpgrades.includes('chef_kitchen') &&
+      (item.category === 'food' || item.category === 'bakery' || item.category === 'drink')
+        ? 1.2
+        : 1.0;
+    const survivalMult = nutritious ? getSurvivalRecoveryMultiplier(this.skills.survival.level) : 1.0;
+    const hungerGain = Math.round(item.hungerRestore * kitchenMult * survivalMult);
+    const energyGain = Math.round(item.energyRestore * survivalMult);
+    const healthGain = Math.round(item.healthRestore * survivalMult) + (nutritious && item.category !== 'medical' ? 2 : 0);
+
+    if (hungerGain > 0) {
+      this.player.needs.hunger = clampNeed(this.player.needs.hunger + hungerGain);
     }
-    if (item.energyRestore > 0) {
-      this.player.needs.energy = clampNeed(this.player.needs.energy + item.energyRestore);
+    if (energyGain > 0) {
+      this.player.needs.energy = clampNeed(this.player.needs.energy + energyGain);
     }
-    if (item.healthRestore > 0) {
-      this.player.needs.health = clampNeed(this.player.needs.health + item.healthRestore);
+    if (junk) {
+      this.player.needs.energy = clampNeed(this.player.needs.energy - 2);
+    }
+    if (healthGain > 0) {
+      this.player.needs.health = clampNeed(this.player.needs.health + healthGain);
+    }
+    if (nutritious) {
+      this.gainSkillXp('survival', 12);
+      if (item.category !== 'medical') {
+        this.advanceDailyObjective('eat_nutritious', 1);
+      }
     }
     let treatedMsg = '';
     if (itemId === 'vitamins' && this.player.hasCold) {
@@ -2930,6 +3228,7 @@ export class GameEngine {
       this.player.injuries = res.injuries;
       this.player.limpFactor = computeLimpFactor(this.player.injuries);
       if (res.treatedCount > 0) {
+        this.gainSkillXp('survival', 16 * res.treatedCount);
         treatedMsg = res.treatedCount === 1 ? ', 1 ferimento tratado' : `, ${res.treatedCount} ferimentos tratados`;
       }
     }
@@ -2942,9 +3241,10 @@ export class GameEngine {
             ? 'Leu'
             : 'Comeu';
     const parts: string[] = [];
-    if (item.hungerRestore > 0) parts.push(`+${item.hungerRestore} fome`);
-    if (item.energyRestore > 0) parts.push(`+${item.energyRestore} energia`);
-    if (item.healthRestore > 0) parts.push(`+${item.healthRestore} saúde`);
+    if (hungerGain > 0) parts.push(`+${hungerGain} fome`);
+    if (energyGain > 0) parts.push(`+${energyGain} energia`);
+    if (junk) parts.push('-2 energia');
+    if (healthGain > 0) parts.push(`+${healthGain} saúde`);
     const suffix = parts.length > 0 || treatedMsg ? ` (${parts.join(', ')}${treatedMsg})` : '';
     this.pushLog(`${verb} ${item.icon} ${item.name}${suffix}.`);
     return true;
@@ -3226,9 +3526,10 @@ export class GameEngine {
     const needs = this.player.needs;
 
     if (action.kind === 'home' || action.kind === 'bed') {
-      needs.energy = clampNeed(needs.energy + 48 * fraction);
+      const bedMult = this.homeUpgrades.includes('quality_bed') ? 1.25 : 1.0;
+      needs.energy = clampNeed(needs.energy + 48 * bedMult * fraction);
       if (needs.hunger > 50 && needs.energy > 50) {
-        needs.health = clampNeed(needs.health + 15 * fraction);
+        needs.health = clampNeed(needs.health + 15 * bedMult * fraction);
       }
     } else if (action.kind === 'work') {
       needs.energy = clampNeed(needs.energy - 22 * fraction);
@@ -3236,17 +3537,21 @@ export class GameEngine {
     } else if (action.kind === 'market') {
       needs.hunger = clampNeed(needs.hunger + 50 * fraction);
     } else if (action.kind === 'fridge') {
-      needs.hunger = clampNeed(needs.hunger + 35 * fraction);
+      const kitchenMult = this.homeUpgrades.includes('chef_kitchen') ? 1.2 : 1.0;
+      needs.hunger = clampNeed(needs.hunger + 35 * kitchenMult * fraction);
     }
 
     action.remainingMinutes -= appliedMinutes;
 
     if (action.remainingMinutes <= 0.001) {
       if (action.kind === 'work') {
-        needs.money += WORK_SHIFT_PAY;
+        const pay = getCareerRank(this.skills.work.level).salary;
+        needs.money += pay;
         this.lifeProgressStats.shiftsCompleted += 1;
-        this.emitWorldFeedback('money', '💵', `+$${WORK_SHIFT_PAY}`);
-        this.pushLog(`Turno concluído em ${action.poiName} (+$${WORK_SHIFT_PAY}).`);
+        this.gainSkillXp('work', 35);
+        this.advanceDailyObjective('work_shift', 1);
+        this.emitWorldFeedback('money', '💵', `+$${pay}`);
+        this.pushLog(`Turno concluído em ${action.poiName} (+$${pay}).`);
         this.evaluateMilestones(true);
       } else if (action.kind === 'home' || action.kind === 'bed') {
         this.emitWorldFeedback('energy', '⚡', 'Descansado');
@@ -3336,6 +3641,7 @@ export class GameEngine {
       this.carCollisionCooldown = Math.max(0, this.carCollisionCooldown - effectiveDt);
     }
 
+    const vehicleTier = getVehicleTierDef(this.vehicleTierId);
     const stepRes = stepVehiclePhysics(this.car, effectiveDt, {
       world: this.world,
       weather: this.weather,
@@ -3343,7 +3649,11 @@ export class GameEngine {
       carHealth: this.carHealth,
       input: controlInput,
       maxForwardSpeedOverride:
-        this.car.controlMode === 'autopilot' ? VEHICLE_AUTOPILOT_CRUISE_SPEED : undefined,
+        this.car.controlMode === 'autopilot'
+          ? VEHICLE_AUTOPILOT_CRUISE_SPEED + vehicleTier.topSpeedBonus * 0.5
+          : vehicleTier.topSpeedBonus > 0
+            ? VEHICLE_MAX_FORWARD_SPEED + vehicleTier.topSpeedBonus
+            : undefined,
       dynamicVehicles: this.trafficManager.getDynamicColliders(),
       brokenPropIds: this.brokenPropIds,
       simSeconds: this.simElapsedSec,
@@ -3398,16 +3708,22 @@ export class GameEngine {
     this.player.facingDir = this.car.facingDir;
     this.player.gait = 'seated';
 
-    // Continuous fuel deduction scaled by car condition (skipped when Developer Mode infinite fuel is active)
+    // Continuous fuel deduction scaled by car condition, tier & driving skill
+    const fuelMult =
+      cond.fuelConsumptionMult *
+      vehicleTier.fuelEfficiency *
+      getDrivingFuelMultiplier(this.skills.driving.level);
+    if (stepRes.distanceTraveled > 0) {
+      this.gainSkillXp('driving', stepRes.distanceTraveled * 0.6);
+      this.advanceDailyObjective('drive_tiles', stepRes.distanceTraveled);
+    }
     if (this.devInfiniteFuel) {
       this.carFuel = MAX_CAR_FUEL;
     } else if (stepRes.distanceTraveled > 0 && this.carFuel > 0) {
       this.carFuel = Math.max(
         0,
-        Math.round(
-          (this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE * cond.fuelConsumptionMult) *
-            100,
-        ) / 100,
+        Math.round((this.carFuel - stepRes.distanceTraveled * CAR_FUEL_PER_TILE * fuelMult) * 100) /
+          100,
       );
       if (hadFuel && this.carFuel <= 0) {
         this.player.path = [];
@@ -3417,16 +3733,33 @@ export class GameEngine {
       }
     }
 
+    // Urban speeding fine (> 9.8 tiles/s inside city streets, 180-min cooldown)
+    if (
+      Math.abs(this.car.speed) > 9.8 &&
+      this.clock.elapsedMinutes - this.lastSpeedingFineMinute >= 180
+    ) {
+      const cityNow = getCityContainingTile(this.car.tileX, this.car.tileY);
+      if (cityNow !== null) {
+        this.lastSpeedingFineMinute = this.clock.elapsedMinutes;
+        this.unpaidFines += 30;
+        this.emitWorldFeedback('info', '🚨', 'Multa +$30', this.car.x, this.car.y, 1.9);
+        this.pushLog('Radar urbano: excesso de velocidade na cidade (+$30 de multa).');
+      }
+    }
+
     // Car health: directional zone collision damage, feedback events & occupant crash trauma
     if (stepRes.collided && this.carCollisionCooldown <= 0) {
       const primaryEv = stepRes.events?.[0];
       const mat = primaryEv?.material ?? 'rigid_structure';
       const zone = primaryEv?.zone ?? 'front';
-      const dmg = computeCollisionDamage(stepRes.impactSpeed, mat);
+      const dmg = Math.round(computeCollisionDamage(stepRes.impactSpeed, mat) * vehicleTier.armorFactor * 100) / 100;
       if (dmg > 0) {
         applyDirectionalZoneDamage(this.car.damageZones, zone, dmg);
         this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
         this.carCollisionCooldown = CAR_COLLISION_COOLDOWN_SECONDS;
+        if (this.activeDelivery) {
+          this.activeDelivery.damagedDuringTrip = true;
+        }
 
         this.collisionEvents.push({
           id: this.nextCollisionEventId++,
@@ -3790,6 +4123,7 @@ export class GameEngine {
       this.player.tileX = nextDiscreteX;
       this.player.tileY = nextDiscreteY;
       this.player.stepsTaken += 1;
+      this.gainSkillXp('fitness', 0.4);
       tileChanged = true;
     }
 
@@ -3847,7 +4181,10 @@ export class GameEngine {
 
   private applyNeedChanges(deltaHours: number): void {
     const needs = this.player.needs;
-    const energyMult = this.car.inCar ? 0 : getGaitEnergyMultiplier(this.player.gait);
+    const energyMult = this.car.inCar
+      ? 0
+      : getGaitEnergyMultiplier(this.player.gait) *
+        getFitnessEnergyDrainMultiplier(this.skills.fitness.level);
     const isResting =
       this.player.activeAction?.kind === 'home' || this.player.activeAction?.kind === 'bed';
 
@@ -4157,12 +4494,18 @@ export class GameEngine {
               disabled: needed <= 0 || this.player.needs.money < cost,
               detail: needed > 0 ? `Encher tanque (${Math.round(this.carFuel)}% → 100%)` : 'Tanque já está cheio',
             });
-            const repairCost = computeCarRepairCost(this.carHealth);
+            const baseRepair = computeCarRepairCost(this.carHealth);
+            const repairCost =
+              baseRepair > 0 && this.hasCarInsurance
+                ? Math.max(1, Math.round(baseRepair * 0.5))
+                : baseRepair;
             if (repairCost > 0) {
               options.push({
                 id: `car:repair:${prop.id}`,
                 kind: 'car_repair',
-                label: `Consertar Carro ($${repairCost})`,
+                label: this.hasCarInsurance
+                  ? `Consertar ($${repairCost}, Seguro)`
+                  : `Consertar Carro ($${repairCost})`,
                 icon: '🔧',
                 targetTx: prop.tx,
                 targetTy: prop.ty,
@@ -4709,6 +5052,18 @@ export class GameEngine {
             targetTy: prop.ty,
             priority: 84,
           });
+          if (this.unpaidFines > 0) {
+            options.push({
+              id: `fines:pay:${prop.id}`,
+              kind: 'pay_fines',
+              label: `Quitar Multas ($${this.unpaidFines})`,
+              icon: '🧾',
+              targetTx: prop.tx,
+              targetTy: prop.ty,
+              priority: 85,
+              disabled: this.player.needs.money <= 0,
+            });
+          }
           break;
         case 'fuel_pump': {
           const needed = Math.max(0, MAX_CAR_FUEL - Math.round(this.carFuel));
@@ -4723,12 +5078,18 @@ export class GameEngine {
             priority: 88,
             disabled: needed <= 0 || this.player.needs.money < cost,
           });
-          const repairCost = computeCarRepairCost(this.carHealth);
+          const baseRepair = computeCarRepairCost(this.carHealth);
+          const repairCost =
+            baseRepair > 0 && this.hasCarInsurance
+              ? Math.max(1, Math.round(baseRepair * 0.5))
+              : baseRepair;
           if (repairCost > 0) {
             options.push({
               id: `car:repair:${prop.id}`,
               kind: 'car_repair',
-              label: `Consertar Carro ($${repairCost})`,
+              label: this.hasCarInsurance
+                ? `Consertar ($${repairCost}, Seguro)`
+                : `Consertar Carro ($${repairCost})`,
               icon: '🔧',
               targetTx: prop.tx,
               targetTy: prop.ty,
@@ -5200,8 +5561,16 @@ export class GameEngine {
         return true;
       }
 
+      case 'pay_fines': {
+        return this.payTrafficFines();
+      }
+
       case 'car_repair': {
-        const cost = computeCarRepairCost(this.carHealth);
+        const baseCost = computeCarRepairCost(this.carHealth);
+        const cost =
+          baseCost > 0 && this.hasCarInsurance
+            ? Math.max(1, Math.round(baseCost * 0.5))
+            : baseCost;
         if (cost <= 0) {
           this.pushLog('O carro já está em excelente estado (100%).');
           return false;

@@ -3,8 +3,10 @@ import {
   Chunk,
   GameSnapshot,
   ParkedVehicleKind,
+  VehicleTierId,
   chunkKey,
   deriveNpcCharacterAppearance,
+  getVehicleTierDef,
 } from '@precious/core';
 import { BuiltBuilding3D, buildChunkBuildings3D, updateBuildingsState } from './buildingBuilder';
 import {
@@ -97,6 +99,7 @@ export class ThreeWorldRenderer {
   private playerFpHands: FirstPersonHandsRig | null = null;
   private playerCarRig: VehicleRig3D | null = null;
   private carCockpitRig: CarCockpitRig3D | null = null;
+  private currentVehicleTierId: VehicleTierId = 'compact_sedan';
 
   private skidMesh: THREE.InstancedMesh | null = null;
   private skidCursor = 0;
@@ -627,7 +630,28 @@ export class ThreeWorldRenderer {
       isFpFoot && snapshot.status === 'alive',
     );
 
-    // Update player car & cockpit rig
+    // Update player car & cockpit rig (swap model/color when vehicleTierId upgrades)
+    if (
+      this.scene &&
+      this.playerCarRig &&
+      snapshot.vehicleTierId &&
+      snapshot.vehicleTierId !== this.currentVehicleTierId
+    ) {
+      const tier = getVehicleTierDef(snapshot.vehicleTierId);
+      if (this.carCockpitRig) {
+        this.playerCarRig.root.remove(this.carCockpitRig.root);
+      }
+      this.scene.remove(this.playerCarRig.root);
+      disposeGroup(this.playerCarRig.root);
+      const nextRig = createVehicleRig3D(tier.visualKind, tier.colorHex);
+      if (this.carCockpitRig) {
+        nextRig.root.add(this.carCockpitRig.root);
+      }
+      this.scene.add(nextRig.root);
+      this.playerCarRig = nextRig;
+      this.currentVehicleTierId = snapshot.vehicleTierId;
+    }
+
     const isFpCar = snapshot.car.inCar && effectiveMode === 'first_person';
     if (this.playerCarRig) {
       updateVehicleRig3D(this.playerCarRig, {

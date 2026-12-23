@@ -2,7 +2,11 @@ export type RandomEventId =
   | 'hostile_stranger'
   | 'lost_wallet'
   | 'street_musician'
-  | 'neighbor_favor';
+  | 'neighbor_favor'
+  | 'power_outage'
+  | 'urgent_delivery_offer'
+  | 'highway_breakdown'
+  | 'neighbor_emergency';
 
 export interface EventChoice {
   id: string;
