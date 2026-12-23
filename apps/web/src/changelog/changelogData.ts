@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '2.6.0';
+export const APP_VERSION = '2.7.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.7.0',
+    date: '23/12/2026',
+    title: 'Evolução Edição Indie: Humanos Realistas, Atmosfera, Menu Comercial, Mixer de Áudio e Marcos de Vida',
+    highlights: [
+      'Personagens humanos realistas (1:7.25) com sombreamento volumétrico direcional, dobras de roupas, mancada por ferimentos, motorista visível na cabine e retratos pictóricos em HUD, diálogos, morte e memorial.',
+      'Mundo e atmosfera elevados: materiais procedurais refinados, identidade arquitetônica das 3 cidades (Vila Aurora, Porto Sol e Serra Verde), brilho dourado no entardecer, relâmpago duplo em tempestades e partículas ambientais.',
+      'Menu Principal cinematográfico sobre o mundo vivo com prévia interativa de Nova Vida (seed, traços e retrato), guia rápido do Dia 1 e polimento editorial em todos os modais e controles mobile.',
+      'Paisagem sonora imersiva com mixer de 4 canais independentes (Geral, Ambiente, Efeitos e UI), passos por superfície, chuva abafada em interiores, áudio contínuo de veículo e feedbacks sutis.',
+      'Profundidade de gameplay: 10 Marcos de Vida determinísticos com painel de progresso, notificações com áudio e 3 novos encontros cotidianos (Carteira Perdida, Músico de Rua e Favor de Vizinho).',
+    ],
+  },
   {
     version: '2.6.0',
     date: '12/12/2026',

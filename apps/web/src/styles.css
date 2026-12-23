@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --surface-glass: rgba(15, 23, 42, 0.78);
   --surface-elevated: rgba(15, 23, 42, 0.92);
   --border-subtle: rgba(148, 163, 184, 0.22);
@@ -765,7 +766,7 @@ body,
 }
 
 .log-whisper {
-  max-width: 300px;
+  max-width: min(460px, 100%);
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.45);
@@ -1218,6 +1219,20 @@ body,
   font-size: 0.95rem;
 }
 
+.modal-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.modal-header-row h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
 /* --- Settings Modal --- */
 .settings-modal {
   max-width: 360px;
@@ -1439,7 +1454,13 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 12px;
+}
+
+.memorial-header h2 {
+  margin: 0;
+  font-size: 1.08rem;
 }
 
 .memorial-list {
@@ -1781,10 +1802,33 @@ body,
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   font-size: 0.74rem;
   font-weight: 600;
   color: #cbd5e1;
+}
+
+.minimap-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.minimap-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.minimap-dot-home {
+  background: #38bdf8;
+}
+
+.minimap-dot-work {
+  background: #fbbf24;
 }
 
 /* --- Developer Mode Panel (inside SettingsModal) --- */
@@ -2937,19 +2981,33 @@ body,
 }
 
 /* --- Day-1 Onboarding Card --- */
+@keyframes sheetRiseCentered {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 .onboarding-card {
   position: fixed;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(86px, calc(env(safe-area-inset-bottom) + 78px));
+  top: max(64px, calc(env(safe-area-inset-top) + 60px));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
   z-index: 30;
-  width: min(340px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - 24px));
   padding: 14px;
   border-radius: 16px;
   background: var(--surface-elevated);
   border: 1px solid rgba(251, 191, 36, 0.42);
   box-shadow: 0 16px 38px rgba(2, 6, 23, 0.62);
   backdrop-filter: blur(12px);
-  animation: sheetRise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sheetRiseCentered 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .onboarding-header {
@@ -3083,8 +3141,11 @@ body,
   .onboarding-card {
     left: 12px;
     right: 12px;
+    top: max(64px, calc(env(safe-area-inset-top) + 60px));
+    bottom: auto;
+    transform: none;
     width: auto;
-    bottom: max(84px, calc(env(safe-area-inset-bottom) + 76px));
+    animation: sheetRise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -3246,6 +3307,55 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* --- Dark Editorial Scrollbars --- */
+.settings-modal,
+.milestones-list,
+.memorial-list,
+.inv-list,
+.changelog-list,
+.rel-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.settings-modal::-webkit-scrollbar,
+.milestones-list::-webkit-scrollbar,
+.memorial-list::-webkit-scrollbar,
+.inv-list::-webkit-scrollbar,
+.changelog-list::-webkit-scrollbar,
+.rel-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.settings-modal::-webkit-scrollbar-track,
+.milestones-list::-webkit-scrollbar-track,
+.memorial-list::-webkit-scrollbar-track,
+.inv-list::-webkit-scrollbar-track,
+.changelog-list::-webkit-scrollbar-track,
+.rel-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.settings-modal::-webkit-scrollbar-thumb,
+.milestones-list::-webkit-scrollbar-thumb,
+.memorial-list::-webkit-scrollbar-thumb,
+.inv-list::-webkit-scrollbar-thumb,
+.changelog-list::-webkit-scrollbar-thumb,
+.rel-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+.settings-modal::-webkit-scrollbar-thumb:hover,
+.milestones-list::-webkit-scrollbar-thumb:hover,
+.memorial-list::-webkit-scrollbar-thumb:hover,
+.inv-list::-webkit-scrollbar-thumb:hover,
+.changelog-list::-webkit-scrollbar-thumb:hover,
+.rel-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
 
 
 
