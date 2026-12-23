@@ -78,3 +78,72 @@ export function saveUiPref(key: UiPrefKey, value: boolean, storage?: StorageLike
     return false;
   }
 }
+
+export type AudioChannel = 'master' | 'ambience' | 'sfx' | 'ui';
+
+export interface AudioVolumes {
+  master: number;
+  ambience: number;
+  sfx: number;
+  ui: number;
+}
+
+export const DEFAULT_AUDIO_VOLUMES: AudioVolumes = {
+  master: 0.75,
+  ambience: 0.65,
+  sfx: 0.8,
+  ui: 0.6,
+};
+
+const AUDIO_VOLUME_KEYS: Record<AudioChannel, string> = {
+  master: 'precious:vol:master',
+  ambience: 'precious:vol:ambience',
+  sfx: 'precious:vol:sfx',
+  ui: 'precious:vol:ui',
+};
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+export function loadAudioVolumes(storage?: StorageLike | null): AudioVolumes {
+  const store = resolveStorage(storage);
+  if (!store) {
+    return { ...DEFAULT_AUDIO_VOLUMES };
+  }
+  const read = (ch: AudioChannel): number => {
+    try {
+      const raw = store.getItem(AUDIO_VOLUME_KEYS[ch]);
+      if (raw === null) return DEFAULT_AUDIO_VOLUMES[ch];
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? clampUnit(parsed) : DEFAULT_AUDIO_VOLUMES[ch];
+    } catch {
+      return DEFAULT_AUDIO_VOLUMES[ch];
+    }
+  };
+  return {
+    master: read('master'),
+    ambience: read('ambience'),
+    sfx: read('sfx'),
+    ui: read('ui'),
+  };
+}
+
+export function saveAudioVolume(
+  channel: AudioChannel,
+  value: number,
+  storage?: StorageLike | null,
+): boolean {
+  const store = resolveStorage(storage);
+  if (!store) {
+    return false;
+  }
+  try {
+    store.setItem(AUDIO_VOLUME_KEYS[channel], clampUnit(value).toFixed(2));
+    return true;
+  } catch {
+    return false;
+  }
+}
+

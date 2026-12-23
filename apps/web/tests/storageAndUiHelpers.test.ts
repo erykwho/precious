@@ -6,7 +6,15 @@ import {
   MEMORIAL_KEY,
   isValidLifeSummary,
 } from '../src/storage/localStorageAdapter';
-import { StorageLike, loadUiPref, loadUiPrefs, saveUiPref } from '../src/storage/uiPrefsStorage';
+import {
+  DEFAULT_AUDIO_VOLUMES,
+  StorageLike,
+  loadAudioVolumes,
+  loadUiPref,
+  loadUiPrefs,
+  saveAudioVolume,
+  saveUiPref,
+} from '../src/storage/uiPrefsStorage';
 import { formatCompactMoney } from '../src/ui/Hud';
 import { filterRelationships } from '../src/ui/RelationshipsModal';
 
@@ -234,6 +242,24 @@ describe('uiPrefsStorage', () => {
       });
       expect(saveUiPref('devMode', true)).toBe(false);
     });
+  });
+
+  it('persists and clamps separate audio mixer channel volumes cleanly', () => {
+    const store = createMemoryStorage();
+    expect(loadAudioVolumes(store)).toEqual(DEFAULT_AUDIO_VOLUMES);
+
+    expect(saveAudioVolume('master', 1.5, store)).toBe(true);
+    expect(saveAudioVolume('ambience', -0.2, store)).toBe(true);
+    expect(saveAudioVolume('sfx', 0.45, store)).toBe(true);
+    expect(saveAudioVolume('ui', Number.NaN, store)).toBe(true);
+
+    expect(loadAudioVolumes(store)).toEqual({
+      master: 1,
+      ambience: 0,
+      sfx: 0.45,
+      ui: 0,
+    });
+    expect(loadAudioVolumes(null)).toEqual(DEFAULT_AUDIO_VOLUMES);
   });
 });
 
