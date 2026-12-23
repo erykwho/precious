@@ -78,7 +78,9 @@ import {
   OUTDOOR_WET_PAVED,
   computeAmbientGrade,
   computeCastShadowParams,
+  computeGoldenHourGlow,
   computeOutdoorTileFlags,
+  computeStormLightningFlash,
   type AmbientGrade,
 } from './lightingMath';
 import {
@@ -688,6 +690,29 @@ export class IsometricRenderer {
   private readonly lightPool = new LightSpritePool(160, true);
   private readonly vignetteSprite = new Sprite(Texture.WHITE);
   private readonly atmosphere = new AtmosphereSystem();
+  private readonly goldenGlowSprite = new Sprite(Texture.WHITE);
+  private readonly ambientParticlesLayer = new Graphics();
+  private readonly ambientParticleSeeds: ReadonlyArray<{
+    u0: number;
+    v0: number;
+    speedX: number;
+    speedY: number;
+    phase: number;
+    size: number;
+    tint: number;
+  }> = Array.from({ length: 28 }, (_, i) => {
+    const h = (salt: number) => hash01(i, salt, 0x4c454146);
+    const tints = [0xfef08a, 0x86efac, 0xfdba74, 0xfde68a];
+    return {
+      u0: h(1),
+      v0: h(2),
+      speedX: 0.022 + h(3) * 0.028,
+      speedY: 0.014 + h(4) * 0.02,
+      phase: h(5) * Math.PI * 2,
+      size: 1.5 + h(6) * 1.4,
+      tint: tints[i % tints.length]!,
+    };
+  });
   private readonly weatherLayer = new Graphics();
   private readonly vehicleEffects = new VehicleEffectsRenderer();
   private readonly rainDrops: RainDropSeed[] = [];
@@ -941,11 +966,18 @@ export class IsometricRenderer {
     this.vignetteSprite.texture = this.atlas.getLight('vignette_radial');
     this.vignetteSprite.anchor.set(0, 0);
 
+    this.goldenGlowSprite.texture = this.atlas.getLight('light_radial_soft');
+    this.goldenGlowSprite.blendMode = 'add';
+    this.goldenGlowSprite.anchor.set(0.5, 0.5);
+    this.goldenGlowSprite.visible = false;
+
     this.app.stage.addChild(this.worldContainer);
     this.app.stage.addChild(this.ambientGradeSprite);
     this.app.stage.addChild(this.lightPool.container);
+    this.app.stage.addChild(this.goldenGlowSprite);
     this.app.stage.addChild(this.vignetteSprite);
     this.app.stage.addChild(this.atmosphere.mistLayer);
+    this.app.stage.addChild(this.ambientParticlesLayer);
     this.app.stage.addChild(this.weatherLayer);
 
     this.bindInputEvents(this.app.canvas);
@@ -1251,6 +1283,48 @@ export class IsometricRenderer {
       this.app.screen.width,
       this.app.screen.height,
     );
+
+    const isIndoors = snapshot.visibility.currentBuildingId !== null;
+    const screenW = this.app.screen.width;
+    const screenH = this.app.screen.height;
+    const goldenGlow = computeGoldenHourGlow(hour, weatherKind, isIndoors);
+    if (!goldenGlow.active) {
+      this.goldenGlowSprite.visible = false;
+    } else {
+      this.goldenGlowSprite.visible = true;
+      this.goldenGlowSprite.position.set(
+        goldenGlow.isDawn ? screenW * 0.92 : screenW * 0.08,
+        screenH * 0.22,
+      );
+      this.goldenGlowSprite.width = Math.max(screenW * 1.15, 760);
+      this.goldenGlowSprite.height = Math.max(screenH * 1.05, 540);
+      this.goldenGlowSprite.tint = goldenGlow.color;
+      this.goldenGlowSprite.alpha = goldenGlow.alpha;
+    }
+
+    // Living outdoor breeze leaves / golden-hour motes (strictly frozen when speed === 0)
+    const apg = this.ambientParticlesLayer;
+    apg.clear();
+    if (!isIndoors && (weatherKind === 'clear' || weatherKind === 'overcast') && hour >= 5.5 && hour <= 19.5) {
+      const t = this.simEffectTime;
+      const isGolden = goldenGlow.active;
+      for (let i = 0; i < this.ambientParticleSeeds.length; i += 1) {
+        const s = this.ambientParticleSeeds[i]!;
+        const px = (((s.u0 + t * s.speedX) % 1) + 1) % 1 * screenW;
+        const py = (((s.v0 + t * s.speedY + Math.sin(t * 1.15 + s.phase) * 0.018) % 1) + 1) % 1 * screenH;
+        const swayRot = Math.sin(t * 2.1 + s.phase) * 0.9;
+        const alpha = isGolden ? 0.36 : 0.24;
+        apg
+          .ellipse(px, py, s.size * (isGolden ? 1.0 : 1.55), s.size * (isGolden ? 1.0 : 0.72))
+          .fill({ color: isGolden ? 0xfef08a : s.tint, alpha });
+        if (!isGolden && (i & 3) === 0) {
+          apg
+            .moveTo(px - swayRot * 1.4, py)
+            .lineTo(px + swayRot * 1.4, py - 0.6)
+            .stroke({ color: 0x166534, width: 0.45, alpha: 0.25 });
+        }
+      }
+    }
   }
 
   private static refillSet(target: Set<string>, source?: ReadonlyArray<string>): void {
@@ -4773,12 +4847,26 @@ export class IsometricRenderer {
       alpha: (isStorm ? 0.56 : 0.48) * indoorDim,
     });
 
-    // Subtle deterministic storm sheet-lightning flash
+    // Dramatic deterministic double-flicker storm lightning flash + upper-sky fork glow
     if (isStorm) {
-      const cycle = this.weatherTime % 21.5;
-      if (cycle < 0.18) {
-        const flashAlpha = Math.sin((cycle / 0.18) * Math.PI) * 0.13 * indoorDim;
+      const weatherIntensity = snapshot.weather?.intensity ?? 1;
+      const flashAlpha = computeStormLightningFlash(
+        this.weatherTime,
+        weatherKind,
+        weatherIntensity,
+        isIndoors,
+      );
+      if (flashAlpha > 0.005) {
         g.rect(0, 0, w, h).fill({ color: 0xe0f2fe, alpha: flashAlpha });
+        if (!isIndoors && flashAlpha > 0.14) {
+          const strikeIdx = Math.floor(this.weatherTime / 11.4);
+          const bx = (0.18 + hash01(strikeIdx, 7, 0x4c544e47) * 0.64) * w;
+          g.moveTo(bx, 0)
+            .lineTo(bx - 16, h * 0.12)
+            .lineTo(bx + 12, h * 0.22)
+            .lineTo(bx - 10, h * 0.36)
+            .stroke({ color: 0xf8fafc, width: 2.2, alpha: Math.min(0.65, flashAlpha * 2.2) });
+        }
       }
     }
   }

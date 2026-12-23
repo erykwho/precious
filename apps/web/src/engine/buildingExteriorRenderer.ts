@@ -2001,8 +2001,17 @@ export function decorateBuildingRoof(
       if (zs > 0.08 && isNormalFacingCamera(0, 1, camProj)) {
         const v2 = isoLocal(basePos.x, basePos.y, a1, -0.04, 23.5, camProj);
         const v3 = isoLocal(basePos.x, basePos.y, a0, -0.04, 23.5, camProj);
-        awningTarget.poly([...p3, ...p2, ...v2, ...v3]).fill(shadeHex(stripeColor, 0.85));
+        awningTarget.poly([...p3, ...p2, ...v2, ...v3]).fill(shadeHex(stripeColor, 0.82));
       }
+    }
+
+    // Soft cast shadow directly beneath commercial awning onto storefront facade
+    if (zs > 0.08 && isNormalFacingCamera(0, 1, camProj)) {
+      const sh0 = isoLocal(basePos.x, basePos.y, startX, -0.49, 27, camProj);
+      const sh1 = isoLocal(basePos.x, basePos.y, endX, -0.49, 27, camProj);
+      const sh2 = isoLocal(basePos.x, basePos.y, endX, -0.49, 20.5, camProj);
+      const sh3 = isoLocal(basePos.x, basePos.y, startX, -0.49, 20.5, camProj);
+      awningTarget.poly([...sh0, ...sh1, ...sh2, ...sh3]).fill({ color: 0x020617, alpha: 0.22 });
     }
 
     if (outAttachments && awningTarget !== g) {
@@ -2025,6 +2034,21 @@ export function decorateBuildingRoof(
   let gasCanopyRoofContainer: Container | null = null;
   if (theme.roofType === 'flat_commercial') {
     drawCommercialParapet(g, building, camProj);
+
+    // Porto Sol coastal identity: crisp slate-blue upper cornice molding trim
+    if (cityId === 'porto_sol' && zs > 0.1) {
+      const minPos = tileToWorld(building.minTx, building.minTy, 0, camProj);
+      const W = building.maxTx - building.minTx + 1;
+      const H = building.maxTy - building.minTy + 1;
+      const p = (u: number, v: number, z: number): [number, number] =>
+        isoLocal(minPos.x, minPos.y, u - 0.5, v - 0.5, z, camProj);
+      if (isNormalFacingCamera(0, 1, camProj)) {
+        g.poly([...p(-0.04, H + 0.04, 49.0), ...p(W + 0.04, H + 0.04, 49.0), ...p(W + 0.04, H + 0.04, 50.2), ...p(-0.04, H + 0.04, 50.2)]).fill(0x94a3b8);
+      }
+      if (isNormalFacingCamera(1, 0, camProj)) {
+        g.poly([...p(W + 0.04, -0.04, 49.0), ...p(W + 0.04, H + 0.04, 49.0), ...p(W + 0.04, H + 0.04, 50.2), ...p(W + 0.04, -0.04, 50.2)]).fill(0x64748b);
+      }
+    }
 
     const backLeft = tileToWorld(building.minTx + 1, building.minTy + 1, 0, camProj);
     const backRight = tileToWorld(
@@ -2083,6 +2107,28 @@ export function decorateBuildingRoof(
       } else {
         drawRoofVent(g, anchorPos.x, anchorPos.y, slopeZ, camProj);
       }
+    }
+
+    // Vila Aurora cozy identity: wooden flower box planter beneath front facade
+    if (cityId === 'vila_aurora' && zs > 0.12 && isNormalFacingCamera(0, 1, camProj)) {
+      const fx = building.minTx + 0.35;
+      const fy = building.maxTy + 0.56;
+      const fPos = tileToWorld(fx, fy, 0, camProj);
+      drawIsoPrism(g, fPos.x, fPos.y, -0.34, -0.09, 0.34, 0.09, 10.5, 13.5, 0x92400e, 0x78350f, 0x451a03, camProj);
+      const b0 = isoLocal(fPos.x, fPos.y, -0.22, 0, 14.5, camProj);
+      const b1 = isoLocal(fPos.x, fPos.y, 0.0, 0, 15.0, camProj);
+      const b2 = isoLocal(fPos.x, fPos.y, 0.22, 0, 14.3, camProj);
+      g.circle(b0[0], b0[1], 1.8).fill(0x22c55e);
+      g.circle(b1[0], b1[1], 1.6).fill(0xf43f5e);
+      g.circle(b2[0], b2[1], 1.7).fill(0xfbbf24);
+    }
+
+    // Serra Verde mountain identity: warm cedar dormer-trim peak cap accent
+    if (cityId === 'serra_verde' && zs > 0.12 && isNormalFacingCamera(0, 1, camProj)) {
+      const midX = (building.minTx + building.maxTx) * 0.5;
+      const fy = building.maxTy + 0.5;
+      const fPos = tileToWorld(midX, fy, 0, camProj);
+      drawIsoPrism(g, fPos.x, fPos.y, -0.45, -0.08, 0.45, 0.08, 39.5, 42.5, 0x92400e, 0x78350f, 0x451a03, camProj);
     }
   } else if (theme.roofType === 'civic_dome') {
     drawCommercialParapet(g, building, camProj);
