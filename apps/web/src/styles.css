@@ -683,6 +683,12 @@ body,
   bottom: max(70px, calc(env(safe-area-inset-bottom) + 64px));
 }
 
+.hud-bottom-center.mobile-driving {
+  bottom: max(224px, calc(env(safe-area-inset-bottom) + 216px));
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+}
+
 .storage-warning-banner {
   pointer-events: auto;
   display: inline-flex;
