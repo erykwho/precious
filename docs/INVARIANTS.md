@@ -29,6 +29,17 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 - A visão padrão ao iniciar ou começar uma nova vida é a **projeção isométrica 2:1 clássica** (`DEFAULT_YAW = 45°`, `DEFAULT_PITCH = 30°`, `sin(30°) = 0.5`), reproduzindo com paridade exata a projeção legada e oferecendo retorno imediato em 1 toque (`↺` na bússola ou `Home`/`0` no teclado).
 - O movimento a pé por teclado (`WASD`/Setas) é projetado relativamente à orientação atual da câmera (`screenVectorToTileDirection`), enquanto a direção do veículo permanece relativa ao carro; o `MiniMap` acompanha continuamente o `cameraYaw` (`projectDeltaToMinimap`) com marcador giratório de Norte (`N`), preservando o `WorldMapModal` alinhado ao eixo do mundo.
 
+### INV-ARCH-06: Renderização 3D Real e Sistema Multi-Câmera com Bloqueio Estrito no Veículo
+- A camada de apresentação (`apps/web/src/engine3d/`) utiliza **Three.js / WebGL** com perspectiva real (`1 tile = 2.0m`), mantendo `packages/core` 100% puro, determinístico e agnóstico à renderização (`INV-ARCH-01`, `INV-ARCH-02`).
+- **A pé (`inCar === false`):** o jogador alterna livremente (botão `>= 44×44px` no HUD ou tecla `V`/`C`) entre 3 modos:
+  - `'isometric'` (tática/clássica, com cutaway limpo de telhado/paredes frontais apenas dentro de edificações);
+  - `'third_person'` (sobre o ombro, com colisão de câmera contra paredes/prédios e teto/paredes internos preservados);
+  - `'first_person'` (altura real dos olhos, balanço sutil de passada e mãos/item equipado em viewmodel).
+- **Dentro do veículo (`inCar === true`) — Regra Estrita:** a visão `'isometric'` fica **bloqueada e inacessível**. Ao embarcar vindo de `'isometric'`, a câmera transita suavemente para a última câmera veicular preferida (padrão `'third_person'`). Dentro do carro, o botão/atalho alterna **exclusivamente** entre:
+  - `'third_person'` (Chase Cam dinâmica com antecipação de curva, olhar de ré e FOV proporcional à velocidade);
+  - `'first_person'` (Cockpit 3D real com volante girando conforme `steeringAngle`, painel de instrumentos ao vivo em canvas, colunas A/B, capô e para-brisa com chuva/trincas proporcionais ao dano).
+- Ao sair do carro, restaura suavemente a última câmera preferida a pé.
+
 ---
 
 ## 2. Invariantes de Tempo e Simulação

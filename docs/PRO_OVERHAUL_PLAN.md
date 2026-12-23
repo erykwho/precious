@@ -55,7 +55,7 @@ Auditoria realizada sobre o build `v2.7.0` (`a9cc35d`) no navegador real em **12
 ## 2. Roadmap Mestre em 6 PRs
 
 - [x] **PR 1 (`chore/audit-overhaul-plan`)** — Auditoria brutalmente honesta (Fase 0) e documento vivo `docs/PRO_OVERHAUL_PLAN.md`.
-- [ ] **PR 2 (`feat/3d-renderer-cameras`)** — Fundação 3D real em `Three.js` (`apps/web/src/engine3d/`):
+- [x] **PR 2 (`feat/3d-renderer-cameras`)** — Fundação 3D real em `Three.js` (`apps/web/src/engine3d/`):
   - Sistema de coordenadas 3D (`1 tile = 2.0m`) e texturas procedurais determinísticas.
   - 3 câmeras a pé (`isometric`, `third_person` com colisão contra paredes, `first_person` com braços/viewmodel).
   - **Regra estrita no carro (`inCar === true`):** visão isométrica **bloqueada**; apenas `third_person` (Chase Cam dinâmica) e `first_person` (Cockpit 3D real com volante giratório, painel de instrumentos em canvas ao vivo, colunas A/B, capô e para-brisa com gotas/trincas).

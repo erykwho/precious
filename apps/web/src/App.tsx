@@ -11,7 +11,8 @@ import {
   TileKind,
   VehicleControlInput,
 } from '@precious/core';
-import { IsometricRenderer } from './engine/IsometricRenderer';
+import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
+import type { CameraMode } from './engine3d/types';
 import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engine/isoMath';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
@@ -20,9 +21,11 @@ import {
   AudioChannel,
   AudioVolumes,
   loadAudioVolumes,
+  loadCameraModePrefs,
   loadOnboardingDismissed,
   loadUiPref,
   saveAudioVolume,
+  saveCameraModePrefs,
   saveOnboardingDismissed,
   saveUiPref,
 } from './storage/uiPrefsStorage';
@@ -42,6 +45,7 @@ import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { OnboardingCard } from './ui/OnboardingCard';
+import { VirtualJoystick } from './ui/VirtualJoystick';
 
 const ChangelogModal = lazy(() =>
   import('./ui/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
@@ -69,7 +73,7 @@ function generateRandomSeed(): string {
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
-  const rendererRef = useRef<IsometricRenderer | null>(null);
+  const rendererRef = useRef<ThreeWorldRenderer | null>(null);
   const recordedDeathSeedRef = useRef<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
@@ -92,6 +96,8 @@ export function App() {
     loadOnboardingDismissed(),
   );
   const [mapNavMode, setMapNavMode] = useState(false);
+  const initialCamPrefs = useMemo(() => loadCameraModePrefs(), []);
+  const [cameraMode, setCameraMode] = useState<CameraMode>(initialCamPrefs.footMode);
   const [cameraAngles, setCameraAngles] = useState<{ yaw: number; pitch: number }>(() => ({
     yaw: DEFAULT_YAW,
     pitch: DEFAULT_PITCH,
@@ -381,67 +387,91 @@ export function App() {
       setCameraAngles(next);
     };
 
-    const renderer = new IsometricRenderer({
-      onTileTap: (tx, ty) => {
-        const engine = engineRef.current;
-        if (!engine) {
-          return;
-        }
-        engine.setTargetTile(tx, ty);
-        publishSnapshot(engine.getSnapshot());
-      },
-      onTileSteer: (tx, ty) => {
-        const engine = engineRef.current;
-        if (!engine) {
-          return;
-        }
-        if (engine.steerTowardTile(tx, ty)) {
-          publishSnapshot(engine.getSnapshot());
-        }
-      },
-      onNpcTap: (npcId) => {
-        const engine = engineRef.current;
-        if (!engine) {
-          return;
-        }
-        if (engine.interactWithNpc(npcId)) {
-          publishSnapshot(engine.getSnapshot());
-        }
-      },
-      onCarTap: () => {
-        const engine = engineRef.current;
-        if (!engine) {
-          return;
-        }
-        if (engine.enterCar()) {
-          publishSnapshot(engine.getSnapshot());
-        }
-      },
-      onCameraChange: (yaw, pitch) => {
-        if (cancelled) {
-          return;
-        }
-        const now = performance.now();
-        const elapsed = now - lastCameraUiEmit;
-        if (elapsed >= CAMERA_UI_THROTTLE_MS) {
-          if (cameraUiTimerId !== null) {
-            window.clearTimeout(cameraUiTimerId);
-            cameraUiTimerId = null;
+    const renderer = new ThreeWorldRenderer(
+      {
+        onTapTile: (tx, ty) => {
+          const engine = engineRef.current;
+          if (!engine) {
+            return;
           }
-          pendingCameraAngles = null;
-          lastCameraUiEmit = now;
-          setCameraAngles({ yaw, pitch });
-        } else {
-          pendingCameraAngles = { yaw, pitch };
-          if (cameraUiTimerId === null) {
-            cameraUiTimerId = window.setTimeout(
-              flushCameraAngles,
-              CAMERA_UI_THROTTLE_MS - elapsed,
-            );
+          engine.setTargetTile(tx, ty);
+          publishSnapshot(engine.getSnapshot());
+        },
+        onSteerToTile: (tx, ty) => {
+          const engine = engineRef.current;
+          if (!engine) {
+            return;
           }
-        }
+          if (engine.steerTowardTile(tx, ty)) {
+            publishSnapshot(engine.getSnapshot());
+          }
+        },
+        onTapNpc: (npcId) => {
+          const engine = engineRef.current;
+          if (!engine) {
+            return;
+          }
+          if (engine.interactWithNpc(npcId)) {
+            publishSnapshot(engine.getSnapshot());
+          }
+        },
+        onTapCar: () => {
+          const engine = engineRef.current;
+          if (!engine) {
+            return;
+          }
+          if (engine.enterCar()) {
+            publishSnapshot(engine.getSnapshot());
+          }
+        },
+        onInteractTarget: () => {
+          const engine = engineRef.current;
+          if (!engine) {
+            return;
+          }
+          const snapNow = engine.getSnapshot();
+          const best = snapNow.nearbyInteractions.find((o) => !o.disabled);
+          if (best && engine.executeWorldInteraction(best.id)) {
+            publishSnapshot(engine.getSnapshot());
+          }
+        },
+        onCameraModeChange: (mode, effectiveInCar) => {
+          if (cancelled) return;
+          setCameraMode(mode);
+          const stored = loadCameraModePrefs();
+          if (effectiveInCar && (mode === 'third_person' || mode === 'first_person')) {
+            saveCameraModePrefs({ ...stored, vehicleMode: mode });
+          } else if (!effectiveInCar) {
+            saveCameraModePrefs({ ...stored, footMode: mode });
+          }
+        },
+        onCameraChange: (yaw, pitch) => {
+          if (cancelled) {
+            return;
+          }
+          const now = performance.now();
+          const elapsed = now - lastCameraUiEmit;
+          if (elapsed >= CAMERA_UI_THROTTLE_MS) {
+            if (cameraUiTimerId !== null) {
+              window.clearTimeout(cameraUiTimerId);
+              cameraUiTimerId = null;
+            }
+            pendingCameraAngles = null;
+            lastCameraUiEmit = now;
+            setCameraAngles({ yaw, pitch });
+          } else {
+            pendingCameraAngles = { yaw, pitch };
+            if (cameraUiTimerId === null) {
+              cameraUiTimerId = window.setTimeout(
+                flushCameraAngles,
+                CAMERA_UI_THROTTLE_MS - elapsed,
+              );
+            }
+          }
+        },
       },
-    });
+      initialCamPrefs,
+    );
     rendererRef.current = renderer;
 
     const init = async () => {
@@ -615,7 +645,7 @@ export function App() {
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [persistEngine, publishSnapshot, storage]);
+  }, [initialCamPrefs, persistEngine, publishSnapshot, storage]);
 
   const handleSetSpeed = useCallback(
     (speed: GameSpeed) => {
@@ -751,6 +781,25 @@ export function App() {
 
   const handleResetCameraView = useCallback(() => {
     rendererRef.current?.resetCameraView();
+  }, []);
+
+  const handleCycleCameraMode = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
+    rendererRef.current?.cycleCameraMode();
+  }, []);
+
+  const handleJoystickMove = useCallback((sx: number, sy: number, sprint: boolean) => {
+    const engine = engineRef.current;
+    if (!engine || !engine.isAlive() || engine.isInCar()) return;
+    if (sx === 0 && sy === 0) {
+      engine.setPlayerMoveVector(0, 0, false);
+      return;
+    }
+    const dir = rendererRef.current
+      ? rendererRef.current.screenVectorToWorld(sx, sy)
+      : screenVectorToTileDirection(sx, sy);
+    engine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
+    uiDirtyRef.current = true;
   }, []);
 
   const handleSelectDialogueOption = useCallback(
@@ -1217,6 +1266,11 @@ export function App() {
         }
         return;
       }
+      if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
+        e.preventDefault();
+        handleCycleCameraMode();
+        return;
+      }
       if ((e.code === 'Home' || e.code === 'Digit0') && !e.repeat) {
         e.preventDefault();
         rendererRef.current?.resetCameraView();
@@ -1282,11 +1336,25 @@ export function App() {
       window.removeEventListener('blur', clearAllInputs);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [anyModalOpen, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn]);
+  }, [anyModalOpen, handleCycleCameraMode, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn]);
 
   return (
     <div className="game-viewport">
       <div ref={canvasHostRef} className="canvas-host" />
+
+      {!menuOpen &&
+        !anyModalOpen &&
+        snapshot &&
+        snapshot.status === 'alive' &&
+        !snapshot.car.inCar &&
+        cameraMode === 'first_person' && <div className="fp-reticle" aria-hidden="true" />}
+
+      {!menuOpen &&
+        !anyModalOpen &&
+        snapshot &&
+        snapshot.status === 'alive' &&
+        !snapshot.car.inCar &&
+        cameraMode !== 'isometric' && <VirtualJoystick onMove={handleJoystickMove} />}
 
       {!menuOpen && snapshot && (
         <Hud
@@ -1294,6 +1362,7 @@ export function App() {
           minimapVisible={minimapVisible}
           showLogs={showLogs}
           mapNavMode={mapNavMode}
+          cameraMode={cameraMode}
           cameraYaw={cameraAngles.yaw}
           cameraPitch={cameraAngles.pitch}
           storageWarning={storageWarning}
@@ -1303,6 +1372,7 @@ export function App() {
           onCancelAction={handleCancelAction}
           onToggleCar={handleToggleCar}
           onToggleMapNavMode={handleToggleMapNavMode}
+          onCycleCameraMode={handleCycleCameraMode}
           onZoomIn={() => rendererRef.current?.zoomIn()}
           onZoomOut={() => rendererRef.current?.zoomOut()}
           onRecenter={handleRecenter}

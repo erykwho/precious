@@ -3356,6 +3356,129 @@ body,
   background: rgba(148, 163, 184, 0.55);
 }
 
+/* ------------------------------------------------------------------ */
+/*  3D Multi-Camera Switcher, Virtual Joystick & 1P Reticle            */
+/* ------------------------------------------------------------------ */
+.camera-mode-btn {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: calc(env(safe-area-inset-left, 0px) + 12px);
+  z-index: 32;
+  min-width: 78px;
+  min-height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.78);
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.camera-mode-btn:hover {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.camera-mode-btn:active {
+  transform: scale(0.96);
+}
+
+.camera-mode-btn.in-car {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(12, 34, 62, 0.84);
+}
+
+.camera-mode-btn-iso-offset {
+  top: calc(env(safe-area-inset-top, 0px) + 116px);
+}
+
+.camera-mode-key {
+  font-size: 10px;
+  opacity: 0.72;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+@media (max-width: 768px) {
+  .camera-mode-key {
+    display: none;
+  }
+}
+
+.virtual-joystick {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 18px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 168px);
+  width: 98px;
+  height: 98px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 900px) {
+  .virtual-joystick {
+    display: none;
+  }
+}
+
+.virtual-joystick-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.34);
+  border: 2px solid rgba(226, 232, 240, 0.28);
+  backdrop-filter: blur(6px);
+}
+
+.virtual-joystick.active .virtual-joystick-ring {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.virtual-joystick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(248, 250, 252, 0.78);
+  border: 2px solid rgba(15, 23, 42, 0.35);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.fp-reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.65);
+  pointer-events: none;
+  z-index: 20;
+}
+
+
 
 
 

@@ -48,6 +48,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: '/index.html',
         cleanupOutdatedCaches: true,
         skipWaiting: true,
@@ -56,9 +57,8 @@ export default defineConfig({
     }),
   ],
   build: {
-    // PixiJS v8 is isolated in its own long-term cached vendor-pixi chunk (~615 kB / 180 kB gzip);
-    // app entry (~318 kB), vendor-react (~223 kB), core (~224 kB), and lazy modals stay well under 500 kB.
-    chunkSizeWarningLimit: 650,
+    // Three.js and PixiJS are isolated in long-term cached vendor chunks.
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -71,6 +71,9 @@ export default defineConfig({
           }
           if (id.includes('packages/core') || id.includes('@precious/core')) {
             return 'core';
+          }
+          if (id.includes('node_modules/three')) {
+            return 'vendor-three';
           }
           if (id.includes('node_modules/pixi.js') || id.includes('node_modules/@pixi')) {
             return 'vendor-pixi';
