@@ -247,19 +247,32 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
       ctx.fillRect(px, py, 1.4, 1.2);
     }
 
-    // Occasional hairline tar-sealed crack on variants 1 and 3
+    // Occasional hairline tar-sealed crack & weathered patch on variants 1 and 3
     if (variant === 1 || variant === 3) {
+      const [px0, py0] = isoCanvasPoint(0.28 + (variant === 3 ? 0.14 : 0), 0.3);
+      ctx.fillStyle = 'rgba(30,36,46,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(px0, py0, 14, 6.2, 0.32, 0, Math.PI * 2);
+      ctx.fill();
+
       const uStart = 0.22 + variant * 0.11;
       const [sx, sy] = isoCanvasPoint(uStart, 0.18);
       const [mx, my] = isoCanvasPoint(uStart + 0.14, 0.48);
       const [ex, ey] = isoCanvasPoint(uStart + 0.06, 0.82);
-      ctx.strokeStyle = 'rgba(15,23,42,0.48)';
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(15,23,42,0.54)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(mx, my);
       ctx.lineTo(ex, ey);
       ctx.stroke();
+    }
+    // Fine granite glint micro-speckles for realistic wet/dry asphalt sparkle
+    for (let i = 0; i < 24; i += 1) {
+      const gx = Math.floor(hash01(i, 7, salt + 19) * 124) + 2;
+      const gy = Math.floor(hash01(i, 8, salt + 19) * 60) + 2;
+      ctx.fillStyle = 'rgba(226,232,240,0.16)';
+      ctx.fillRect(gx, gy, 1.1, 1.0);
     }
   } else if (kind === 'sidewalk') {
     // Weathered concrete slabs with beveled expansion joints & micro-cracks
@@ -394,6 +407,24 @@ function bakeSingleFloorTexture(kind: BakedFloorKind, variant: number): Texture 
       ctx.moveTo(bx, by);
       ctx.quadraticCurveTo(bx + lean * 0.5, by - bh * 0.6, bx + lean, by - bh);
       ctx.stroke();
+    }
+
+    // Subtle wildflower micro-blossoms on park turf (variants 0 & 2)
+    if (isPark && (variant === 0 || variant === 2)) {
+      const flowerColors = [
+        'rgba(254,243,199,0.72)',
+        'rgba(253,224,71,0.68)',
+        'rgba(233,213,255,0.62)',
+      ];
+      for (let i = 0; i < 6; i += 1) {
+        const u = 0.16 + hash01(i, 31, salt + 7) * 0.68;
+        const v = 0.16 + hash01(i, 32, salt + 7) * 0.68;
+        const [fx, fy] = isoCanvasPoint(u, v);
+        ctx.fillStyle = flowerColors[i % flowerColors.length]!;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   } else if (kind === 'water') {
     // Deep blue-teal river base with subtle fBm depth variation & sunlit caustic streaks
@@ -2747,17 +2778,18 @@ function bakeLightConeDown(): Texture {
   const data = img.data;
   for (let py = 0; py < 128; py += 1) {
     const v = py / 127; // 0 at lamp apex -> 1 at ground
-    const halfWidth = 4.5 + v * 41.0;
-    const verticalFalloff = Math.pow(1 - v, 1.45) * smoothstep(Math.min(1, v * 12));
+    const halfWidth = 4.5 + v * 42.0;
+    const verticalFalloff = Math.pow(1 - v, 1.35) * smoothstep(Math.min(1, v * 14));
     for (let px = 0; px < 96; px += 1) {
       const dx = Math.abs(px - 47.5) / halfWidth;
       if (dx >= 1) continue;
-      const radialFeather = Math.pow(1 - dx * dx, 1.8);
-      const alpha = Math.min(1, verticalFalloff * radialFeather * 0.75);
+      const radialFeather = Math.pow(1 - dx * dx, 1.7);
+      const innerCore = Math.pow(Math.max(0, 1 - (dx * 1.9) * (dx * 1.9)), 2.2) * 0.36;
+      const alpha = Math.min(1, verticalFalloff * (radialFeather * 0.72 + innerCore));
       const idx = (py * 96 + px) * 4;
       data[idx] = 255;
-      data[idx + 1] = 255;
-      data[idx + 2] = 255;
+      data[idx + 1] = 248;
+      data[idx + 2] = 230;
       data[idx + 3] = clampByte(alpha * 255);
     }
   }
@@ -2776,19 +2808,19 @@ function bakeLightHeadlightBeam(): Texture {
   for (let px = 0; px < 192; px += 1) {
     const u = (px - 6) / 182;
     if (u < 0 || u > 1) continue;
-    const halfWidth = 6.5 + u * 38.0;
-    const longFade = Math.pow(1 - u, 1.55) * smoothstep(Math.min(1, u * 16));
+    const halfWidth = 6.5 + u * 40.0;
+    const longFade = Math.pow(1 - u, 1.48) * smoothstep(Math.min(1, u * 18));
     for (let py = 0; py < 96; py += 1) {
       const dy = Math.abs(py - 47.5) / halfWidth;
       if (dy >= 1) continue;
-      // Outer soft cone + brighter inner core beam
-      const outer = Math.pow(1 - dy * dy, 1.75) * 0.55;
-      const inner = Math.pow(Math.max(0, 1 - (dy * 1.65) * (dy * 1.65)), 2.0) * 0.5;
+      // Outer soft cone + brighter inner halogen beam
+      const outer = Math.pow(1 - dy * dy, 1.7) * 0.56;
+      const inner = Math.pow(Math.max(0, 1 - (dy * 1.75) * (dy * 1.75)), 2.1) * 0.58;
       const alpha = Math.min(1, longFade * (outer + inner));
       const idx = (py * 192 + px) * 4;
       data[idx] = 255;
-      data[idx + 1] = 255;
-      data[idx + 2] = 255;
+      data[idx + 1] = 252;
+      data[idx + 2] = 238;
       data[idx + 3] = clampByte(alpha * 255);
     }
   }

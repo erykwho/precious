@@ -7,7 +7,9 @@ import {
   computeAtmosphericMist,
   computeCastShadowParams,
   computeCloudShadowAlpha,
+  computeGoldenHourGlow,
   computeOutdoorTileFlags,
+  computeStormLightningFlash,
   computeSurfaceWetness,
   isOutdoorOpenSkyTile,
 } from './lightingMath';
@@ -233,6 +235,44 @@ describe('lightingMath (M3 deterministic lighting, shadows & atmosphere)', () =>
         expect(Number.isFinite(shadow.dxPerUnit)).toBe(true);
         expect(Number.isFinite(mist.alpha)).toBe(true);
       }
+    });
+  });
+
+  describe('computeGoldenHourGlow & computeStormLightningFlash (Pillar B)', () => {
+    it('activates golden hour glow only at dawn and sunset, attenuated by weather and indoors', () => {
+      expect(computeGoldenHourGlow(12.0, 'clear', false).active).toBe(false);
+      expect(computeGoldenHourGlow(23.5, 'clear', false).active).toBe(false);
+
+      const dawn = computeGoldenHourGlow(6.35, 'clear', false);
+      expect(dawn.active).toBe(true);
+      expect(dawn.isDawn).toBe(true);
+      expect(dawn.alpha).toBeLessThanOrEqual(0.13);
+
+      const sunset = computeGoldenHourGlow(18.0, 'clear', false);
+      const sunsetRain = computeGoldenHourGlow(18.0, 'rain', false);
+      const sunsetIndoor = computeGoldenHourGlow(18.0, 'clear', true);
+      expect(sunset.active).toBe(true);
+      expect(sunset.isDawn).toBe(false);
+      expect(sunset.alpha).toBeGreaterThan(sunsetRain.alpha);
+      expect(sunset.alpha).toBeGreaterThan(sunsetIndoor.alpha);
+    });
+
+    it('emits double-flicker storm lightning strictly during storm weather', () => {
+      expect(computeStormLightningFlash(0.07, 'clear', 1, false)).toBe(0);
+      expect(computeStormLightningFlash(0.07, 'rain', 1, false)).toBe(0);
+      expect(computeStormLightningFlash(-1, 'storm', 1, false)).toBe(0);
+
+      const strike1 = computeStormLightningFlash(0.07, 'storm', 1, false);
+      const gap = computeStormLightningFlash(0.17, 'storm', 1, false);
+      const strike2 = computeStormLightningFlash(0.27, 'storm', 1, false);
+      const indoorStrike = computeStormLightningFlash(0.07, 'storm', 1, true);
+
+      expect(strike1).toBeGreaterThan(0.15);
+      expect(strike1).toBeLessThanOrEqual(0.32);
+      expect(gap).toBe(0);
+      expect(strike2).toBeGreaterThan(0.08);
+      expect(strike2).toBeLessThan(strike1);
+      expect(indoorStrike).toBeLessThan(strike1 * 0.6);
     });
   });
 });

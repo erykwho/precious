@@ -521,3 +521,81 @@ export function computeOutdoorTileFlags(
   }
   return OUTDOOR_OPEN_SKY;
 }
+
+export interface GoldenHourGlowParams {
+  active: boolean;
+  alpha: number;
+  color: number;
+  isDawn: boolean;
+}
+
+/**
+ * Computes deterministic screen-space golden-hour directional horizon glow.
+ * Active at dawn (05:25..07:50) and sunset (16:75..19:25), capped <= 0.13 for readability.
+ */
+export function computeGoldenHourGlow(
+  rawHour: number,
+  weatherKind: WeatherKind,
+  isIndoors = false,
+): GoldenHourGlowParams {
+  const hour = normalizeHour(rawHour);
+  let raw = 0;
+  let color = 0xf97316;
+  let isDawn = false;
+
+  if (hour >= 5.25 && hour <= 7.5) {
+    raw = Math.sin(((hour - 5.25) / 2.25) * Math.PI);
+    color = 0xfbbf24;
+    isDawn = true;
+  } else if (hour >= 16.75 && hour <= 19.25) {
+    raw = Math.sin(((hour - 16.75) / 2.5) * Math.PI);
+    color = 0xf97316;
+    isDawn = false;
+  }
+
+  if (raw <= 0.004) {
+    return { active: false, alpha: 0, color, isDawn };
+  }
+
+  const weatherMul =
+    weatherKind === 'storm' ? 0.12 : weatherKind === 'rain' ? 0.25 : weatherKind === 'overcast' ? 0.45 : 1.0;
+  const indoorMul = isIndoors ? 0.28 : 1.0;
+  const alpha = Math.min(0.13, raw * 0.125 * weatherMul * indoorMul);
+
+  return {
+    active: alpha > 0.004,
+    alpha,
+    color,
+    isDawn,
+  };
+}
+
+/**
+ * Computes deterministic double-flicker storm lightning flash intensity in [0, 0.32].
+ * Returns 0 outside 'storm' weather and pauses automatically when weatherTime freezes.
+ */
+export function computeStormLightningFlash(
+  weatherTime: number,
+  weatherKind: WeatherKind,
+  weatherIntensity = 1,
+  isIndoors = false,
+): number {
+  if (weatherKind !== 'storm' || !Number.isFinite(weatherTime) || weatherTime < 0) {
+    return 0;
+  }
+  const intensity = clamp01(weatherIntensity);
+  const indoorMul = isIndoors ? 0.42 : 1.0;
+  const period = 11.4;
+  const t = weatherTime % period;
+
+  // Primary bright strike + rapid secondary flicker beat
+  let pulse = 0;
+  if (t >= 0 && t < 0.14) {
+    pulse = Math.sin((t / 0.14) * Math.PI);
+  } else if (t >= 0.2 && t < 0.34) {
+    pulse = Math.sin(((t - 0.2) / 0.14) * Math.PI) * 0.68;
+  }
+
+  return Math.min(0.32, pulse * (0.2 + 0.12 * intensity) * indoorMul);
+}
+
