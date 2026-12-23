@@ -13,12 +13,14 @@ import { CameraCompass } from './CameraCompass';
 import { CharacterPortrait } from './CharacterPortrait';
 import { MiniMap } from './MiniMap';
 import type { PortraitMood } from './portraitRenderer';
+import type { CameraMode } from '../engine3d/types';
 
 interface HudProps {
   snapshot: GameSnapshot;
   minimapVisible: boolean;
   showLogs: boolean;
   mapNavMode: boolean;
+  cameraMode: CameraMode;
   cameraYaw: number;
   cameraPitch: number;
   storageWarning?: string | null;
@@ -28,6 +30,7 @@ interface HudProps {
   onCancelAction: () => void;
   onToggleCar: () => void;
   onToggleMapNavMode: () => void;
+  onCycleCameraMode: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onRecenter: () => void;
@@ -136,6 +139,7 @@ export function Hud({
   minimapVisible,
   showLogs,
   mapNavMode,
+  cameraMode,
   cameraYaw,
   cameraPitch,
   storageWarning,
@@ -145,6 +149,7 @@ export function Hud({
   onCancelAction,
   onToggleCar,
   onToggleMapNavMode,
+  onCycleCameraMode,
   onZoomIn,
   onZoomOut,
   onRecenter,
@@ -209,7 +214,7 @@ export function Hud({
               ? 'warm'
               : 'neutral';
 
-  const nearCar = car.inCar || Math.hypot(player.x - car.x, player.y - car.y) <= 2.6;
+  const showCarTelemetry = car.inCar && cameraMode !== 'first_person';
   const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
   const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
   const carHealthPct = Math.max(0, Math.min(100, Math.round(snapshot.carHealth ?? 100)));
@@ -349,13 +354,56 @@ export function Hud({
         </div>
       </header>
 
-      <CameraCompass
-        yaw={cameraYaw}
-        pitch={cameraPitch}
-        onRotateBy={onRotateCameraBy}
-        onSetAngles={onSetCameraAngles}
-        onResetView={onResetCameraView}
-      />
+      {!car.inCar && cameraMode === 'isometric' && (
+        <CameraCompass
+          yaw={cameraYaw}
+          pitch={cameraPitch}
+          onRotateBy={onRotateCameraBy}
+          onSetAngles={onSetCameraAngles}
+          onResetView={onResetCameraView}
+        />
+      )}
+
+      <button
+        type="button"
+        className={`camera-mode-btn ${car.inCar ? 'in-car' : ''} ${
+          !car.inCar && cameraMode === 'isometric' ? 'camera-mode-btn-iso-offset' : ''
+        }`}
+        disabled={eventLocked}
+        onClick={onCycleCameraMode}
+        aria-label={
+          car.inCar
+            ? cameraMode === 'first_person'
+              ? 'Câmera do carro: 1ª Pessoa Cockpit — alternar para 3ª Pessoa'
+              : 'Câmera do carro: 3ª Pessoa — alternar para 1ª Pessoa Cockpit'
+            : cameraMode === 'isometric'
+              ? 'Câmera: Isométrica — alternar para 3ª Pessoa'
+              : cameraMode === 'third_person'
+                ? 'Câmera: 3ª Pessoa — alternar para 1ª Pessoa'
+                : 'Câmera: 1ª Pessoa — alternar para Isométrica'
+        }
+        title={
+          car.inCar
+            ? 'Alternar câmera do carro (3ª P. / 1ª P. Cockpit) — tecla V'
+            : 'Alternar câmera (Iso / 3ª P. / 1ª P.) — tecla V'
+        }
+      >
+        <span aria-hidden="true">
+          {cameraMode === 'isometric' ? '◈' : cameraMode === 'third_person' ? '🎥' : '👁'}
+        </span>
+        <span>
+          {cameraMode === 'isometric'
+            ? 'Iso'
+            : cameraMode === 'third_person'
+              ? '3ª P.'
+              : car.inCar
+                ? 'Cockpit'
+                : '1ª P.'}
+        </span>
+        <span className="camera-mode-key" aria-hidden="true">
+          V
+        </span>
+      </button>
 
       {bannerCity && (
         <div className="city-entry-banner" role="status" aria-live="polite">
@@ -418,7 +466,7 @@ export function Hud({
           </div>
         )}
 
-        {nearCar && !mapNavMode && (
+        {showCarTelemetry && !mapNavMode && (
           <div
             className={`fuel-pill ${
               carHealthSeverity === 'critical' || (!snapshot.devInfiniteFuel && fuelSeverity === 'critical')

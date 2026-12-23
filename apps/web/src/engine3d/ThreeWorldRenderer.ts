@@ -1,0 +1,817 @@
+import * as THREE from 'three';
+import {
+  Chunk,
+  GameSnapshot,
+  ParkedVehicleKind,
+  chunkKey,
+  deriveNpcCharacterAppearance,
+} from '@precious/core';
+import { BuiltBuilding3D, buildChunkBuildings3D, updateBuildingsState } from './buildingBuilder';
+import {
+  CameraController,
+  cameraForwardRightToTileVector,
+} from './cameraController';
+import {
+  CharacterRig3D,
+  FirstPersonHandsRig,
+  createCharacterRig3D,
+  createFirstPersonHandsRig,
+  updateCharacterRig3D,
+} from './characterBuilder3d';
+import { LightingAtmosphere3D } from './lightingAtmosphere3d';
+import { MaterialLibrary3D, createMaterialLibrary3D } from './proceduralTextures';
+import {
+  BuiltChunkStreetscape,
+  buildChunkStreetscape3D,
+  updateStreetscapeAtmosphere,
+} from './streetscapeBuilder3d';
+import { buildChunkTerrain3D, buildHorizonValley3D } from './terrainBuilder';
+import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
+import {
+  CarCockpitRig3D,
+  VehicleRig3D,
+  createCarCockpitRig3D,
+  createVehicleRig3D,
+  updateVehicleRig3D,
+} from './vehicleBuilder3d';
+import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
+
+interface CachedChunk3D {
+  key: string;
+  group: THREE.Group;
+  buildings: BuiltBuilding3D[];
+  streetscape: BuiltChunkStreetscape;
+  parkedCars: VehicleRig3D[];
+}
+
+function disposeGroup(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+      if (obj.geometry && obj.geometry.userData?.shared !== true) {
+        obj.geometry.dispose();
+      }
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) {
+          if (m.userData?.shared !== true) m.dispose();
+        }
+      } else if (obj.material && obj.material.userData?.shared !== true) {
+        obj.material.dispose();
+      }
+    }
+  });
+}
+
+function cardinalToHeading(facing: 'N' | 'S' | 'E' | 'W'): number {
+  switch (facing) {
+    case 'E':
+      return 0;
+    case 'S':
+      return Math.PI / 2;
+    case 'W':
+      return Math.PI;
+    case 'N':
+    default:
+      return -Math.PI / 2;
+  }
+}
+
+export class ThreeWorldRenderer {
+  private readonly callbacks: ThreeWorldRendererCallbacks;
+  private readonly cameraController: CameraController;
+
+  private host: HTMLElement | null = null;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private matLib: MaterialLibrary3D | null = null;
+  private lighting: LightingAtmosphere3D | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  private chunkGroup: THREE.Group | null = null;
+  private chunkCache = new Map<string, CachedChunk3D>();
+
+  private playerRig: CharacterRig3D | null = null;
+  private playerFpHands: FirstPersonHandsRig | null = null;
+  private playerCarRig: VehicleRig3D | null = null;
+  private carCockpitRig: CarCockpitRig3D | null = null;
+
+  private npcRigs = new Map<string, CharacterRig3D>();
+  private trafficRigs = new Map<string, { kind: ParkedVehicleKind; rig: VehicleRig3D }>();
+
+  private lastSnapshot: GameSnapshot | null = null;
+  private lastCarHealth: number | null = null;
+  private simTime = 0;
+  private smokeTimer = 0;
+  private mapNavMode = false;
+  private lastEmittedMode: CameraMode = 'isometric';
+  private lastEmittedInCar = false;
+  private lastCamUiEmit = 0;
+
+  // Input tracking
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private pointerMoved = false;
+  private pointerButton = 0;
+  private lastPinchDist = 0;
+  private raycaster = new THREE.Raycaster();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.06);
+
+  private openDoorsSet = new Set<string>();
+  private lockedDoorsSet = new Set<string>();
+  private litRoomsSet = new Set<string>();
+
+  private mounted = false;
+
+  constructor(
+    callbacks: ThreeWorldRendererCallbacks,
+    initialPrefs?: Partial<CameraPreferences>,
+  ) {
+    this.callbacks = callbacks;
+    this.cameraController = new CameraController(initialPrefs);
+  }
+
+  public async mount(host: HTMLElement): Promise<void> {
+    this.host = host;
+    const isMobile = window.innerWidth <= 768;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    renderer.setSize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    host.innerHTML = '';
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87c2ea);
+
+    const aspect = (host.clientWidth || window.innerWidth) / Math.max(1, host.clientHeight || window.innerHeight);
+    const camera = new THREE.PerspectiveCamera(34, aspect, 0.12, 420);
+    scene.add(camera);
+
+    const matLib = createMaterialLibrary3D();
+    const lighting = new LightingAtmosphere3D(scene, isMobile);
+    const horizon = buildHorizonValley3D(matLib);
+    scene.add(horizon);
+
+    const chunkGroup = new THREE.Group();
+    scene.add(chunkGroup);
+
+    const playerCarRig = createVehicleRig3D('sedan', 0x2563eb);
+    scene.add(playerCarRig.root);
+
+    const carCockpitRig = createCarCockpitRig3D(matLib);
+    playerCarRig.root.add(carCockpitRig.root);
+
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.matLib = matLib;
+    this.lighting = lighting;
+    this.chunkGroup = chunkGroup;
+    this.playerCarRig = playerCarRig;
+    this.carCockpitRig = carCockpitRig;
+
+    this.bindEvents(renderer.domElement);
+
+    this.resizeObserver = new ResizeObserver(() => {
+      if (!this.host || !this.renderer || !this.camera) return;
+      const w = Math.max(1, this.host.clientWidth);
+      const h = Math.max(1, this.host.clientHeight);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    });
+    this.resizeObserver.observe(host);
+
+    this.mounted = true;
+  }
+
+  private bindEvents(el: HTMLCanvasElement): void {
+    el.addEventListener('pointerdown', this.handlePointerDown);
+    el.addEventListener('pointermove', this.handlePointerMove);
+    el.addEventListener('pointerup', this.handlePointerUp);
+    el.addEventListener('pointercancel', this.handlePointerUp);
+    el.addEventListener('wheel', this.handleWheel, { passive: false });
+    el.addEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private unbindEvents(el: HTMLCanvasElement): void {
+    el.removeEventListener('pointerdown', this.handlePointerDown);
+    el.removeEventListener('pointermove', this.handlePointerMove);
+    el.removeEventListener('pointerup', this.handlePointerUp);
+    el.removeEventListener('pointercancel', this.handlePointerUp);
+    el.removeEventListener('wheel', this.handleWheel);
+    el.removeEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (!this.renderer) return;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.pointerButton = e.button;
+    if (this.activePointers.size === 1) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerMoved = false;
+    } else if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      this.lastPinchDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+    }
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic capture failures
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    const prev = this.activePointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    const mode = this.cameraController.getEffectiveMode(inCar);
+
+    if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      if (this.lastPinchDist > 4 && mode === 'isometric') {
+        this.cameraController.zoomByFactor(this.lastPinchDist / Math.max(4, dist));
+      }
+      this.lastPinchDist = dist;
+      this.pointerMoved = true;
+      return;
+    }
+
+    if (this.pointerDownPos) {
+      const movedDist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      if (movedDist > 9) {
+        this.pointerMoved = true;
+      }
+    }
+
+    if (!this.pointerMoved) return;
+
+    if (mode === 'isometric') {
+      if (this.pointerButton === 2 || this.pointerButton === 1 || e.altKey) {
+        this.cameraController.rotateBy(dx * 0.006, dy * 0.005, inCar);
+      } else if (this.mapNavMode) {
+        this.cameraController.panIsoByScreenPixels(dx, dy);
+      } else if (this.callbacks.onSteerToTile) {
+        const hit = this.raycastGroundTile(e.clientX, e.clientY);
+        if (hit) this.callbacks.onSteerToTile(hit.tx, hit.ty);
+      }
+    } else {
+      // In 3rd Person & 1st Person (foot or cockpit): smooth drag-to-look
+      this.cameraController.rotateBy(dx * 0.0055, dy * 0.0045, inCar);
+    }
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    const wasTap = this.activePointers.size === 1 && !this.pointerMoved && this.pointerButton === 0;
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size === 0) {
+      this.pointerDownPos = null;
+      this.lastPinchDist = 0;
+    }
+    if (wasTap && this.lastSnapshot) {
+      this.handleCanvasTap(e.clientX, e.clientY);
+    }
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    if (this.cameraController.getEffectiveMode(inCar) === 'isometric') {
+      e.preventDefault();
+      this.cameraController.zoomByFactor(e.deltaY > 0 ? 1.09 : 0.92);
+    }
+  };
+
+  private raycastGroundTile(clientX: number, clientY: number): { tx: number; ty: number } | null {
+    if (!this.camera || !this.renderer) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const out = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, out)) {
+      return null;
+    }
+    return world3DToTile(out.x, out.z);
+  }
+
+  private handleCanvasTap(clientX: number, clientY: number): void {
+    const snap = this.lastSnapshot;
+    if (!snap) return;
+    const inCar = snap.car.inCar;
+    const mode = this.cameraController.getEffectiveMode(inCar);
+
+    if (mode !== 'isometric') {
+      // Short tap in 1P/3P interacts with nearby target if available
+      if (this.callbacks.onInteractTarget) {
+        this.callbacks.onInteractTarget();
+      }
+      return;
+    }
+
+    const tile = this.raycastGroundTile(clientX, clientY);
+    if (!tile) return;
+
+    // Check NPC proximity tap
+    for (const npc of snap.npcs) {
+      if (Math.hypot(tile.tx - npc.x, tile.ty - npc.y) < 0.85) {
+        this.callbacks.onTapNpc(npc.id);
+        return;
+      }
+    }
+
+    // Check player car tap
+    if (!inCar && Math.hypot(tile.tx - snap.car.x, tile.ty - snap.car.y) < 1.35) {
+      this.callbacks.onTapCar();
+      return;
+    }
+
+    this.callbacks.onTapTile(tile.tx, tile.ty);
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraController.getEffectiveMode(this.lastSnapshot?.car.inCar ?? false);
+  }
+
+  public cycleCameraMode(): CameraMode {
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    const next = this.cameraController.cycleMode(inCar);
+    this.callbacks.onCameraModeChange?.(next, inCar);
+    return next;
+  }
+
+  public setCameraMode(mode: CameraMode): CameraMode {
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    const next = this.cameraController.setMode(mode, inCar);
+    this.callbacks.onCameraModeChange?.(next, inCar);
+    return next;
+  }
+
+  public getCameraAngles(): { yaw: number; pitch: number } {
+    const a = this.cameraController.getIsoAngles();
+    return { yaw: a.yaw, pitch: a.pitch };
+  }
+
+  public rotateCameraBy(deltaYaw: number, deltaPitch: number): void {
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    this.cameraController.rotateBy(deltaYaw, deltaPitch, inCar);
+  }
+
+  public setCameraAngles(yaw: number, pitch: number): void {
+    this.cameraController.setIsoAngles(yaw, pitch);
+  }
+
+  public resetCameraView(): void {
+    this.cameraController.resetIsoView();
+  }
+
+  public zoomIn(): void {
+    this.cameraController.zoomByFactor(0.84);
+  }
+
+  public zoomOut(): void {
+    this.cameraController.zoomByFactor(1.18);
+  }
+
+  public recenterOnPlayer(): void {
+    this.cameraController.recenter();
+  }
+
+  public setMapNavigationMode(enabled: boolean): void {
+    this.mapNavMode = enabled;
+  }
+
+  public getRequiredChunkRadius(): number {
+    const mode = this.getCameraMode();
+    if (mode === 'isometric') {
+      const dist = this.cameraController.getIsoAngles().dist;
+      return dist > 40 ? 2 : 1;
+    }
+    return 2;
+  }
+
+  public getCameraTileCenter(): { tx: number; ty: number } {
+    const snap = this.lastSnapshot;
+    if (!snap) return { tx: 6, ty: 9 };
+    const off = this.cameraController.getPanOffsetTiles();
+    return {
+      tx: Math.round(snap.player.x + off.tx),
+      ty: Math.round(snap.player.y + off.ty),
+    };
+  }
+
+  /**
+   * Maps screen-space / joystick input (sx = right, sy = down) to core world tile direction
+   * according to the active camera mode (Isometric, 3rd Person, or 1st Person).
+   */
+  public screenVectorToWorld(sx: number, sy: number): { dx: number; dy: number } {
+    const inCar = this.lastSnapshot?.car.inCar ?? false;
+    const forward = -sy;
+    const right = sx;
+    const heading = this.cameraController.getMovementHeading(inCar);
+    return cameraForwardRightToTileVector(forward, right, heading);
+  }
+
+  public triggerImpactEffect(tx: number, ty: number, intensity = 0.8): void {
+    this.cameraController.triggerShake(Math.min(1.2, intensity), 0.34);
+    this.cameraController.triggerHitStop(intensity > 0.65 ? 0.04 : 0.018);
+    if (this.lighting) {
+      const p = tileToWorld3D(tx, ty, 0.9);
+      this.lighting.spawnImpactBurst(p.x, p.y, p.z, intensity);
+    }
+  }
+
+  private syncChunks(chunks: Chunk[]): void {
+    if (!this.chunkGroup || !this.matLib) return;
+    const needed = new Set<string>();
+    for (const chunk of chunks) {
+      const key = chunkKey(chunk.cx, chunk.cy);
+      needed.add(key);
+      if (this.chunkCache.has(key)) continue;
+
+      const group = new THREE.Group();
+      const terrain = buildChunkTerrain3D(chunk, this.matLib);
+      group.add(terrain.group);
+
+      const buildings = buildChunkBuildings3D(chunk, this.matLib);
+      for (const b of buildings) {
+        group.add(b.root);
+      }
+
+      const streetscape = buildChunkStreetscape3D(chunk);
+      group.add(streetscape.group);
+
+      const parkedCars: VehicleRig3D[] = [];
+      for (const pv of chunk.parkedVehicles) {
+        const rig = createVehicleRig3D(pv.kind, pv.color);
+        updateVehicleRig3D(rig, {
+          x: pv.tx,
+          y: pv.ty,
+          heading: cardinalToHeading(pv.facing),
+          steeringAngle: 0,
+          wheelSpinPhase: 0,
+          pitch: 0,
+          roll: 0,
+          headlightsOn: false,
+          brakeLightsOn: false,
+          reverseLightsOn: false,
+          hasDriver: false,
+        });
+        group.add(rig.root);
+        parkedCars.push(rig);
+      }
+
+      this.chunkGroup.add(group);
+      this.chunkCache.set(key, { key, group, buildings, streetscape, parkedCars });
+    }
+
+    // Evict out-of-range chunks cleanly
+    for (const [key, entry] of this.chunkCache.entries()) {
+      if (!needed.has(key)) {
+        this.chunkGroup.remove(entry.group);
+        disposeGroup(entry.group);
+        this.chunkCache.delete(key);
+      }
+    }
+  }
+
+  public render(snapshot: GameSnapshot, chunks: Chunk[], rawDt: number): void {
+    if (!this.mounted || !this.renderer || !this.scene || !this.camera || !this.lighting || !this.matLib) {
+      return;
+    }
+
+    this.lastSnapshot = snapshot;
+    const paused = snapshot.speed === 0 || snapshot.status === 'dead';
+    const dt = this.cameraController.consumeHitStop(Math.min(0.1, Math.max(0.001, rawDt)));
+    if (!paused) {
+      this.simTime += dt;
+    }
+
+    // Detect vehicle impact via carHealth delta to fire shake & spark burst immediately
+    if (this.lastCarHealth !== null && snapshot.carHealth < this.lastCarHealth - 0.8) {
+      const dmg = this.lastCarHealth - snapshot.carHealth;
+      this.triggerImpactEffect(snapshot.car.x, snapshot.car.y, Math.min(1.15, 0.35 + dmg * 0.06));
+    }
+    this.lastCarHealth = snapshot.carHealth;
+
+    this.syncChunks(chunks);
+
+    // Update camera mode notification when entering/exiting car enforces the strict lock
+    const effectiveMode = this.cameraController.getEffectiveMode(snapshot.car.inCar);
+    if (
+      effectiveMode !== this.lastEmittedMode ||
+      snapshot.car.inCar !== this.lastEmittedInCar
+    ) {
+      this.lastEmittedMode = effectiveMode;
+      this.lastEmittedInCar = snapshot.car.inCar;
+      this.callbacks.onCameraModeChange?.(effectiveMode, snapshot.car.inCar);
+    }
+
+    // Ensure player 3D rig & 1P hands exist
+    if (!this.playerRig) {
+      this.playerRig = createCharacterRig3D(snapshot.player.appearance);
+      this.scene.add(this.playerRig.root);
+    }
+    if (!this.playerFpHands) {
+      this.playerFpHands = createFirstPersonHandsRig(snapshot.player.appearance);
+      this.camera.add(this.playerFpHands.root);
+    }
+
+    // Update camera rig
+    const pose = this.cameraController.update({
+      player: snapshot.player,
+      car: snapshot.car,
+      dt,
+      simTime: this.simTime,
+      isSpeedPaused: paused,
+    });
+    this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+    this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+    if (Math.abs(this.camera.fov - pose.fov) > 0.05) {
+      this.camera.fov = pose.fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const nowPerf = performance.now();
+    if (this.callbacks.onCameraChange && nowPerf - this.lastCamUiEmit > 110) {
+      this.lastCamUiEmit = nowPerf;
+      const iso = this.cameraController.getIsoAngles();
+      this.callbacks.onCameraChange(
+        effectiveMode === 'isometric' ? iso.yaw : pose.lookHeading,
+        iso.pitch,
+      );
+    }
+
+    // Update player character mesh & 1P viewmodel
+    const isFpFoot = !snapshot.car.inCar && effectiveMode === 'first_person';
+    const isRaining = snapshot.weather.kind === 'rain' || snapshot.weather.kind === 'storm';
+    this.playerRig.root.visible = !snapshot.car.inCar;
+    if (!snapshot.car.inCar) {
+      updateCharacterRig3D(this.playerRig, {
+        x: snapshot.player.x,
+        y: snapshot.player.y,
+        facingAngle: snapshot.player.facingAngle,
+        lookAngle: snapshot.player.lookAngle,
+        stridePhase: snapshot.player.stridePhase,
+        strideAmplitude: snapshot.player.strideAmplitude,
+        bodyLean: snapshot.player.bodyLean,
+        lateralLean: snapshot.player.lateralLean,
+        posture: snapshot.player.posture ?? 'standing',
+        limpFactor: snapshot.player.limpFactor,
+        hasUmbrella: isRaining && snapshot.player.currentBuildingId === null && !isFpFoot,
+        equippedWeaponId: snapshot.player.equippedWeaponId,
+        attackSwingTimer: snapshot.player.attackSwingTimer,
+        simTime: this.simTime,
+        hiddenForFirstPerson: isFpFoot,
+      });
+    }
+    this.playerFpHands.update(
+      snapshot.player.appearance,
+      snapshot.player.equippedWeaponId,
+      snapshot.player.stridePhase,
+      snapshot.player.strideAmplitude,
+      snapshot.player.attackSwingTimer,
+      isFpFoot && snapshot.status === 'alive',
+    );
+
+    // Update player car & cockpit rig
+    const isFpCar = snapshot.car.inCar && effectiveMode === 'first_person';
+    if (this.playerCarRig) {
+      updateVehicleRig3D(this.playerCarRig, {
+        x: snapshot.car.x,
+        y: snapshot.car.y,
+        heading: snapshot.car.heading,
+        steeringAngle: snapshot.car.steeringAngle,
+        wheelSpinPhase: snapshot.car.wheelSpinPhase,
+        pitch: snapshot.car.pitch,
+        roll: snapshot.car.roll,
+        headlightsOn: snapshot.car.headlightsOn,
+        brakeLightsOn: snapshot.car.brakeLightsOn,
+        reverseLightsOn: snapshot.car.reverseLightsOn,
+        hasDriver: snapshot.car.inCar,
+        hideRoofForCockpit: isFpCar,
+        carHealth: snapshot.carHealth,
+      });
+
+      // Emit hood smoke when damaged (< 55% carHealth)
+      if (!paused && snapshot.carHealth < 55) {
+        this.smokeTimer -= dt;
+        const interval = snapshot.carHealth < 25 ? 0.08 : 0.22;
+        if (this.smokeTimer <= 0) {
+          this.smokeTimer = interval;
+          const a = this.playerCarRig.hoodWorldAnchor;
+          this.lighting.spawnParticle(
+            a.x + (Math.sin(this.simTime * 11) * 0.2),
+            a.y,
+            a.z + (Math.cos(this.simTime * 13) * 0.2),
+            0,
+            1.4,
+            0,
+            snapshot.carHealth < 25 ? 1.8 : 1.15,
+            1.4,
+            'smoke',
+          );
+        }
+      }
+    }
+    if (this.carCockpitRig) {
+      this.carCockpitRig.update(
+        snapshot.car,
+        snapshot.carFuel,
+        snapshot.carHealth,
+        snapshot.weather.kind,
+        this.simTime,
+        isFpCar,
+      );
+    }
+
+    // Update active NPCs (skipping residents who are at_home)
+    const activeNpcIds = new Set<string>();
+    for (const npc of snapshot.npcs) {
+      if (npc.activity === 'at_home') continue;
+      activeNpcIds.add(npc.id);
+      let rig = this.npcRigs.get(npc.id);
+      if (!rig) {
+        const app = deriveNpcCharacterAppearance(npc.personaId, npc.appearance, npc.age);
+        rig = createCharacterRig3D(app);
+        this.npcRigs.set(npc.id, rig);
+        this.scene.add(rig.root);
+      }
+      updateCharacterRig3D(rig, {
+        x: npc.x,
+        y: npc.y,
+        facingAngle: npc.facingAngle,
+        lookAngle: npc.lookAngle,
+        stridePhase: npc.stridePhase,
+        strideAmplitude: npc.strideAmplitude,
+        bodyLean: npc.bodyLean,
+        lateralLean: npc.lateralLean,
+        posture:
+          npc.combatState === 'incapacitated'
+            ? 'lying'
+            : npc.activity === 'sitting'
+              ? 'seated'
+              : 'standing',
+        hasUmbrella: isRaining && npc.activity !== 'talking',
+        socialCue: npc.socialCue,
+        simTime: this.simTime,
+      });
+    }
+    for (const [id, rig] of this.npcRigs.entries()) {
+      if (!activeNpcIds.has(id)) {
+        this.scene.remove(rig.root);
+        this.npcRigs.delete(id);
+      }
+    }
+
+    // Update dynamic NPC traffic vehicles
+    const activeTrafficIds = new Set<string>();
+    for (const tv of snapshot.trafficVehicles) {
+      activeTrafficIds.add(tv.id);
+      let entry = this.trafficRigs.get(tv.id);
+      if (!entry || entry.kind !== tv.kind) {
+        if (entry) {
+          this.scene.remove(entry.rig.root);
+        }
+        const rig = createVehicleRig3D(tv.kind, tv.color);
+        entry = { kind: tv.kind, rig };
+        this.trafficRigs.set(tv.id, entry);
+        this.scene.add(rig.root);
+      }
+      updateVehicleRig3D(entry.rig, {
+        x: tv.x,
+        y: tv.y,
+        heading: tv.heading,
+        steeringAngle: tv.steeringAngle,
+        wheelSpinPhase: tv.wheelSpinPhase,
+        pitch: tv.pitch,
+        roll: tv.roll,
+        headlightsOn: tv.headlightsOn,
+        brakeLightsOn: tv.brakeLightsOn,
+        reverseLightsOn: false,
+        hasDriver: true,
+      });
+    }
+    for (const [id, entry] of this.trafficRigs.entries()) {
+      if (!activeTrafficIds.has(id)) {
+        this.scene.remove(entry.rig.root);
+        this.trafficRigs.delete(id);
+      }
+    }
+
+    // Collect nearest street lights for pooled warm illumination
+    const focus = tileToWorld3D(
+      snapshot.car.inCar ? snapshot.car.x : snapshot.player.x,
+      snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
+      0,
+    );
+    const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
+    const allBuildings: BuiltBuilding3D[] = [];
+    const allStreetscapes: BuiltChunkStreetscape[] = [];
+    for (const c of this.chunkCache.values()) {
+      for (const b of c.buildings) allBuildings.push(b);
+      allStreetscapes.push(c.streetscape);
+      for (const sl of c.streetscape.streetLights) {
+        const dSq = (sl.x - focus.x) ** 2 + (sl.z - focus.z) ** 2;
+        if (dSq < 1800) {
+          streetLightCandidates.push({ x: sl.x, y: sl.y, z: sl.z, dSq });
+        }
+      }
+    }
+    streetLightCandidates.sort((a, b) => a.dSq - b.dSq);
+
+    const lightsOnFactor = this.lighting.update({
+      scene: this.scene,
+      hour: snapshot.clock.hour,
+      minute: snapshot.clock.minute,
+      weatherKind: snapshot.weather.kind,
+      weatherIntensity: snapshot.weather.intensity,
+      focusX: focus.x,
+      focusZ: focus.z,
+      isIndoors: snapshot.player.currentBuildingId !== null,
+      dt,
+      paused,
+      carHeadlights: this.playerCarRig
+        ? {
+            x: snapshot.car.x * TILE_WORLD_SIZE,
+            y: 0.85,
+            z: snapshot.car.y * TILE_WORLD_SIZE,
+            heading: snapshot.car.heading,
+            on: snapshot.car.headlightsOn,
+          }
+        : undefined,
+      nearestStreetLights: streetLightCandidates.slice(0, 6),
+    });
+
+    // Update buildings (cutaway strictly in isometric, real ceilings in 1P/3P)
+    this.openDoorsSet.clear();
+    for (const k of snapshot.openDoors) this.openDoorsSet.add(k);
+    this.lockedDoorsSet.clear();
+    for (const k of snapshot.lockedDoors) this.lockedDoorsSet.add(k);
+    this.litRoomsSet.clear();
+    for (const k of snapshot.litRooms) this.litRoomsSet.add(k);
+
+    updateBuildingsState(allBuildings, {
+      activeBuildingId: snapshot.player.currentBuildingId,
+      isIsometric: effectiveMode === 'isometric',
+      openDoors: this.openDoorsSet,
+      lockedDoors: this.lockedDoorsSet,
+      litRooms: this.litRoomsSet,
+      lightsOnFactor,
+      dt,
+    });
+
+    updateStreetscapeAtmosphere(
+      allStreetscapes,
+      snapshot.clock.elapsedMinutes,
+      this.simTime,
+      lightsOnFactor,
+    );
+
+    // Subtle river water UV scrolling
+    if (!paused && this.matLib.water.map) {
+      this.matLib.water.map.offset.y = (this.simTime * 0.08) % 1;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public destroy(): void {
+    this.mounted = false;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (this.renderer) {
+      this.unbindEvents(this.renderer.domElement);
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    this.carCockpitRig?.dispose();
+    this.lighting?.dispose();
+    this.matLib?.dispose();
+    this.chunkCache.clear();
+    this.npcRigs.clear();
+    this.trafficRigs.clear();
+    this.scene = null;
+    this.camera = null;
+  }
+}

@@ -174,4 +174,47 @@ export function saveOnboardingDismissed(value: boolean, storage?: StorageLike | 
   }
 }
 
+const FOOT_CAMERA_MODE_KEY = 'precious:cam:foot';
+const VEHICLE_CAMERA_MODE_KEY = 'precious:cam:vehicle';
 
+export function loadCameraModePrefs(storage?: StorageLike | null): {
+  footMode: 'isometric' | 'third_person' | 'first_person';
+  vehicleMode: 'third_person' | 'first_person';
+} {
+  const store = resolveStorage(storage);
+  const fallback = {
+    footMode: 'isometric' as const,
+    vehicleMode: 'third_person' as const,
+  };
+  if (!store) return fallback;
+  try {
+    const fRaw = store.getItem(FOOT_CAMERA_MODE_KEY);
+    const vRaw = store.getItem(VEHICLE_CAMERA_MODE_KEY);
+    const footMode =
+      fRaw === 'first_person' || fRaw === 'third_person' || fRaw === 'isometric'
+        ? fRaw
+        : 'isometric';
+    const vehicleMode = vRaw === 'first_person' ? 'first_person' : 'third_person';
+    return { footMode, vehicleMode };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveCameraModePrefs(
+  prefs: {
+    footMode: 'isometric' | 'third_person' | 'first_person';
+    vehicleMode: 'third_person' | 'first_person';
+  },
+  storage?: StorageLike | null,
+): boolean {
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    store.setItem(FOOT_CAMERA_MODE_KEY, prefs.footMode);
+    store.setItem(VEHICLE_CAMERA_MODE_KEY, prefs.vehicleMode);
+    return true;
+  } catch {
+    return false;
+  }
+}
