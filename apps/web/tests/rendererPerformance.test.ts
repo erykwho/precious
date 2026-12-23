@@ -289,12 +289,12 @@ describe('M3 Renderer Mobile 60fps Performance & Polish', () => {
           camYaw,
           camPitch,
         });
-        const expectedHead = projectBodyPoint(0.25 * 3.6, 0, 34.4, facingAngle, camYaw, camPitch);
+        const expectedHead = projectBodyPoint(0.25 * 3.6, 0, 42.2, facingAngle, camYaw, camPitch);
         expect(standing.headCenter.sx).toBeCloseTo(expectedHead.sx, 10);
         expect(standing.headCenter.sy).toBeCloseTo(expectedHead.sy, 10);
         expect(standing.headCenter.depth).toBeCloseTo(expectedHead.depth, 10);
 
-        const expectedEyeDelta = projectBodyPoint(4.4, -1.65, 0.35, lookAngle, camYaw, camPitch);
+        const expectedEyeDelta = projectBodyPoint(2.5, -1.0, 0.35, lookAngle, camYaw, camPitch);
         expect(standing.leftEye.sx).toBeCloseTo(standing.headCenter.sx + expectedEyeDelta.sx, 10);
         expect(standing.leftEye.sy).toBeCloseTo(standing.headCenter.sy + expectedEyeDelta.sy, 10);
 
@@ -315,7 +315,7 @@ describe('M3 Renderer Mobile 60fps Performance & Polish', () => {
           camYaw,
           camPitch,
         });
-        const expectedLyingHead = projectBodyPoint(13.8, 0, 12.6, facingAngle, camYaw, camPitch);
+        const expectedLyingHead = projectBodyPoint(17.6, 0, 12.6, facingAngle, camYaw, camPitch);
         expect(lying.headCenter.sx).toBeCloseTo(expectedLyingHead.sx, 10);
         expect(lying.headCenter.sy).toBeCloseTo(expectedLyingHead.sy, 10);
       }

@@ -27,6 +27,7 @@ import {
   WORLD_SIZE_TILES,
   WeatherKind,
   chunkKey,
+  deriveNpcCharacterAppearance,
   edgeKey,
   getCityAtTile,
   getTrafficLightPhase,
@@ -50,7 +51,6 @@ import {
   PLAYER_APPEARANCE,
   type ArticulatedCharacterState,
   type CharacterAppearance,
-  deriveNpcHairStyle,
   updateArticulatedCharacter,
 } from './characterRenderer';
 import {
@@ -3431,9 +3431,11 @@ export class IsometricRenderer {
 
     this.playerBody.visible = playerVisible;
     if (playerVisible) {
+      const playerAppearance = snapshot.player.appearance ?? PLAYER_APPEARANCE;
+      const hasInjuries = snapshot.player.injuries.length > 0;
       updateArticulatedCharacter(
         this.playerCharState,
-        snapshot.player.appearance ?? PLAYER_APPEARANCE,
+        playerAppearance,
         {
           facingAngle: snapshot.player.facingAngle,
           lookAngle: snapshot.player.lookAngle,
@@ -3444,6 +3446,11 @@ export class IsometricRenderer {
           speed: snapshot.player.speed,
           angularVelocity: snapshot.player.angularVelocity,
           idleBreathPhase: this.simEffectTime * 2.1,
+          heightScale: playerAppearance.heightScale,
+          shoulderScale: playerAppearance.shoulderScale,
+          limpFactor: snapshot.player.limpFactor,
+          isInjured: hasInjuries,
+          ageYears: snapshot.clock.ageYears,
           gait: snapshot.player.gait,
           isSeated: playerPosture === 'seated',
           posture: playerPosture,
@@ -3459,6 +3466,9 @@ export class IsometricRenderer {
           castShadowActive: castShadowActive && isPlayerOutdoors,
           equippedWeaponId: snapshot.player.equippedWeaponId,
           isSwinging: snapshot.player.attackSwingTimer > 0,
+          ageYears: snapshot.clock.ageYears,
+          wetness: isPlayerOutdoors ? snapshot.player.wetness : 0,
+          hasInjuries,
         },
       );
     }
@@ -3475,7 +3485,7 @@ export class IsometricRenderer {
       const barW = 34;
       const barH = 5;
       const bx = -barW / 2;
-      const by = (playerPosture === 'lying' ? -36 : playerPosture === 'seated' ? -48 : -56) * zOverlayScale;
+      const by = (playerPosture === 'lying' ? -38 : playerPosture === 'seated' ? -54 : -64) * zOverlayScale;
       this.playerOverlay.roundRect(bx, by, barW, barH, 2.5).fill({ color: 0x0f172a, alpha: 0.85 });
       this.playerOverlay
         .roundRect(bx + 1, by + 1, Math.max(2, (barW - 2) * progress), barH - 2, 2)
@@ -3503,6 +3513,8 @@ export class IsometricRenderer {
           speed: 0,
           angularVelocity: 0,
           idleBreathPhase: this.simEffectTime * 2.4,
+          heightScale: HOSTILE_NPC_APPEARANCE.heightScale,
+          shoulderScale: HOSTILE_NPC_APPEARANCE.shoulderScale,
           gait: 'idle',
           isSeated: false,
           hasUmbrella: isRaining,
@@ -3513,7 +3525,7 @@ export class IsometricRenderer {
           camYaw: proj.yaw,
           camPitch: proj.pitch,
         },
-        { castShadowActive },
+        { castShadowActive, ageYears: 34 },
       );
 
       const pulse = Math.sin(this.animTime * 8) * 2.5;
@@ -3521,7 +3533,7 @@ export class IsometricRenderer {
       this.npcContainer.position.set(npcPos.x, npcPos.y);
       this.npcContainer.zIndex = tileDepth(eventNpc.tx, eventNpc.ty, proj, 6);
 
-      const badgeY = -56 * zOverlayScale;
+      const badgeY = -64 * zOverlayScale;
       this.npcOverlay.clear();
       this.npcOverlay
         .circle(0, badgeY + pulse, 8)
@@ -3629,10 +3641,11 @@ export class IsometricRenderer {
 
       if (!visual) {
         const firstName = npc.name.split(' ')[0] ?? npc.name;
-        const appearance: CharacterAppearance = {
-          ...npc.appearance,
-          hairStyle: deriveNpcHairStyle(npc.personaId),
-        };
+        const appearance: CharacterAppearance = deriveNpcCharacterAppearance(
+          npc.personaId,
+          npc.appearance,
+          npc.age,
+        );
         visual = acquirePooledVisual(this.residentVisualPool, () => {
           const container = new Container();
           const body = new Graphics();
@@ -3670,7 +3683,7 @@ export class IsometricRenderer {
 
       visual.label.visible = showLabels || npc.activity === 'talking';
       if (visual.label.visible) {
-        visual.label.position.set(0, (isSitting ? -39 : hasUmbrella ? -52 : -45) * zOverlayScale);
+        visual.label.position.set(0, (isSitting ? -46 : hasUmbrella ? -62 : -53) * zOverlayScale);
       }
       updateArticulatedCharacter(
         visual.characterState,
@@ -3685,6 +3698,9 @@ export class IsometricRenderer {
           speed: npc.speed,
           angularVelocity: npc.angularVelocity,
           idleBreathPhase: this.simEffectTime * 2.1 + (npc.homeDoorTile.tx * 1.7 + npc.homeDoorTile.ty * 2.3),
+          heightScale: visual.appearance.heightScale,
+          shoulderScale: visual.appearance.shoulderScale,
+          ageYears: npc.age,
           gait: npc.gait,
           isSeated: isSitting,
           posture: isIncapacitated ? 'lying' : isSitting ? 'seated' : 'standing',
@@ -3698,7 +3714,13 @@ export class IsometricRenderer {
           camYaw: proj.yaw,
           camPitch: proj.pitch,
         },
-        { castShadowActive, socialCue: npc.socialCue },
+        {
+          castShadowActive,
+          socialCue: npc.socialCue,
+          ageYears: npc.age,
+          wetness: isRaining ? 55 : 0,
+          hasInjuries: npc.health < 75,
+        },
       );
 
       visual.container.position.set(pos.x, pos.y);
@@ -5222,11 +5244,22 @@ export class IsometricRenderer {
 
     // Strictly obey core car.headlightsOn (never force headlights on for parked cars at dusk)
     const headlightsOn = Boolean(car.headlightsOn);
+    const app = snapshot.player.appearance ?? PLAYER_APPEARANCE;
     renderPlayerCar3D(this.carGraphics, car, {
       headlightsOn,
       idleJitterZ,
       camYaw: proj.yaw,
       camPitch: proj.pitch,
+      driver: car.inCar
+        ? {
+            skinHex: app.skinHex,
+            hairHex: app.hairHex,
+            shirtHex: app.shirtHex,
+            jacketHex: app.jacketHex,
+            hairStyle: app.hairStyle,
+            glasses: app.glasses,
+          }
+        : null,
     });
 
     const hornTimer = car.hornTimer ?? 0;

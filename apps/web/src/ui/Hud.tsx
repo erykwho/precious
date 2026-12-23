@@ -10,7 +10,9 @@ import {
   formatClockTime,
 } from '@precious/core';
 import { CameraCompass } from './CameraCompass';
+import { CharacterPortrait } from './CharacterPortrait';
 import { MiniMap } from './MiniMap';
+import type { PortraitMood } from './portraitRenderer';
 
 interface HudProps {
   snapshot: GameSnapshot;
@@ -194,6 +196,19 @@ export function Hud({
   // Show only statuses in attention (<= 50%) or critical (<= 25%) state
   const activeMoodles = allStatuses.filter((s) => Math.round(s.value) <= ATTENTION_THRESHOLD);
 
+  const playerMood: PortraitMood =
+    snapshot.status === 'dead'
+      ? 'deceased'
+      : player.injuries.length > 0 || player.needs.health <= 30
+        ? 'hurt'
+        : player.hasCold
+          ? 'sick'
+          : player.needs.energy <= 30
+            ? 'tired'
+            : player.needs.health >= 80 && player.needs.energy >= 70 && player.needs.hunger >= 70
+              ? 'warm'
+              : 'neutral';
+
   const nearCar = car.inCar || Math.hypot(player.x - car.x, player.y - car.y) <= 2.6;
   const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
   const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
@@ -217,26 +232,45 @@ export function Hud({
   return (
     <>
       <header className="hud-top">
-        <div
-          className="clock-pill"
-          aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
-        >
-          <span
-            className={`weather-badge weather-${weatherKind}`}
-            role="img"
-            aria-label={`Clima: ${weatherInfo.label}`}
-            title={`Clima: ${weatherInfo.label}`}
+        <div className="hud-top-left">
+          <button
+            type="button"
+            className="hud-portrait-btn"
+            disabled={eventLocked}
+            onClick={onOpenInventory}
+            aria-label="Retrato do personagem — abrir inventário"
+            title={`Você · ${clock.ageYears} anos`}
           >
-            {weatherInfo.icon}
-          </span>
-          <span className="clock-time">{formatClockTime(clock)}</span>
-          <span className="clock-sep">·</span>
-          <span className="clock-day">D{clock.day}</span>
-          <span className="clock-age">{clock.ageYears}a</span>
-          <span className="clock-sep">·</span>
-          <span className="money-badge" title={`$${exactMoney}`}>
-            {formatCompactMoney(player.needs.money)}
-          </span>
+            <CharacterPortrait
+              appearance={player.appearance}
+              ageYears={clock.ageYears}
+              mood={playerMood}
+              size="sm"
+              seedKey={snapshot.seed}
+              alt="Seu retrato"
+            />
+          </button>
+          <div
+            className="clock-pill"
+            aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
+          >
+            <span
+              className={`weather-badge weather-${weatherKind}`}
+              role="img"
+              aria-label={`Clima: ${weatherInfo.label}`}
+              title={`Clima: ${weatherInfo.label}`}
+            >
+              {weatherInfo.icon}
+            </span>
+            <span className="clock-time">{formatClockTime(clock)}</span>
+            <span className="clock-sep">·</span>
+            <span className="clock-day">D{clock.day}</span>
+            <span className="clock-age">{clock.ageYears}a</span>
+            <span className="clock-sep">·</span>
+            <span className="money-badge" title={`$${exactMoney}`}>
+              {formatCompactMoney(player.needs.money)}
+            </span>
+          </div>
         </div>
 
         <div className="hud-top-actions">

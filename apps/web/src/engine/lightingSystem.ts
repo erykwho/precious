@@ -725,16 +725,20 @@ function drawActorShadow(
   if (len < 1.5) return;
   const perpX = -sy / len;
   const perpY = sx / len;
+  const shoulderX = x + sx * 0.78;
+  const shoulderY = y + sy * 0.78;
   const tipX = x + sx;
   const tipY = y + sy;
 
+  // Tapered feet -> slightly wider shoulders -> neck pinch
   g.poly([
-    x - perpX * 3.4, y - perpY * 3.4,
-    x + perpX * 3.4, y + perpY * 3.4,
-    tipX + perpX * 2.1, tipY + perpY * 2.1,
-    tipX - perpX * 2.1, tipY - perpY * 2.1,
+    x - perpX * 2.8, y - perpY * 2.8,
+    x + perpX * 2.8, y + perpY * 2.8,
+    shoulderX + perpX * 3.8, shoulderY + perpY * 3.8,
+    shoulderX - perpX * 3.8, shoulderY - perpY * 3.8,
   ]).fill({ color, alpha });
-  g.circle(tipX, tipY, 2.8).fill({ color, alpha });
+  // Head ovoid aligned with sun/moon direction
+  g.ellipse(tipX, tipY, 2.35, 1.95).fill({ color, alpha });
 }
 
 export function renderDynamicShadows(
@@ -943,7 +947,7 @@ export function renderDynamicShadows(
     activeBuildingId === null
   ) {
     const pPos = tileToWorld(snapshot.player.x, snapshot.player.y);
-    const pHeight = snapshot.player.posture === 'seated' ? 0.4 : 0.56;
+    const pHeight = snapshot.player.posture === 'seated' ? 0.5 : 0.74;
     drawActorShadow(g, pPos.x, pPos.y, dxPerUnit, dyPerUnit, pHeight, color, alpha * 0.92);
   }
 
@@ -963,7 +967,7 @@ export function renderDynamicShadows(
     if (pointInBounds(nPos.x, nPos.y, activeBuildingBounds)) {
       continue;
     }
-    const hScale = npc.activity === 'sitting' ? 0.40 : 0.54;
+    const hScale = npc.activity === 'sitting' ? 0.48 : 0.72;
     drawActorShadow(g, nPos.x, nPos.y, dxPerUnit, dyPerUnit, hScale, color, alpha * 0.88);
   }
 
@@ -971,7 +975,7 @@ export function renderDynamicShadows(
   const eventNpc = snapshot.activeEvent?.npc;
   if (eventNpc) {
     const ePos = tileToWorld(eventNpc.tx, eventNpc.ty);
-    drawActorShadow(g, ePos.x, ePos.y, dxPerUnit, dyPerUnit, 0.56, color, alpha * 0.9);
+    drawActorShadow(g, ePos.x, ePos.y, dxPerUnit, dyPerUnit, 0.74, color, alpha * 0.9);
   }
 }
 

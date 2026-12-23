@@ -1,5 +1,5 @@
 import { Graphics } from 'pixi.js';
-import type { CarState, GameSnapshot, WeatherKind } from '@precious/core';
+import type { CarState, GameSnapshot, GlassesStyle, HairStyle, WeatherKind } from '@precious/core';
 import {
   type CameraProjection,
   DEFAULT_PITCH,
@@ -37,6 +37,9 @@ export interface VehicleDriverAppearance {
   skinHex: number;
   hairHex: number;
   shirtHex: number;
+  jacketHex?: number;
+  hairStyle?: HairStyle;
+  glasses?: GlassesStyle;
 }
 
 export interface VehicleRenderOptions {
@@ -363,23 +366,38 @@ function drawCabinDriver(
   g.poly([...floor0, ...floor1, ...floor2, ...floor3]).fill({ color: 0x0f172a, alpha: 0.72 });
 
   // Headrest / seatback behind driver
-  const seatPos = pt(driverL - 1.6, driverW, zBase + cabinH * 0.42);
-  g.ellipse(seatPos[0], seatPos[1], 2.5, 2.2).fill(0x1e293b);
+  const seatPos = pt(driverL - 1.65, driverW, zBase + cabinH * 0.43);
+  g.roundRect(seatPos[0] - 2.3, seatPos[1] - 2.2, 4.6, 4.4, 1.2).fill(0x1e293b);
 
   // Steering wheel rim slightly forward of driver
-  const wheelCenter = pt(driverL + 2.3, driverW, zBase + cabinH * 0.34);
-  g.ellipse(wheelCenter[0], wheelCenter[1], 2.1, 1.5).stroke({
+  const wheelCenter = pt(driverL + 2.35, driverW, zBase + cabinH * 0.35);
+  g.ellipse(wheelCenter[0], wheelCenter[1], 2.0, 1.4).stroke({
     color: 0x0f172a,
-    width: 1.25,
+    width: 1.2,
     alpha: 0.92,
   });
 
-  // Driver shoulders / torso
-  const shoulderL = pt(driverL, driverW - 1.9, zBase + cabinH * 0.24);
-  const shoulderR = pt(driverL, driverW + 1.9, zBase + cabinH * 0.24);
-  const chestTop = pt(driverL + 0.2, driverW, zBase + cabinH * 0.44);
+  // Arms reaching forward to grip steering wheel
+  const shoulderL = pt(driverL, driverW - 1.85, zBase + cabinH * 0.26);
+  const shoulderR = pt(driverL, driverW + 1.85, zBase + cabinH * 0.26);
+  const outerHex = driver.jacketHex ?? driver.shirtHex;
+  const jacketShade = shadeHex(outerHex, computeFaceShade(basis, 0.2, -0.2, 0.95));
+  const jacketLight = shadeHex(outerHex, computeFaceShade(basis, 0.2, -0.2, 1.12));
+  const handL = pt(driverL + 2.0, driverW - 1.0, zBase + cabinH * 0.35);
+  const handR = pt(driverL + 2.0, driverW + 1.0, zBase + cabinH * 0.35);
+
+  g.moveTo(shoulderL[0], shoulderL[1])
+    .lineTo(handL[0], handL[1])
+    .stroke({ color: jacketShade, width: 1.8 });
+  g.moveTo(shoulderR[0], shoulderR[1])
+    .lineTo(handR[0], handR[1])
+    .stroke({ color: jacketShade, width: 1.8 });
+  g.circle(handL[0], handL[1], 0.65).fill(driver.skinHex);
+  g.circle(handR[0], handR[1], 0.65).fill(driver.skinHex);
+
+  // Driver shoulders / torso / collar
+  const chestTop = pt(driverL + 0.15, driverW, zBase + cabinH * 0.44);
   const chestBot = pt(driverL - 0.3, driverW, zBase + cabinH * 0.08);
-  const shirtShade = shadeHex(driver.shirtHex, computeFaceShade(basis, 0.2, -0.2, 0.95));
   g.poly([
     shoulderL[0],
     shoulderL[1],
@@ -389,19 +407,47 @@ function drawCabinDriver(
     shoulderR[1],
     chestBot[0],
     chestBot[1],
-  ]).fill(shirtShade);
+  ]).fill(jacketShade);
   g.ellipse(
     (shoulderL[0] + shoulderR[0]) * 0.5,
     (shoulderL[1] + shoulderR[1]) * 0.5,
-    3.1,
-    2.1,
-  ).fill(shirtShade);
+    2.9,
+    1.85,
+  ).fill(jacketLight);
+  // Inner shirt collar V
+  g.circle(chestTop[0], chestTop[1] + 0.4, 0.85).fill(driver.shirtHex);
 
-  // Driver head + hair cap
-  const headCenter = pt(driverL + 0.1, driverW, zBase + cabinH * 0.62);
-  g.circle(headCenter[0], headCenter[1], 2.45).fill(driver.skinHex);
-  const hairCenter = pt(driverL - 0.15, driverW, zBase + cabinH * 0.72);
-  g.ellipse(hairCenter[0], hairCenter[1], 2.45, 1.65).fill(driver.hairHex);
+  // Neck + sculpted driver head + hair volume
+  const neckPos = pt(driverL + 0.05, driverW, zBase + cabinH * 0.49);
+  g.ellipse(neckPos[0], neckPos[1], 0.95, 1.05).fill(shadeHex(driver.skinHex, 0.82));
+
+  const headCenter = pt(driverL + 0.12, driverW, zBase + cabinH * 0.63);
+  g.ellipse(headCenter[0], headCenter[1], 1.95, 2.25).fill(driver.skinHex);
+  // Subtle facial shadow side
+  g.ellipse(headCenter[0] + 0.65, headCenter[1] + 0.15, 0.9, 1.75).fill({
+    color: shadeHex(driver.skinHex, 0.78),
+    alpha: 0.45,
+  });
+
+  if (driver.glasses && driver.glasses !== 'none') {
+    const eyePos = pt(driverL + 0.9, driverW, zBase + cabinH * 0.64);
+    g.ellipse(eyePos[0], eyePos[1], 1.05, 0.45).stroke({
+      color: 0x0f172a,
+      width: 0.45,
+      alpha: 0.85,
+    });
+  }
+
+  if (driver.hairStyle !== 'bald') {
+    const hairCenter = pt(driverL - 0.12, driverW, zBase + cabinH * 0.73);
+    const hairRx = driver.hairStyle === 'curly' ? 2.25 : 2.0;
+    const hairRy = driver.hairStyle === 'long' || driver.hairStyle === 'bob' ? 2.05 : 1.4;
+    g.ellipse(hairCenter[0], hairCenter[1], hairRx, hairRy).fill(driver.hairHex);
+    g.ellipse(hairCenter[0] - 0.5, hairCenter[1] - 0.45, 0.9, 0.5).fill({
+      color: shadeHex(driver.hairHex, 1.28),
+      alpha: 0.42,
+    });
+  }
 }
 
 function drawCabinGreenhouse(
@@ -931,7 +977,16 @@ export function hashDriverAppearance(driver: VehicleDriverAppearance | null | un
   if (!driver) {
     return 0;
   }
-  return (((driver.skinHex & 0xffffff) * 31) ^ ((driver.hairHex & 0xffffff) * 17) ^ (driver.shirtHex & 0xffffff)) >>> 0;
+  const hairCode = driver.hairStyle ? driver.hairStyle.charCodeAt(0) : 0;
+  const glassCode = driver.glasses ? driver.glasses.charCodeAt(0) : 0;
+  return (
+    ((driver.skinHex & 0xffffff) * 31) ^
+    ((driver.hairHex & 0xffffff) * 17) ^
+    (driver.shirtHex & 0xffffff) ^
+    (((driver.jacketHex ?? 0) & 0xffffff) * 7) ^
+    (hairCode * 131) ^
+    (glassCode * 53)
+  ) >>> 0;
 }
 
 const TWO_PI = Math.PI * 2;

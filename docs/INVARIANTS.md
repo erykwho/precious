@@ -211,10 +211,11 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 ### INV-BIZ-16: Características Físicas Procedurais por Nova Vida e Envelhecimento Visual
 - **Geração Determinística (`packages/core/src/entities/appearance.ts`)**:
   - Cada nova vida gera deterministicamente sua `PlayerAppearance` exclusivamente a partir da `seed` (`generatePlayerAppearance`, zero `Math.random()`), variando tom de pele, cor e estilo de cabelo (`short`, `parted`, `bob`, `bun`, `curly`, `buzz`, `long`, `bald`), porte físico (`slim`/`average`/`broad` + `shoulderScale`), altura (`heightScale` em `[0.92, 1.08]`), pelos faciais (`none`/`stubble`/`beard`/`mustache`), óculos (`none`/`round`/`square`) e vestuário inicial.
+  - NPCs residentes e o Médico Plantonista derivam deterministicamente atributos anatômicos completos (estatura, porte, ombros, estilo de cabelo, pelos faciais, óculos, jaqueta e calçados) via `deriveNpcCharacterAppearance(personaId, base, age)` (zero `Math.random()`), mantendo coerência total entre o personagem no mapa e seu retrato em `ActiveDialogue.npcAppearance`.
 - **Envelhecimento Visual Progressivo**:
   - `computeAgedAppearance(base, ageYears)` esbranquiça gradualmente `hairHex` entre 45 e 75 anos, e `computeAgeMovementFactor(ageYears)` reduz suavemente a velocidade máxima entre 50 e 80 anos (`1.0` → `0.84`).
 - **Persistência e Memorial**:
-  - `SavedLifeState.playerAppearance` e `LifeSummary.appearance` são opcionais para total retrocompatibilidade (`SAVE_SCHEMA_VERSION = 1`), sanitizados via `sanitizePlayerAppearance` em `GameEngine.deserialize()` e exibidos como mini-retrato no `MemorialModal`.
+  - `SavedLifeState.playerAppearance` e `LifeSummary.appearance` são opcionais para total retrocompatibilidade (`SAVE_SCHEMA_VERSION = 1`), sanitizados via `sanitizePlayerAppearance` em `GameEngine.deserialize()` e exibidos como retratos procedurais no HUD, em `DialogueModal` e no `MemorialModal`/`DeathModal`.
 
 ### INV-BIZ-17: Armas Brancas, Ferimentos Corporais e Combate com Reação de NPCs
 - **Catálogo e Porte (`packages/core/src/inventory/items.ts`)**:
@@ -295,6 +296,7 @@ Este documento é a **fonte única de verdade** para todas as invariantes arquit
 | 2026-12-12 | PR 4.2 | **Linguagem Corporal e Reações Vivas de NPCs no Mapa (`INV-BIZ-08` / `INV-BIZ-13`)**: `NpcSocialCue` (`wave`, `nod`, `avoid`, `flinch`, `shiver`) calculado deterministicamente em `NpcManager.step()` conforme proximidade, vínculo, porte de arma e clima, com renderização sutil em `characterRenderer.ts` e `IsometricRenderer.ts`. |
 | 2026-12-12 | PR 5.1 | **Soundscape e Áudio Procedural Offline-First (`apps/web`)**: `ProceduralSoundEngine` via Web Audio API 100% na camada de apresentação (`INV-ARCH-01`), sintetizando passos sincronizados à passada, chuva abafada em interiores, portas, buzina, golpes e batimento cardíaco em saúde crítica, com toggle persistido (`soundEnabled`) em `SettingsModal`. |
 | 2026-12-12 | PR 5.2 | **Exposição Climática e Custos Semanais de Vida (`INV-BIZ-02` / `INV-BIZ-11`)**: `exposureAndCosts.ts` determinístico com `wetness` (`[0, 100]`), resfriado (`hasCold`) curável com descanso/vitaminas, indicador sutil no HUD e contas semanais da casa (`$45`/7 dias) com corte temporário de luz sem soft-lock em saldo insuficiente. |
+| 2026-12-23 | PR 73 | **Reformulação Humana Realista & Retratos (`INV-BIZ-16`)**: `deriveNpcCharacterAppearance` determinístico para NPCs e médico, `ActiveDialogue.npcAppearance`, anatomia 1:7.25 com sombreamento volumétrico e mancada por ferimento, motorista realista na cabine e retratos pictóricos em cache no HUD, diálogos e memorial/morte. |
 
 
 
