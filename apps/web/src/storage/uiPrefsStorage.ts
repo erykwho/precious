@@ -147,3 +147,31 @@ export function saveAudioVolume(
   }
 }
 
+const ONBOARDING_DISMISSED_KEY = 'precious:onboardingDismissed';
+
+export function loadOnboardingDismissed(storage?: StorageLike | null): boolean {
+  const store = resolveStorage(storage);
+  if (!store) {
+    return false;
+  }
+  try {
+    return store.getItem(ONBOARDING_DISMISSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveOnboardingDismissed(value: boolean, storage?: StorageLike | null): boolean {
+  const store = resolveStorage(storage);
+  if (!store) {
+    return false;
+  }
+  try {
+    store.setItem(ONBOARDING_DISMISSED_KEY, String(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+

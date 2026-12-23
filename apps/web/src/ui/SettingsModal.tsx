@@ -29,6 +29,7 @@ interface SettingsModalProps {
   onOpenRelationships: () => void;
   onOpenMemorial: () => void;
   onOpenChangelog: () => void;
+  onReturnToMenu?: () => void;
   onRequestNewLife: () => void;
   onForceUpdate: () => void;
   onInstallPwa: () => void;
@@ -83,6 +84,7 @@ export function SettingsModal({
   onOpenRelationships,
   onOpenMemorial,
   onOpenChangelog,
+  onReturnToMenu,
   onRequestNewLife,
   onForceUpdate,
   onInstallPwa,
@@ -197,6 +199,19 @@ export function SettingsModal({
               {memorialCount > 0 ? `${memorialCount} ›` : '›'}
             </span>
           </button>
+          {onReturnToMenu && (
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => {
+                onClose();
+                onReturnToMenu();
+              }}
+            >
+              <span>🏠 Menu Principal</span>
+              <span className="settings-chevron">›</span>
+            </button>
+          )}
           <button
             type="button"
             className="settings-row settings-row-danger"
