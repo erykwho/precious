@@ -487,7 +487,11 @@ export function Hud({
         onOpenWorldMap={onOpenWorldMap}
       />
 
-      <div className={`hud-bottom-center ${hideCarTelemetry && car.inCar ? 'desktop-driving' : ''}`}>
+      <div
+        className={`hud-bottom-center ${
+          car.inCar ? (hideCarTelemetry ? 'desktop-driving' : 'mobile-driving') : ''
+        }`}
+      >
         {storageWarning && (
           <div className="storage-warning-banner" role="alert">
             <span>{storageWarning}</span>
