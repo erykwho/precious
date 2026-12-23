@@ -118,6 +118,7 @@ export function createHospitalDoctorDialogue(
     npcOccupation: 'Médico Plantonista',
     npcProfile: 'pragmatico',
     npcProfileLabel: 'Hospital Saúde Vital',
+    npcAppearance: { ...DOCTOR_APPEARANCE },
     npcText: buildDiagnosisOpening(cause, feeCharged, hadInjuries),
     options,
     turn: 1,

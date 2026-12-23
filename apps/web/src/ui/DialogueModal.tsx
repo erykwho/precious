@@ -1,4 +1,10 @@
-import { ActiveDialogue } from '@precious/core';
+import { useMemo } from 'react';
+import {
+  ActiveDialogue,
+  deriveNpcCharacterAppearance,
+} from '@precious/core';
+import { CharacterPortrait } from './CharacterPortrait';
+import type { PortraitMood } from './portraitRenderer';
 
 interface DialogueModalProps {
   dialogue: ActiveDialogue;
@@ -6,8 +12,40 @@ interface DialogueModalProps {
   onClose: () => void;
 }
 
+const FALLBACK_NPC_BASE = {
+  skinHex: 0xe8b896,
+  hairHex: 0x3b2416,
+  shirtHex: 0x334155,
+  pantsHex: 0x1e293b,
+  accentHex: 0x94a3b8,
+};
+
+function deriveDialogueMood(dialogue: ActiveDialogue): PortraitMood {
+  if (dialogue.npcProfileLabel === 'Hospital Saúde Vital') {
+    return 'warm';
+  }
+  const imp = dialogue.relationship?.impression?.toLowerCase() ?? '';
+  if (imp.includes('hostil') || imp.includes('medo') || imp.includes('evita') || imp.includes('fria')) {
+    return 'tense';
+  }
+  if (imp.includes('caloros') || imp.includes('amigo') || imp.includes('confia') || imp.includes('próxim')) {
+    return 'warm';
+  }
+  return 'neutral';
+}
+
 export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueModalProps) {
   const rel = dialogue.relationship;
+  const npcAppearance = useMemo(
+    () =>
+      deriveNpcCharacterAppearance(
+        dialogue.personaId,
+        dialogue.npcAppearance ?? FALLBACK_NPC_BASE,
+        dialogue.npcAge,
+      ),
+    [dialogue.personaId, dialogue.npcAppearance, dialogue.npcAge],
+  );
+  const mood = deriveDialogueMood(dialogue);
 
   return (
     <div
@@ -18,6 +56,16 @@ export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueMod
     >
       <div className="interaction-sheet dialogue-sheet" onPointerDown={(e) => e.stopPropagation()}>
         <div className="dialogue-header">
+          <div className="dialogue-portrait-wrap">
+            <CharacterPortrait
+              appearance={npcAppearance}
+              ageYears={dialogue.npcAge}
+              mood={mood}
+              size="lg"
+              seedKey={dialogue.personaId}
+              alt={`Retrato de ${dialogue.npcName}`}
+            />
+          </div>
           <div className="dialogue-identity">
             <div className="dialogue-name-row">
               <strong className="dialogue-name">{dialogue.npcName}</strong>

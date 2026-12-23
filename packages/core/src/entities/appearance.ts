@@ -304,3 +304,69 @@ export function sanitizePlayerAppearance(raw: unknown, fallbackSeed: string): Pl
     umbrellaHex: validHex(r.umbrellaHex, fallback.umbrellaHex),
   };
 }
+
+/** Minimal appearance contract accepted from NPC personas and hospital doctor snapshots. */
+export interface NpcBaseAppearanceInput {
+  skinHex: number;
+  hairHex: number;
+  shirtHex: number;
+  pantsHex: number;
+  accentHex: number;
+}
+
+/**
+ * Deterministically derives a full anatomical PlayerAppearance for an NPC persona
+ * (height, build, shoulders, hairstyle, facial hair, glasses, shoes, optional jacket/coat)
+ * and applies progressive age-based hair graying. Zero Math.random().
+ */
+export function deriveNpcCharacterAppearance(
+  personaId: string,
+  base: NpcBaseAppearanceInput,
+  age: number,
+): PlayerAppearance {
+  const next = createPrng(hashSeed(`${personaId}:npc-appearance:v2`));
+
+  const hairStyle = pick(HAIR_STYLES, next);
+  const bodyBuild = pick(BODY_BUILDS, next);
+  const heightScale = Math.round((0.93 + next() * 0.14) * 100) / 100;
+  const shoulderScale = shoulderScaleForBuild(bodyBuild);
+
+  const facialRoll = next();
+  const facialHair: FacialHairStyle =
+    facialRoll < 0.62
+      ? 'none'
+      : facialRoll < 0.78
+        ? 'stubble'
+        : facialRoll < 0.92
+          ? 'beard'
+          : 'mustache';
+
+  const glassesRoll = next();
+  const glasses: GlassesStyle =
+    glassesRoll < 0.7 ? 'none' : glassesRoll < 0.85 ? 'round' : 'square';
+
+  const wearsJacket = next() < 0.58;
+  const jacketHex = wearsJacket ? pick(JACKET_PALETTE, next) : base.shirtHex;
+  const shoeHex = pick(SHOE_PALETTE, next);
+  const umbrellaHex = pick(UMBRELLA_PALETTE, next);
+
+  const full: PlayerAppearance = {
+    skinHex: base.skinHex,
+    hairHex: base.hairHex,
+    hairStyle,
+    bodyBuild,
+    heightScale,
+    shoulderScale,
+    facialHair,
+    glasses,
+    shirtHex: base.shirtHex,
+    jacketHex,
+    pantsHex: base.pantsHex,
+    shoeHex,
+    accentHex: base.accentHex,
+    umbrellaHex,
+  };
+
+  return computeAgedAppearance(full, age);
+}
+

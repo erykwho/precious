@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { GaitState } from '@precious/core';
 import {
+  HEAD_RADIUS_Y,
   MAX_LOOK_OFFSET_RAD,
+  SHIN_LEN,
+  THIGH_LEN,
+  TOTAL_STAND_HEIGHT,
   type CharacterPoseInput,
   clampLookAngle,
   computeCharacterPose,
@@ -391,11 +395,11 @@ describe('characterMath — 360° projection & kinematics', () => {
         );
 
         for (const leg of [pose.legLeft, pose.legRight]) {
-          // Rigid thigh (7.6) and shin (7.4) lengths in sagittal plane
+          // Rigid thigh and shin lengths in sagittal plane
           const thighLen = Math.hypot(leg.mid.sx - leg.origin.sx, leg.mid.sy - leg.origin.sy);
           const shinLen = Math.hypot(leg.end.sx - leg.mid.sx, leg.end.sy - leg.mid.sy);
-          expect(Math.abs(thighLen - 7.6)).toBeLessThan(0.1);
-          expect(Math.abs(shinLen - 7.4)).toBeLessThan(0.1);
+          expect(Math.abs(thighLen - THIGH_LEN)).toBeLessThan(0.1);
+          expect(Math.abs(shinLen - SHIN_LEN)).toBeLessThan(0.1);
 
           // Knee must ALWAYS be forward of (or on) the hip->ankle chord:
           // In sagittal (+fwd = +sx, +up = -sy): hip->ankle = (ax, az), hip->knee = (kx, kz).
@@ -544,5 +548,52 @@ describe('characterMath — 360° projection & kinematics', () => {
       expect(ankleJumpPx).toBeLessThan(0.05);
       expect(kneeJumpPx).toBeLessThan(0.05);
     }
+  });
+
+  it('maintains realistic 1:7 to 1:7.5 adult human head-to-body proportions', () => {
+    const headHeight = HEAD_RADIUS_Y * 2;
+    const ratio = TOTAL_STAND_HEIGHT / headHeight;
+    expect(ratio).toBeGreaterThanOrEqual(7.0);
+    expect(ratio).toBeLessThanOrEqual(7.5);
+  });
+
+  it('scales stature via heightScale, torso breadth via shoulderScale, and induces limp asymmetry', () => {
+    const shortPose = computeCharacterPose(makeBaseInput({ heightScale: 0.92 }));
+    const tallPose = computeCharacterPose(makeBaseInput({ heightScale: 1.08 }));
+    expect(tallPose.headCenter.sy).toBeLessThan(shortPose.headCenter.sy - 5);
+
+    const slimPose = computeCharacterPose(makeBaseInput({ shoulderScale: 0.88 }));
+    const broadPose = computeCharacterPose(makeBaseInput({ shoulderScale: 1.14 }));
+    expect(broadPose.torsoHalfW).toBeGreaterThan(slimPose.torsoHalfW + 0.9);
+    expect(
+      Math.hypot(
+        broadPose.shoulderRight.sx - broadPose.shoulderLeft.sx,
+        broadPose.shoulderRight.sy - broadPose.shoulderLeft.sy,
+      ),
+    ).toBeGreaterThan(
+      Math.hypot(
+        slimPose.shoulderRight.sx - slimPose.shoulderLeft.sx,
+        slimPose.shoulderRight.sy - slimPose.shoulderLeft.sy,
+      ) + 1.2,
+    );
+
+    const normalWalk = computeCharacterPose(
+      makeBaseInput({ gait: 'walk', speed: 2.2, stridePhase: Math.PI * 0.5, limpFactor: 0 }),
+    );
+    const limpWalk = computeCharacterPose(
+      makeBaseInput({
+        gait: 'walk',
+        speed: 2.2,
+        stridePhase: Math.PI * 0.5,
+        limpFactor: 0.4,
+        isInjured: true,
+      }),
+    );
+    expect(Number.isFinite(limpWalk.pelvis.sy)).toBe(true);
+    // Right stance under limp drops pelvis lower than normal walk
+    expect(limpWalk.pelvis.sy).toBeGreaterThan(normalWalk.pelvis.sy + 0.8);
+    expect(computeCharacterPoseKey(makeBaseInput({ gait: 'walk', speed: 2.2, limpFactor: 0.4 }))).not.toBe(
+      computeCharacterPoseKey(makeBaseInput({ gait: 'walk', speed: 2.2, limpFactor: 0 })),
+    );
   });
 });

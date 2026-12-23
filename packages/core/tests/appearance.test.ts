@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DOCTOR_APPEARANCE,
   GameEngine,
+  NPC_PERSONAS,
   computeAgeMovementFactor,
   computeAgedAppearance,
+  createDialogueSession,
+  createHospitalDoctorDialogue,
+  deriveNpcCharacterAppearance,
   generatePlayerAppearance,
   sanitizePlayerAppearance,
 } from '../src/index.js';
@@ -76,5 +81,44 @@ describe('INV-BIZ-16: Procedural Player Appearance & Visual Aging', () => {
     const sanitized = sanitizePlayerAppearance({ heightScale: 999, bodyBuild: 'giant' }, 'fallback-s');
     expect(sanitized.heightScale).toBeLessThanOrEqual(1.08);
     expect(['slim', 'average', 'broad']).toContain(sanitized.bodyBuild);
+  });
+
+  it('derives deterministic full anatomical NPC appearance with senior hair graying', () => {
+    const persona = NPC_PERSONAS[0]!;
+    const d1 = deriveNpcCharacterAppearance(persona.id, persona.appearance, persona.age);
+    const d2 = deriveNpcCharacterAppearance(persona.id, persona.appearance, persona.age);
+    expect(d1).toEqual(d2);
+    expect(d1.skinHex).toBe(persona.appearance.skinHex);
+    expect(d1.shirtHex).toBe(persona.appearance.shirtHex);
+
+    const distinctHairStyles = new Set<string>();
+    const distinctBuilds = new Set<string>();
+    const distinctHeights = new Set<number>();
+    for (let i = 0; i < 40; i += 1) {
+      const p = NPC_PERSONAS[i]!;
+      const derived = deriveNpcCharacterAppearance(p.id, p.appearance, p.age);
+      distinctHairStyles.add(derived.hairStyle);
+      distinctBuilds.add(derived.bodyBuild);
+      distinctHeights.add(derived.heightScale);
+      expect(derived.heightScale).toBeGreaterThanOrEqual(0.92);
+      expect(derived.heightScale).toBeLessThanOrEqual(1.08);
+    }
+    expect(distinctHairStyles.size).toBeGreaterThanOrEqual(4);
+    expect(distinctBuilds.size).toBe(3);
+    expect(distinctHeights.size).toBeGreaterThanOrEqual(6);
+
+    const young = deriveNpcCharacterAppearance('senior-test', { ...persona.appearance, hairHex: 0x18181b }, 28);
+    const elder = deriveNpcCharacterAppearance('senior-test', { ...persona.appearance, hairHex: 0x18181b }, 72);
+    const lum = (hex: number) => ((hex >> 16) & 0xff) + ((hex >> 8) & 0xff) + (hex & 0xff);
+    expect(lum(elder.hairHex)).toBeGreaterThan(lum(young.hairHex));
+  });
+
+  it('populates npcAppearance in resident and hospital doctor dialogue sessions', () => {
+    const persona = NPC_PERSONAS[3]!;
+    const session = createDialogueSession('npc_test_3', persona, 10, 42);
+    expect(session.npcAppearance).toEqual(persona.appearance);
+
+    const doctorSession = createHospitalDoctorDialogue('Dr. Teste', 'exhaustion', 0, false);
+    expect(doctorSession.npcAppearance).toEqual(DOCTOR_APPEARANCE);
   });
 });

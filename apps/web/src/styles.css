@@ -2422,3 +2422,135 @@ body,
   margin: 8px 0 4px;
 }
 
+/* --- Painterly Character Portraits (Pillar A) --- */
+.hud-top-left {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hud-portrait-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 2px;
+  border: none;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.42);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  flex-shrink: 0;
+}
+
+.hud-portrait-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.54);
+}
+
+.hud-portrait-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.character-portrait-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9px;
+  background: #0f172a;
+  border: 1.5px solid rgba(203, 213, 225, 0.34);
+  box-shadow:
+    inset 0 0 0 1px rgba(15, 23, 42, 0.65),
+    0 6px 18px rgba(2, 6, 23, 0.42);
+  flex-shrink: 0;
+}
+
+.character-portrait-img,
+.character-portrait-fallback {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
+.portrait-size-sm {
+  border-radius: 9px;
+}
+
+.portrait-size-lg,
+.portrait-size-xl {
+  border-radius: 11px;
+  border-width: 2px;
+}
+
+.portrait-mood-warm {
+  border-color: rgba(251, 191, 36, 0.62);
+}
+
+.portrait-mood-hurt {
+  border-color: rgba(248, 113, 113, 0.8);
+  box-shadow:
+    inset 0 0 0 1px rgba(127, 29, 29, 0.65),
+    0 0 12px rgba(239, 68, 68, 0.34);
+}
+
+.portrait-mood-sick {
+  border-color: rgba(94, 234, 212, 0.62);
+}
+
+.portrait-mood-tense {
+  border-color: rgba(148, 163, 184, 0.68);
+}
+
+.portrait-mood-deceased {
+  border-color: rgba(161, 161, 170, 0.5);
+  filter: grayscale(0.45) contrast(1.06);
+}
+
+.dialogue-portrait-wrap {
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.dialogue-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.memorial-portrait-wrap {
+  flex-shrink: 0;
+}
+
+.death-portrait-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 10px auto 12px;
+}
+
+@media (max-width: 429px) {
+  .hud-top-left {
+    gap: 4px;
+  }
+
+  .clock-pill {
+    padding: 0 7px;
+    gap: 3px;
+    font-size: 0.69rem;
+  }
+
+  .clock-age {
+    display: none;
+  }
+}
+
+

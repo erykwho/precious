@@ -1,4 +1,5 @@
 import { DeathCause, LifeSummary } from '@precious/core';
+import { CharacterPortrait } from './CharacterPortrait';
 
 interface DeathModalProps {
   summary: LifeSummary;
@@ -18,6 +19,18 @@ export function DeathModal({ summary, onStartNewLife }: DeathModalProps) {
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Fim da Vida">
       <div className="modal-card">
         <div className="modal-badge">FIM DA VIDA</div>
+        {summary.appearance && (
+          <div className="death-portrait-wrap">
+            <CharacterPortrait
+              appearance={summary.appearance}
+              ageYears={summary.finalAge}
+              mood="deceased"
+              size="xl"
+              seedKey={summary.seed}
+              alt="Retrato final da vida"
+            />
+          </div>
+        )}
         <h2>Sua história terminou</h2>
         <p className="modal-subtitle">Causa: {CAUSE_LABEL[summary.causeOfDeath]}</p>
 

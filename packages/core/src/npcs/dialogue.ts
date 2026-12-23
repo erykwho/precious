@@ -1,7 +1,7 @@
 import type { WeatherKind } from '../weather/weatherSystem.js';
 import type { CityId } from '../world/types.js';
 import type { NpcActivity } from './npcManager.js';
-import { NpcPersona, NpcProfile } from './personas.js';
+import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
 import {
   DialogueRelationshipSummary,
   NpcRelationshipMemory,
@@ -45,6 +45,7 @@ export interface ActiveDialogue {
   npcOccupation: string;
   npcProfile: NpcProfile;
   npcProfileLabel: string;
+  npcAppearance?: NpcAppearance;
   npcText: string;
   turn: number;
   options: DialogueOption[];
@@ -834,6 +835,7 @@ export function createDialogueSession(
     npcOccupation: persona.occupation,
     npcProfile: persona.profile,
     npcProfileLabel: persona.profileLabel,
+    npcAppearance: { ...persona.appearance },
     npcText,
     turn: 0,
     options: buildOptionsForTurn(0, new Set(), context),
