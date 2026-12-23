@@ -5098,8 +5098,8 @@ export class IsometricRenderer {
 
     const proj = this.projection;
     const zScale = proj.zScale;
-    const topReach = Math.max(18, 54 * zScale);
-    const botReach = Math.max(18, 12 * zScale + 6);
+    const topReach = Math.max(24, 66 * zScale);
+    const botReach = Math.max(20, 14 * zScale + 6);
 
     let closest: NpcSnapshot | null = null;
     let bestDist = Infinity;
@@ -5107,7 +5107,7 @@ export class IsometricRenderer {
     for (const npc of this.lastNpcs) {
       const pos = tileToWorld(npc.x, npc.y, 0, proj);
       const dx = Math.abs(wx - pos.x);
-      if (dx <= 22 && wy >= pos.y - topReach && wy <= pos.y + botReach) {
+      if (dx <= 26 && wy >= pos.y - topReach && wy <= pos.y + botReach) {
         const centerY =
           npc.activity === 'sitting' ? pos.y - 16 * zScale : pos.y - 22 * zScale;
         const d = Math.hypot(wx - pos.x, wy - centerY);
