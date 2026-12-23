@@ -9,6 +9,7 @@ export interface DrivingControlsProps {
   onToggleHeadlights: () => void;
   onHonkHorn: () => void;
   onToggleSeatbelt?: () => void;
+  compactDesktop?: boolean;
 }
 
 type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
@@ -25,6 +26,7 @@ export function DrivingControls({
   onToggleHeadlights,
   onHonkHorn,
   onToggleSeatbelt,
+  compactDesktop = false,
 }: DrivingControlsProps) {
   const activePointersRef = useRef<Map<number, ControlButtonKey>>(new Map());
   const [pressedSet, setPressedSet] = useState<ReadonlySet<ControlButtonKey>>(() => new Set());
@@ -114,6 +116,53 @@ export function DrivingControls({
         : pressedSet.has('handbrake')
           ? 'P'
           : 'N';
+
+  if (compactDesktop) {
+    const fuelPct = Math.round(carFuel);
+    const hpPct = Math.round(carHealth);
+    return (
+      <div
+        className="desktop-driving-telemetry"
+        role="region"
+        aria-label="Painel de direção"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="dt-speed">
+          <span className={`driving-gear gear-${gearLabel.toLowerCase()}`}>{gearLabel}</span>
+          <strong>{speedKmh}</strong>
+          <span className="dt-unit">km/h</span>
+        </div>
+        <div className="dt-sep" />
+        <button
+          type="button"
+          className={`dt-chip ${car.seatbeltFastened ? 'ok' : Math.abs(car.speed) > 2.5 ? 'warn' : ''}`}
+          onClick={() => onToggleSeatbelt?.()}
+          title="Cinto de segurança (B)"
+        >
+          {car.seatbeltFastened ? '🔒 Cinto [B]' : '⚠ Cinto [B]'}
+        </button>
+        <button
+          type="button"
+          className={`dt-chip ${car.headlightsOn ? 'active' : ''}`}
+          onClick={onToggleHeadlights}
+          title="Faróis (L)"
+        >
+          💡 [L]
+        </button>
+        <button
+          type="button"
+          className={`dt-chip ${car.hornTimer > 0 ? 'active' : ''}`}
+          onClick={onHonkHorn}
+          title="Buzina (H)"
+        >
+          📣 [H]
+        </button>
+        <div className="dt-sep" />
+        <span className={`dt-stat ${fuelPct <= 20 ? 'warn' : ''}`}>⛽ {fuelPct}%</span>
+        <span className={`dt-stat ${hpPct <= 35 ? 'warn' : ''}`}>🔧 {hpPct}%</span>
+      </div>
+    );
+  }
 
   return (
     <div

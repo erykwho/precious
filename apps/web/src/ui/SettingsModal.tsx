@@ -1,10 +1,11 @@
 import { DevNeedKey, Needs } from '@precious/core';
 import { APP_VERSION } from '../changelog/changelogData';
-import type { AudioChannel, AudioVolumes } from '../storage/uiPrefsStorage';
+import type { AudioChannel, AudioVolumes, TouchControlsMode } from '../storage/uiPrefsStorage';
 
 interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
+  touchControlsMode?: TouchControlsMode;
   soundEnabled?: boolean;
   audioVolumes?: AudioVolumes;
   devMode: boolean;
@@ -20,6 +21,7 @@ interface SettingsModalProps {
   updatingApp: boolean;
   onToggleMinimap: () => void;
   onToggleLogs: () => void;
+  onChangeTouchControlsMode?: (mode: TouchControlsMode) => void;
   onToggleSound?: () => void;
   onChangeAudioVolume?: (channel: AudioChannel, value: number) => void;
   onToggleDevMode: () => void;
@@ -63,6 +65,7 @@ const DEV_MONEY_PACKS: ReadonlyArray<{ label: string; amount: number }> = [
 export function SettingsModal({
   minimapVisible,
   showLogs,
+  touchControlsMode = 'auto',
   soundEnabled = true,
   audioVolumes,
   devMode,
@@ -78,6 +81,7 @@ export function SettingsModal({
   updatingApp,
   onToggleMinimap,
   onToggleLogs,
+  onChangeTouchControlsMode,
   onToggleSound,
   onChangeAudioVolume,
   onToggleDevMode,
@@ -131,6 +135,23 @@ export function SettingsModal({
               {showLogs ? 'Visível' : 'Oculto'}
             </span>
           </button>
+          {onChangeTouchControlsMode && (
+            <div className="settings-row settings-row-static">
+              <span>🎮 Controles táteis</span>
+              <div className="settings-mode-group" role="group" aria-label="Modo de controles táteis">
+                {(['auto', 'always', 'off'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`settings-mode-btn ${touchControlsMode === m ? 'active' : ''}`}
+                    onClick={() => onChangeTouchControlsMode(m)}
+                  >
+                    {m === 'auto' ? 'Auto' : m === 'always' ? 'Sempre' : 'Oculto'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {onToggleSound && (
             <button type="button" className="settings-row" onClick={onToggleSound}>
               <span>🔊 Áudio Ambiente &amp; Efeitos</span>
