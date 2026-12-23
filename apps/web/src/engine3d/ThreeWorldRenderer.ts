@@ -23,6 +23,7 @@ import { MaterialLibrary3D, createMaterialLibrary3D } from './proceduralTextures
 import {
   BuiltChunkStreetscape,
   buildChunkStreetscape3D,
+  syncBrokenProps3D,
   updateStreetscapeAtmosphere,
 } from './streetscapeBuilder3d';
 import { buildChunkTerrain3D, buildHorizonValley3D } from './terrainBuilder';
@@ -35,6 +36,8 @@ import {
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
 import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
+
+const SKID_POOL_SIZE = 120;
 
 interface CachedChunk3D {
   key: string;
@@ -94,6 +97,12 @@ export class ThreeWorldRenderer {
   private playerFpHands: FirstPersonHandsRig | null = null;
   private playerCarRig: VehicleRig3D | null = null;
   private carCockpitRig: CarCockpitRig3D | null = null;
+
+  private skidMesh: THREE.InstancedMesh | null = null;
+  private skidCursor = 0;
+  private skidDummy = new THREE.Object3D();
+  private skidCooldown = 0;
+  private seenCollisionIds = new Set<number>();
 
   private npcRigs = new Map<string, CharacterRig3D>();
   private trafficRigs = new Map<string, { kind: ParkedVehicleKind; rig: VehicleRig3D }>();
@@ -173,6 +182,29 @@ export class ThreeWorldRenderer {
     const carCockpitRig = createCarCockpitRig3D(matLib);
     playerCarRig.root.add(carCockpitRig.root);
 
+    // Pooled asphalt tire skid/scuff marks
+    const skidGeo = new THREE.PlaneGeometry(0.45, 0.24);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x111317,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_POOL_SIZE);
+    skidMesh.frustumCulled = false;
+    skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < SKID_POOL_SIZE; i += 1) {
+      this.skidDummy.position.set(0, -100, 0);
+      this.skidDummy.scale.set(0, 0, 0);
+      this.skidDummy.updateMatrix();
+      skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    skidMesh.instanceMatrix.needsUpdate = true;
+    scene.add(skidMesh);
+
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -181,6 +213,7 @@ export class ThreeWorldRenderer {
     this.chunkGroup = chunkGroup;
     this.playerCarRig = playerCarRig;
     this.carCockpitRig = carCockpitRig;
+    this.skidMesh = skidMesh;
 
     this.bindEvents(renderer.domElement);
 
@@ -787,6 +820,55 @@ export class ThreeWorldRenderer {
       this.simTime,
       lightsOnFactor,
     );
+
+    syncBrokenProps3D(
+      allStreetscapes,
+      snapshot.brokenProps,
+      this.lighting,
+      this.simTime,
+      paused,
+    );
+
+    // Fire rich proportional shake, micro hit-stop, and spark bursts for each new CollisionFeedbackEvent
+    for (const ev of snapshot.collisionEvents) {
+      if (!this.seenCollisionIds.has(ev.id)) {
+        this.seenCollisionIds.add(ev.id);
+        this.triggerImpactEffect(ev.x, ev.y, Math.min(1.35, ev.magnitude / 6.0));
+      }
+    }
+    if (this.seenCollisionIds.size > 128) {
+      this.seenCollisionIds.clear();
+    }
+
+    // Stamp dark asphalt skid marks behind rear tires during hard braking or lateral drift
+    if (!paused && this.skidMesh && snapshot.car.inCar) {
+      this.skidCooldown -= dt;
+      const skidding =
+        (snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.4) ||
+        Math.abs(snapshot.car.lateralVelocity) > 1.15;
+      if (skidding && this.skidCooldown <= 0) {
+        this.skidCooldown = 0.045;
+        const cosH = Math.cos(snapshot.car.heading);
+        const sinH = Math.sin(snapshot.car.heading);
+        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, 0.03);
+        const rx = -sinH;
+        const rz = cosH;
+        for (const side of [-0.72, 0.72]) {
+          const idx = this.skidCursor;
+          this.skidCursor = (this.skidCursor + 1) % SKID_POOL_SIZE;
+          this.skidDummy.position.set(
+            cPos.x - cosH * 1.3 + rx * side,
+            0.032,
+            cPos.z - sinH * 1.3 + rz * side,
+          );
+          this.skidDummy.rotation.set(0, -snapshot.car.heading, 0);
+          this.skidDummy.scale.set(1, 1, 1);
+          this.skidDummy.updateMatrix();
+          this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
+        }
+        this.skidMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
 
     // Subtle river water UV scrolling
     if (!paused && this.matLib.water.map) {

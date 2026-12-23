@@ -961,7 +961,8 @@ body,
 }
 
 .driving-lights-btn,
-.driving-horn-btn {
+.driving-horn-btn,
+.driving-seatbelt-btn {
   width: 48px;
   height: 48px;
   font-size: 1.05rem;
@@ -3476,6 +3477,38 @@ body,
   box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.65);
   pointer-events: none;
   z-index: 20;
+}
+
+.driving-seatbelt-btn.buckled {
+  background: rgba(22, 101, 52, 0.82);
+  border-color: rgba(74, 222, 128, 0.65);
+}
+
+.driving-seatbelt-btn.unbuckled-warn {
+  background: rgba(180, 83, 9, 0.88);
+  border-color: rgba(251, 191, 36, 0.9);
+  animation: seatbeltPulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes seatbeltPulse {
+  from {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55);
+  }
+  to {
+    transform: scale(1.06);
+    box-shadow: 0 0 12px 2px rgba(251, 191, 36, 0.75);
+  }
+}
+
+.crash-daze-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 28;
+  background: radial-gradient(circle, rgba(220, 38, 38, 0) 40%, rgba(185, 28, 28, 0.42) 100%);
+  backdrop-filter: blur(2px);
+  transition: opacity 0.25s ease-out;
 }
 
 

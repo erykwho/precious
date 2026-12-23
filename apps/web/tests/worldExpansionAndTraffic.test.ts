@@ -95,6 +95,8 @@ describe('M3 World Expansion, Nature & NPC Traffic — Web Renderer & UI', () =>
         surface: 'road',
         controlMode: 'manual',
         inCar: true,
+        seatbeltFastened: false,
+        damageZones: { front: 100, rear: 100, left: 100, right: 100, engine: 100, windshield: 100 },
       };
       const direct = getVehicleLightAnchors(
         'player_sedan',
@@ -178,6 +180,8 @@ describe('M3 World Expansion, Nature & NPC Traffic — Web Renderer & UI', () =>
         surface: 'road',
         controlMode: 'autopilot',
         inCar: false,
+        seatbeltFastened: false,
+        damageZones: { front: 100, rear: 100, left: 100, right: 100, engine: 100, windshield: 100 },
       };
 
       // First draw (unoccupied)

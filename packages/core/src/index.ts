@@ -42,4 +42,5 @@ export * from './events/randomEvents.js';
 export * from './progression/milestones.js';
 export * from './storage/types.js';
 export * from './simulation/worldInteractions.js';
+export * from './simulation/vehicleSimulation.js';
 export * from './simulation/engine.js';

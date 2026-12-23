@@ -501,13 +501,29 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
     ctx.fillStyle = hPct < 0.35 ? '#ef4444' : hPct < 0.6 ? '#f59e0b' : '#22c55e';
     ctx.fillRect(218, 26 + 76 * (1 - hPct), 18, 76 * hPct);
     ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 13px sans-serif';
     ctx.fillText('HP', 227, 118);
 
     // Headlight indicator dot
     ctx.fillStyle = car.headlightsOn ? '#fde047' : '#334155';
     ctx.beginPath();
-    ctx.arc(58, 30, 8, 0, Math.PI * 2);
+    ctx.arc(58, 28, 8, 0, Math.PI * 2);
     ctx.fill();
+
+    // Seatbelt warning icon (red when unbuckled, green when fastened)
+    ctx.fillStyle = car.seatbeltFastened ? '#22c55e' : '#ef4444';
+    ctx.fillRect(184, 18, 24, 14);
+    ctx.fillStyle = '#0b0f17';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText(car.seatbeltFastened ? 'OK' : 'C!', 196, 28);
+
+    // Engine warning lamp when damaged
+    if (car.damageZones.engine < 40) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(142, 18, 34, 14);
+      ctx.fillStyle = '#0b0f17';
+      ctx.fillText('ENG', 159, 28);
+    }
 
     gaugeTex.needsUpdate = true;
   };
@@ -532,8 +548,9 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
         lib.windshieldRainTex.offset.y = -(simTime * 0.22) % 1;
       }
 
-      const dmg = Math.max(0, Math.min(1, 1 - carHealth / 100));
-      crackMat.opacity = dmg > 0.25 ? Math.min(0.92, (dmg - 0.2) * 1.15) : 0.0;
+      // Directional windshield cracks driven by windshield zone integrity
+      const wsDmg = Math.max(0, Math.min(1, 1 - (car.damageZones?.windshield ?? carHealth) / 100));
+      crackMat.opacity = wsDmg > 0.15 ? Math.min(0.95, (wsDmg - 0.12) * 1.25) : 0.0;
     },
     dispose() {
       gaugeTex.dispose();

@@ -6,10 +6,12 @@ import { FoodItemId, InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue } from '../npcs/dialogue.js';
 import { NpcSnapshot } from '../npcs/npcManager.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
+import { CarDamageZone, CarDamageZones } from '../physics/carCondition.js';
+import { ObstacleMaterial } from '../physics/colliders.js';
 import { LifeMilestoneState } from '../progression/milestones.js';
 import { FacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
-import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, TileCoord } from '../world/types.js';
+import { CityId, EdgeSide, ParkedVehicleKind, PoiKind, StreetPropKind, TileCoord } from '../world/types.js';
 import { PlayerAppearance } from './appearance.js';
 
 export interface Needs {
@@ -233,6 +235,34 @@ export interface CarState {
   // M5 Dynamic vehicle state
   headlightsOn: boolean;
   hornTimer: number;
+  // Pillar 2 Realistic collisions & safety
+  seatbeltFastened: boolean;
+  damageZones: CarDamageZones;
+}
+
+export interface BrokenPropRecord {
+  id: string;
+  kind: StreetPropKind;
+  tx: number;
+  ty: number;
+  dirX: number;
+  dirY: number;
+  brokenAtMinute: number;
+}
+
+export interface CollisionFeedbackEvent {
+  id: number;
+  x: number;
+  y: number;
+  normalX: number;
+  normalY: number;
+  magnitude: number;
+  material: ObstacleMaterial;
+  zone: CarDamageZone;
+  brokenPropKind?: StreetPropKind;
+  hitPedestrian?: boolean;
+  hitTraffic?: boolean;
+  ttl: number;
 }
 
 export interface VisibilitySnapshot {
@@ -367,4 +397,12 @@ export interface GameSnapshot {
   hospitalDoctor: HospitalDoctorSnapshot | null;
   /** Life milestones and progression goals evaluated deterministically (INV-BIZ-18) */
   milestones: LifeMilestoneState[];
+  /** Pillar 2: Deformable props knocked down/broken in world */
+  brokenProps: BrokenPropRecord[];
+  /** Pillar 2: Ephemeral crash/impact feedback events for VFX/SFX/shake */
+  collisionEvents: CollisionFeedbackEvent[];
+  /** Pillar 2: Remaining screen daze/concussion timer after severe crash */
+  crashDazeTimer: number;
+  /** Pillar 2: Accumulated unpaid traffic fines */
+  unpaidFines: number;
 }

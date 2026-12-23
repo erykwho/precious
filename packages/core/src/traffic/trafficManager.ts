@@ -4,6 +4,7 @@ import type {
 } from '../entities/types.js';
 import type { ResidentRecord } from '../npcs/population.js';
 import type { DynamicVehicleCollider } from '../physics/collision.js';
+import { getVehicleMass } from '../physics/colliders.js';
 import {
   VEHICLE_MAX_STEER_RAD,
   VEHICLE_WHEELBASE,
@@ -158,6 +159,9 @@ interface InternalTrafficVehicle {
   turnBlendTimer: number;
   blendOffsetX: number;
   blendOffsetY: number;
+  accidentTimer?: number;
+  knockVx?: number;
+  knockVy?: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -520,6 +524,23 @@ export class TrafficManager {
       }
       if (v.deadlockBypassTimer > 0) {
         v.deadlockBypassTimer = Math.max(0, v.deadlockBypassTimer - dt);
+      }
+      if ((v.accidentTimer ?? 0) > 0) {
+        v.accidentTimer = Math.max(0, (v.accidentTimer ?? 0) - dt);
+        const kvx = v.knockVx ?? 0;
+        const kvy = v.knockVy ?? 0;
+        v.x = clamp(v.x + kvx * dt, 1, WORLD_SIZE_TILES - 2);
+        v.y = clamp(v.y + kvy * dt, 1, WORLD_SIZE_TILES - 2);
+        const damp = Math.exp(-3.4 * dt);
+        v.knockVx = kvx * damp;
+        v.knockVy = kvy * damp;
+        v.heading = wrapVehicleAngle(v.heading + v.angularVelocity * dt);
+        v.angularVelocity *= Math.exp(-4.0 * dt);
+        v.vx = v.knockVx;
+        v.vy = v.knockVy;
+        v.speed = 0;
+        v.brakeLightsOn = true;
+        continue;
       }
 
       const sample = this.sampleScratch;
@@ -1237,8 +1258,11 @@ export class TrafficManager {
     const len = this.vehicles.length;
     for (let i = 0; i < len; i += 1) {
       const v = this.vehicles[i]!;
+      const mass = getVehicleMass(v.kind);
       const slot = this.dynamicCollidersScratch[i];
       if (slot) {
+        slot.id = v.id;
+        slot.mass = mass;
         slot.x = v.x;
         slot.y = v.y;
         slot.heading = v.heading;
@@ -1246,6 +1270,8 @@ export class TrafficManager {
         slot.vy = v.vy;
       } else {
         this.dynamicCollidersScratch.push({
+          id: v.id,
+          mass,
           x: v.x,
           y: v.y,
           heading: v.heading,
@@ -1256,6 +1282,26 @@ export class TrafficManager {
     }
     this.dynamicCollidersScratch.length = len;
     return this.dynamicCollidersScratch;
+  }
+
+  /**
+   * Applies real rigid-body momentum transfer and brief hazard stop to a struck traffic vehicle.
+   */
+  public applyCollisionImpulse(
+    vehicleId: string,
+    dvx: number,
+    dvy: number,
+    dOmega: number,
+  ): boolean {
+    const v = this.vehicles.find((item) => item.id === vehicleId);
+    if (!v) return false;
+    v.knockVx = clamp((v.knockVx ?? v.vx) + dvx, -9, 9);
+    v.knockVy = clamp((v.knockVy ?? v.vy) + dvy, -9, 9);
+    v.angularVelocity = clamp(v.angularVelocity + dOmega, -3.5, 3.5);
+    v.accidentTimer = Math.max(v.accidentTimer ?? 0, 4.5);
+    v.brakeLightsOn = true;
+    v.speed = 0;
+    return true;
   }
 
   public getActiveCountByCity(): Record<CityId, number> {

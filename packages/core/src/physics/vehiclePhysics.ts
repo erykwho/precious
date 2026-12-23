@@ -8,12 +8,20 @@ import type { WeatherState } from '../weather/weatherSystem.js';
 import type { WorldMap } from '../world/chunkGenerator.js';
 import { TileCoord, TileKind, WORLD_SIZE_TILES } from '../world/types.js';
 import {
+  BrokenPropHit,
+  DynamicTrafficImpulse,
   DynamicVehicleCollider,
+  VehicleCollisionEventData,
   isVehicleBlockedTile,
   resolveVehicleDynamicVehicleCollision,
   resolveVehicleWorldCollision,
 } from './collision.js';
-import { getCarConditionModifiers } from './carCondition.js';
+import {
+  computeSteeringAlignmentPull,
+  createDefaultCarDamageZones,
+  getCarConditionModifiers,
+  isEngineSputtering,
+} from './carCondition.js';
 
 export const VEHICLE_PHYSICS_MAX_SUBSTEP = 1 / 60;
 export const VEHICLE_MAX_SUBSTEPS = 16;
@@ -51,12 +59,17 @@ export interface VehicleStepContext {
   input: VehicleControlInput;
   maxForwardSpeedOverride?: number;
   dynamicVehicles?: ReadonlyArray<DynamicVehicleCollider>;
+  brokenPropIds?: ReadonlySet<string>;
+  simSeconds?: number;
 }
 
 export interface VehicleStepResult {
   distanceTraveled: number;
   collided: boolean;
   impactSpeed: number;
+  events?: VehicleCollisionEventData[];
+  brokenProps?: BrokenPropHit[];
+  trafficImpulses?: DynamicTrafficImpulse[];
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -225,6 +238,8 @@ export function createDefaultCarState(
     controlMode: 'autopilot',
     headlightsOn: false,
     hornTimer: 0,
+    seatbeltFastened: false,
+    damageZones: createDefaultCarDamageZones(),
   };
 }
 
@@ -253,6 +268,10 @@ export function stepVehiclePhysics(
   let totalDistance = 0;
   let anyCollided = false;
   let maxImpact = 0;
+  const events: VehicleCollisionEventData[] = [];
+  const brokenProps: BrokenPropHit[] = [];
+  const trafficImpulses: DynamicTrafficImpulse[] = [];
+  const simSeconds = ctx.simSeconds ?? 0;
 
   for (let i = 0; i < substeps; i += 1) {
     const sampleTx = clamp(Math.round(car.x), 0, WORLD_SIZE_TILES - 1);
@@ -261,13 +280,15 @@ export function stepVehiclePhysics(
     const traction = getVehicleTraction(car.surface, ctx.weather);
 
     const cond = getCarConditionModifiers(ctx.carHealth ?? 100);
-    const canEngineDrive = ctx.hasFuel && cond.canDrive;
+    const sputtering = isEngineSputtering(car.damageZones, simSeconds + i * h);
+    const canEngineDrive = ctx.hasFuel && cond.canDrive && !sputtering;
+    const alignPull = computeSteeringAlignmentPull(car.damageZones);
 
-    // 1. Steering angle with speed-sensitive damping (manual mode) & self-centering
+    // 1. Steering angle with speed-sensitive damping (manual mode), alignment pull & self-centering
     const speedFactor =
       car.controlMode === 'manual' ? 1 / (1 + Math.abs(car.speed) * 0.065) : 1.0;
-    const targetSteer = input.steer * VEHICLE_MAX_STEER_RAD * speedFactor;
-    if (Math.abs(input.steer) < 0.05) {
+    const targetSteer = clamp(input.steer * VEHICLE_MAX_STEER_RAD * speedFactor + alignPull * (Math.abs(car.speed) > 0.4 ? 1 : 0), -VEHICLE_MAX_STEER_RAD, VEHICLE_MAX_STEER_RAD);
+    if (Math.abs(input.steer) < 0.05 && Math.abs(alignPull) < 0.01) {
       const maxReturn = VEHICLE_STEER_RETURN_RATE * cond.steerResponseMult * h;
       if (Math.abs(car.steeringAngle) <= maxReturn) {
         car.steeringAngle = 0;
@@ -385,12 +406,18 @@ export function stepVehiclePhysics(
     car.x += car.vx * h;
     car.y += car.vy * h;
 
-    // 5. Dual-circle collision resolution (world + dynamic NPC traffic vehicles)
-    const col = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h);
+    // 5. Rigid-body dual-circle collision resolution (world + deformable props + dynamic NPC traffic)
+    const col = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h, ctx.brokenPropIds);
     if (col.collided) {
       anyCollided = true;
       if (col.impactSpeed > maxImpact) {
         maxImpact = col.impactSpeed;
+      }
+      if (col.event) {
+        events.push(col.event);
+      }
+      if (col.brokenProps) {
+        for (const bp of col.brokenProps) brokenProps.push(bp);
       }
     }
     if (ctx.dynamicVehicles && ctx.dynamicVehicles.length > 0) {
@@ -400,10 +427,18 @@ export function stepVehiclePhysics(
         if (dynCol.impactSpeed > maxImpact) {
           maxImpact = dynCol.impactSpeed;
         }
-        // Ensure dynamic push-out never pushes the car into a solid wall/building
-        const postWorldCol = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h);
+        if (dynCol.event) {
+          events.push(dynCol.event);
+        }
+        if (dynCol.trafficImpulses) {
+          for (const imp of dynCol.trafficImpulses) trafficImpulses.push(imp);
+        }
+        const postWorldCol = resolveVehicleWorldCollision(car, prevX, prevY, ctx.world, h, ctx.brokenPropIds);
         if (postWorldCol.collided && postWorldCol.impactSpeed > maxImpact) {
           maxImpact = postWorldCol.impactSpeed;
+        }
+        if (postWorldCol.brokenProps) {
+          for (const bp of postWorldCol.brokenProps) brokenProps.push(bp);
         }
       }
     }
@@ -434,6 +469,9 @@ export function stepVehiclePhysics(
     distanceTraveled: totalDistance,
     collided: anyCollided,
     impactSpeed: maxImpact,
+    events: events.length > 0 ? events : undefined,
+    brokenProps: brokenProps.length > 0 ? brokenProps : undefined,
+    trafficImpulses: trafficImpulses.length > 0 ? trafficImpulses : undefined,
   };
 }
 

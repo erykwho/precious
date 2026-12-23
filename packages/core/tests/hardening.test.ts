@@ -118,7 +118,8 @@ describe('Tier 5 Adversarial Hardening (M6)', () => {
     }
     expect(engine.getSnapshot().car.inCar).toBe(true);
 
-    // Accelerate to speed and keep stepping until hostile_stranger triggers
+    // Fasten seatbelt and accelerate until hostile_stranger triggers mid-drive
+    engine.toggleCarSeatbelt();
     engine.setVehicleControls({ throttle: 1, brake: 0, steer: 0, handbrake: false });
     let triggered = false;
     for (let i = 0; i < 900; i += 1) {

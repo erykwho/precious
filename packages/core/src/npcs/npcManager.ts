@@ -725,6 +725,118 @@ export class NpcManager {
     };
   }
 
+  /**
+   * Resolves a moving vehicle striking an active outdoor NPC pedestrian.
+   * Knocks NPC back, reduces health / incapacitates on heavy hit, and panics witnesses within 10 tiles.
+   */
+  public applyVehiclePedestrianHit(
+    carX: number,
+    carY: number,
+    carVx: number,
+    carVy: number,
+    carSpeed: number,
+  ): PlayerMeleeAttackOutcome | null {
+    const absSpeed = Math.abs(carSpeed);
+    if (absSpeed < 1.6) {
+      return null;
+    }
+
+    let hitNpc: InternalNpc | null = null;
+    let bestDistSq = 0.95 * 0.95;
+    for (const npc of this.npcs.values()) {
+      if (npc.activity === 'at_home' || npc.combatState === 'incapacitated') {
+        continue;
+      }
+      if (npc.alertTimer > 1.2) {
+        // Brief per-NPC hit cooldown so a single bump does not trigger every substep
+        continue;
+      }
+      const dx = npc.x - carX;
+      const dy = npc.y - carY;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        hitNpc = npc;
+      }
+    }
+
+    if (!hitNpc) {
+      return null;
+    }
+
+    const damage = Math.min(100, Math.round(absSpeed * 14));
+    hitNpc.health = Math.max(0, hitNpc.health - damage);
+    const vLen = Math.hypot(carVx, carVy) || 1;
+    hitNpc.x += (carVx / vLen) * 0.65;
+    hitNpc.y += (carVy / vLen) * 0.65;
+    hitNpc.tileX = Math.floor(hitNpc.x);
+    hitNpc.tileY = Math.floor(hitNpc.y);
+    hitNpc.path = [];
+    hitNpc.pendingDest = null;
+    hitNpc.seatFacing = undefined;
+    hitNpc.alertTimer = 4.0;
+    hitNpc.alertSourceX = carX;
+    hitNpc.alertSourceY = carY;
+
+    if (hitNpc.health <= 0 || damage >= 45) {
+      hitNpc.health = 0;
+      hitNpc.combatState = 'incapacitated';
+      hitNpc.combatTimer = 0;
+      hitNpc.activity = 'idle';
+      hitNpc.locomotion.vx = 0;
+      hitNpc.locomotion.vy = 0;
+      hitNpc.locomotion.speed = 0;
+    } else {
+      hitNpc.combatState = 'fleeing';
+      hitNpc.combatTimer = 16;
+      hitNpc.activity = 'walking';
+    }
+
+    const witnesses: WitnessNpcInfo[] = [];
+    for (const other of this.npcs.values()) {
+      if (other.id === hitNpc.id || other.activity === 'at_home' || other.combatState === 'incapacitated') {
+        continue;
+      }
+      const dist = Math.hypot(other.x - hitNpc.x, other.y - hitNpc.y);
+      if (dist <= 10) {
+        if (other.combatState === 'calm') {
+          other.combatState = 'fleeing';
+          other.combatTimer = 14;
+          other.path = [];
+          other.pendingDest = null;
+          other.seatFacing = undefined;
+          other.activity = 'walking';
+        }
+        other.alertTimer = 4;
+        other.alertSourceX = carX;
+        other.alertSourceY = carY;
+        witnesses.push({
+          id: other.id,
+          personaId: other.persona.id,
+          name: other.persona.name,
+          occupation: other.persona.occupation,
+          profile: other.persona.profile,
+        });
+      }
+    }
+
+    return {
+      target: {
+        id: hitNpc.id,
+        personaId: hitNpc.persona.id,
+        name: hitNpc.persona.name,
+        occupation: hitNpc.persona.occupation,
+        profile: hitNpc.persona.profile,
+      },
+      remainingHealth: hitNpc.health,
+      incapacitated: hitNpc.combatState === 'incapacitated',
+      reaction: hitNpc.combatState,
+      x: hitNpc.x,
+      y: hitNpc.y,
+      witnesses,
+    };
+  }
+
   public step(
     world: WorldMap,
     effectiveDt: number,

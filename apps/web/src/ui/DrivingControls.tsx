@@ -8,6 +8,7 @@ export interface DrivingControlsProps {
   onControlsChange: (input: Partial<VehicleControlInput>) => void;
   onToggleHeadlights: () => void;
   onHonkHorn: () => void;
+  onToggleSeatbelt?: () => void;
 }
 
 type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
@@ -23,6 +24,7 @@ export function DrivingControls({
   onControlsChange,
   onToggleHeadlights,
   onHonkHorn,
+  onToggleSeatbelt,
 }: DrivingControlsProps) {
   const activePointersRef = useRef<Map<number, ControlButtonKey>>(new Map());
   const [pressedSet, setPressedSet] = useState<ReadonlySet<ControlButtonKey>>(() => new Set());
@@ -151,6 +153,34 @@ export function DrivingControls({
           <span className="driving-kmh">{speedKmh} km/h</span>
         </div>
         <div className="driving-utility-row">
+          {onToggleSeatbelt && (
+            <button
+              type="button"
+              className={`driving-btn driving-seatbelt-btn ${
+                car.seatbeltFastened
+                  ? 'buckled active'
+                  : Math.abs(car.speed) > 2.5
+                    ? 'unbuckled-warn'
+                    : ''
+              }`}
+              aria-label={car.seatbeltFastened ? 'Desafivelar cinto' : 'Colocar cinto de segurança'}
+              aria-pressed={car.seatbeltFastened}
+              title="Cinto de segurança (B)"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleSeatbelt();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onToggleSeatbelt();
+                }
+              }}
+            >
+              {car.seatbeltFastened ? '🔒' : '⚠'}
+            </button>
+          )}
           <button
             type="button"
             className={`driving-btn driving-lights-btn ${car.headlightsOn ? 'active' : ''}`}

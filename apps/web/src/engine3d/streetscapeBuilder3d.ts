@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BrokenPropRecord,
   CardinalFacing,
   Chunk,
   StreetProp,
@@ -7,6 +8,7 @@ import {
   getStreetPropCollider,
   getTrafficLightPhase,
 } from '@precious/core';
+import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 
 function facingToYaw(facing: CardinalFacing): number {
@@ -43,6 +45,7 @@ export interface BuiltChunkStreetscape {
   streetLights: StreetLightAnchor[];
   trafficLights: TrafficLightEntry[];
   waterJets: THREE.Mesh[];
+  propMeshMap: Map<string, THREE.Object3D>;
 }
 
 function makeStandardMat(color: number, roughness = 0.78, metalness = 0.05): THREE.MeshStandardMaterial {
@@ -55,15 +58,55 @@ export function buildChunkStreetscape3D(chunk: Chunk): BuiltChunkStreetscape {
   const streetLights: StreetLightAnchor[] = [];
   const trafficLights: TrafficLightEntry[] = [];
   const waterJets: THREE.Mesh[] = [];
+  const propMeshMap = new Map<string, THREE.Object3D>();
 
   for (const prop of chunk.streetProps) {
     const built = buildPropMesh(prop, swayTrees, streetLights, trafficLights, waterJets);
     if (built) {
+      built.userData.propId = prop.id;
+      built.userData.propKind = prop.kind;
+      propMeshMap.set(prop.id, built);
       group.add(built);
     }
   }
 
-  return { group, swayTrees, streetLights, trafficLights, waterJets };
+  return { group, swayTrees, streetLights, trafficLights, waterJets, propMeshMap };
+}
+
+export function syncBrokenProps3D(
+  streetscapes: BuiltChunkStreetscape[],
+  brokenProps: ReadonlyArray<BrokenPropRecord>,
+  lighting: LightingAtmosphere3D,
+  simTime: number,
+  paused: boolean,
+): void {
+  if (brokenProps.length === 0) return;
+  for (const bp of brokenProps) {
+    for (const s of streetscapes) {
+      const mesh = s.propMeshMap.get(bp.id);
+      if (mesh && !mesh.userData.knockedDown) {
+        mesh.userData.knockedDown = true;
+        mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+        mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+        mesh.position.y = 0.22;
+      }
+    }
+    // Animated blue/white water geyser bursting from broken fire hydrant
+    if (!paused && bp.kind === 'fire_hydrant') {
+      const p = tileToWorld3D(bp.tx, bp.ty, 0.45);
+      lighting.spawnParticle(
+        p.x + Math.sin(simTime * 19) * 0.12,
+        p.y,
+        p.z + Math.cos(simTime * 23) * 0.12,
+        Math.sin(simTime * 31) * 1.1,
+        4.6 + Math.abs(Math.sin(simTime * 13)) * 1.8,
+        Math.cos(simTime * 27) * 1.1,
+        0.75,
+        0.65,
+        'dust',
+      );
+    }
+  }
 }
 
 function buildPropMesh(
