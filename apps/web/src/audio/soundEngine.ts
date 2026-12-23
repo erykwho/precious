@@ -285,14 +285,21 @@ export class ProceduralSoundEngine {
       this.breezeFilter.frequency.setTargetAtTime(targetFreq, now, 0.4);
     }
 
-    // 3. Continuous vehicle engine synth
+    // 3. Continuous vehicle engine synth (with damaged-engine sputter below 35%)
     if (this.engineOsc && this.engineFilter && this.engineGain) {
-      const engineRunning = !isPaused && snapshot.car.inCar && snapshot.carFuel > 0;
+      const engineRunning = !isPaused && snapshot.car.inCar && snapshot.carFuel > 0 && snapshot.carHealth > 0;
       const absSpeed = Math.abs(snapshot.car.speed);
-      const targetGain = engineRunning ? Math.min(0.11, 0.042 + absSpeed * 0.008) : 0;
-      const targetFreq = 44 + Math.min(72, absSpeed * 8.2);
+      const engineHp = snapshot.car.damageZones?.engine ?? snapshot.carHealth;
+      const sputter =
+        engineRunning && engineHp < 35
+          ? Math.sin(now * 23) * Math.sin(now * 7.3) > 0.35
+            ? 0.25
+            : 1.0
+          : 1.0;
+      const targetGain = engineRunning ? Math.min(0.11, 0.042 + absSpeed * 0.008) * sputter : 0;
+      const targetFreq = (44 + Math.min(72, absSpeed * 8.2)) * (sputter < 1 ? 0.72 : 1.0);
       const targetCutoff = 140 + Math.min(420, absSpeed * 42);
-      this.engineGain.gain.setTargetAtTime(targetGain, now, 0.12);
+      this.engineGain.gain.setTargetAtTime(targetGain, now, sputter < 1 ? 0.04 : 0.12);
       this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
       this.engineFilter.frequency.setTargetAtTime(targetCutoff, now, 0.1);
     }
@@ -307,8 +314,13 @@ export class ProceduralSoundEngine {
     }
     this.lastInCar = snapshot.car.inCar;
 
-    // 5. Tire brake screech burst at speed
-    const brakeActive = snapshot.car.inCar && snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.6;
+    // 5. Tire brake/cornering skid burst scaled by speed & wetness
+    const hardCorner =
+      Math.abs(snapshot.car.lateralVelocity) > (isRaining ? 1.4 : 2.1) &&
+      Math.abs(snapshot.car.speed) > 3.2;
+    const brakeActive =
+      snapshot.car.inCar &&
+      ((snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.6) || hardCorner);
     if (brakeActive && !this.lastBrakeActive) {
       this.playBrakeScreech();
     }

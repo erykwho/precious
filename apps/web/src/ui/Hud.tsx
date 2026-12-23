@@ -39,7 +39,9 @@ interface HudProps {
   onResetCameraView: () => void;
   onOpenWorldMap: () => void;
   onOpenInventory: () => void;
+  onOpenCareerHub?: (tab?: 'career' | 'deliveries' | 'upgrades') => void;
   onOpenSettings: () => void;
+  hideCarTelemetry?: boolean;
 }
 
 const ATTENTION_THRESHOLD = 50;
@@ -158,7 +160,9 @@ export function Hud({
   onResetCameraView,
   onOpenWorldMap,
   onOpenInventory,
+  onOpenCareerHub,
   onOpenSettings,
+  hideCarTelemetry = false,
 }: HudProps) {
   const { clock, player, car, speed, logs, carFuel, currentContainingCityId, cityPopulations } = snapshot;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
@@ -214,7 +218,7 @@ export function Hud({
               ? 'warm'
               : 'neutral';
 
-  const showCarTelemetry = car.inCar && cameraMode !== 'first_person';
+  const showCarTelemetry = !hideCarTelemetry && car.inCar && cameraMode !== 'first_person';
   const fuelPct = Math.max(0, Math.min(100, Math.round(carFuel ?? 100)));
   const fuelSeverity = fuelPct <= 15 ? 'critical' : fuelPct <= 30 ? 'low' : '';
   const carHealthPct = Math.max(0, Math.min(100, Math.round(snapshot.carHealth ?? 100)));
@@ -255,26 +259,76 @@ export function Hud({
               alt="Seu retrato"
             />
           </button>
-          <div
-            className="clock-pill"
-            aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
-          >
-            <span
-              className={`weather-badge weather-${weatherKind}`}
-              role="img"
-              aria-label={`Clima: ${weatherInfo.label}`}
-              title={`Clima: ${weatherInfo.label}`}
+          <div className="hud-top-left-stack">
+            <div
+              className="clock-pill"
+              aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
             >
-              {weatherInfo.icon}
-            </span>
-            <span className="clock-time">{formatClockTime(clock)}</span>
-            <span className="clock-sep">·</span>
-            <span className="clock-day">D{clock.day}</span>
-            <span className="clock-age">{clock.ageYears}a</span>
-            <span className="clock-sep">·</span>
-            <span className="money-badge" title={`$${exactMoney}`}>
-              {formatCompactMoney(player.needs.money)}
-            </span>
+              <span
+                className={`weather-badge weather-${weatherKind}`}
+                role="img"
+                aria-label={`Clima: ${weatherInfo.label}`}
+                title={`Clima: ${weatherInfo.label}`}
+              >
+                {weatherInfo.icon}
+              </span>
+              <span className="clock-time">{formatClockTime(clock)}</span>
+              <span className="clock-sep">·</span>
+              <span className="clock-day">D{clock.day}</span>
+              <span className="clock-age">{clock.ageYears}a</span>
+              <span className="clock-sep">·</span>
+              <span className="money-badge" title={`$${exactMoney}`}>
+                {formatCompactMoney(player.needs.money)}
+              </span>
+            </div>
+            <div className="hud-vital-strip" aria-label="Sinais vitais">
+              <div
+                className={`hud-vital-bar hp ${player.needs.health <= 25 ? 'crit' : ''}`}
+                title={`Saúde: ${Math.round(player.needs.health)}%`}
+              >
+                <span style={{ width: `${Math.max(4, Math.min(100, Math.round(player.needs.health)))}%` }} />
+              </div>
+              <div
+                className={`hud-vital-bar en ${player.needs.energy <= 25 ? 'crit' : ''}`}
+                title={`Energia: ${Math.round(player.needs.energy)}%`}
+              >
+                <span style={{ width: `${Math.max(4, Math.min(100, Math.round(player.needs.energy)))}%` }} />
+              </div>
+              <div
+                className={`hud-vital-bar hu ${player.needs.hunger <= 25 ? 'crit' : ''}`}
+                title={`Fome: ${Math.round(player.needs.hunger)}%`}
+              >
+                <span style={{ width: `${Math.max(4, Math.min(100, Math.round(player.needs.hunger)))}%` }} />
+              </div>
+            </div>
+            {(snapshot.unpaidFines > 0 || snapshot.activeDelivery) && (
+              <div
+                className={`hud-status-chips ${
+                  !car.inCar && cameraMode === 'isometric' ? 'iso-offset' : ''
+                }`}
+              >
+                {snapshot.unpaidFines > 0 && (
+                  <button
+                    type="button"
+                    className="hud-alert-chip fine"
+                    onClick={() => onOpenCareerHub?.('upgrades')}
+                    title="Abrir Central para quitar multas"
+                  >
+                    🚨 Multas ${snapshot.unpaidFines}
+                  </button>
+                )}
+                {snapshot.activeDelivery && (
+                  <button
+                    type="button"
+                    className="hud-alert-chip delivery"
+                    onClick={() => onOpenCareerHub?.('deliveries')}
+                    title={`Entrega até ${snapshot.activeDelivery.toName}`}
+                  >
+                    📦 {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -433,7 +487,7 @@ export function Hud({
         onOpenWorldMap={onOpenWorldMap}
       />
 
-      <div className="hud-bottom-center">
+      <div className={`hud-bottom-center ${hideCarTelemetry && car.inCar ? 'desktop-driving' : ''}`}>
         {storageWarning && (
           <div className="storage-warning-banner" role="alert">
             <span>{storageWarning}</span>
@@ -547,6 +601,19 @@ export function Hud({
         >
           🚗
         </button>
+        {onOpenCareerHub && (
+          <button
+            type="button"
+            className="dock-btn"
+            disabled={eventLocked}
+            onClick={() => onOpenCareerHub('career')}
+            aria-label="Abrir carreira, entregas e melhorias"
+            title="Carreira & Vida (J)"
+          >
+            💼
+            {snapshot.activeDelivery && <span className="dock-badge">•</span>}
+          </button>
+        )}
         <button
           type="button"
           className="dock-btn"

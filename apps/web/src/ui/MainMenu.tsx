@@ -111,7 +111,7 @@ export function MainMenu({
                   <span>⚙ Ajustes</span>
                 </button>
                 <button type="button" className="main-menu-ghost-btn" onClick={onOpenChangelog}>
-                  <span>📜 v{APP_VERSION}</span>
+                  <span>📜 Novidades</span>
                 </button>
               </div>
             </div>

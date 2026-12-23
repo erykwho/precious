@@ -668,6 +668,7 @@ export class ThreeWorldRenderer {
         hasDriver: snapshot.car.inCar,
         hideRoofForCockpit: isFpCar,
         carHealth: snapshot.carHealth,
+        frontHealth: snapshot.car.damageZones?.front,
       });
 
       // Emit hood smoke when damaged (< 55% carHealth)

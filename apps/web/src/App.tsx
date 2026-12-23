@@ -6,33 +6,40 @@ import {
   GameEngine,
   GameSnapshot,
   GameSpeed,
+  HomeUpgradeId,
   LifeMilestoneState,
   LifeSummary,
   TileKind,
   VehicleControlInput,
+  VehicleTierId,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import type { CameraMode } from './engine3d/types';
 import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engine/isoMath';
+import { useKeyboardControls } from './hooks/useKeyboardControls';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import {
   AudioChannel,
   AudioVolumes,
+  TouchControlsMode,
   loadAudioVolumes,
   loadCameraModePrefs,
   loadOnboardingDismissed,
+  loadTouchControlsMode,
   loadUiPref,
   saveAudioVolume,
   saveCameraModePrefs,
   saveOnboardingDismissed,
+  saveTouchControlsMode,
   saveUiPref,
 } from './storage/uiPrefsStorage';
 import {
   ActivityTransitionOverlay,
   ActivityTransitionView,
 } from './ui/ActivityTransitionOverlay';
+import type { CareerHubTab } from './ui/CareerHubModal';
 import { ContextActionBar } from './ui/ContextActionBar';
 import { DeathModal } from './ui/DeathModal';
 import { DialogueModal } from './ui/DialogueModal';
@@ -47,6 +54,9 @@ import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { OnboardingCard } from './ui/OnboardingCard';
 import { VirtualJoystick } from './ui/VirtualJoystick';
 
+const CareerHubModal = lazy(() =>
+  import('./ui/CareerHubModal').then((m) => ({ default: m.CareerHubModal })),
+);
 const ChangelogModal = lazy(() =>
   import('./ui/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
 );
@@ -90,6 +100,34 @@ export function App() {
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [worldMapOpen, setWorldMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [careerHubOpen, setCareerHubOpen] = useState(false);
+  const [careerHubTab, setCareerHubTab] = useState<CareerHubTab>('career');
+  const [touchControlsMode, setTouchControlsMode] = useState<TouchControlsMode>(() =>
+    loadTouchControlsMode(),
+  );
+  const [isTouchLayout, setIsTouchLayout] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return coarse || window.innerWidth <= 768;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    const sync = () => {
+      setIsTouchLayout(Boolean(mq?.matches) || window.innerWidth <= 768);
+    };
+    sync();
+    mq?.addEventListener?.('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq?.removeEventListener?.('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
+  const showTouchOverlay =
+    touchControlsMode === 'always' || (touchControlsMode === 'auto' && isTouchLayout);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
@@ -1073,8 +1111,82 @@ export function App() {
     storage,
   ]);
 
+  const handleChangeTouchControlsMode = useCallback((mode: TouchControlsMode) => {
+    setTouchControlsMode(mode);
+    saveTouchControlsMode(mode);
+  }, []);
+
+  const handleOpenCareerHub = useCallback((tab: CareerHubTab = 'career') => {
+    soundEngineRef.current?.playUiOpen();
+    setCareerHubTab(tab);
+    setCareerHubOpen(true);
+  }, []);
+
+  const handleAcceptDelivery = useCallback(
+    (contractId: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (engine.acceptDeliveryContract(contractId)) {
+        soundEngineRef.current?.playUiClick();
+        publishSnapshot(engine.getSnapshot());
+      }
+    },
+    [publishSnapshot],
+  );
+
+  const handleCancelDelivery = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.cancelDeliveryContract()) {
+      publishSnapshot(engine.getSnapshot());
+    }
+  }, [publishSnapshot]);
+
+  const handleBuyVehicleTier = useCallback(
+    (tierId: VehicleTierId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (engine.buyVehicleTier(tierId)) {
+        soundEngineRef.current?.playPurchase();
+        publishSnapshot(engine.getSnapshot());
+      }
+    },
+    [publishSnapshot],
+  );
+
+  const handleBuyHomeUpgrade = useCallback(
+    (upgradeId: HomeUpgradeId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (engine.buyHomeUpgrade(upgradeId)) {
+        soundEngineRef.current?.playPurchase();
+        publishSnapshot(engine.getSnapshot());
+      }
+    },
+    [publishSnapshot],
+  );
+
+  const handleToggleInsurance = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.toggleCarInsurance()) {
+      soundEngineRef.current?.playUiClick();
+      publishSnapshot(engine.getSnapshot());
+    }
+  }, [publishSnapshot]);
+
+  const handlePayFines = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.payTrafficFines()) {
+      soundEngineRef.current?.playUiClick();
+      publishSnapshot(engine.getSnapshot());
+    }
+  }, [publishSnapshot]);
+
   const anyGameplayModalOpen =
     settingsOpen ||
+    careerHubOpen ||
     inventoryOpen ||
     relationshipsOpen ||
     milestonesOpen ||
@@ -1132,6 +1244,11 @@ export function App() {
         setRelationshipsOpen(false);
         return;
       }
+      if (careerHubOpen) {
+        e.preventDefault();
+        setCareerHubOpen(false);
+        return;
+      }
       if (inventoryOpen) {
         e.preventDefault();
         setInventoryOpen(false);
@@ -1179,6 +1296,7 @@ export function App() {
     memorialOpen,
     milestonesOpen,
     relationshipsOpen,
+    careerHubOpen,
     inventoryOpen,
     settingsOpen,
     activityTransition?.phase,
@@ -1188,173 +1306,27 @@ export function App() {
     dismissActivityTransition,
   ]);
 
-  // Optional desktop keyboard controls:
-  // WASD/Arrows (screen-relative on foot, car-relative driving), Shift sprint, Space handbrake,
-  // E enter/exit car, L lights, H horn, Z/X (,/.) yaw, R/F (PageUp/PageDown) pitch, Home/0 reset view.
-  useEffect(() => {
-    const clearAllInputs = () => {
-      pressedKeysRef.current.clear();
-      const engine = engineRef.current;
-      if (engine) {
-        engine.setVehicleControls({ throttle: 0, brake: 0, steer: 0, handbrake: false });
-        engine.setPlayerMoveVector(0, 0, false);
+  const handleToggleCareerHub = useCallback(() => {
+    setCareerHubOpen((prev) => {
+      if (!prev) {
+        soundEngineRef.current?.playUiOpen();
       }
-    };
+      return !prev;
+    });
+  }, []);
 
-    if (anyModalOpen) {
-      clearAllInputs();
-      return;
-    }
-
-    const dispatchFromKeys = () => {
-      const engine = engineRef.current;
-      if (!engine || !engine.isAlive()) {
-        return;
-      }
-      const keys = pressedKeysRef.current;
-
-      const up = keys.has('KeyW') || keys.has('ArrowUp');
-      const down = keys.has('KeyS') || keys.has('ArrowDown');
-      const left = keys.has('KeyA') || keys.has('ArrowLeft');
-      const right = keys.has('KeyD') || keys.has('ArrowRight');
-
-      if (engine.isInCar()) {
-        engine.setPlayerMoveVector(0, 0, false);
-        engine.setVehicleControls({
-          throttle: up ? 1 : 0,
-          brake: down ? 1 : 0,
-          steer: (right ? 1 : 0) - (left ? 1 : 0),
-          handbrake: keys.has('Space'),
-        });
-      } else {
-        const sx = (right ? 1 : 0) - (left ? 1 : 0);
-        const sy = (down ? 1 : 0) - (up ? 1 : 0);
-        if (sx === 0 && sy === 0) {
-          engine.setPlayerMoveVector(0, 0, false);
-        } else {
-          // Project screen-space WASD/Arrow vector into world tile space aligned with camera yaw
-          const dir = rendererRef.current
-            ? rendererRef.current.screenVectorToWorld(sx, sy)
-            : screenVectorToTileDirection(sx, sy);
-          const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-          engine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
-        }
-      }
-    };
-
-    const isEditableTarget = (target: EventTarget | null): boolean => {
-      if (!(target instanceof HTMLElement)) {
-        return false;
-      }
-      const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        return;
-      }
-      if (isEditableTarget(e.target)) {
-        return;
-      }
-      if (e.code === 'KeyE' && !e.repeat) {
-        e.preventDefault();
-        clearAllInputs();
-        handleToggleCar();
-        return;
-      }
-      if (e.code === 'KeyL' && !e.repeat) {
-        if (engineRef.current?.isInCar()) {
-          e.preventDefault();
-          handleToggleCarHeadlights();
-        }
-        return;
-      }
-      if (e.code === 'KeyH' && !e.repeat) {
-        if (engineRef.current?.isInCar()) {
-          e.preventDefault();
-          handleHonkCarHorn();
-        }
-        return;
-      }
-      if (e.code === 'KeyB' && !e.repeat) {
-        if (engineRef.current?.isInCar()) {
-          e.preventDefault();
-          handleToggleCarSeatbelt();
-        }
-        return;
-      }
-      if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
-        e.preventDefault();
-        handleCycleCameraMode();
-        return;
-      }
-      if ((e.code === 'Home' || e.code === 'Digit0') && !e.repeat) {
-        e.preventDefault();
-        rendererRef.current?.resetCameraView();
-        return;
-      }
-      if (
-        e.code === 'KeyZ' ||
-        e.code === 'KeyX' ||
-        e.code === 'Comma' ||
-        e.code === 'Period' ||
-        e.code === 'KeyR' ||
-        e.code === 'KeyF' ||
-        e.code === 'PageUp' ||
-        e.code === 'PageDown'
-      ) {
-        if (e.code === 'PageUp' || e.code === 'PageDown') {
-          e.preventDefault();
-        }
-        pressedKeysRef.current.add(e.code);
-        return;
-      }
-      if (
-        e.code === 'KeyW' ||
-        e.code === 'KeyA' ||
-        e.code === 'KeyS' ||
-        e.code === 'KeyD' ||
-        e.code === 'ArrowUp' ||
-        e.code === 'ArrowDown' ||
-        e.code === 'ArrowLeft' ||
-        e.code === 'ArrowRight' ||
-        e.code === 'Space' ||
-        e.code === 'ShiftLeft' ||
-        e.code === 'ShiftRight'
-      ) {
-        if (e.code === 'Space' || e.code.startsWith('Arrow')) {
-          e.preventDefault();
-        }
-        pressedKeysRef.current.add(e.code);
-        dispatchFromKeys();
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (pressedKeysRef.current.delete(e.code)) {
-        dispatchFromKeys();
-      }
-    };
-
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        clearAllInputs();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', clearAllInputs);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', clearAllInputs);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [anyModalOpen, handleCycleCameraMode, handleToggleCar, handleToggleCarHeadlights, handleHonkCarHorn, handleToggleCarSeatbelt]);
+  useKeyboardControls({
+    engineRef,
+    rendererRef,
+    pressedKeysRef,
+    anyModalOpen,
+    onCycleCameraMode: handleCycleCameraMode,
+    onToggleCar: handleToggleCar,
+    onToggleHeadlights: handleToggleCarHeadlights,
+    onHonkHorn: handleHonkCarHorn,
+    onToggleSeatbelt: handleToggleCarSeatbelt,
+    onToggleCareerHub: handleToggleCareerHub,
+  });
 
   return (
     <div className="game-viewport">
@@ -1380,6 +1352,7 @@ export function App() {
         snapshot &&
         snapshot.status === 'alive' &&
         !snapshot.car.inCar &&
+        showTouchOverlay &&
         cameraMode !== 'isometric' && <VirtualJoystick onMove={handleJoystickMove} />}
 
       {!menuOpen && snapshot && (
@@ -1407,7 +1380,9 @@ export function App() {
           onResetCameraView={handleResetCameraView}
           onOpenWorldMap={handleOpenWorldMap}
           onOpenInventory={handleOpenInventory}
+          onOpenCareerHub={handleOpenCareerHub}
           onOpenSettings={handleOpenSettings}
+          hideCarTelemetry={snapshot.car.inCar && !showTouchOverlay}
         />
       )}
 
@@ -1452,6 +1427,7 @@ export function App() {
             onToggleHeadlights={handleToggleCarHeadlights}
             onHonkHorn={handleHonkCarHorn}
             onToggleSeatbelt={handleToggleCarSeatbelt}
+            compactDesktop={!showTouchOverlay}
           />
         )}
 
@@ -1475,10 +1451,27 @@ export function App() {
         })()}
 
       <Suspense fallback={null}>
+        {careerHubOpen && snapshot && (
+          <CareerHubModal
+            snapshot={snapshot}
+            initialTab={careerHubTab}
+            onClose={() => setCareerHubOpen(false)}
+            onAcceptDelivery={handleAcceptDelivery}
+            onCancelDelivery={handleCancelDelivery}
+            onBuyVehicleTier={handleBuyVehicleTier}
+            onBuyHomeUpgrade={handleBuyHomeUpgrade}
+            onToggleInsurance={handleToggleInsurance}
+            onPayFines={handlePayFines}
+          />
+        )}
+      </Suspense>
+
+      <Suspense fallback={null}>
         {settingsOpen && (
           <SettingsModal
             minimapVisible={minimapVisible}
             showLogs={showLogs}
+            touchControlsMode={touchControlsMode}
             soundEnabled={soundEnabled}
             audioVolumes={audioVolumes}
             devMode={devMode}
@@ -1494,6 +1487,7 @@ export function App() {
             updatingApp={updatingApp}
             onToggleMinimap={handleToggleMinimap}
             onToggleLogs={handleToggleLogs}
+            onChangeTouchControlsMode={handleChangeTouchControlsMode}
             onToggleSound={handleToggleSound}
             onChangeAudioVolume={handleChangeAudioVolume}
             onToggleDevMode={handleToggleDevMode}

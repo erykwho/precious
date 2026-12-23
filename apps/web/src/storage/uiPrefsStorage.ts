@@ -218,3 +218,35 @@ export function saveCameraModePrefs(
     return false;
   }
 }
+
+export type TouchControlsMode = 'auto' | 'always' | 'off';
+
+const TOUCH_CONTROLS_MODE_KEY = 'precious:touchControlsMode';
+
+export function loadTouchControlsMode(storage?: StorageLike | null): TouchControlsMode {
+  const store = resolveStorage(storage);
+  if (!store) return 'auto';
+  try {
+    const raw = store.getItem(TOUCH_CONTROLS_MODE_KEY);
+    if (raw === 'always' || raw === 'off' || raw === 'auto') {
+      return raw;
+    }
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function saveTouchControlsMode(
+  mode: TouchControlsMode,
+  storage?: StorageLike | null,
+): boolean {
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    store.setItem(TOUCH_CONTROLS_MODE_KEY, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}

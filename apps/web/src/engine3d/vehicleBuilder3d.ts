@@ -256,6 +256,7 @@ export function updateVehicleRig3D(
     hasDriver: boolean;
     hideRoofForCockpit?: boolean;
     carHealth?: number;
+    frontHealth?: number;
   },
 ): void {
   const pos = tileToWorld3D(params.x, params.y, 0.02);
@@ -274,8 +275,15 @@ export function updateVehicleRig3D(
     spin.rotation.z = -params.wheelSpinPhase;
   }
 
+  const frontHp = params.frontHealth ?? params.carHealth ?? 100;
+  const hlFlicker =
+    params.headlightsOn && frontHp < 50
+      ? Math.sin(performance.now() * 0.024) * Math.sin(performance.now() * 0.007) > 0.35
+        ? 0.25
+        : 1.0
+      : 1.0;
   for (const m of rig.headlightMats) {
-    m.emissiveIntensity = params.headlightsOn ? 2.6 : 0.12;
+    m.emissiveIntensity = params.headlightsOn ? 2.6 * hlFlicker : 0.12;
   }
   for (const m of rig.taillightMats) {
     m.emissiveIntensity = params.brakeLightsOn ? 2.4 : params.headlightsOn ? 0.9 : 0.15;
@@ -344,8 +352,8 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   root.add(dash);
 
   // Instrument binnacle eyebrow framing the gauge screen cleanly
-  const dashHood = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.54), dashMat);
-  dashHood.position.set(0.42, 1.13, -0.34);
+  const dashHood = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.52), dashMat);
+  dashHood.position.set(0.42, 1.21, -0.34);
   root.add(dashHood);
 
   // Center console
@@ -353,7 +361,7 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   consoleBox.position.set(0.16, 0.56, 0);
   root.add(consoleBox);
 
-  // Live Canvas Dashboard Gauge Cluster — raised cleanly above the wheel hub facing driver (-X)
+  // Live Canvas Dashboard Gauge Cluster — cleanly framed between dashHood (y=1.21) and steering wheel
   const gaugeCanvas = document.createElement('canvas');
   gaugeCanvas.width = 256;
   gaugeCanvas.height = 128;
@@ -361,16 +369,16 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   const gaugeTex = new THREE.CanvasTexture(gaugeCanvas);
   gaugeTex.colorSpace = THREE.SRGBColorSpace;
   const gaugePlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.46, 0.21),
+    new THREE.PlaneGeometry(0.44, 0.18),
     new THREE.MeshBasicMaterial({ map: gaugeTex }),
   );
-  gaugePlane.position.set(0.32, 1.02, -0.34);
+  gaugePlane.position.set(0.32, 1.095, -0.34);
   gaugePlane.rotation.y = -Math.PI / 2;
   root.add(gaugePlane);
 
-  // Sculpted 3D Steering Wheel sitting cleanly in front of driver (-X), zero clipping
+  // Sculpted 3D Steering Wheel sitting cleanly below the gauge cluster, zero clipping
   const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0.14, 0.91, -0.34);
+  steeringWheel.position.set(0.14, 0.84, -0.34);
   steeringWheel.rotation.z = 0.22;
 
   const rim = new THREE.Mesh(
