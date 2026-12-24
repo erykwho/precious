@@ -76,6 +76,17 @@ export function buildValleyEastSkirtBounds(worldZ: number): {
   };
 }
 
+export const WEST_HIGHWAY_CENTER_Z = 27.0;
+export const WEST_HIGHWAY_HALF_CLEARANCE_Z = 12.0;
+
+/**
+ * Returns true when a perimeter point falls on the extended west highway corridor
+ * (highway_north_aurora_porto running off-map west of Vila Aurora at z ≈ 27m).
+ */
+export function isInsideWestHighwayCorridor(worldX: number, worldZ: number): boolean {
+  return worldX < 6.0 && Math.abs(worldZ - WEST_HIGHWAY_CENTER_Z) < WEST_HIGHWAY_HALF_CLEARANCE_Z;
+}
+
 /**
  * Filters distant perimeter trees from spawning inside the ocean bay, on the pier apron,
  * or blocking the Rio da Serra estuary delta.
