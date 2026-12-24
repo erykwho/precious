@@ -244,8 +244,132 @@ class StripGeometryBuilder {
   }
 }
 
+export const ROAD_SECTOR_GRID = 4;
+const ROAD_WORLD_METERS = 288 * TILE_WORLD_SIZE;
+const ROAD_SECTOR_SPAN_M = ROAD_WORLD_METERS / ROAD_SECTOR_GRID;
+
+function roadSectorIndex(wx: number, wz: number): number {
+  const sx = Math.max(0, Math.min(ROAD_SECTOR_GRID - 1, Math.floor(wx / ROAD_SECTOR_SPAN_M)));
+  const sz = Math.max(0, Math.min(ROAD_SECTOR_GRID - 1, Math.floor(wz / ROAD_SECTOR_SPAN_M)));
+  return sz * ROAD_SECTOR_GRID + sx;
+}
+
+class SectorStripPool {
+  private readonly builders: Array<StripGeometryBuilder | null> = new Array(
+    ROAD_SECTOR_GRID * ROAD_SECTOR_GRID,
+  ).fill(null);
+
+  private get(wx: number, wz: number): StripGeometryBuilder {
+    const idx = roadSectorIndex(wx, wz);
+    let b = this.builders[idx];
+    if (!b) {
+      b = new StripGeometryBuilder();
+      this.builders[idx] = b;
+    }
+    return b;
+  }
+
+  public addQuad(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    d: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+    ud: [number, number],
+    nx = 0,
+    ny = 1,
+    nz = 0,
+  ): void {
+    this.get((a[0] + b[0] + c[0] + d[0]) * 0.25, (a[2] + b[2] + c[2] + d[2]) * 0.25).addQuad(
+      a,
+      b,
+      c,
+      d,
+      ua,
+      ub,
+      uc,
+      ud,
+      nx,
+      ny,
+      nz,
+    );
+  }
+
+  public addTri(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+    nx = 0,
+    ny = 1,
+    nz = 0,
+  ): void {
+    this.get((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3).addTri(
+      a,
+      b,
+      c,
+      ua,
+      ub,
+      uc,
+      nx,
+      ny,
+      nz,
+    );
+  }
+
+  public addRibbonRowPair(
+    left0: [number, number, number],
+    right0: [number, number, number],
+    left1: [number, number, number],
+    right1: [number, number, number],
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    normal?: [number, number, number],
+    uv1Left?: number,
+    uv1Right?: number,
+  ): void {
+    this.get(
+      (left0[0] + right0[0] + left1[0] + right1[0]) * 0.25,
+      (left0[2] + right0[2] + left1[2] + right1[2]) * 0.25,
+    ).addRibbonRowPair(left0, right0, left1, right1, u0, u1, v0, v1, normal, uv1Left, uv1Right);
+  }
+
+  public addWorldUvRibbonRowPair(
+    left0: [number, number, number],
+    right0: [number, number, number],
+    left1: [number, number, number],
+    right1: [number, number, number],
+    uvScale: number,
+  ): void {
+    this.get(
+      (left0[0] + right0[0] + left1[0] + right1[0]) * 0.25,
+      (left0[2] + right0[2] + left1[2] + right1[2]) * 0.25,
+    ).addWorldUvRibbonRowPair(left0, right0, left1, right1, uvScale);
+  }
+
+  public getSector(idx: number): StripGeometryBuilder | null {
+    return this.builders[idx] ?? null;
+  }
+}
+
+export interface RoadSector3D {
+  id: number;
+  sx: number;
+  sz: number;
+  group: THREE.Group;
+  bounds: THREE.Box3;
+}
+
 export interface BuiltRoadSystem {
   group: THREE.Group;
+  /** Regional 4x4 world sectors enabling frustum culling of distant cities' road geometry. */
+  sectors: RoadSector3D[];
   /** Precomputed set of tile indices near smooth spline road centers for clean terrain tucking. */
   roadCorridorMask: Uint8Array;
 }
@@ -456,19 +580,27 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     return false;
   };
 
-  const asphaltGeo = new StripGeometryBuilder();
-  const shoulderGeo = new StripGeometryBuilder();
-  const grassVergeGeo = new StripGeometryBuilder();
-  const bridgeDeckGeo = new StripGeometryBuilder();
-  const bridgeBarrierGeo = new StripGeometryBuilder();
-  const culDeSacCurbGeo = new StripGeometryBuilder();
+  const asphaltGeo = new SectorStripPool();
+  const shoulderGeo = new SectorStripPool();
+  const grassVergeGeo = new SectorStripPool();
+  const bridgeDeckGeo = new SectorStripPool();
+  const bridgeBarrierGeo = new SectorStripPool();
+  const culDeSacCurbGeo = new SectorStripPool();
 
-  const dashMatrices: THREE.Matrix4[] = [];
-  const edgeLineMatrices: THREE.Matrix4[] = [];
-  const crosswalkMatrices: THREE.Matrix4[] = [];
-  const railPostMatrices: THREE.Matrix4[] = [];
-  const railBarMatrices: THREE.Matrix4[] = [];
-  const pierMatrices: THREE.Matrix4[] = [];
+  const sectorCount = ROAD_SECTOR_GRID * ROAD_SECTOR_GRID;
+  const makeSectorMatrixLists = (): THREE.Matrix4[][] =>
+    Array.from({ length: sectorCount }, () => []);
+  const pushSectorMatrix = (lists: THREE.Matrix4[][], mat: THREE.Matrix4): void => {
+    const idx = roadSectorIndex(mat.elements[12]!, mat.elements[14]!);
+    lists[idx]!.push(mat);
+  };
+
+  const dashMatricesBySector = makeSectorMatrixLists();
+  const edgeLineMatricesBySector = makeSectorMatrixLists();
+  const crosswalkMatricesBySector = makeSectorMatrixLists();
+  const railPostMatricesBySector = makeSectorMatrixLists();
+  const railBarMatricesBySector = makeSectorMatrixLists();
+  const pierMatricesBySector = makeSectorMatrixLists();
   const dummy = new THREE.Object3D();
 
   // Precompute all urban zebra crosswalk positions FIRST so yellow centerlines never cross zebra stripes!
@@ -713,20 +845,20 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.08));
           dummy.updateMatrix();
-          railBarMatrices.push(dummy.matrix.clone());
+          pushSectorMatrix(railBarMatricesBySector, dummy.matrix.clone());
 
           // Mid handrail bar
           dummy.position.set(mx + mrx * side * bOuter, my + 0.56, mz + mrz * side * bOuter);
           dummy.scale.set(0.65, 0.7, Math.max(0.5, segLen + 0.08));
           dummy.updateMatrix();
-          railBarMatrices.push(dummy.matrix.clone());
+          pushSectorMatrix(railBarMatricesBySector, dummy.matrix.clone());
 
           // Vertical posts
           dummy.position.set(a.x + a.rx * side * bOuter, ya + 0.52, a.z + a.rz * side * bOuter);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          railPostMatrices.push(dummy.matrix.clone());
+          pushSectorMatrix(railPostMatricesBySector, dummy.matrix.clone());
         }
 
         // Piers descending to riverbed every ~3 segments
@@ -736,7 +868,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
-            pierMatrices.push(dummy.matrix.clone());
+            pushSectorMatrix(pierMatricesBySector, dummy.matrix.clone());
           }
         }
       }
@@ -761,7 +893,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, Math.min(1, segLen / 2.2));
             dummy.updateMatrix();
-            dashMatrices.push(dummy.matrix.clone());
+            pushSectorMatrix(dashMatricesBySector, dummy.matrix.clone());
           }
           // Fog edge lines ONLY on rural in-bounds highways & bridges (suppressed on off-map west extension
           // so zero detached bright white gravel lines float beside player_home at night!)
@@ -779,7 +911,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
                 dummy.rotation.set(0, yaw, 0);
                 dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
                 dummy.updateMatrix();
-                edgeLineMatrices.push(dummy.matrix.clone());
+                pushSectorMatrix(edgeLineMatricesBySector, dummy.matrix.clone());
               }
             }
           }
@@ -907,14 +1039,14 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       dummy.rotation.set(0, cw.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      crosswalkMatrices.push(dummy.matrix.clone());
+      pushSectorMatrix(crosswalkMatricesBySector, dummy.matrix.clone());
     }
   }
 
   // Smooth river ribbons (note: core paintCurvedRiver has NO +0.5 offset!)
   // Rio da Serra flares organically east past tx=287 (574m) directly into Porto Sol's coastal ocean bay!
-  const riverWaterGeo = new StripGeometryBuilder();
-  const riverBankGeo = new StripGeometryBuilder();
+  const riverWaterGeo = new SectorStripPool();
+  const riverBankGeo = new SectorStripPool();
   for (const rSpec of FIXED_RIVER_SPLINES) {
     const raw = sampleRoadSpline(rSpec.points, 48);
     const nodes = resampleSplineMeters(raw, 0, 3.0);
@@ -985,71 +1117,142 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     }
   }
 
-  const addBuiltMesh = (
-    builder: StripGeometryBuilder,
-    mat: THREE.Material,
-    receiveShadow: boolean,
-    castShadow = false,
-    renderOrder = 0,
-  ) => {
-    const geo = builder.build();
-    if (!geo) return;
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.receiveShadow = receiveShadow;
-    mesh.castShadow = castShadow;
-    mesh.renderOrder = renderOrder;
-    group.add(mesh);
-  };
+  const sectors: RoadSector3D[] = [];
+  const tmpPt = new THREE.Vector3();
 
-  addBuiltMesh(grassVergeGeo, lib.grassVerge, true, false, 0);
-  addBuiltMesh(shoulderGeo, lib.gravelShoulder, true, false, 1);
-  addBuiltMesh(asphaltGeo, lib.roadRibbon, true);
-  addBuiltMesh(culDeSacCurbGeo, lib.curb, true, true);
-  addBuiltMesh(bridgeDeckGeo, lib.bridgeDeck, true, true);
-  addBuiltMesh(bridgeBarrierGeo, lib.stoneTrim, true, true);
-  addBuiltMesh(riverBankGeo, lib.gravel, true);
-  addBuiltMesh(riverWaterGeo, lib.water, false);
+  for (let s = 0; s < sectorCount; s += 1) {
+    const sx = s % ROAD_SECTOR_GRID;
+    const sz = Math.floor(s / ROAD_SECTOR_GRID);
+    const sectorGroup = new THREE.Group();
+    sectorGroup.name = `RoadSector_${sx}_${sz}`;
+    const bounds = new THREE.Box3();
 
-  const addInstanced = (
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    matrices: THREE.Matrix4[],
-    castShadow = false,
-  ) => {
-    if (matrices.length === 0) {
-      geo.dispose();
-      return;
+    const addSectorMesh = (
+      pool: SectorStripPool,
+      mat: THREE.Material,
+      receiveShadow: boolean,
+      castShadow = false,
+      renderOrder = 0,
+      name?: string,
+    ) => {
+      const builder = pool.getSector(s);
+      if (!builder) return;
+      const geo = builder.build();
+      if (!geo) return;
+      geo.computeBoundingBox();
+      if (geo.boundingBox) bounds.union(geo.boundingBox);
+      const mesh = new THREE.Mesh(geo, mat);
+      if (name) mesh.name = name;
+      mesh.receiveShadow = receiveShadow;
+      mesh.castShadow = castShadow;
+      mesh.renderOrder = renderOrder;
+      sectorGroup.add(mesh);
+    };
+
+    addSectorMesh(grassVergeGeo, lib.grassVerge, true, false, 0, 'road_grass_verge');
+    addSectorMesh(shoulderGeo, lib.gravelShoulder, true, false, 1, 'road_shoulder');
+    addSectorMesh(asphaltGeo, lib.roadRibbon, true, false, 0, 'road_asphalt');
+    addSectorMesh(culDeSacCurbGeo, lib.curb, true, true, 0, 'road_culdesac_curb');
+    addSectorMesh(bridgeDeckGeo, lib.bridgeDeck, true, true, 0, 'bridge_deck');
+    addSectorMesh(bridgeBarrierGeo, lib.stoneTrim, true, true, 0, 'bridge_barrier');
+    addSectorMesh(riverBankGeo, lib.gravel, true, false, 0, 'river_bank');
+    addSectorMesh(riverWaterGeo, lib.water, false, false, 0, 'river_water');
+
+    const addSectorInstanced = (
+      makeGeo: () => THREE.BufferGeometry,
+      mat: THREE.Material,
+      matrices: THREE.Matrix4[],
+      name: string,
+      castShadow = false,
+    ) => {
+      if (matrices.length === 0) return;
+      const geo = makeGeo();
+      const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+      inst.name = name;
+      inst.castShadow = castShadow;
+      inst.receiveShadow = true;
+      for (let i = 0; i < matrices.length; i += 1) {
+        const m = matrices[i]!;
+        inst.setMatrixAt(i, m);
+        tmpPt.setFromMatrixPosition(m);
+        bounds.expandByPoint(tmpPt);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      sectorGroup.add(inst);
+    };
+
+    addSectorInstanced(
+      () => {
+        const g = new THREE.PlaneGeometry(0.18, 2.25);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      },
+      lib.roadLineYellow,
+      dashMatricesBySector[s]!,
+      'road_dash',
+    );
+    addSectorInstanced(
+      () => {
+        const g = new THREE.PlaneGeometry(0.14, 1.0);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      },
+      lib.roadLineWhite,
+      edgeLineMatricesBySector[s]!,
+      'road_edge',
+    );
+    addSectorInstanced(
+      () => {
+        const g = new THREE.PlaneGeometry(0.55, 2.4);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      },
+      lib.roadLineWhite,
+      crosswalkMatricesBySector[s]!,
+      'road_zebra',
+    );
+    addSectorInstanced(
+      () => new THREE.BoxGeometry(0.12, 0.1, 1.0),
+      lib.ironDark,
+      railBarMatricesBySector[s]!,
+      'bridge_rail_bar',
+      true,
+    );
+    addSectorInstanced(
+      () => new THREE.BoxGeometry(0.14, 0.96, 0.14),
+      lib.stoneTrim,
+      railPostMatricesBySector[s]!,
+      'bridge_rail_post',
+      true,
+    );
+    addSectorInstanced(
+      () => new THREE.BoxGeometry(0.75, 1.15, 0.75),
+      lib.concreteDark,
+      pierMatricesBySector[s]!,
+      'bridge_pier',
+      false,
+    );
+
+    if (sectorGroup.children.length > 0) {
+      if (bounds.isEmpty()) {
+        const minX = sx * ROAD_SECTOR_SPAN_M;
+        const minZ = sz * ROAD_SECTOR_SPAN_M;
+        bounds.set(
+          new THREE.Vector3(minX, -2, minZ),
+          new THREE.Vector3(minX + ROAD_SECTOR_SPAN_M, 4, minZ + ROAD_SECTOR_SPAN_M),
+        );
+      } else {
+        bounds.min.x -= 6;
+        bounds.min.z -= 6;
+        bounds.min.y = Math.min(bounds.min.y, -2);
+        bounds.max.x += 6;
+        bounds.max.z += 6;
+        bounds.max.y = Math.max(bounds.max.y, 4);
+      }
+      group.add(sectorGroup);
+      sectors.push({ id: s, sx, sz, group: sectorGroup, bounds });
     }
-    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
-    inst.castShadow = castShadow;
-    inst.receiveShadow = true;
-    for (let i = 0; i < matrices.length; i += 1) {
-      inst.setMatrixAt(i, matrices[i]!);
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    group.add(inst);
-  };
+  }
 
-  const dashGeo = new THREE.PlaneGeometry(0.18, 2.25);
-  dashGeo.rotateX(-Math.PI / 2);
-  addInstanced(dashGeo, lib.roadLineYellow, dashMatrices);
-
-  const edgeGeo = new THREE.PlaneGeometry(0.14, 1.0);
-  edgeGeo.rotateX(-Math.PI / 2);
-  addInstanced(edgeGeo, lib.roadLineWhite, edgeLineMatrices);
-
-  const zebraGeo = new THREE.PlaneGeometry(0.55, 2.4);
-  zebraGeo.rotateX(-Math.PI / 2);
-  addInstanced(zebraGeo, lib.roadLineWhite, crosswalkMatrices);
-
-  const railBarGeo = new THREE.BoxGeometry(0.12, 0.1, 1.0);
-  addInstanced(railBarGeo, lib.ironDark, railBarMatrices, true);
-
-  const railPostGeo = new THREE.BoxGeometry(0.14, 0.96, 0.14);
-  addInstanced(railPostGeo, lib.stoneTrim, railPostMatrices, true);
-
-  const pierGeo = new THREE.BoxGeometry(0.75, 1.15, 0.75);
-  addInstanced(pierGeo, lib.concreteDark, pierMatrices, false);
-
-  return { group, roadCorridorMask };
+  return { group, sectors, roadCorridorMask };
 }

@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.18.0';
+export const APP_VERSION = '3.19.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.19.0',
+    date: '24/12/2026',
+    title: 'Fim dos Travamentos em Nova Vida e Troca de Quarteirão, Streaming LRU, Cache PMREM e Culling Regional',
+    highlights: [
+      'Inicialização e Nova Vida sem congelamento: guarda de geração impede que a hidratação assíncrona de saves antigos sobrescreva uma Nova Vida recém-criada; Nova Vida aguarda o término da montagem do renderizador antes de fechar o menu, força velocidade inicial >= 1 e acorda o loop imediatamente.',
+      'Streaming incremental de chunks com cache LRU: ao cruzar fronteiras de quarteirão o motor constrói no máximo 1 chunk novo por quadro (priorizando o chunk imediato do jogador) e mantém até 40 chunks em cache LRU ocultando os distantes sem destruir e recriar malhas ao ir e voltar.',
+      'Culling regional e eliminação de travadas por LOD/PMREM: NPCs e carros de tráfego além de 85 m ou fora da câmera deixam de atualizar rig/CPU, o LOD dos personagens alterna sub-malhas in-place com histerese ampla (18/28 m), as estradas foram divididas em 4x4 setores com frustum culling, sombras de carros estacionados acima de 48 m são desativadas e o ambiente PMREM reutiliza até 18 slots (fase do céu x clima) sem rebakes a cada 20 minutos.',
+      'Menos CPU no núcleo, autosave fora do frame crítico e recuperação WebGL: relações, marcos e interações próximas usam cache imutável com revisão/chave no snapshot, a separação entre NPCs usa hash espacial determinístico O(N), o autosave periódico passou para 10 s via requestIdleCallback (mantendo save imediato em pause/hide/beforeunload/pagehide) e eventos webglcontextlost/webglcontextrestored recuperam o GPU automaticamente; window.__preciousPerfDebug() agora também expõe pmremBakes, cachedChunks e culledRigs.',
+    ],
+  },
   {
     version: '3.18.0',
     date: '24/12/2026',

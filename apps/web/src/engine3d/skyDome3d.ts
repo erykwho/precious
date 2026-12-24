@@ -246,8 +246,38 @@ function lerpHex(out: THREE.Color, aHex: number, bHex: number, t: number): void 
   out.lerp(_tmpC, t);
 }
 
+export type SkyPhaseSlot = 'dawn' | 'morning' | 'noon' | 'golden' | 'dusk' | 'night';
+export type EnvWeatherSlot = 'clear' | 'overcast' | 'storm';
+export const MAX_PMREM_SLOTS = 18;
+
+/** Maps continuous game hour to one of 6 coarse sky phases for reusable PMREM caching. */
+export function resolveSkyPhaseSlot(hour: number, minute: number): SkyPhaseSlot {
+  const tHour = ((hour + minute / 60) % 24 + 24) % 24;
+  if (tHour < 5.0 || tHour >= 20.4) return 'night';
+  if (tHour < 7.5) return 'dawn';
+  if (tHour < 10.5) return 'morning';
+  if (tHour < 15.75) return 'noon';
+  if (tHour < 18.5) return 'golden';
+  return 'dusk';
+}
+
+/** Maps core WeatherKind to one of 3 coarse environment lighting weather slots. */
+export function resolveEnvWeatherSlot(weatherKind: WeatherKind): EnvWeatherSlot {
+  if (weatherKind === 'clear') return 'clear';
+  if (weatherKind === 'storm') return 'storm';
+  return 'overcast';
+}
+
 /**
- * Pure bucket key for PMREM IBL regeneration (1 bake per ~20 game minutes or weather change).
+ * Coarse sky-phase x weather key for reusable PMREM IBL slots (at most 18 cached targets).
+ * Eliminates periodic every-20-game-minute synchronous cubeCamera+PMREM stalls during gameplay.
+ */
+export function computeEnvSlotKey(hour: number, minute: number, weatherKind: WeatherKind): string {
+  return `${resolveEnvWeatherSlot(weatherKind)}:${resolveSkyPhaseSlot(hour, minute)}`;
+}
+
+/**
+ * Pure bucket key for PMREM IBL regeneration (preserved for legacy test compatibility).
  */
 export function computeEnvBucketKey(hour: number, minute: number, weatherKind: WeatherKind): string {
   const clampedMin = Math.max(0, Math.min(1439, Math.floor(hour) * 60 + Math.floor(minute)));
@@ -599,6 +629,7 @@ export class SkyDome3D {
   private cubeRT: THREE.WebGLCubeRenderTarget | null = null;
   private cubeCamera: THREE.CubeCamera | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly envSlotCache = new Map<string, THREE.WebGLRenderTarget>();
   private lastEnvBucketKey = '';
   private envBakeCount = 0;
 
@@ -678,6 +709,35 @@ export class SkyDome3D {
     return this.lastEnvBucketKey;
   }
 
+  public getCachedEnvSlotCount(): number {
+    return this.envSlotCache.size;
+  }
+
+  /** Clears and disposes GPU PMREM targets so they lazily rebuild cleanly after WebGL context restore. */
+  public invalidatePmremCache(scene?: THREE.Scene | null, viewmodelScene?: THREE.Scene | null): void {
+    for (const rt of this.envSlotCache.values()) {
+      rt.dispose();
+    }
+    this.envSlotCache.clear();
+    if (scene && this.envRenderTarget && scene.environment === this.envRenderTarget.texture) {
+      scene.environment = null;
+    }
+    if (
+      viewmodelScene &&
+      this.envRenderTarget &&
+      viewmodelScene.environment === this.envRenderTarget.texture
+    ) {
+      viewmodelScene.environment = null;
+    }
+    this.envRenderTarget = null;
+    this.cubeRT?.dispose();
+    this.cubeRT = null;
+    this.pmrem?.dispose();
+    this.pmrem = null;
+    this.cubeCamera = null;
+    this.lastEnvBucketKey = '';
+  }
+
   private ensurePmrem(renderer: THREE.WebGLRenderer): boolean {
     if (this.pmrem && this.cubeRT && this.cubeCamera) return true;
     try {
@@ -743,23 +803,48 @@ export class SkyDome3D {
       this.mesh.position.copy(params.cameraPosition);
     }
 
-    // Bucketed PMREM IBL bake — strictly skips if same weather + 20-game-minute bucket
-    const bucketKey = computeEnvBucketKey(params.hour, params.minute, params.weatherKind);
-    if (params.renderer && bucketKey !== this.lastEnvBucketKey) {
-      if (this.ensurePmrem(params.renderer) && this.cubeCamera && this.cubeRT && this.pmrem) {
-        const oldTarget = params.renderer.getRenderTarget();
-        const prevEnv = this.envRenderTarget;
-        this.cubeCamera.update(params.renderer, this.envScene);
-        const nextEnv = this.pmrem.fromCubemap(this.cubeRT.texture);
-        params.renderer.setRenderTarget(oldTarget);
-        this.envRenderTarget = nextEnv;
-        params.scene.environment = nextEnv.texture;
-        if (params.viewmodelScene) {
-          params.viewmodelScene.environment = nextEnv.texture;
+    // Reusable coarse sky-phase x weather PMREM slot cache (zero 20-game-min reallocation stalls!)
+    const slotKey = computeEnvSlotKey(params.hour, params.minute, params.weatherKind);
+    if (slotKey !== this.lastEnvBucketKey) {
+      const cached = this.envSlotCache.get(slotKey);
+      if (cached) {
+        // Refresh LRU position without rebaking or reallocating
+        this.envSlotCache.delete(slotKey);
+        this.envSlotCache.set(slotKey, cached);
+        this.envRenderTarget = cached;
+        if (params.scene.environment !== cached.texture) {
+          params.scene.environment = cached.texture;
         }
-        prevEnv?.dispose();
-        this.lastEnvBucketKey = bucketKey;
-        this.envBakeCount += 1;
+        if (params.viewmodelScene && params.viewmodelScene.environment !== cached.texture) {
+          params.viewmodelScene.environment = cached.texture;
+        }
+        this.lastEnvBucketKey = slotKey;
+      } else if (params.renderer) {
+        if (this.ensurePmrem(params.renderer) && this.cubeCamera && this.cubeRT && this.pmrem) {
+          const oldTarget = params.renderer.getRenderTarget();
+          this.cubeCamera.update(params.renderer, this.envScene);
+          const nextEnv = this.pmrem.fromCubemap(this.cubeRT.texture);
+          params.renderer.setRenderTarget(oldTarget);
+
+          // Evict oldest unused slot only if cache exceeds bounded LRU capacity
+          while (this.envSlotCache.size >= MAX_PMREM_SLOTS) {
+            const oldestKey = this.envSlotCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            const oldestRt = this.envSlotCache.get(oldestKey);
+            this.envSlotCache.delete(oldestKey);
+            if (oldestRt && oldestRt !== this.envRenderTarget) {
+              oldestRt.dispose();
+            }
+          }
+          this.envSlotCache.set(slotKey, nextEnv);
+          this.envRenderTarget = nextEnv;
+          params.scene.environment = nextEnv.texture;
+          if (params.viewmodelScene) {
+            params.viewmodelScene.environment = nextEnv.texture;
+          }
+          this.lastEnvBucketKey = slotKey;
+          this.envBakeCount += 1;
+        }
       }
     }
 
@@ -787,7 +872,10 @@ export class SkyDome3D {
     this.envMaterial.dispose();
     this.envGroundMesh.geometry.dispose();
     this.envGroundMat.dispose();
-    this.envRenderTarget?.dispose();
+    for (const rt of this.envSlotCache.values()) {
+      rt.dispose();
+    }
+    this.envSlotCache.clear();
     this.envRenderTarget = null;
     this.cubeRT?.dispose();
     this.cubeRT = null;

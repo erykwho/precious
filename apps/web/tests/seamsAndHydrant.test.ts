@@ -161,38 +161,37 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
     } as unknown as WorldMaterialLibrary3D;
 
     const rs = buildRoadRibbons3D(lib);
-    const instMeshes: THREE.InstancedMesh[] = [];
+    const dashPts: THREE.Vector3[] = [];
+    const zPts: THREE.Vector3[] = [];
+    const m = new THREE.Matrix4();
     rs.group.traverse((o) => {
       if ((o as THREE.InstancedMesh).isInstancedMesh) {
-        instMeshes.push(o as THREE.InstancedMesh);
+        const inst = o as THREE.InstancedMesh;
+        if (inst.name === 'road_dash') {
+          for (let i = 0; i < inst.count; i += 1) {
+            inst.getMatrixAt(i, m);
+            dashPts.push(new THREE.Vector3().setFromMatrixPosition(m));
+          }
+        } else if (inst.name === 'road_zebra') {
+          for (let i = 0; i < inst.count; i += 1) {
+            inst.getMatrixAt(i, m);
+            zPts.push(new THREE.Vector3().setFromMatrixPosition(m));
+          }
+        }
       }
     });
-    // Verify yellow dashes (child mat === roadLineYellow, first instanced mesh) stay clear of zebra bars (3rd)
-    const dashInst = instMeshes[0]!;
-    const zebraInst = instMeshes[2]!;
-    expect(dashInst.count).toBeGreaterThan(50);
-    expect(zebraInst.count).toBeGreaterThan(12);
+    expect(dashPts.length).toBeGreaterThan(50);
+    expect(zPts.length).toBeGreaterThan(12);
 
-    const m = new THREE.Matrix4();
-    const pD = new THREE.Vector3();
-    const pZ = new THREE.Vector3();
-    const zPts: THREE.Vector3[] = [];
-    for (let i = 0; i < zebraInst.count; i += 1) {
-      zebraInst.getMatrixAt(i, m);
-      zPts.push(new THREE.Vector3().setFromMatrixPosition(m));
-    }
-    for (let i = 0; i < dashInst.count; i += 1) {
-      dashInst.getMatrixAt(i, m);
-      pD.setFromMatrixPosition(m);
-      for (const z of zPts) {
-        pZ.copy(z);
+    for (const pD of dashPts) {
+      for (const pZ of zPts) {
         expect(Math.hypot(pD.x - pZ.x, pD.z - pZ.z)).toBeGreaterThanOrEqual(2.2);
       }
     }
 
     // Verify Rio da Serra river mesh extends seamlessly east beyond tx=287 (574m) into the bay
     let maxWaterX = 0;
-    for (const c of rs.group.children) {
+    rs.group.traverse((c) => {
       const mesh = c as THREE.Mesh;
       if (mesh.isMesh && !(mesh as THREE.InstancedMesh).isInstancedMesh) {
         const box = new THREE.Box3().setFromObject(mesh);
@@ -200,7 +199,7 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
           maxWaterX = Math.max(maxWaterX, box.max.x);
         }
       }
-    }
+    });
     expect(maxWaterX).toBeGreaterThan(585);
     dummyMat.dispose();
   });

@@ -71,7 +71,13 @@ import {
   shouldPlayPointerHover,
 } from './audio/interactionAudio';
 import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
-import { MonotonicSaveQueue, decidePersistAction } from './storage/saveGuard';
+import {
+  AUTOSAVE_INTERVAL_SEC,
+  MonotonicSaveQueue,
+  decidePersistAction,
+  scheduleIdleTask,
+  shouldApplyInitResult,
+} from './storage/saveGuard';
 import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
@@ -171,6 +177,11 @@ export function App() {
   const hasPersistedSaveRef = useRef(false);
   const saveQueueRef = useRef<MonotonicSaveQueue>(new MonotonicSaveQueue());
   const saveAccumulatorRef = useRef(0);
+  const lifeGenRef = useRef(0);
+  const rendererMountedRef = useRef(false);
+  const pendingEnterGameplayRef = useRef<'none' | 'new_life' | 'continue'>('none');
+  const kickLoopRef = useRef<(() => void) | null>(null);
+  const cancelIdleAutosaveRef = useRef<(() => void) | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     loadOnboardingDismissed(),
   );
@@ -414,7 +425,15 @@ export function App() {
     void saveQueueRef.current.enqueue(gen, () => storage.clearCurrentLife());
   }, [storage]);
 
+  const cancelPendingIdleAutosave = useCallback(() => {
+    if (cancelIdleAutosaveRef.current) {
+      cancelIdleAutosaveRef.current();
+      cancelIdleAutosaveRef.current = null;
+    }
+  }, []);
+
   const persistEngine = useCallback(() => {
+    cancelPendingIdleAutosave();
     const engine = engineRef.current;
     const decision = decidePersistAction({
       hasEngine: Boolean(engine),
@@ -432,7 +451,7 @@ export function App() {
       return;
     }
     enqueueSave(engine);
-  }, [enqueueClear, enqueueSave]);
+  }, [cancelPendingIdleAutosave, enqueueClear, enqueueSave]);
 
   const handleDevAddMoney = useCallback(
     (amount: number) => {
@@ -593,15 +612,16 @@ export function App() {
 
   const startNewLife = useCallback(
     (customSeed?: string) => {
+      lifeGenRef.current += 1;
+      cancelPendingIdleAutosave();
       clearTransitionTimers();
       transitionInProgressRef.current = false;
       setActivityTransition(null);
       const seed = customSeed && customSeed.trim() ? customSeed.trim() : generateRandomSeed();
       const fresh = new GameEngine({ seed });
+      fresh.setSpeed(1);
       engineRef.current = fresh;
       recordedDeathSeedRef.current = null;
-      menuOpenRef.current = false;
-      setMenuOpen(false);
       setInventoryOpen(false);
       setSettingsOpen(false);
       setRelationshipsOpen(false);
@@ -615,34 +635,56 @@ export function App() {
       soundEngineRef.current?.unlock();
       soundEngineRef.current?.resume();
       soundEngineRef.current?.playUiOpen();
-      rendererRef.current?.setMapNavigationMode(false);
       cachedChunksKeyRef.current = '';
       cachedVisibleChunksRef.current = null;
       snapshotCacheDirtyRef.current = true;
       lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
       const snap = fresh.getSnapshot();
       publishSnapshot(snap);
-      rendererRef.current?.resetLifeVisuals();
-      rendererRef.current?.recenterOnPlayer();
-      rendererRef.current?.resetCameraView();
       hasPersistedSaveRef.current = true;
       setHasPersistedSave(true);
       saveAccumulatorRef.current = 0;
       const nextGen = saveQueueRef.current.advanceGeneration();
       enqueueSave(fresh, nextGen);
+
+      const renderer = rendererRef.current;
+      if (rendererMountedRef.current && renderer) {
+        pendingEnterGameplayRef.current = 'none';
+        menuOpenRef.current = false;
+        setMenuOpen(false);
+        renderer.setMenuShowcaseMode(false);
+        renderer.setMapNavigationMode(false);
+        renderer.resetLifeVisuals();
+        renderer.recenterOnPlayer();
+        renderer.resetCameraView();
+        kickLoopRef.current?.();
+      } else {
+        // Wait cleanly for renderer.mount() to resolve before flipping menuOpen=false
+        pendingEnterGameplayRef.current = 'new_life';
+      }
     },
-    [clearTransitionTimers, enqueueSave, publishSnapshot],
+    [cancelPendingIdleAutosave, clearTransitionTimers, enqueueSave, publishSnapshot],
   );
 
   const handleContinueFromMenu = useCallback(() => {
-    menuOpenRef.current = false;
-    setMenuOpen(false);
+    lifeGenRef.current += 1;
+    cancelPendingIdleAutosave();
     lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     snapshotCacheDirtyRef.current = true;
     soundEngineRef.current?.unlock();
     soundEngineRef.current?.resume();
     soundEngineRef.current?.playUiOpen();
-  }, []);
+    const renderer = rendererRef.current;
+    if (rendererMountedRef.current && renderer) {
+      pendingEnterGameplayRef.current = 'none';
+      menuOpenRef.current = false;
+      setMenuOpen(false);
+      renderer.setMenuShowcaseMode(false);
+      kickLoopRef.current?.();
+    } else {
+      pendingEnterGameplayRef.current = 'continue';
+    }
+  }, [cancelPendingIdleAutosave]);
 
   const handleReturnToMenu = useCallback(() => {
     const alive = engineRef.current?.isAlive() ?? false;
@@ -782,6 +824,9 @@ export function App() {
             }
           }
         },
+        onContextRestored: () => {
+          kickLoopRef.current?.();
+        },
       },
       initialCamPrefs,
       graphicsQualityRef.current,
@@ -790,6 +835,7 @@ export function App() {
     rendererRef.current = renderer;
 
     const init = async () => {
+      const initGen = lifeGenRef.current;
       const [savedLife, savedMemorial] = await Promise.all([
         storage.loadCurrentLife(),
         storage.loadMemorial(),
@@ -801,20 +847,41 @@ export function App() {
 
       setMemorial(savedMemorial);
 
-      const hasAliveSave = Boolean(savedLife && savedLife.status === 'alive');
-      hasPersistedSaveRef.current = hasAliveSave;
-      setHasPersistedSave(hasAliveSave);
-      const engine = hasAliveSave && savedLife
-        ? GameEngine.deserialize(savedLife)
-        : new GameEngine({ seed: generateRandomSeed() });
-
-      engineRef.current = engine;
-      publishSnapshot(engine.getSnapshot());
+      // Abort state overwrites if startNewLife()/continueLife() already fired during hydration!
+      if (shouldApplyInitResult(initGen, lifeGenRef.current, cancelled)) {
+        const hasAliveSave = Boolean(savedLife && savedLife.status === 'alive');
+        hasPersistedSaveRef.current = hasAliveSave;
+        setHasPersistedSave(hasAliveSave);
+        const engine =
+          hasAliveSave && savedLife
+            ? GameEngine.deserialize(savedLife)
+            : new GameEngine({ seed: generateRandomSeed() });
+        engineRef.current = engine;
+        publishSnapshot(engine.getSnapshot());
+      }
 
       await renderer.mount(host);
       if (cancelled) {
+        rendererMountedRef.current = false;
         renderer.destroy();
         return;
+      }
+      rendererMountedRef.current = true;
+
+      if (pendingEnterGameplayRef.current === 'new_life') {
+        pendingEnterGameplayRef.current = 'none';
+        menuOpenRef.current = false;
+        setMenuOpen(false);
+        renderer.setMenuShowcaseMode(false);
+        renderer.setMapNavigationMode(false);
+        renderer.resetLifeVisuals();
+        renderer.recenterOnPlayer();
+        renderer.resetCameraView();
+      } else if (pendingEnterGameplayRef.current === 'continue') {
+        pendingEnterGameplayRef.current = 'none';
+        menuOpenRef.current = false;
+        setMenuOpen(false);
+        renderer.setMenuShowcaseMode(false);
       }
 
       let uiAccumulator = 0;
@@ -1013,9 +1080,24 @@ export function App() {
 
           if (!menuOpenRef.current && current.status === 'alive') {
             saveAccumulatorRef.current += dt;
-            if (saveAccumulatorRef.current >= 3.0) {
+            if (saveAccumulatorRef.current >= AUTOSAVE_INTERVAL_SEC) {
               saveAccumulatorRef.current = 0;
-              enqueueSave(currentEngine);
+              const targetEngine = currentEngine;
+              const scheduledGen = saveQueueRef.current.getGeneration();
+              cancelPendingIdleAutosave();
+              cancelIdleAutosaveRef.current = scheduleIdleTask(() => {
+                cancelIdleAutosaveRef.current = null;
+                if (
+                  cancelled ||
+                  menuOpenRef.current ||
+                  engineRef.current !== targetEngine ||
+                  !targetEngine.isAlive() ||
+                  saveQueueRef.current.getGeneration() !== scheduledGen
+                ) {
+                  return;
+                }
+                enqueueSave(targetEngine, scheduledGen);
+              });
             }
           }
         }
@@ -1025,6 +1107,17 @@ export function App() {
 
       loopFn = loop;
       loopStarted = true;
+      kickLoopRef.current = () => {
+        if (cancelled || !loopStarted || !loopFn) {
+          return;
+        }
+        lastRenderAt = 0;
+        lastInteractionAtRef.current =
+          typeof performance !== 'undefined' ? performance.now() : 0;
+        if (!shouldSkipHiddenFrame(document.visibilityState) && rafId === 0) {
+          rafId = requestAnimationFrame(loopFn);
+        }
+      };
       if (!shouldSkipHiddenFrame(document.visibilityState)) {
         rafId = requestAnimationFrame(loop);
       } else {
@@ -1059,11 +1152,15 @@ export function App() {
     };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('beforeunload', persistEngine);
+    window.addEventListener('pagehide', persistEngine);
 
     return () => {
       cancelled = true;
+      rendererMountedRef.current = false;
+      kickLoopRef.current = null;
       loopStarted = false;
       loopFn = null;
+      cancelPendingIdleAutosave();
       if (rafId !== 0) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -1075,11 +1172,20 @@ export function App() {
       pendingCameraAngles = null;
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', persistEngine);
+      window.removeEventListener('pagehide', persistEngine);
       persistEngine();
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [enqueueClear, enqueueSave, initialCamPrefs, persistEngine, publishSnapshot, storage]);
+  }, [
+    cancelPendingIdleAutosave,
+    enqueueClear,
+    enqueueSave,
+    initialCamPrefs,
+    persistEngine,
+    publishSnapshot,
+    storage,
+  ]);
 
   const handleSetSpeed = useCallback(
     (speed: GameSpeed) => {

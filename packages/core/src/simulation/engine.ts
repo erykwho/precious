@@ -467,7 +467,12 @@ export class GameEngine {
   private dialogueCounter: number;
   private npcMemories: Map<string, NpcRelationshipMemory>;
   private relationshipsDirty: boolean;
+  private relationshipsRevision: number;
   private cachedSortedRelationships: NpcRelationshipMemory[];
+  private cachedMilestonesKey: string;
+  private cachedMilestones: LifeMilestoneState[];
+  private cachedNearbyInteractionsKey: string;
+  private cachedNearbyInteractions: WorldInteractionOption[];
   private lifeProgressStats: LifeProgressStats;
   private unlockedMilestoneDays: Record<string, number>;
   private activeEvent: ActiveRandomEvent | null;
@@ -612,7 +617,12 @@ export class GameEngine {
     this.dialogueCounter = 0;
     this.npcMemories = new Map<string, NpcRelationshipMemory>();
     this.relationshipsDirty = true;
+    this.relationshipsRevision = 0;
     this.cachedSortedRelationships = [];
+    this.cachedMilestonesKey = '';
+    this.cachedMilestones = [];
+    this.cachedNearbyInteractionsKey = '';
+    this.cachedNearbyInteractions = [];
     this.lifeProgressStats = createInitialLifeProgressStats(
       getCityContainingTile(initialSpawn.tx, initialSpawn.ty)?.id ?? 'vila_aurora',
     );
@@ -1139,17 +1149,20 @@ export class GameEngine {
   private getSortedRelationships(): NpcRelationshipMemory[] {
     if (this.relationshipsDirty) {
       this.cachedSortedRelationships = Array.from(this.npcMemories.values())
-        .map((r) => ({
-          ...r,
-          knownTopics: [...r.knownTopics],
-          memories: r.memories.map((m) => ({ ...m })),
-        }))
+        .map((r) =>
+          Object.freeze({
+            ...r,
+            knownTopics: Object.freeze([...r.knownTopics]) as unknown as string[],
+            memories: Object.freeze(r.memories.map((m) => Object.freeze({ ...m }))) as unknown as NpcRelationshipMemory['memories'],
+          }),
+        )
         .sort((a, b) => {
           if (b.affinity !== a.affinity) return b.affinity - a.affinity;
           if (b.lastMetDay !== a.lastMetDay) return b.lastMetDay - a.lastMetDay;
           return a.npcName.localeCompare(b.npcName);
         });
       this.relationshipsDirty = false;
+      this.relationshipsRevision += 1;
     }
     return this.cachedSortedRelationships;
   }
@@ -1198,10 +1211,16 @@ export class GameEngine {
   }
 
   private evaluateMilestones(recordNew: boolean): LifeMilestoneState[] {
+    const rels = this.getSortedRelationships();
+    const moneyFloor = Math.floor(this.player.needs.money);
+    const cacheKey = `${this.clock.day}:${moneyFloor}:${this.relationshipsRevision}:${this.lifeProgressStats.shiftsCompleted}:${this.lifeProgressStats.visitedCityIds.length}:${Math.floor(this.lifeProgressStats.carTilesDriven)}:${this.lifeProgressStats.visitedBuildingIds.length}:${this.lifeProgressStats.eventsResolved}:${Object.keys(this.unlockedMilestoneDays).length}`;
+    if (!recordNew && cacheKey === this.cachedMilestonesKey && this.cachedMilestones.length > 0) {
+      return this.cachedMilestones.slice();
+    }
     const res = evaluateLifeMilestones(this.unlockedMilestoneDays, {
       day: this.clock.day,
       money: this.player.needs.money,
-      relationships: this.getSortedRelationships(),
+      relationships: rels,
       stats: this.lifeProgressStats,
     });
     if (recordNew && res.newlyUnlocked.length > 0 && this.status === 'alive') {
@@ -1210,8 +1229,13 @@ export class GameEngine {
         this.pushLog(`🏆 Marco de vida alcançado: ${m.title} — ${m.description}`);
         this.emitWorldFeedback('info', m.icon, m.title);
       }
+      this.cachedMilestonesKey = '';
+      this.cachedMilestones = res.milestones.map((m) => Object.freeze({ ...m }));
+      return this.cachedMilestones.slice();
     }
-    return res.milestones;
+    this.cachedMilestonesKey = cacheKey;
+    this.cachedMilestones = res.milestones.map((m) => Object.freeze({ ...m }));
+    return this.cachedMilestones.slice();
   }
 
   public getSnapshot(): GameSnapshot {
@@ -1308,7 +1332,7 @@ export class GameEngine {
       weather: { ...this.weather },
       activeAppliances: Array.from(this.activeAppliances),
       worldFeedbackEvents: this.worldFeedbackEvents.map((e) => ({ ...e })),
-      relationships: this.getSortedRelationships(),
+      relationships: this.getSortedRelationships().slice(),
       hospitalDoctor: this.hospitalDoctor
         ? { ...this.hospitalDoctor, appearance: { ...this.hospitalDoctor.appearance } }
         : null,
@@ -4977,12 +5001,65 @@ export class GameEngine {
 
   private computeNearbyInteractions(): WorldInteractionOption[] {
     if (this.status === 'dead' || this.activeEvent !== null || this.activeDialogue !== null) {
+      this.cachedNearbyInteractionsKey = 'blocked';
+      this.cachedNearbyInteractions = [];
       return [];
     }
 
-    const options: WorldInteractionOption[] = [];
     const px = this.player.tileX;
     const py = this.player.tileY;
+    const weaponEquipped =
+      !this.car.inCar &&
+      Boolean(this.player.equippedWeaponId && isWeaponItem(this.player.equippedWeaponId));
+    let nearbyCacheKey = '';
+    if (!weaponEquipped) {
+      const brightDayOff =
+        this.clock.hour >= 7 && this.clock.hour <= 17 && this.weather.kind === 'clear' ? 1 : 0;
+      const moneyBucket = Math.floor(this.player.needs.money * 100);
+      const invFull = countInventoryItems(this.inventoryItems) >= INVENTORY_MAX_ITEMS ? 1 : 0;
+      const currentRoom =
+        this.player.currentBuildingId !== null ? this.world.getRoomAt(px, py) : null;
+      const litFlag =
+        currentRoom && this.player.currentBuildingId !== null
+          ? this.litRooms.has(roomKey(this.player.currentBuildingId, currentRoom))
+            ? 1
+            : 0
+          : -1;
+      const edgeN = this.world.getEdgeBetween(px, py, px, py - 1) ?? '';
+      const edgeS = this.world.getEdgeBetween(px, py, px, py + 1) ?? '';
+      const edgeW = this.world.getEdgeBetween(px, py, px - 1, py) ?? '';
+      const edgeE = this.world.getEdgeBetween(px, py, px + 1, py) ?? '';
+      let localSetSig = '';
+      if (!this.car.inCar) {
+        const localCoords = [
+          [px, py],
+          [px, py - 1],
+          [px, py + 1],
+          [px - 1, py],
+          [px + 1, py],
+        ] as const;
+        for (const [lx, ly] of localCoords) {
+          const eKey = lx !== px || ly !== py ? getEdgeKeyBetween(px, py, lx, ly) : null;
+          if (eKey) {
+            localSetSig += `${this.openWindows.has(eKey) ? 'W' : 'w'}${this.closedCurtains.has(eKey) ? 'C' : 'c'}`;
+          }
+          const furn = this.world.getFurnitureAt(lx, ly);
+          if (furn) {
+            localSetSig += `F${this.searchedContainers.has(furn.id) ? 1 : 0}${this.activeAppliances.has(furn.id) ? 1 : 0}`;
+          }
+          const prop = this.world.getStreetPropAt(lx, ly);
+          if (prop && prop.interactive) {
+            localSetSig += `P${this.searchedContainers.has(prop.id) ? 1 : 0}`;
+          }
+        }
+      }
+      nearbyCacheKey = `${px},${py}|${this.player.currentBuildingId ?? ''}|${this.car.inCar ? 1 : 0}|${this.car.tileX},${this.car.tileY}|${this.car.headlightsOn ? 1 : 0}|${Math.round(this.carFuel)}|${Math.round(this.carHealth)}|${this.hasCarInsurance ? 1 : 0}|${moneyBucket}|${invFull}|${this.unpaidFines}|${brightDayOff}|${litFlag}|${edgeN},${edgeS},${edgeW},${edgeE}|${localSetSig}`;
+      if (nearbyCacheKey === this.cachedNearbyInteractionsKey) {
+        return this.cachedNearbyInteractions.slice();
+      }
+    }
+
+    const options: WorldInteractionOption[] = [];
 
     if (!this.car.inCar && this.player.equippedWeaponId && isWeaponItem(this.player.equippedWeaponId)) {
       const weapon = FOOD_CATALOG[this.player.equippedWeaponId];
@@ -5763,7 +5840,18 @@ export class GameEngine {
         break;
       }
     }
-    return deduped;
+    const frozen = deduped.map((opt) =>
+      Object.freeze(
+        opt.noticeLines ? { ...opt, noticeLines: [...opt.noticeLines] } : { ...opt },
+      ),
+    );
+    if (!weaponEquipped) {
+      this.cachedNearbyInteractionsKey = nearbyCacheKey;
+      this.cachedNearbyInteractions = frozen;
+      return frozen.slice();
+    }
+    this.cachedNearbyInteractionsKey = '';
+    return frozen;
   }
 
   public executeWorldInteraction(interactionId: string): boolean {

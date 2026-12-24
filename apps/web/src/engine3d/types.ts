@@ -19,6 +19,7 @@ export interface ThreeWorldRendererCallbacks {
   onCameraChange?: (yaw: number, pitch: number) => void;
   onCameraModeChange?: (mode: CameraMode, effectiveInCar: boolean) => void;
   onInteractTarget?: () => void;
+  onContextRestored?: () => void;
 }
 
 export interface CameraTargetHint {
