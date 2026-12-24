@@ -13,6 +13,7 @@ import {
   MEMORIAL_KEY,
   isValidLifeSummary,
 } from '../src/storage/localStorageAdapter';
+import { decidePersistAction } from '../src/storage/saveGuard';
 import {
   DEFAULT_AUDIO_VOLUMES,
   StorageLike,
@@ -207,6 +208,38 @@ describe('LocalStorageAdapter', () => {
       await expect(adapter.clearCurrentLife()).resolves.toBeUndefined();
       await expect(adapter.appendMemorial(summary)).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('decidePersistAction (phantom-save & permadeath guard)', () => {
+  it('skips saving before engine mount or on unstarted MainMenu (prevents StrictMode/beforeunload phantom save)', () => {
+    expect(
+      decidePersistAction({ hasEngine: false, isAlive: false, menuOpen: true, hasPersistedSave: false }),
+    ).toBe('skip');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: true, menuOpen: true, hasPersistedSave: false }),
+    ).toBe('skip');
+  });
+
+  it('saves alive gameplay and alive existing save on menu, and clears dead persisted save', () => {
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: true, menuOpen: false, hasPersistedSave: true }),
+    ).toBe('save');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: true, menuOpen: false, hasPersistedSave: false }),
+    ).toBe('save');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: true, menuOpen: true, hasPersistedSave: true }),
+    ).toBe('save');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: false, menuOpen: false, hasPersistedSave: true }),
+    ).toBe('clear');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: false, menuOpen: true, hasPersistedSave: true }),
+    ).toBe('clear');
+    expect(
+      decidePersistAction({ hasEngine: true, isAlive: false, menuOpen: false, hasPersistedSave: false }),
+    ).toBe('skip');
   });
 });
 

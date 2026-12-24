@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { VehicleSurface } from '@precious/core';
+import type { TileKind, VehicleSurface } from '@precious/core';
+import { getTileTopY } from './terrainBuilder';
 
 export interface SkidStyle {
   colorHex: number;
@@ -46,18 +47,49 @@ interface RibbonSegmentMeta {
   baseAlpha1: number;
 }
 
-const MAX_JUMP_DIST_M = 3.0;
+/**
+ * Allows continuous skid emission even under clamped 0.25s software-rendered frames at top speed
+ * (~22.8 m/s * 0.25s = 5.7m) while still cleanly breaking ribbons on city-wide teleports.
+ */
+export const MAX_SKID_JUMP_DIST_M = 8.5;
 const MIN_STEP_DIST_M = 0.08;
 const SEGMENT_MAX_AGE_S = 28.0;
 
 const _tmpColor = new THREE.Color();
 
 /**
+ * Returns a ground elevation strictly above the rendered crown of each surface:
+ * - road: above ASPHALT_CENTER_Y (0.032m) -> 0.056m
+ * - bridge: above BRIDGE_DECK_Y + arch crown (~0.160m) -> 0.168m
+ * - grass/park/forest: above GRASS_VERGE_Y (0.061m) & GRAVEL_SHOULDER_Y (0.068m) -> >= 0.092m
+ * - sidewalk: above sidewalk top (0.14m) -> 0.168m
+ */
+export function getSkidRibbonGroundY(tileKind: TileKind | undefined): number {
+  if (tileKind === 'road' || tileKind === undefined) return 0.056;
+  if (tileKind === 'bridge') return 0.168;
+  if (tileKind === 'sidewalk') return 0.168;
+  return Math.max(0.092, getTileTopY(tileKind) + 0.032);
+}
+
+/**
+ * Resolves the surface skid style from the wheel's exact tile when available.
+ */
+export function getSkidSurfaceFromTile(
+  tileKind: TileKind | undefined,
+  fallback: VehicleSurface,
+): VehicleSurface {
+  if (tileKind === 'grass' || tileKind === 'park' || tileKind === 'forest') return 'grass';
+  if (tileKind === 'sidewalk') return 'sidewalk';
+  if (tileKind === 'road' || tileKind === 'bridge') return 'road';
+  return fallback;
+}
+
+/**
  * Pure surface-aware skid mark color/opacity resolver.
- * - Dry asphalt/road/bridge: deep matte black rubber
- * - Wet asphalt (roadWetness > 0.3): subtle blue-grey water-displacement streak
+ * - Dry asphalt/road/bridge: deep matte black rubber with strong contrast
+ * - Wet asphalt (roadWetness > 0.3): dark water-displacement streak
  * - Grass/park/forest: rich muddy brown tire ruts
- * - Sidewalk/gravel: dusty charcoal-brown scuff
+ * - Sidewalk/gravel: crisp charcoal scuff
  */
 export function resolveSkidSurfaceStyle(
   surface: VehicleSurface,
@@ -69,30 +101,30 @@ export function resolveSkidSurfaceStyle(
 
   if (surface === 'grass' || surface === 'park') {
     return {
-      colorHex: 0x3e2d1a,
-      baseOpacity: Math.min(0.72, 0.24 + s * 0.48),
-      widthScale: 1.18,
+      colorHex: 0x2e1f11,
+      baseOpacity: Math.min(0.84, 0.36 + s * 0.48),
+      widthScale: 1.28,
     };
   }
   if (surface === 'sidewalk') {
     return {
-      colorHex: 0x262320,
-      baseOpacity: Math.min(0.50, 0.14 + s * 0.36),
-      widthScale: 1.0,
+      colorHex: 0x181614,
+      baseOpacity: Math.min(0.68, 0.26 + s * 0.42),
+      widthScale: 1.12,
     };
   }
   if (w > 0.3) {
     const wetBlend = Math.min(1, (w - 0.3) / 0.5);
     return {
-      colorHex: wetBlend > 0.5 ? 0x1b222e : 0x141820,
-      baseOpacity: Math.min(0.36, (0.10 + s * 0.24) * (1 - wetBlend * 0.25)),
-      widthScale: 1.05,
+      colorHex: wetBlend > 0.5 ? 0x0b1018 : 0x090c12,
+      baseOpacity: Math.min(0.55, (0.24 + s * 0.30) * (1 - wetBlend * 0.18)),
+      widthScale: 1.18,
     };
   }
   return {
-    colorHex: 0x0c0e12,
-    baseOpacity: Math.min(0.68, 0.18 + s * 0.50),
-    widthScale: 1.0,
+    colorHex: 0x050608,
+    baseOpacity: Math.min(0.86, 0.38 + s * 0.48),
+    widthScale: 1.12,
   };
 }
 
@@ -122,10 +154,10 @@ function makeFeatheredSkidTexture(): THREE.Texture {
     for (let x = 0; x < w; x += 1) {
       const u = x / (w - 1);
       const edgeFade = Math.sin(u * Math.PI);
-      const edgeSoft = Math.pow(Math.max(0, edgeFade), 0.7);
+      const edgeSoft = Math.pow(Math.max(0, edgeFade), 0.42);
       const groove =
-        Math.abs(u - 0.34) < 0.06 || Math.abs(u - 0.66) < 0.06 ? 0.45 : 1.0;
-      const grain = 0.88 + 0.12 * Math.sin(x * 12.9898 + y * 78.233);
+        Math.abs(u - 0.34) < 0.055 || Math.abs(u - 0.66) < 0.055 ? 0.65 : 1.0;
+      const grain = 0.90 + 0.10 * Math.sin(x * 12.9898 + y * 78.233);
       const alpha = Math.round(Math.max(0, Math.min(1, edgeSoft * groove * grain)) * 255);
       const idx = (y * w + x) * 4;
       data[idx] = 255;
@@ -235,14 +267,15 @@ export class SkidMarkRibbonPool {
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
       side: THREE.DoubleSide,
     });
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.name = 'PreciousSkidRibbons';
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 3;
+    this.mesh.renderOrder = 4;
     if (scene) scene.add(this.mesh);
   }
 
@@ -258,6 +291,11 @@ export class SkidMarkRibbonPool {
     let n = 0;
     for (const m of this.segMeta) if (m.active) n += 1;
     return n;
+  }
+
+  /** Returns true if a wheel currently holds an active ribbon anchor point. */
+  public hasActiveWheel(wheelKey: string): boolean {
+    return Boolean(this.prevByKey.get(wheelKey)?.active);
   }
 
   /** Breaks the active ribbon continuity for a wheel key (e.g. slip ended or car teleported). */
@@ -328,7 +366,7 @@ export class SkidMarkRibbonPool {
     const dist = Math.hypot(dx, dz);
 
     // Teleport guard breaks ribbon cleanly instead of stretching across the city
-    if (dist > MAX_JUMP_DIST_M) {
+    if (dist > MAX_SKID_JUMP_DIST_M) {
       prev.x = x;
       prev.y = y;
       prev.z = z;

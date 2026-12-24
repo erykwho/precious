@@ -420,6 +420,12 @@ export class ProceduralSoundEngine {
     this.impactAndFoley?.playMilestone();
   }
 
+  public playCarDoor(entering: boolean): void {
+    this.lastInCar = entering;
+    if (this.ctx === null || !this.enabled || this.ctx.state !== 'running') return;
+    this.impactAndFoley?.playCarDoor(entering);
+  }
+
   public playDoorLatch(): void {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     this.impactAndFoley?.playDoorLatch();
@@ -451,6 +457,7 @@ export class ProceduralSoundEngine {
   }
 
   public playMeleeSwing(weaponId?: FoodItemId | null): void {
+    this.lastSwingActive = true;
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     this.impactAndFoley?.playMeleeSwing(weaponId);
   }
@@ -465,6 +472,7 @@ export class ProceduralSoundEngine {
   }
 
   public playSeatbeltClick(fastened: boolean): void {
+    this.lastSeatbeltState = fastened;
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     this.impactAndFoley?.playSeatbeltClick(fastened);
   }

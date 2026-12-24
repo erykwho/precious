@@ -6,6 +6,7 @@ import {
   GameSnapshot,
   ParkedVehicleKind,
   PlayerPosture,
+  TileKind,
   VehicleTierId,
   chunkKey,
   deriveNpcCharacterAppearance,
@@ -60,7 +61,11 @@ import {
 } from './streetscapeBuilder3d';
 import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
-import { SkidMarkRibbonPool } from './skidMarks3d';
+import {
+  SkidMarkRibbonPool,
+  getSkidRibbonGroundY,
+  getSkidSurfaceFromTile,
+} from './skidMarks3d';
 import {
   VEHICLE_SPECS,
   VehicleAssetLibrary3D,
@@ -179,6 +184,7 @@ export class ThreeWorldRenderer {
   private currentVehicleTierId: VehicleTierId = 'compact_sedan';
 
   private skidPool: SkidMarkRibbonPool | null = null;
+  private prevPlayerCarPose = { x: 0, y: 0, heading: 0, active: false };
   private seenCollisionIds = new Set<number>();
   private seenCollisionIdQueue: number[] = [];
   private lastSnapshotSeed = '';
@@ -732,6 +738,7 @@ export class ThreeWorldRenderer {
     this.trafficSmokeTimer = 0;
     this.tireSmokeTimer = 0;
     this.lastCarHealth = null;
+    this.prevPlayerCarPose.active = false;
     this.skidPool?.clear();
     if (this.scene && this.playerRig) {
       this.scene.remove(this.playerRig.root);
@@ -752,20 +759,23 @@ export class ThreeWorldRenderer {
     }
   }
 
-  private getVehicleGroundY(tx: number, ty: number): number {
+  private getTileKindAt(tx: number, ty: number): TileKind | undefined {
     const itx = Math.floor(tx + 0.5);
     const ity = Math.floor(ty + 0.5);
     const cx = Math.floor(itx / CHUNK_SIZE);
     const cy = Math.floor(ity / CHUNK_SIZE);
     const chunk = this.loadedChunksByKey.get(chunkKey(cx, cy));
-    if (!chunk) return 0.026;
+    if (!chunk) return undefined;
     const lx = itx - cx * CHUNK_SIZE;
     const ly = ity - cy * CHUNK_SIZE;
-    const tileKind =
-      lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
-        ? chunk.tiles[ly * CHUNK_SIZE + lx]
-        : undefined;
-    if (tileKind === 'road') return 0.026;
+    return lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
+      ? chunk.tiles[ly * CHUNK_SIZE + lx]
+      : undefined;
+  }
+
+  private getVehicleGroundY(tx: number, ty: number): number {
+    const tileKind = this.getTileKindAt(tx, ty);
+    if (tileKind === undefined || tileKind === 'road') return 0.026;
     if (tileKind === 'bridge') return 0.10;
     return getTileTopY(tileKind);
   }
@@ -1533,38 +1543,32 @@ export class ThreeWorldRenderer {
       if (!paused && this.skidPool) {
         const tvSkid = tv.skidIntensity ?? 0;
         const tvSpec = VEHICLE_SPECS[tv.kind];
-        const tvGroundY = this.getVehicleGroundY(tv.x, tv.y) + 0.022;
         if (tvSkid > 0.15) {
           const tCos = Math.cos(tv.heading);
           const tSin = Math.sin(tv.heading);
           const tRx = -tSin;
           const tRz = tCos;
-          const tPos = tileToWorld3D(tv.x, tv.y, tvGroundY);
+          const tPos = tileToWorld3D(tv.x, tv.y, 0);
           const tTrack = tvSpec.width * 0.5 - tvSpec.tireWidth * 0.5;
-          this.skidPool.emitWheelSample(
-            `tv:${tv.id}:RL`,
-            tPos.x + tCos * tvSpec.rearAxleX - tRx * tTrack,
-            tvGroundY,
-            tPos.z + tSin * tvSpec.rearAxleX - tRz * tTrack,
-            tvSpec.tireWidth,
-            'road',
-            snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0),
-            tvSkid,
-            paused,
-            tv.heading,
-          );
-          this.skidPool.emitWheelSample(
-            `tv:${tv.id}:RR`,
-            tPos.x + tCos * tvSpec.rearAxleX + tRx * tTrack,
-            tvGroundY,
-            tPos.z + tSin * tvSpec.rearAxleX + tRz * tTrack,
-            tvSpec.tireWidth,
-            'road',
-            snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0),
-            tvSkid,
-            paused,
-            tv.heading,
-          );
+          const tWet = snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0);
+          for (const side of [-1, 1] as const) {
+            const wx = tPos.x + tCos * tvSpec.rearAxleX + tRx * side * tTrack;
+            const wz = tPos.z + tSin * tvSpec.rearAxleX + tRz * side * tTrack;
+            const wTilePos = world3DToTile(wx, wz);
+            const wTile = this.getTileKindAt(wTilePos.tx, wTilePos.ty);
+            this.skidPool.emitWheelSample(
+              `tv:${tv.id}:${side < 0 ? 'RL' : 'RR'}`,
+              wx,
+              getSkidRibbonGroundY(wTile),
+              wz,
+              tvSpec.tireWidth,
+              getSkidSurfaceFromTile(wTile, 'road'),
+              tWet,
+              tvSkid,
+              paused,
+              tv.heading,
+            );
+          }
         } else {
           this.skidPool.breakVehicle(`tv:${tv.id}`);
         }
@@ -1641,20 +1645,22 @@ export class ThreeWorldRenderer {
     if (this.skidPool) {
       if (!paused && snapshot.car.inCar) {
         const pSpec = VEHICLE_SPECS[this.currentVehicleTierId] ?? VEHICLE_SPECS.compact_sedan;
-        const pGroundY = this.getVehicleGroundY(snapshot.car.x, snapshot.car.y) + 0.022;
         const cosH = Math.cos(snapshot.car.heading);
         const sinH = Math.sin(snapshot.car.heading);
         const rx = -sinH;
         const rz = cosH;
-        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, pGroundY);
+        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, 0);
         const trackHalf = pSpec.width * 0.5 - pSpec.tireWidth * 0.5;
+        const carSkid = snapshot.car.skidIntensity ?? 0;
         const fallbackSkid = Math.max(
-          snapshot.car.skidIntensity ?? 0,
-          (snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.4)
-            ? 0.62
-            : Math.abs(snapshot.car.lateralVelocity) > 1.15
-              ? Math.min(1, Math.abs(snapshot.car.lateralVelocity) / 3.0)
-              : 0,
+          carSkid,
+          snapshot.car.handbrakeActive && Math.abs(snapshot.car.speed) > 0.6
+            ? 0.78
+            : snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 1.8
+              ? 0.65
+              : Math.abs(snapshot.car.lateralVelocity) > 0.95
+                ? Math.min(1, Math.abs(snapshot.car.lateralVelocity) / 2.6)
+                : 0,
         );
         const globalWet = snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0);
         const wheelsCfg = [
@@ -1665,14 +1671,52 @@ export class ThreeWorldRenderer {
         ] as const;
         for (const wc of wheelsCfg) {
           const wt = snapshot.car.wheels?.[wc.idx];
-          const wSkid = wt ? wt.skidIntensity : wc.idx >= 2 ? fallbackSkid : fallbackSkid * 0.45;
-          const wSurface = wt ? wt.contactSurface : snapshot.car.surface;
+          // Use max of per-wheel and sub-step car peak so 1-frame handbrake stops never mask skid ribbons
+          const wSkid = Math.max(
+            wt ? wt.skidIntensity : 0,
+            wc.idx >= 2 ? fallbackSkid : fallbackSkid * 0.65,
+          );
           const wx = cPos.x + cosH * wc.ax + rx * wc.side * trackHalf;
           const wz = cPos.z + sinH * wc.ax + rz * wc.side * trackHalf;
+          const wTilePos = world3DToTile(wx, wz);
+          const wTile = this.getTileKindAt(wTilePos.tx, wTilePos.ty);
+          const wY = getSkidRibbonGroundY(wTile);
+          const wSurface = getSkidSurfaceFromTile(
+            wTile,
+            wt ? wt.contactSurface : snapshot.car.surface,
+          );
+          // Anchor previous car frame when slip spikes abruptly so even a 1-frame brake/handbrake leaves rubber
+          if (
+            wSkid >= 0.25 &&
+            !this.skidPool.hasActiveWheel(wc.key) &&
+            this.prevPlayerCarPose.active
+          ) {
+            const pCos = Math.cos(this.prevPlayerCarPose.heading);
+            const pSin = Math.sin(this.prevPlayerCarPose.heading);
+            const pRx = -pSin;
+            const pRz = pCos;
+            const prevCenter = tileToWorld3D(this.prevPlayerCarPose.x, this.prevPlayerCarPose.y, 0);
+            const px = prevCenter.x + pCos * wc.ax + pRx * wc.side * trackHalf;
+            const pz = prevCenter.z + pSin * wc.ax + pRz * wc.side * trackHalf;
+            const pTilePos = world3DToTile(px, pz);
+            const pTile = this.getTileKindAt(pTilePos.tx, pTilePos.ty);
+            this.skidPool.emitWheelSample(
+              wc.key,
+              px,
+              getSkidRibbonGroundY(pTile),
+              pz,
+              pSpec.tireWidth,
+              getSkidSurfaceFromTile(pTile, wSurface),
+              globalWet,
+              wSkid,
+              paused,
+              this.prevPlayerCarPose.heading,
+            );
+          }
           this.skidPool.emitWheelSample(
             wc.key,
             wx,
-            pGroundY,
+            wY,
             wz,
             pSpec.tireWidth,
             wSurface,
@@ -1682,7 +1726,12 @@ export class ThreeWorldRenderer {
             snapshot.car.heading,
           );
         }
+        this.prevPlayerCarPose.x = snapshot.car.x;
+        this.prevPlayerCarPose.y = snapshot.car.y;
+        this.prevPlayerCarPose.heading = snapshot.car.heading;
+        this.prevPlayerCarPose.active = true;
       } else if (!paused) {
+        this.prevPlayerCarPose.active = false;
         this.skidPool.breakVehicle('player');
       }
       this.skidPool.update(dt, paused);
