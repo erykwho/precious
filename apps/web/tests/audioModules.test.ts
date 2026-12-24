@@ -341,26 +341,34 @@ describe('Epoch 7 layered procedural Web Audio engine', () => {
     expect(curve[63]).toBeCloseTo(1, 3);
   });
 
-  it('places master DynamicsCompressorNode limiter directly before destination and routes UI outside pause gate', () => {
+  it('places master DynamicsCompressorNode before masterGain (preCompBus -> comp -> masterGain -> destination) and routes UI outside pause gate', () => {
     const ctx = installFakeAudioWindow();
     const audio = new ProceduralSoundEngine();
     audio.unlock();
 
     expect(ctx.compressors.length).toBe(1);
     const comp = ctx.compressors[0]!;
-    expect(comp.threshold.value).toBe(-14);
-    expect(comp.ratio.value).toBe(4);
-    expect(comp.connections).toContain(ctx.destination);
+    expect(comp.threshold.value).toBe(-8);
+    expect(comp.knee.value).toBe(10);
+    expect(comp.ratio.value).toBe(3);
+    expect(comp.attack.value).toBeCloseTo(0.006, 5);
+    expect(comp.release.value).toBeCloseTo(0.14, 5);
 
-    // Find masterGain -> comp and verify 2 inputs sum into masterGain (worldPauseGateGain + uiGain)
-    const masterGain = ctx.gains.find((g) => g.connections.includes(comp));
+    // Verify comp -> masterGain -> destination so master volume never alters compression pumping
+    const masterGain = ctx.gains.find((g) => comp.connections.includes(g));
     expect(masterGain).toBeDefined();
-    const inputsToMaster = ctx.gains.filter((g) => g.connections.includes(masterGain!));
-    expect(inputsToMaster.length).toBe(2);
+    expect(masterGain!.connections).toContain(ctx.destination);
+
+    // Verify worldPauseGateGain + uiGain -> preCompBus (0.85) -> comp
+    const preCompBus = ctx.gains.find((g) => g.connections.includes(comp));
+    expect(preCompBus).toBeDefined();
+    expect(preCompBus!.gain.value).toBeCloseTo(0.85, 5);
+    const inputsToPreComp = ctx.gains.filter((g) => g.connections.includes(preCompBus!));
+    expect(inputsToPreComp.length).toBe(2);
 
     // Verify uiGain bypasses worldPauseGateGain
-    const pauseGate = inputsToMaster.find((g) => g.gain.value === 0);
-    const uiGain = inputsToMaster.find((g) => g !== pauseGate);
+    const pauseGate = inputsToPreComp.find((g) => g.gain.value === 0);
+    const uiGain = inputsToPreComp.find((g) => g !== pauseGate);
     expect(pauseGate).toBeDefined();
     expect(uiGain).toBeDefined();
     expect(uiGain!.connections).not.toContain(pauseGate!);
@@ -378,9 +386,9 @@ describe('Epoch 7 layered procedural Web Audio engine', () => {
     audio.unlock();
 
     const comp = ctx.compressors[0]!;
-    const masterGain = ctx.gains.find((g) => g.connections.includes(comp))!;
-    const inputsToMaster = ctx.gains.filter((g) => g.connections.includes(masterGain));
-    const pauseGate = inputsToMaster.find((g) => g.gain.value === 0)!;
+    const preCompBus = ctx.gains.find((g) => g.connections.includes(comp))!;
+    const inputsToPreComp = ctx.gains.filter((g) => g.connections.includes(preCompBus));
+    const pauseGate = inputsToPreComp.find((g) => g.gain.value === 0)!;
 
     const liveSnap = baseSnapshot();
     liveSnap.speed = 1;

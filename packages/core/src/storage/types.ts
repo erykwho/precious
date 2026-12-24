@@ -81,6 +81,8 @@ export interface SavedLifeState {
   ownedVehicleTiers?: VehicleTierId[];
   homeUpgrades?: HomeUpgradeId[];
   hasCarInsurance?: boolean;
+  morningBuffMinutesRemaining?: number;
+  morningBuffChecklist?: { slept?: boolean; breakfast?: boolean; coffee?: boolean };
   weather?: WeatherState;
   summary: LifeSummary | null;
   logs: LogEntry[];

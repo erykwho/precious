@@ -90,6 +90,8 @@ export interface CreateVehicleRigOptions {
   cityPrefix?: MercosulCityPrefix;
   /** Undamaged static parked car: uses shared bodyPaintMat + merged LOD1 proxy (5-6 draw calls, 0 beam/scuff/crack/driver clones). */
   staticParked?: boolean;
+  /** Dynamic NPC traffic car: shares immutable bodyPaint/bumper/reverse-off mats (clones bumper lazily on dent). */
+  isTraffic?: boolean;
 }
 
 function buildLod1Group(
@@ -238,33 +240,41 @@ export function createVehicleRig3D(
     };
   }
 
-  // Per-instance paint material (satin clearcoat prevents blinding overhead streetlamp ovals at night)
+  // Share immutable paint & bumper materials across traffic rigs; clone bumper lazily on first sag damage
   const isCommercial = spec.bodyStyle === 'truck' || spec.bodyStyle === 'van';
   const isLuxuryOrSport = spec.bodyStyle === 'coupe' || spec.bodyStyle === 'executive';
-  const bodyPaintMat = new THREE.MeshPhysicalMaterial({
-    color: colorHex,
-    roughness: isCommercial ? 0.50 : isLuxuryOrSport ? 0.36 : 0.44,
-    metalness: isCommercial ? 0.20 : isLuxuryOrSport ? 0.36 : 0.28,
-    clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
-    clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
-    envMapIntensity: 0.72,
-  });
+  const bodyPaintMat = options?.isTraffic
+    ? assets.getSharedBodyPaintMat(colorHex, spec.bodyStyle)
+    : new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        roughness: isCommercial ? 0.50 : isLuxuryOrSport ? 0.36 : 0.44,
+        metalness: isCommercial ? 0.20 : isLuxuryOrSport ? 0.36 : 0.28,
+        clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
+        clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
+        envMapIntensity: 0.72,
+      });
 
   const isPassenger =
     spec.bodyStyle !== 'truck' && spec.bodyStyle !== 'van' && spec.bodyStyle !== 'pickup';
   const baseBumperHex = isPassenger ? colorHex : 0x22262d;
-  const frontBumperMat = new THREE.MeshStandardMaterial({
-    color: baseBumperHex,
-    roughness: isPassenger ? 0.34 : 0.72,
-    metalness: isPassenger ? 0.32 : 0.22,
-  });
-  const rearBumperMat = new THREE.MeshStandardMaterial({
-    color: baseBumperHex,
-    roughness: isPassenger ? 0.34 : 0.72,
-    metalness: isPassenger ? 0.32 : 0.22,
-  });
-  frontBumperMat.userData.baseColorHex = baseBumperHex;
-  rearBumperMat.userData.baseColorHex = baseBumperHex;
+  const frontBumperMat = options?.isTraffic
+    ? assets.getSharedBumperMat(baseBumperHex, isPassenger)
+    : new THREE.MeshStandardMaterial({
+        color: baseBumperHex,
+        roughness: isPassenger ? 0.34 : 0.72,
+        metalness: isPassenger ? 0.32 : 0.22,
+      });
+  const rearBumperMat = options?.isTraffic
+    ? assets.getSharedBumperMat(baseBumperHex, isPassenger)
+    : new THREE.MeshStandardMaterial({
+        color: baseBumperHex,
+        roughness: isPassenger ? 0.34 : 0.72,
+        metalness: isPassenger ? 0.32 : 0.22,
+      });
+  if (!options?.isTraffic) {
+    frontBumperMat.userData.baseColorHex = baseBumperHex;
+    rearBumperMat.userData.baseColorHex = baseBumperHex;
+  }
 
   // Lower sculpted body shell with real semicircular wheel-arch cutouts
   const lowerShell = new THREE.Mesh(proto.lowerShell, bodyPaintMat);
@@ -432,18 +442,22 @@ export function createVehicleRig3D(
     roughness: 0.18,
     metalness: 0.08,
   });
-  const revLeftMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
-    emissive: 0xffffff,
-    emissiveIntensity: 0.0,
-    roughness: 0.18,
-  });
-  const revRightMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
-    emissive: 0xffffff,
-    emissiveIntensity: 0.0,
-    roughness: 0.18,
-  });
+  const revLeftMat = options?.isTraffic
+    ? assets.sharedReverseOffMat
+    : new THREE.MeshStandardMaterial({
+        color: 0xd1d5db,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.0,
+        roughness: 0.18,
+      });
+  const revRightMat = options?.isTraffic
+    ? assets.sharedReverseOffMat
+    : new THREE.MeshStandardMaterial({
+        color: 0xd1d5db,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.0,
+        roughness: 0.18,
+      });
   const turnSignalLeftMat = new THREE.MeshStandardMaterial({
     color: 0xd97706,
     emissive: 0xf59e0b,
@@ -965,7 +979,9 @@ export function updateVehicleRig3D(
   rig.turnSignalRightMat.color.setHex(rightBlink ? 0xfbbf24 : 0x78350f);
 
   for (const m of rig.reverseMats) {
-    m.emissiveIntensity = params.reverseLightsOn ? 2.2 : 0.0;
+    if (m.userData?.shared !== true) {
+      m.emissiveIntensity = params.reverseLightsOn ? 2.2 : 0.0;
+    }
   }
 
   // Directional exterior damage hooks (zero allocations!)
@@ -997,7 +1013,16 @@ export function updateVehicleRig3D(
     rig.frontBumperPivot.rotation.y = fDmg > 0.65 ? (fDmg - 0.65) * 0.24 : 0;
     rig.frontBumperPivot.position.y = spec.rideHeight + 0.14 - sag * 0.14;
     rig.frontBumperPivot.position.x = spec.len * 0.5 + sag * 0.06;
-    rig.frontBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    if (sag > 0 && rig.frontBumperMat.userData?.shared === true) {
+      const cloned = rig.frontBumperMat.clone();
+      cloned.userData = { baseColorHex: rig.frontBumperMat.userData.baseColorHex };
+      rig.frontBumperMat = cloned;
+      const bm = rig.frontBumperPivot.children[0];
+      if (bm instanceof THREE.Mesh) bm.material = cloned;
+    }
+    if (rig.frontBumperMat.userData?.shared !== true) {
+      rig.frontBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    }
     rig.plateFrontMesh.rotation.x = frontHp < 65 ? Math.min(0.26, ((65 - frontHp) / 65) * 0.26) : 0;
   }
 
@@ -1012,7 +1037,16 @@ export function updateVehicleRig3D(
     rig.rearBumperPivot.rotation.y = rDmg > 0.65 ? -(rDmg - 0.65) * 0.22 : 0;
     rig.rearBumperPivot.position.y = baseRearY - sag * 0.14;
     rig.rearBumperPivot.position.x = -spec.len * 0.5 - sag * 0.06;
-    rig.rearBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    if (sag > 0 && rig.rearBumperMat.userData?.shared === true) {
+      const cloned = rig.rearBumperMat.clone();
+      cloned.userData = { baseColorHex: rig.rearBumperMat.userData.baseColorHex };
+      rig.rearBumperMat = cloned;
+      const bm = rig.rearBumperPivot.children[0];
+      if (bm instanceof THREE.Mesh) bm.material = cloned;
+    }
+    if (rig.rearBumperMat.userData?.shared !== true) {
+      rig.rearBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    }
     rig.plateRearMesh.rotation.x = rearHp < 65 ? -Math.min(0.26, ((65 - rearHp) / 65) * 0.26) : 0;
   }
 

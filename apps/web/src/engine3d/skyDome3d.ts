@@ -231,7 +231,7 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
 
 const _tmpC = new THREE.Color();
 const _stormZenith = new THREE.Color(0x1f2836);
-const _stormHorizon = new THREE.Color(0x3a4657);
+const _stormHorizon = new THREE.Color(0x48586f);
 const _rainZenith = new THREE.Color(0x4b5c70);
 const _rainHorizon = new THREE.Color(0x748599);
 const _flashColor = new THREE.Color(0xdbeafe);
@@ -395,6 +395,9 @@ export function evaluateSkyMood(
     out.cloudShadowColor.lerp(_stormZenith, 0.85);
     out.mieStrength *= 0.18;
     out.fogDensity = 0.0086;
+    if (out.nightFactor > 0.2) {
+      out.ambientIntensity = Math.max(out.ambientIntensity, 0.28 + out.nightFactor * 0.08);
+    }
   } else if (weatherKind === 'rain') {
     out.cloudCover = 0.86;
     out.weatherDim = 0.72;

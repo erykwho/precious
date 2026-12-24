@@ -35,6 +35,7 @@ import {
   clampNeed,
   emitWorldFeedback,
   isPlayerHomeEdge,
+  markMorningChecklistStep,
   pushLog,
   recomputeVisibility,
 } from './engineState.js';
@@ -1162,6 +1163,7 @@ export function executeWorldInteraction(
           s.player.needs.energy = clampNeed(s.player.needs.energy + 16);
           emitWorldFeedback(s, 'energy', '☕', '+16 ⚡', option.targetTx, option.targetTy);
           pushLog(s, 'Você preparou um café fresco na máquina (+16 energia).');
+          markMorningChecklistStep(s, 'coffee');
           return true;
         default:
           return false;

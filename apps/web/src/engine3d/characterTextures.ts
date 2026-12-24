@@ -158,15 +158,26 @@ export function createCharacterTextures(): CharacterTextures {
         const idx = (y * 128 + x) * 4;
 
         const cVal = Math.max(216, Math.min(255, Math.round(226 + v * 28)));
-        imgC.data[idx] = cVal;
-        imgC.data[idx + 1] = cVal;
-        imgC.data[idx + 2] = cVal;
+        const bVal = Math.round(80 + v * 140);
+        // Subtle vertical garment seam stitching (x === 64), ribbed hem shadow (y >= 118),
+        // and horizontal shoulder yoke crease (y === 24..26)
+        const isSeam = Math.abs(x - 64) <= 1 && (y % 6 < 4);
+        const isHem = y >= 118;
+        const isHemRib = isHem && ((x >> 1) & 1) === 0;
+        const isYoke = y >= 24 && y <= 26;
+        const seamDarken = (isSeam ? 18 : 0) + (isYoke ? 16 : 0) + (isHem ? (isHemRib ? 22 : 10) : 0);
+        const seamBump = (isSeam ? -48 : 0) + (isYoke ? -42 : 0) + (isHemRib ? 36 : isHem ? -18 : 0);
+
+        const cFinal = Math.max(176, Math.min(255, cVal - seamDarken));
+        imgC.data[idx] = cFinal;
+        imgC.data[idx + 1] = cFinal;
+        imgC.data[idx + 2] = cFinal;
         imgC.data[idx + 3] = 255;
 
-        const bVal = Math.round(80 + v * 140);
-        imgB.data[idx] = bVal;
-        imgB.data[idx + 1] = bVal;
-        imgB.data[idx + 2] = bVal;
+        const bFinal = Math.max(0, Math.min(255, bVal + seamBump));
+        imgB.data[idx] = bFinal;
+        imgB.data[idx + 1] = bFinal;
+        imgB.data[idx + 2] = bFinal;
         imgB.data[idx + 3] = 255;
 
         // Roughness 0.76..0.94 (194..240)

@@ -99,6 +99,46 @@ function lerpHex(hexA: number, hexB: number, t: number): number {
 }
 
 /**
+ * Ensures dark clothing swatches never crush to pure black at night (luminance >= 0.14 sRGB).
+ */
+export function clampMinSrgbLuminance(hex: number, minLum = 0.14): number {
+  const safe = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+  const r = ((safe >> 16) & 0xff) / 255;
+  const g = ((safe >> 8) & 0xff) / 255;
+  const b = (safe & 0xff) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  if (lum >= minLum) return safe;
+  if (lum <= 0.001) {
+    const v = Math.round(minLum * 255);
+    return (v << 16) | (v << 8) | v;
+  }
+  const scale = minLum / lum;
+  const nr = Math.min(255, Math.round(r * scale * 255));
+  const ng = Math.min(255, Math.round(g * scale * 255));
+  const nb = Math.min(255, Math.round(b * scale * 255));
+  return (nr << 16) | (ng << 8) | nb;
+}
+
+/**
+ * Subtle sky-horizon Fresnel rim-light (~6 GLSL lines) keeping character silhouettes crisp at dusk/night.
+ * Uses a single shared program cache key so all fabric & hair materials compile zero extra shader variants.
+ */
+function applyCharacterRimLight(mat: THREE.MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => 'precious-rim-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `{
+        float rimNdv = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
+        float rim = pow(1.0 - rimNdv, 3.2) * 0.16;
+        gl_FragColor.rgb += mix(vec3(0.45, 0.56, 0.72), vec3(0.95, 0.88, 0.76), 0.25) * rim;
+      }
+      #include <dithering_fragment>`,
+    );
+  };
+}
+
+/**
  * Shared geometry, texture, and PBR material pool for all 3D characters, NPCs,
  * vehicle drivers, umbrellas, weapons, and 1P hands.
  *
@@ -306,6 +346,7 @@ export class CharacterAssetLibrary3D {
     if (this.textures.hairColorMul) m.map = this.textures.hairColorMul;
     if (this.textures.hairBump) m.bumpMap = this.textures.hairBump;
     if (isBuzz && this.textures.buzzAlpha) m.alphaMap = this.textures.buzzAlpha;
+    if (!isBuzz) applyCharacterRimLight(m);
     this.trackMat(m);
     this.matCache.set(key, m);
     return m;
@@ -349,38 +390,40 @@ export class CharacterAssetLibrary3D {
   }
 
   public getFabricMat(hex: number, kind: 'shirt' | 'jacket' | 'accent'): THREE.MeshStandardMaterial {
-    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const exact = clampMinSrgbLuminance(hex, 0.14);
     const key = `${kind}:${exact}`;
     const hit = this.matCache.get(key);
     if (hit) return hit;
     const m = new THREE.MeshStandardMaterial({
       color: exact,
-      bumpScale: kind === 'jacket' ? 0.01 : 0.006,
+      bumpScale: kind === 'jacket' ? 0.026 : 0.018,
       roughness: kind === 'jacket' ? 0.78 : 0.86,
       metalness: kind === 'jacket' ? 0.04 : 0.01,
     });
     if (this.textures.fabricColorMul) m.map = this.textures.fabricColorMul;
     if (this.textures.fabricBump) m.bumpMap = this.textures.fabricBump;
     if (this.textures.fabricRough) m.roughnessMap = this.textures.fabricRough;
+    applyCharacterRimLight(m);
     this.trackMat(m);
     this.matCache.set(key, m);
     return m;
   }
 
   public getPantsMat(hex: number): THREE.MeshStandardMaterial {
-    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const exact = clampMinSrgbLuminance(hex, 0.14);
     const key = `pants:${exact}`;
     const hit = this.matCache.get(key);
     if (hit) return hit;
     const m = new THREE.MeshStandardMaterial({
       color: exact,
-      bumpScale: 0.009,
+      bumpScale: 0.018,
       roughness: 0.88,
       metalness: 0.01,
     });
     if (this.textures.denimColorMul) m.map = this.textures.denimColorMul;
     if (this.textures.denimBump) m.bumpMap = this.textures.denimBump;
     if (this.textures.denimRough) m.roughnessMap = this.textures.denimRough;
+    applyCharacterRimLight(m);
     this.trackMat(m);
     this.matCache.set(key, m);
     return m;
@@ -694,8 +737,8 @@ export class CharacterAssetLibrary3D {
     const key = 'watch';
     const hit = this.pairCache.get(key);
     if (hit) return { caseGeo: hit.caseGeo!, dialGeo: hit.dialGeo!, strapGeo: hit.strapGeo! };
-    const strapGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 16);
-    strapGeo.scale(1.12, 0.84, 1.0);
+    const strapGeo = new THREE.TorusGeometry(0.0335, 0.0065, 6, 16);
+    strapGeo.scale(1.06, 0.80, 1.0);
     const caseGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.011, 16);
     const dialGeo = new THREE.CircleGeometry(0.0185, 16);
     dialGeo.rotateX(-Math.PI / 2);

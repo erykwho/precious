@@ -29,7 +29,12 @@ import {
   VehicleTierId,
   WEEKLY_CAR_INSURANCE_COST,
 } from '../progression/upgrades.js';
-import { EngineMutableState, emitWorldFeedback, pushLog } from './engineState.js';
+import {
+  EngineMutableState,
+  MORNING_BUFF_XP_MULTIPLIER,
+  emitWorldFeedback,
+  pushLog,
+} from './engineState.js';
 
 export function evaluateMilestones(
   s: EngineMutableState,
@@ -104,7 +109,8 @@ export function payTrafficFines(s: EngineMutableState): boolean {
 }
 
 export function gainSkillXp(s: EngineMutableState, id: SkillId, amount: number): void {
-  const res = addSkillXp(s.skills, id, amount);
+  const buffMult = s.morningBuffMinutesRemaining > 0 ? MORNING_BUFF_XP_MULTIPLIER : 1.0;
+  const res = addSkillXp(s.skills, id, amount * buffMult);
   if (res.leveledUp) {
     const label =
       id === 'driving'

@@ -73,6 +73,7 @@ export class SpatialAmbienceEngine {
   private thunderFallbackAccum = 4.0;
   private wildlifeAccum = 1.6;
   private lastWiperHalfCycle = -1;
+  private lastWiperDir = 0;
 
   private prevTraffic = new Map<string, TrackedTrafficPoint>();
   private activeWhooshEnds: number[] = [];
@@ -343,6 +344,8 @@ export class SpatialAmbienceEngine {
     this.pendingThunderUntil = -1;
     this.lastThunderDelaySec = null;
     this.thunderFallbackAccum = 4.0;
+    this.lastWiperHalfCycle = -1;
+    this.lastWiperDir = 0;
     this.wildlifeAccum = 1.6;
     this.lastWiperHalfCycle = -1;
     this.prevTraffic.clear();
@@ -432,17 +435,27 @@ export class SpatialAmbienceEngine {
     );
     safeSetTarget(this.rainIndoorGain.gain, rainIndoorTarget, now, 0.18);
 
-    // Cockpit wiper rubber swish synced to cockpitRig3d: simTime * (isStorm ? 4.4 : 2.6)
+    // Cockpit wiper rubber swish synced to exact computeWiperSweepState flips (fallback simTime)
     if (space === 'cabin_1p' && isRaining) {
-      const wiperPhase = this.simTime * (isStorm ? 4.4 : 2.6);
-      const halfCycle = Math.floor(wiperPhase / Math.PI);
-      if (this.lastWiperHalfCycle !== -1 && halfCycle !== this.lastWiperHalfCycle) {
-        this.playWiperSwish();
-        this.counters.wiperSwishes += 1;
+      const extDir = sceneContext?.wiperDirection;
+      if (extDir === -1 || extDir === 1) {
+        if (this.lastWiperDir !== 0 && extDir !== this.lastWiperDir) {
+          this.playWiperSwish();
+          this.counters.wiperSwishes += 1;
+        }
+        this.lastWiperDir = extDir;
+      } else {
+        const wiperPhase = this.simTime * (isStorm ? 4.4 : 2.6);
+        const halfCycle = Math.floor(wiperPhase / Math.PI);
+        if (this.lastWiperHalfCycle !== -1 && halfCycle !== this.lastWiperHalfCycle) {
+          this.playWiperSwish();
+          this.counters.wiperSwishes += 1;
+        }
+        this.lastWiperHalfCycle = halfCycle;
       }
-      this.lastWiperHalfCycle = halfCycle;
     } else {
       this.lastWiperHalfCycle = -1;
+      this.lastWiperDir = 0;
     }
 
     // 2. Biome / city breeze + gust LFO modulation
@@ -555,7 +568,12 @@ export class SpatialAmbienceEngine {
     };
   }
 
-  private scheduleThunderStrike(space: AcousticSpace): void {
+  public playThunder(intensity = 1.0, space: AcousticSpace = 'outdoor'): void {
+    const clamped = Math.max(0.25, Math.min(1.5, Number.isFinite(intensity) ? intensity : 1.0));
+    this.scheduleThunderStrike(space, clamped);
+  }
+
+  private scheduleThunderStrike(space: AcousticSpace, intensity = 1.0): void {
     if (this.ctx.state !== 'running') return;
     const delaySec = 0.22 + this.rng.next() * 1.15;
     this.lastThunderDelaySec = delaySec;
@@ -565,7 +583,9 @@ export class SpatialAmbienceEngine {
 
     const now = this.ctx.currentTime;
     const t0 = now + delaySec;
-    const atten = space === 'indoor' ? 0.58 : space === 'cabin_1p' ? 0.7 : space === 'cabin_3p' ? 0.85 : 1.0;
+    const atten =
+      (space === 'indoor' ? 0.58 : space === 'cabin_1p' ? 0.7 : space === 'cabin_3p' ? 0.85 : 1.0) *
+      intensity;
 
     // Stage 1: sharp close crack for nearby strikes (< 0.5s)
     if (delaySec < 0.5) {

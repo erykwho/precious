@@ -1,5 +1,10 @@
 import { memo } from 'react';
-import { MinimapSnapshot, getFixedWorld, isResidentialBuildingKind } from '@precious/core';
+import {
+  ActiveDelivery,
+  MinimapSnapshot,
+  getFixedWorld,
+  isResidentialBuildingKind,
+} from '@precious/core';
 import { BUILDING_MAP_COLORS } from './buildingMapColors';
 import {
   ISO_DEFAULT_YAW as DEFAULT_YAW,
@@ -9,6 +14,7 @@ import { IconCompass, IconX } from './icons';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
+  activeDelivery?: ActiveDelivery | null;
   cameraYaw?: number;
   inCar?: boolean;
   visible: boolean;
@@ -98,6 +104,12 @@ function areMiniMapPropsEqual(prev: MiniMapProps, next: MiniMapProps): boolean {
   if (prev.visible !== next.visible) return false;
   if (!next.visible) return true;
   if (prev.inCar !== next.inCar || prev.disableWorldMap !== next.disableWorldMap) return false;
+  if (
+    prev.activeDelivery?.id !== next.activeDelivery?.id ||
+    prev.activeDelivery?.pickedUp !== next.activeDelivery?.pickedUp
+  ) {
+    return false;
+  }
   if (Math.abs((prev.cameraYaw ?? DEFAULT_YAW) - (next.cameraYaw ?? DEFAULT_YAW)) > 0.008) {
     return false;
   }
@@ -117,6 +129,7 @@ function areMiniMapPropsEqual(prev: MiniMapProps, next: MiniMapProps): boolean {
 
 export const MiniMap = memo(function MiniMap({
   minimap,
+  activeDelivery = null,
   cameraYaw = DEFAULT_YAW,
   inCar = false,
   visible,
@@ -157,6 +170,30 @@ export const MiniMap = memo(function MiniMap({
   const northY = CENTER + (northProj.y / northLen) * northRadius;
 
   const staticLandmarks = getStaticMinimapLandmarks();
+
+  let deliveryTarget: { x: number; y: number; clamped: boolean } | null = null;
+  if (activeDelivery) {
+    let tx = activeDelivery.pickedUp ? activeDelivery.toDoorTx : activeDelivery.fromDoorTx;
+    let ty = activeDelivery.pickedUp ? activeDelivery.toDoorTy : activeDelivery.fromDoorTy;
+    if (tx === undefined || ty === undefined) {
+      const bId = activeDelivery.pickedUp
+        ? activeDelivery.toBuildingId
+        : activeDelivery.fromBuildingId;
+      const found = getFixedWorld().buildings.find((b) => b.id === bId);
+      if (found) {
+        tx = found.doorTile.tx;
+        ty = found.doorTile.ty;
+      }
+    }
+    if (tx !== undefined && ty !== undefined) {
+      deliveryTarget = projectToRadar(
+        tx - minimap.playerX,
+        ty - minimap.playerY,
+        cameraYaw,
+        viewRangeTiles,
+      );
+    }
+  }
 
   return (
     <div className="minimap-anchor">
@@ -256,6 +293,40 @@ export const MiniMap = memo(function MiniMap({
                 </g>
               );
             })}
+
+            {/* Active delivery dashed amber route line + pulsing gold pin */}
+            {deliveryTarget && (
+              <g className="minimap-delivery-group">
+                <line
+                  x1={CENTER}
+                  y1={CENTER}
+                  x2={deliveryTarget.x}
+                  y2={deliveryTarget.y}
+                  stroke="#e8b25c"
+                  strokeWidth={1.35}
+                  strokeDasharray="3 2.5"
+                  strokeOpacity={0.85}
+                  strokeLinecap="round"
+                />
+                <circle
+                  className="minimap-delivery-pulse"
+                  cx={deliveryTarget.x}
+                  cy={deliveryTarget.y}
+                  r={4.2}
+                  fill="none"
+                  stroke="#f5c96b"
+                  strokeWidth={1.2}
+                />
+                <circle
+                  cx={deliveryTarget.x}
+                  cy={deliveryTarget.y}
+                  r={2.9}
+                  fill="#f5b942"
+                  stroke="#0d0f12"
+                  strokeWidth={0.9}
+                />
+              </g>
+            )}
 
             {/* Rotating North (N) badge synced to cameraYaw */}
             <g transform={`translate(${northX.toFixed(1)}, ${northY.toFixed(1)})`}>

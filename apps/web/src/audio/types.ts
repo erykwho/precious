@@ -25,6 +25,8 @@ export interface AudioSceneContext {
   wetness?: number;
   cameraMode?: AudioCameraMode;
   cameraForward?: { x: number; y: number };
+  /** Exact wiper blade direction (-1 | 0 | 1) from computeWiperSweepState in 1P Cockpit rain/storm */
+  wiperDirection?: number;
 }
 
 export interface AudioSyncContext {
@@ -88,6 +90,8 @@ export interface AudioDebugCounters {
   uiCloses: number;
   pageTurns: number;
   purchases: number;
+  incomes?: number;
+  levelUps?: number;
   heartbeats: number;
 }
 
@@ -178,6 +182,8 @@ export function createEmptyAudioCounters(): AudioDebugCounters {
     uiCloses: 0,
     pageTurns: 0,
     purchases: 0,
+    incomes: 0,
+    levelUps: 0,
     heartbeats: 0,
   };
 }

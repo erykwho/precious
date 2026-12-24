@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BuiltBuilding3D } from './buildingBuilder';
 import type { CharacterAssetLibrary3D } from './characterAssets';
+import type { CoastalOcean3D } from './coastalOcean3d';
 import type { CarCockpitRig3D } from './cockpitRig3d';
 import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import type { SceneBreakdownEntry, ShadowMapDiagInfo } from './perfScheduler';
@@ -23,15 +24,32 @@ export function wrapShadowMapStats(
   if (typeof renderer.shadowMap?.render !== 'function') return;
   const rawShadowRender = renderer.shadowMap.render.bind(renderer.shadowMap);
   renderer.shadowMap.render = (...args: Parameters<typeof rawShadowRender>) => {
+    const lightsLen = Array.isArray(args[0]) ? args[0].length : -1;
+    const scopeNeedsUpdate = Boolean(renderer.shadowMap.needsUpdate);
+    const scopeAutoUpdate = Boolean(renderer.shadowMap.autoUpdate);
+    const prevBestCalls = diag.callsDelta;
+    const hadActivePass = diag.invocations > 0 && diag.lightsLen > 0 && diag.scopeNeedsUpdate;
     diag.invocations += 1;
-    diag.lightsLen = Array.isArray(args[0]) ? args[0].length : -1;
-    diag.scopeNeedsUpdate = Boolean(renderer.shadowMap.needsUpdate);
-    diag.scopeAutoUpdate = Boolean(renderer.shadowMap.autoUpdate);
     const c0 = renderer.info.render.calls;
     const t0 = renderer.info.render.triangles;
     rawShadowRender(...args);
-    diag.callsDelta += Math.max(0, renderer.info.render.calls - c0);
-    diag.trisDelta += Math.max(0, renderer.info.render.triangles - t0);
+    const callDelta = Math.max(0, renderer.info.render.calls - c0);
+    const triDelta = Math.max(0, renderer.info.render.triangles - t0);
+    diag.callsDelta += callDelta;
+    diag.trisDelta += triDelta;
+    // Retain the first active shadow pass (lightsLen > 0 && scopeNeedsUpdate) or the highest callDelta
+    // invocation so empty fullscreen passes (e.g. OutputPass #15 with lightsLen=0) never mask real stats.
+    const isActivePass = lightsLen > 0 && scopeNeedsUpdate;
+    if (
+      diag.invocations === 1 ||
+      callDelta > prevBestCalls ||
+      (isActivePass && !hadActivePass) ||
+      (lightsLen > 0 && diag.lightsLen <= 0)
+    ) {
+      diag.lightsLen = lightsLen;
+      diag.scopeNeedsUpdate = scopeNeedsUpdate;
+      diag.scopeAutoUpdate = scopeAutoUpdate;
+    }
   };
 }
 
@@ -160,6 +178,7 @@ export interface PrewarmSceneShadersParams {
   carCockpitRig: CarCockpitRig3D | null;
   allStreetscapes: ReadonlyArray<BuiltChunkStreetscape>;
   allBuildings: ReadonlyArray<BuiltBuilding3D>;
+  coastalOcean?: CoastalOcean3D | null;
   graphicsQuality: 'low' | 'medium' | 'high';
   ensureMirrorTarget: () => boolean;
   mirrorState: RearMirrorPassState;
@@ -186,6 +205,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
     carCockpitRig,
     allStreetscapes,
     allBuildings,
+    coastalOcean,
     graphicsQuality,
     ensureMirrorTarget,
     mirrorState,
@@ -383,6 +403,11 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       revealTemp(b.interiorLightSpillMesh);
       revealTemp(b.interiorGroup);
       revealTemp(b.ceilingGroup);
+    }
+    if (coastalOcean) {
+      // Reveal ocean, sand, pier planks, emissive pier sign, lighthouse beam & moored boats
+      // so Porto Sol Night compiles zero mid-travel shaders (fixes 135 -> 162 jump).
+      revealSubtree(coastalOcean.group);
     }
 
     const composerTarget = postProcessing?.getComposerTarget() ?? null;

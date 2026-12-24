@@ -86,9 +86,12 @@ export class VehicleAssetLibrary3D {
   public readonly headlightPoolGeo: THREE.BufferGeometry;
   public readonly headlightPoolMat: THREE.ShaderMaterial;
 
+  public readonly sharedReverseOffMat: THREE.MeshStandardMaterial;
+  public readonly sharedScuffHiddenMat: THREE.MeshStandardMaterial;
   private readonly rimMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly caliperMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly sharedBodyPaintMats = new Map<string, THREE.MeshPhysicalMaterial>();
+  private readonly sharedBumperMats = new Map<string, THREE.MeshStandardMaterial>();
   private readonly plateMats: THREE.MeshStandardMaterial[] = [];
   private disposed = false;
 
@@ -194,6 +197,26 @@ export class VehicleAssetLibrary3D {
         emissive: 0xf59e0b,
         emissiveIntensity: 0.14,
         roughness: 0.24,
+      }),
+    );
+
+    this.sharedReverseOffMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd1d5db,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.0,
+        roughness: 0.18,
+      }),
+    );
+
+    this.sharedScuffHiddenMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x181412,
+        roughness: 0.62,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
       }),
     );
 
@@ -511,6 +534,23 @@ export class VehicleAssetLibrary3D {
     return mat;
   }
 
+  /** Shared base bumper material for undamaged vehicles (cloned lazily only when sag > 0). */
+  public getSharedBumperMat(colorHex: number, isPassenger: boolean): THREE.MeshStandardMaterial {
+    const key = `${isPassenger ? 'P' : 'C'}:${colorHex}`;
+    const hit = this.sharedBumperMats.get(key);
+    if (hit) return hit;
+    const mat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: isPassenger ? 0.34 : 0.72,
+        metalness: isPassenger ? 0.32 : 0.22,
+      }),
+    );
+    mat.userData.baseColorHex = colorHex;
+    this.sharedBumperMats.set(key, mat);
+    return mat;
+  }
+
   public getRimMat(colorHex: number): THREE.MeshStandardMaterial {
     const hit = this.rimMats.get(colorHex);
     if (hit) return hit;
@@ -591,6 +631,7 @@ export class VehicleAssetLibrary3D {
     this.rimMats.clear();
     this.caliperMats.clear();
     this.sharedBodyPaintMats.clear();
+    this.sharedBumperMats.clear();
     this.plateMatByText.clear();
   }
 }
