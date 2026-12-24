@@ -44,6 +44,8 @@ export interface CharacterRig3D {
   shadowDisc: THREE.Mesh;
   appearanceKey: string;
   lod: CharacterLod;
+  detailMeshes: THREE.Object3D[];
+  detailShadowMeshes: THREE.Object3D[];
   phaseSeed: number;
   ownsAssets: boolean;
   ownedAssets: CharacterAssetLibrary3D | null;
@@ -157,6 +159,7 @@ function populateHeadGroup(
   assets: CharacterAssetLibrary3D,
   lod: CharacterLod,
   includeEyelids: boolean,
+  detailMeshes?: THREE.Object3D[],
 ): { leftEyelid: THREE.Mesh; rightEyelid: THREE.Mesh } {
   const build = appearance.bodyBuild;
   const skinMat = assets.getSkinMat(appearance.skinHex);
@@ -191,6 +194,7 @@ function populateHeadGroup(
   rightEyelid.visible = includeEyelids;
   if (includeEyelids) {
     head.add(leftEyelid, rightEyelid);
+    detailMeshes?.push(leftEyelid, rightEyelid);
   }
 
   // Eyebrows & sculpted lips (no micro-shadow noise)
@@ -198,6 +202,7 @@ function populateHeadGroup(
   head.add(brows);
   const lips = new THREE.Mesh(assets.getLipsGeo(build), lipMat);
   head.add(lips);
+  detailMeshes?.push(brows, lips);
 
   // Skull-conformed hair (all 8 styles)
   const hairGeo = assets.getHairGeo(appearance.hairStyle, build, lod);
@@ -228,6 +233,7 @@ function populateHeadGroup(
     const lenses = new THREE.Mesh(glassesGeos.lenses, assets.glassesLensMat);
     lenses.castShadow = false;
     head.add(frame, lenses);
+    detailMeshes?.push(frame, lenses);
   }
 
   return { leftEyelid, rightEyelid };
@@ -259,6 +265,8 @@ export function createCharacterRig3D(
 
   const root = new THREE.Group();
   root.userData.assetsRef = assets;
+  const detailMeshes: THREE.Object3D[] = [];
+  const detailShadowMeshes: THREE.Object3D[] = [];
 
   // Soft Gaussian contact shadow decal flush with ground surface
   const shadowDisc = new THREE.Mesh(assets.getShadowDiscGeo(), assets.shadowDiscMat);
@@ -284,6 +292,7 @@ export function createCharacterRig3D(
   const beltStrap = new THREE.Mesh(beltGeos.strap, assets.beltLeatherMat);
   const beltBuckle = new THREE.Mesh(beltGeos.buckle, assets.buckleMetalMat);
   pelvis.add(beltStrap, beltBuckle);
+  detailMeshes.push(beltBuckle);
 
   // Torso (sculpted anatomical loft, tailored open-front jacket OR collared shirt)
   const torso = new THREE.Group();
@@ -315,7 +324,14 @@ export function createCharacterRig3D(
   const head = new THREE.Group();
   head.position.set(RIG_DIMS.headOffsetX, RIG_DIMS.headOffsetY, 0);
   torso.add(head);
-  const { leftEyelid, rightEyelid } = populateHeadGroup(head, appearance, assets, lod, true);
+  const { leftEyelid, rightEyelid } = populateHeadGroup(
+    head,
+    appearance,
+    assets,
+    lod,
+    true,
+    detailMeshes,
+  );
 
   // Articulated Arms
   const shoulderZ = SHOULDER_OFFSET_Z[build];
@@ -364,6 +380,7 @@ export function createCharacterRig3D(
 
     const hand = new THREE.Mesh(assets.getHandGeo(side, lod), skinMat);
     hand.castShadow = lod === 1;
+    detailShadowMeshes.push(hand);
     wrist.add(hand);
 
     return { shoulder, elbow, wrist };
@@ -457,10 +474,28 @@ export function createCharacterRig3D(
     shadowDisc,
     appearanceKey,
     lod,
+    detailMeshes,
+    detailShadowMeshes,
     phaseSeed: hashKeyToSeed(appearanceKey),
     ownsAssets,
     ownedAssets: ownsAssets ? assets : null,
   };
+}
+
+/**
+ * Switches character rig detail level IN-PLACE (zero dispose/recreate thrashing mid-frame!).
+ * Toggles fine facial/accessory sub-meshes and hand shadow casters cleanly.
+ */
+export function setCharacterRigLod(rig: CharacterRig3D, targetLod: CharacterLod): void {
+  if (rig.lod === targetLod) return;
+  rig.lod = targetLod;
+  const highDetail = targetLod === 1;
+  for (let i = 0; i < rig.detailMeshes.length; i += 1) {
+    rig.detailMeshes[i]!.visible = highDetail;
+  }
+  for (let i = 0; i < rig.detailShadowMeshes.length; i += 1) {
+    rig.detailShadowMeshes[i]!.castShadow = highDetail;
+  }
 }
 
 export function disposeCharacterRig3D(rig: CharacterRig3D): void {
@@ -486,18 +521,20 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   const hScale = rig.bodyPivot.scale.y || 1;
   const assets = (rig.root.userData.assetsRef as CharacterAssetLibrary3D | undefined) ?? rig.ownedAssets;
 
-  // Periodic natural eyelid blink (150ms blink every 3.4..5.2s per rig)
-  const blinkCycle = 3.4 + rig.phaseSeed * 1.8;
-  const blinkT = (pose.simTime + rig.phaseSeed * 7.3) % blinkCycle;
-  const blinkAmt =
-    pose.posture === 'lying'
-      ? 1.0
-      : blinkT < 0.15
-        ? Math.sin((blinkT / 0.15) * Math.PI)
-        : 0.0;
-  const lidAngle = 0.62 * (1 - blinkAmt);
-  rig.leftEyelid.rotation.z = lidAngle;
-  rig.rightEyelid.rotation.z = lidAngle;
+  // Periodic natural eyelid blink (150ms blink every 3.4..5.2s per rig; skipped in far LOD2)
+  if (rig.lod === 1) {
+    const blinkCycle = 3.4 + rig.phaseSeed * 1.8;
+    const blinkT = (pose.simTime + rig.phaseSeed * 7.3) % blinkCycle;
+    const blinkAmt =
+      pose.posture === 'lying'
+        ? 1.0
+        : blinkT < 0.15
+          ? Math.sin((blinkT / 0.15) * Math.PI)
+          : 0.0;
+    const lidAngle = 0.62 * (1 - blinkAmt);
+    rig.leftEyelid.rotation.z = lidAngle;
+    rig.rightEyelid.rotation.z = lidAngle;
+  }
 
   // Always swap weapon cleanly and free any non-shared meshes
   const curWep = rig.weaponMesh.userData.weaponId as FoodItemId | null | undefined;

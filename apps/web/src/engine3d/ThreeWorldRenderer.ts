@@ -39,6 +39,7 @@ import {
   createFirstPersonHandsRig,
   disposeCharacterRig3D,
   getAppearanceKey,
+  setCharacterRigLod,
   updateCharacterRig3D,
 } from './characterBuilder3d';
 import {
@@ -72,9 +73,14 @@ import {
 } from './streetscapeBuilder3d';
 import { disposeFurnitureSharedGeos } from './furnitureBuilder3d';
 import {
+  MAX_CACHED_CHUNKS,
+  PARKED_CAR_SHADOW_DIST_SQ,
   PerfDebugInfo,
   PerfRingBuffer,
+  RIG_CULL_DIST_SQ,
   RollingRateCounter,
+  selectChunksToBuildThisFrame,
+  selectLruChunksToEvict,
   shouldCullCoastalOcean,
   shouldUpdateShadowMap,
 } from './perfScheduler';
@@ -98,6 +104,7 @@ import {
   createVehicleRig3D,
   disposeVehicleRig3D,
   setVehicleDriverAppearance,
+  setVehicleShadowCasting,
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
 import { shouldRenderRearMirrorPass } from './cockpitRig3d';
@@ -106,8 +113,8 @@ import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMat
 
 const MAX_SEEN_COLLISION_IDS = 128;
 const MAX_APPEARANCE_CACHE_SIZE = 256;
-const NPC_LOD1_ENTER_M = 13.0;
-const NPC_LOD2_ENTER_M = 15.0;
+const NPC_LOD1_ENTER_M = 18.0;
+const NPC_LOD2_ENTER_M = 28.0;
 
 const MATERIAL_MAP_KEYS = [
   'map',
@@ -124,6 +131,8 @@ interface CachedChunk3D {
   bounds: THREE.Box3;
   centerX: number;
   centerZ: number;
+  lastUsedFrame: number;
+  inActiveWindow: boolean;
   buildings: BuiltBuilding3D[];
   streetscape: BuiltChunkStreetscape;
   parkedCars: VehicleRig3D[];
@@ -274,10 +283,14 @@ export class ThreeWorldRenderer {
   private isMobileViewport = false;
   private graphicsQuality: GraphicsQualityMode;
   private mounted = false;
+  private contextLost = false;
+  private chunkFrameTick = 0;
+  private lastActiveChunkKeysSig = '';
 
   // Epoch 9 demand-driven shadow scheduling, frustum culling, and zero-alloc telemetry
   private readonly frustum = new THREE.Frustum();
   private readonly frustumProjScreen = new THREE.Matrix4();
+  private readonly rigSphereScratch = new THREE.Sphere(new THREE.Vector3(), 2.5);
   private readonly frameMsRing = new PerfRingBuffer(120);
   private readonly shadowRate = new RollingRateCounter(96, 1000);
   private readonly mirrorRate = new RollingRateCounter(64, 1000);
@@ -296,6 +309,7 @@ export class ThreeWorldRenderer {
   private lastMirrorKey = '';
   private lastRenderPassesPerFrame = 0;
   private lastVisibleChunks = 0;
+  private lastCulledRigs = 0;
   private lastOceanCulled = false;
   private currentTargetFps = 60;
 
@@ -303,6 +317,8 @@ export class ThreeWorldRenderer {
   private readonly raycastNdcScratch = new THREE.Vector2();
   private readonly raycastOutScratch = new THREE.Vector3();
   private readonly neededChunkKeysScratch = new Set<string>();
+  private readonly cachedChunkKeysScratch = new Set<string>();
+  private readonly lruEntriesScratch: Array<{ key: string; lastUsedFrame: number }> = [];
   private readonly activeNpcIdsScratch = new Set<string>();
   private readonly activeTrafficIdsScratch = new Set<string>();
   private readonly streetLightCandidatesScratch: Array<{
@@ -481,6 +497,8 @@ export class ThreeWorldRenderer {
     el.addEventListener('pointercancel', this.handlePointerUp);
     el.addEventListener('wheel', this.handleWheel, { passive: false });
     el.addEventListener('contextmenu', this.handleContextMenu);
+    el.addEventListener('webglcontextlost', this.handleContextLost, false);
+    el.addEventListener('webglcontextrestored', this.handleContextRestored, false);
   }
 
   private unbindEvents(el: HTMLCanvasElement): void {
@@ -490,7 +508,39 @@ export class ThreeWorldRenderer {
     el.removeEventListener('pointercancel', this.handlePointerUp);
     el.removeEventListener('wheel', this.handleWheel);
     el.removeEventListener('contextmenu', this.handleContextMenu);
+    el.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    el.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
   }
+
+  public isContextLost(): boolean {
+    return this.contextLost;
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.activePointers.clear();
+    this.lastTwoFinger = null;
+    this.pointerDownPos = null;
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.lighting?.invalidatePmremCache(this.viewmodelScene);
+    this.disposeMirrorTarget();
+    if (this.renderer) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.shadowForceDirty = true;
+    this.lastSunShadowKey = '';
+    this.lastCutawayKey = '';
+    this.lastMirrorKey = '';
+    this.lastActiveChunkKeysSig = '';
+    for (const c of this.chunkCache.values()) {
+      c.group.visible = c.inActiveWindow;
+    }
+    this.callbacks.onContextRestored?.();
+  };
 
   private handleContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
@@ -783,6 +833,9 @@ export class ThreeWorldRenderer {
       activePointLights: this.lighting?.getActivePointLightCount() ?? 0,
       visibleChunks: this.lastVisibleChunks,
       totalChunks: this.chunkCache.size,
+      cachedChunks: this.chunkCache.size,
+      culledRigs: this.lastCulledRigs,
+      pmremBakes: this.lighting?.getPmremBakeCount() ?? 0,
       oceanCulled: this.lastOceanCulled,
       targetFps: this.currentTargetFps,
       frameMs: this.frameMsRing.getStats(),
@@ -1075,17 +1128,52 @@ export class ThreeWorldRenderer {
     return { groundY, seatTopY, lyingSurfaceY };
   }
 
-  private syncChunks(chunks: Chunk[]): void {
+  private syncChunks(chunks: Chunk[], focusTx: number, focusTy: number): void {
     if (!this.chunkGroup || !this.matLib) return;
+    this.chunkFrameTick += 1;
     this.loadedChunksByKey.clear();
     const needed = this.neededChunkKeysScratch;
     needed.clear();
-    for (const chunk of chunks) {
+    const cachedKeys = this.cachedChunkKeysScratch;
+    cachedKeys.clear();
+    for (const entry of this.chunkCache.values()) {
+      entry.inActiveWindow = false;
+      cachedKeys.add(entry.key);
+    }
+
+    let activeSig = '';
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunk = chunks[i]!;
       const key = chunkKey(chunk.cx, chunk.cy);
       this.loadedChunksByKey.set(key, chunk);
       needed.add(key);
-      if (this.chunkCache.has(key)) continue;
+      activeSig += `${key};`;
+      const existing = this.chunkCache.get(key);
+      if (existing) {
+        existing.inActiveWindow = true;
+        existing.lastUsedFrame = this.chunkFrameTick;
+      }
+    }
 
+    // Time-sliced incremental streaming: build AT MOST 1 uncached chunk per frame
+    // (prioritizing the immediate player chunk on spawn/teleport, else nearest-to-camera).
+    const focusCx = Math.floor(focusTx / CHUNK_SIZE);
+    const focusCy = Math.floor(focusTy / CHUNK_SIZE);
+    const immediateKey = chunkKey(focusCx, focusCy);
+    const toBuild = selectChunksToBuildThisFrame(
+      chunks,
+      chunkKey,
+      cachedKeys,
+      focusCx,
+      focusCy,
+      immediateKey,
+      1,
+    );
+
+    let builtCount = 0;
+    for (let bi = 0; bi < toBuild.length; bi += 1) {
+      const chunk = toBuild[bi]!;
+      const key = chunkKey(chunk.cx, chunk.cy);
       const group = new THREE.Group();
       const terrain = buildChunkTerrain3D(
         chunk,
@@ -1153,33 +1241,60 @@ export class ThreeWorldRenderer {
         bounds,
         centerX: (minX + maxX) * 0.5,
         centerZ: (minZ + maxZ) * 0.5,
+        lastUsedFrame: this.chunkFrameTick,
+        inActiveWindow: true,
         buildings,
         streetscape,
         parkedCars,
       });
       this.shadowForceDirty = true;
+      builtCount += 1;
     }
 
-    // Evict out-of-range chunks cleanly (remove parked car roots before disposeGroup to avoid double-dispose!)
-    for (const [key, entry] of this.chunkCache.entries()) {
-      if (!needed.has(key)) {
-        for (const car of entry.parkedCars) {
-          entry.group.remove(car.root);
-          disposeVehicleRig3D(car);
-        }
-        this.chunkGroup.remove(entry.group);
-        disposeGroup(entry.group);
-        this.chunkCache.delete(key);
-        this.shadowForceDirty = true;
+    // LRU cache retention (MAX_CACHED_CHUNKS = 40): hide outside-radius chunks instead of thrash-disposing!
+    const lruEntries = this.lruEntriesScratch;
+    lruEntries.length = 0;
+    for (const entry of this.chunkCache.values()) {
+      if (!entry.inActiveWindow) {
+        entry.group.visible = false;
       }
+      lruEntries.push(entry);
     }
 
-    // Keep GPU puddle decals synchronized with loaded chunks
-    this.lighting?.syncChunkPuddles(chunks);
+    let evictedCount = 0;
+    const evictKeys = selectLruChunksToEvict(lruEntries, needed, MAX_CACHED_CHUNKS);
+    for (let i = 0; i < evictKeys.length; i += 1) {
+      const key = evictKeys[i]!;
+      const entry = this.chunkCache.get(key);
+      if (!entry) continue;
+      for (const car of entry.parkedCars) {
+        entry.group.remove(car.root);
+        disposeVehicleRig3D(car);
+      }
+      this.chunkGroup.remove(entry.group);
+      disposeGroup(entry.group);
+      this.chunkCache.delete(key);
+      this.shadowForceDirty = true;
+      evictedCount += 1;
+    }
+
+    // Keep GPU puddle decals synchronized only when chunk set or builds/evictions changed
+    if (builtCount > 0 || evictedCount > 0 || activeSig !== this.lastActiveChunkKeysSig) {
+      this.lastActiveChunkKeysSig = activeSig;
+      this.lighting?.syncChunkPuddles(chunks);
+    }
   }
 
   public render(snapshot: GameSnapshot, chunks: Chunk[], rawDt: number): void {
-    if (!this.mounted || !this.renderer || !this.scene || !this.camera || !this.lighting || !this.matLib) {
+    if (
+      !this.mounted ||
+      this.contextLost ||
+      !this.renderer ||
+      !this.scene ||
+      !this.camera ||
+      !this.lighting ||
+      !this.matLib
+    ) {
       return;
     }
 
@@ -1218,7 +1333,17 @@ export class ThreeWorldRenderer {
       this.simTime += dt;
     }
 
-    this.syncChunks(chunks);
+    const streamFocusTx = isShowcase
+      ? MENU_SHOWCASE_CENTER_TX
+      : snapshot.car.inCar
+        ? snapshot.car.x
+        : snapshot.player.x;
+    const streamFocusTy = isShowcase
+      ? MENU_SHOWCASE_CENTER_TY
+      : snapshot.car.inCar
+        ? snapshot.car.y
+        : snapshot.player.y;
+    this.syncChunks(chunks, streamFocusTx, streamFocusTy);
 
     // Update camera mode notification when entering/exiting car enforces the strict lock
     const effectiveMode = this.cameraController.getEffectiveMode(snapshot.car.inCar);
@@ -1291,6 +1416,14 @@ export class ThreeWorldRenderer {
       this.camera.updateProjectionMatrix();
     }
 
+    // Update camera frustum EARLY so NPCs, traffic, chunks, parked cars, road sectors & ocean all cull cleanly
+    this.camera.updateMatrixWorld();
+    this.frustumProjScreen.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse,
+    );
+    this.frustum.setFromProjectionMatrix(this.frustumProjScreen);
+
     const nowPerf = performance.now();
     if (!isShowcase && this.callbacks.onCameraChange && nowPerf - this.lastCamUiEmit > 110) {
       this.lastCamUiEmit = nowPerf;
@@ -1319,6 +1452,7 @@ export class ThreeWorldRenderer {
     allStreetscapes.length = 0;
     const activeBuildingId = isShowcase ? null : snapshot.player.currentBuildingId;
     for (const c of this.chunkCache.values()) {
+      if (!c.inActiveWindow) continue;
       for (const b of c.buildings) {
         allBuildings.push(b);
         if (b.interiorLightAnchor && b.interiorLightAnchor.intensity > 0.001) {
@@ -1698,39 +1832,63 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Update active NPCs (skipping residents who are at_home) with cached appearanceKey sync + LOD hysteresis
+    // Update active NPCs with distance+frustum culling (~85m) and IN-PLACE LOD switching (zero thrash!)
+    let culledRigs = 0;
     const activeNpcIds = this.activeNpcIdsScratch;
     activeNpcIds.clear();
     const camPos = this.camera.position;
     for (const npc of snapshot.npcs) {
       if (npc.activity === 'at_home') continue;
       activeNpcIds.add(npc.id);
+      const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
+      const camDx = npcWorld.x - camPos.x;
+      const camDz = npcWorld.z - camPos.z;
+      const camDistSq = camDx * camDx + camDz * camDz;
+      const existingRig = this.npcRigs.get(npc.id);
+
+      this.rigSphereScratch.center.set(npcWorld.x, 0.9, npcWorld.z);
+      this.rigSphereScratch.radius = 2.0;
+      const inRangeAndFrustum =
+        camDistSq <= RIG_CULL_DIST_SQ &&
+        (camDistSq < 196 || this.frustum.intersectsSphere(this.rigSphereScratch));
+      if (!inRangeAndFrustum) {
+        if (existingRig) {
+          existingRig.root.visible = false;
+        }
+        culledRigs += 1;
+        continue;
+      }
+
       const cachedNpcApp = this.getCachedNpcAppearance(npc.personaId, npc.appearance, npc.age);
       const npcApp = cachedNpcApp.app;
       const npcKey = cachedNpcApp.key;
-      const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
-      const camDist = Math.hypot(npcWorld.x - camPos.x, npcWorld.z - camPos.z);
+      const camDist = Math.sqrt(camDistSq);
 
-      let rig = this.npcRigs.get(npc.id);
+      let rig = existingRig;
       const desiredLod: 1 | 2 = rig
         ? rig.lod === 1 && camDist > NPC_LOD2_ENTER_M
           ? 2
           : rig.lod === 2 && camDist < NPC_LOD1_ENTER_M
             ? 1
             : rig.lod
-        : camDist < 14.0
+        : camDist < 22.0
           ? 1
           : 2;
 
-      if (!rig || rig.appearanceKey !== npcKey || rig.lod !== desiredLod) {
+      if (!rig || rig.appearanceKey !== npcKey) {
         if (rig) {
           this.scene.remove(rig.root);
           disposeCharacterRig3D(rig);
         }
-        rig = createCharacterRig3D(npcApp, this.charAssets ?? undefined, desiredLod);
+        // Build sculpted rig once (lod=1 geos) and toggle detail meshes in-place for zero mid-frame thrashing
+        rig = createCharacterRig3D(npcApp, this.charAssets ?? undefined, 1);
+        setCharacterRigLod(rig, desiredLod);
         this.npcRigs.set(npc.id, rig);
         this.scene.add(rig.root);
+      } else if (rig.lod !== desiredLod) {
+        setCharacterRigLod(rig, desiredLod);
       }
+      rig.root.visible = true;
 
       const npcPosture: PlayerPosture =
         npc.combatState === 'incapacitated'
@@ -1766,7 +1924,7 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Update dynamic NPC traffic vehicles with sculpted driver busts & clean GPU disposal on eviction
+    // Update dynamic NPC traffic vehicles with distance+frustum culling (~85m) & clean GPU disposal
     let emitTrafficSmokeThisFrame = false;
     if (!paused) {
       this.trafficSmokeTimer -= dt;
@@ -1779,7 +1937,28 @@ export class ThreeWorldRenderer {
     activeTrafficIds.clear();
     for (const tv of snapshot.trafficVehicles) {
       activeTrafficIds.add(tv.id);
+      const tvWorld = tileToWorld3D(tv.x, tv.y, 0);
+      const tvDx = tvWorld.x - camPos.x;
+      const tvDz = tvWorld.z - camPos.z;
+      const tvDistSq = tvDx * tvDx + tvDz * tvDz;
       let entry = this.trafficRigs.get(tv.id);
+
+      this.rigSphereScratch.center.set(tvWorld.x, 1.0, tvWorld.z);
+      this.rigSphereScratch.radius = 3.8;
+      const tvInRangeAndFrustum =
+        tvDistSq <= RIG_CULL_DIST_SQ &&
+        (tvDistSq < 324 || this.frustum.intersectsSphere(this.rigSphereScratch));
+      if (!tvInRangeAndFrustum) {
+        if (entry) {
+          entry.rig.root.visible = false;
+        }
+        if (!paused) {
+          this.skidPool?.breakVehicle(`tv:${tv.id}`);
+        }
+        culledRigs += 1;
+        continue;
+      }
+
       if (!entry || entry.kind !== tv.kind) {
         if (entry) {
           this.scene.remove(entry.rig.root);
@@ -1794,6 +1973,9 @@ export class ThreeWorldRenderer {
         this.trafficRigs.set(tv.id, entry);
         this.scene.add(rig.root);
       }
+      entry.rig.root.visible = true;
+      setVehicleShadowCasting(entry.rig, tvDistSq <= PARKED_CAR_SHADOW_DIST_SQ);
+
       const driverApp = this.getCachedNpcAppearance(
         tv.driverPersonaId,
         {
@@ -2050,25 +2232,40 @@ export class ThreeWorldRenderer {
     if (!paused) {
       this.matLib.updateWaterScroll(envWindTime);
     }
-    // Update camera frustum & cull off-screen chunks and distant Porto Sol ocean
-    this.camera.updateMatrixWorld();
-    this.frustumProjScreen.multiplyMatrices(
-      this.camera.projectionMatrix,
-      this.camera.matrixWorldInverse,
-    );
-    this.frustum.setFromProjectionMatrix(this.frustumProjScreen);
-
+    // Cull off-screen active chunks, regional 4x4 RoadRibbons3D sectors, distant parked car shadows & ocean
     let visibleChunks = 0;
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
     for (const c of this.chunkCache.values()) {
+      if (!c.inActiveWindow) {
+        c.group.visible = false;
+        continue;
+      }
       const distSqToCenter = (c.centerX - camX) ** 2 + (c.centerZ - camZ) ** 2;
       // Keep nearby behind-camera chunks alive (< 40m) so their roofs/trees cast crisp forward shadows
       const vis = distSqToCenter < 1600 || this.frustum.intersectsBox(c.bounds);
       c.group.visible = vis;
-      if (vis) visibleChunks += 1;
+      if (vis) {
+        visibleChunks += 1;
+        for (let pi = 0; pi < c.parkedCars.length; pi += 1) {
+          const pv = c.parkedCars[pi]!;
+          const pdx = pv.root.position.x - camX;
+          const pdz = pv.root.position.z - camZ;
+          setVehicleShadowCasting(pv, pdx * pdx + pdz * pdz <= PARKED_CAR_SHADOW_DIST_SQ);
+        }
+      } else {
+        culledRigs += c.parkedCars.length;
+      }
     }
     this.lastVisibleChunks = visibleChunks;
+    this.lastCulledRigs = culledRigs;
+
+    if (this.roadSystem) {
+      for (let si = 0; si < this.roadSystem.sectors.length; si += 1) {
+        const sector = this.roadSystem.sectors[si]!;
+        sector.group.visible = this.frustum.intersectsBox(sector.bounds);
+      }
+    }
 
     const oceanCulled = shouldCullCoastalOcean(this.camera.position, this.frustum);
     this.lastOceanCulled = oceanCulled;
@@ -2093,14 +2290,17 @@ export class ThreeWorldRenderer {
       this.lastCutawayKey = cutawayKey;
       this.shadowForceDirty = true;
     }
+    const focusTx = focus.x / TILE_WORLD_SIZE;
+    const focusTy = focus.z / TILE_WORLD_SIZE;
     let npcHash = '';
     for (const npc of snapshot.npcs) {
-      if (npc.activity !== 'at_home') {
-        npcHash += `${Math.round(npc.x * 4)},${Math.round(npc.y * 4)};`;
-      }
+      if (npc.activity === 'at_home') continue;
+      if ((npc.x - focusTx) ** 2 + (npc.y - focusTy) ** 2 > 484) continue;
+      npcHash += `${Math.round(npc.x * 4)},${Math.round(npc.y * 4)};`;
     }
     let trafficHash = '';
     for (const tv of snapshot.trafficVehicles) {
+      if ((tv.x - focusTx) ** 2 + (tv.y - focusTy) ** 2 > 625) continue;
       trafficHash += `${Math.round(tv.x * 4)},${Math.round(tv.y * 4)};`;
     }
     const entityMoved =

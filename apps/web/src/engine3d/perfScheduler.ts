@@ -19,10 +19,96 @@ export interface PerfDebugInfo {
   activePointLights: number;
   visibleChunks: number;
   totalChunks: number;
+  cachedChunks: number;
+  culledRigs: number;
+  pmremBakes: number;
   oceanCulled: boolean;
   targetFps: number;
   frameMs: FrameMsStats;
   rendererMode: string;
+}
+
+export const MAX_CACHED_CHUNKS = 40;
+export const RIG_CULL_DIST_M = 85;
+export const RIG_CULL_DIST_SQ = RIG_CULL_DIST_M * RIG_CULL_DIST_M;
+export const PARKED_CAR_SHADOW_DIST_M = 48;
+export const PARKED_CAR_SHADOW_DIST_SQ = PARKED_CAR_SHADOW_DIST_M * PARKED_CAR_SHADOW_DIST_M;
+export const MAX_CHUNKS_BUILT_PER_FRAME = 1;
+
+/**
+ * Selects at most `maxPerFrame` (default 1) uncached chunks to build this frame,
+ * prioritizing the player's immediate chunk on spawn/teleport and otherwise sorting nearest-first.
+ */
+export function selectChunksToBuildThisFrame<T extends { cx: number; cy: number }>(
+  chunks: ReadonlyArray<T>,
+  chunkKeyFn: (cx: number, cy: number) => string,
+  cachedKeys: ReadonlySet<string>,
+  focusCx: number,
+  focusCy: number,
+  immediateKey: string | null,
+  maxPerFrame = MAX_CHUNKS_BUILT_PER_FRAME,
+): T[] {
+  if (maxPerFrame <= 0) {
+    return [];
+  }
+  const missing: Array<{ chunk: T; key: string; distSq: number }> = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    const c = chunks[i]!;
+    const key = chunkKeyFn(c.cx, c.cy);
+    if (cachedKeys.has(key)) continue;
+    const dx = c.cx - focusCx;
+    const dy = c.cy - focusCy;
+    missing.push({ chunk: c, key, distSq: dx * dx + dy * dy });
+  }
+  if (missing.length === 0) {
+    return [];
+  }
+  if (immediateKey) {
+    const immIdx = missing.findIndex((m) => m.key === immediateKey);
+    if (immIdx >= 0) {
+      const imm = missing[immIdx]!;
+      return [imm.chunk];
+    }
+  }
+  missing.sort((a, b) => a.distSq - b.distSq);
+  const count = Math.min(maxPerFrame, missing.length);
+  const out: T[] = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push(missing[i]!.chunk);
+  }
+  return out;
+}
+
+/**
+ * Selects the least-recently-used chunk keys NOT in `activeKeys` to evict
+ * once the cache exceeds `maxCached` (default 40).
+ */
+export function selectLruChunksToEvict(
+  cacheEntries: ReadonlyArray<{ key: string; lastUsedFrame: number }>,
+  activeKeys: ReadonlySet<string>,
+  maxCached = MAX_CACHED_CHUNKS,
+): string[] {
+  const excess = cacheEntries.length - maxCached;
+  if (excess <= 0) {
+    return [];
+  }
+  const candidates: Array<{ key: string; lastUsedFrame: number }> = [];
+  for (let i = 0; i < cacheEntries.length; i += 1) {
+    const e = cacheEntries[i]!;
+    if (!activeKeys.has(e.key)) {
+      candidates.push(e);
+    }
+  }
+  if (candidates.length === 0) {
+    return [];
+  }
+  candidates.sort((a, b) => a.lastUsedFrame - b.lastUsedFrame);
+  const evictCount = Math.min(excess, candidates.length);
+  const out: string[] = [];
+  for (let i = 0; i < evictCount; i += 1) {
+    out.push(candidates[i]!.key);
+  }
+  return out;
 }
 
 export interface TargetFpsContext {

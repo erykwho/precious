@@ -160,6 +160,14 @@ export class LightingAtmosphere3D {
     return this.lastSunShadowKey;
   }
 
+  public getPmremBakeCount(): number {
+    return this.skyDome.getEnvBakeCount();
+  }
+
+  public invalidatePmremCache(viewmodelScene?: THREE.Scene | null): void {
+    this.skyDome.invalidatePmremCache(this.sceneRef, viewmodelScene);
+  }
+
   public getActivePointLightCount(): number {
     let count = 0;
     for (let i = 0; i < this.streetLightPool.length; i += 1) {

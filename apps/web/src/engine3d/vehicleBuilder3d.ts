@@ -74,6 +74,8 @@ export interface VehicleRig3D {
   hoodWorldAnchor: THREE.Vector3;
   damageRefs: DamageableMeshRefs;
   damageDentState: VehicleDamageDentState;
+  shadowCasterMeshes: THREE.Object3D[];
+  shadowCastingEnabled: boolean;
   ownedVehicleAssets?: VehicleAssetLibrary3D;
 }
 
@@ -468,6 +470,12 @@ export function createVehicleRig3D(
     rearBumperMesh: rBumperMesh,
   };
   const damageDentState = createVehicleDamageDentState(damageRefs);
+  const shadowCasterMeshes: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj.castShadow) {
+      shadowCasterMeshes.push(obj);
+    }
+  });
 
   return {
     root,
@@ -522,8 +530,19 @@ export function createVehicleRig3D(
     hoodWorldAnchor: new THREE.Vector3(),
     damageRefs,
     damageDentState,
+    shadowCasterMeshes,
+    shadowCastingEnabled: true,
     ownedVehicleAssets,
   };
+}
+
+/** Toggles castShadow on a vehicle rig in O(1) when distant (>48m), preserving crisp nearby shadows. */
+export function setVehicleShadowCasting(rig: VehicleRig3D, enabled: boolean): void {
+  if (rig.shadowCastingEnabled === enabled) return;
+  rig.shadowCastingEnabled = enabled;
+  for (let i = 0; i < rig.shadowCasterMeshes.length; i += 1) {
+    rig.shadowCasterMeshes[i]!.castShadow = enabled;
+  }
 }
 
 /**

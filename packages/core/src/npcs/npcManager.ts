@@ -44,6 +44,104 @@ export const MAX_ACTIVE_NPCS = 22;
 export const NPC_SPAWN_RADIUS_TILES = 28;
 export const NPC_DESPAWN_RADIUS_TILES = 36;
 export const MAX_PATHFINDS_PER_STEP = 2;
+export const NPC_SEP_CELL_SIZE = 1.0;
+export const NPC_SEP_RADIUS = 0.9;
+
+const NPC_SEP_GRID_BIAS = 512;
+
+export function npcSepCellKey(cx: number, cy: number): number {
+  const bx = Math.max(0, Math.min(4095, cx + NPC_SEP_GRID_BIAS));
+  const by = Math.max(0, Math.min(4095, cy + NPC_SEP_GRID_BIAS));
+  return (bx << 12) | by;
+}
+
+/**
+ * Pure deterministic O(N) spatial cell hash builder for NPC separation queries.
+ * Reuses pooled bucket arrays to avoid per-tick GC allocations.
+ */
+export function buildNpcSeparationGrid(
+  positions: ReadonlyArray<{ id: string; x: number; y: number }>,
+  grid: Map<number, number[]>,
+  bucketPool: number[][],
+): void {
+  for (const bucket of grid.values()) {
+    bucket.length = 0;
+    bucketPool.push(bucket);
+  }
+  grid.clear();
+
+  for (let i = 0; i < positions.length; i += 1) {
+    const p = positions[i]!;
+    const cx = Math.floor(p.x / NPC_SEP_CELL_SIZE);
+    const cy = Math.floor(p.y / NPC_SEP_CELL_SIZE);
+    const key = npcSepCellKey(cx, cy);
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = bucketPool.pop() ?? [];
+      grid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+}
+
+/**
+ * Queries the 3x3 spatial cell neighborhood for deterministic NPC-NPC separation.
+ * Sorts candidate indices ascending so floating-point summation matches full linear scan order exactly.
+ */
+export function queryNpcSeparation(
+  npcId: string,
+  npcX: number,
+  npcY: number,
+  sepScale: number,
+  positions: ReadonlyArray<{ id: string; x: number; y: number }>,
+  grid: ReadonlyMap<number, ReadonlyArray<number>>,
+  candidateScratch: number[],
+): { vx: number; vy: number; checks: number } {
+  if (sepScale <= 0) {
+    return { vx: 0, vy: 0, checks: 0 };
+  }
+  const cx = Math.floor(npcX / NPC_SEP_CELL_SIZE);
+  const cy = Math.floor(npcY / NPC_SEP_CELL_SIZE);
+  candidateScratch.length = 0;
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      const bucket = grid.get(npcSepCellKey(cx + dx, cy + dy));
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi += 1) {
+        candidateScratch.push(bucket[bi]!);
+      }
+    }
+  }
+  if (candidateScratch.length > 1) {
+    candidateScratch.sort((a, b) => a - b);
+  }
+
+  let vx = 0;
+  let vy = 0;
+  const sepRadius = NPC_SEP_RADIUS;
+  const sepRadiusSq = sepRadius * sepRadius;
+  for (let ci = 0; ci < candidateScratch.length; ci += 1) {
+    const other = positions[candidateScratch[ci]!]!;
+    if (other.id === npcId) {
+      continue;
+    }
+    const dx = npcX - other.x;
+    const dy = npcY - other.y;
+    const distSq = dx * dx + dy * dy;
+    if (distSq < sepRadiusSq) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 1e-4) {
+        const weight = ((sepRadius - dist) / sepRadius) * 1.4 * sepScale;
+        vx += (dx / dist) * weight;
+        vy += (dy / dist) * weight;
+      } else {
+        const sign = npcId < other.id ? 1 : -1;
+        vx += sign * 0.9 * sepScale;
+      }
+    }
+  }
+  return { vx, vy, checks: candidateScratch.length };
+}
 
 const ROAM_RADIUS_TILES = 14;
 const ACTIVITY_SEARCH_RADIUS_TILES = 32;
@@ -378,6 +476,9 @@ export class NpcManager {
   private readonly npcs = new Map<string, InternalNpc>();
   private readonly outdoorPositionsScratch: Array<{ x: number; y: number }> = [];
   private readonly stepOutdoorPositionsScratch: Array<{ id: string; x: number; y: number }> = [];
+  private readonly sepGrid = new Map<number, number[]>();
+  private readonly sepBucketPool: number[][] = [];
+  private readonly sepCandidateIndicesScratch: number[] = [];
   private census: CityPopulationCensus | null = null;
   private poiIndex: CityPoiIndex | null = null;
   private lastStepPathfinds = 0;
@@ -944,6 +1045,7 @@ export class NpcManager {
     }
     this.stepOutdoorPositionsScratch.length = outdoorCount;
     const outdoorPositions = this.stepOutdoorPositionsScratch;
+    buildNpcSeparationGrid(outdoorPositions, this.sepGrid, this.sepBucketPool);
 
     for (const npc of this.npcs.values()) {
       if (npc.activity === 'talking') {
@@ -1399,30 +1501,19 @@ export class NpcManager {
       }
     }
 
-    // 1. NPC-NPC Separation
+    // 1. Deterministic O(N) spatial-hashed NPC-NPC Separation
     if (sepScale > 0) {
-      const sepRadius = 0.9;
-      const sepRadiusSq = sepRadius * sepRadius;
-      for (let idx = 0; idx < outdoorPositions.length; idx += 1) {
-        const other = outdoorPositions[idx]!;
-        if (other.id === npc.id) {
-          continue;
-        }
-        const dx = npc.x - other.x;
-        const dy = npc.y - other.y;
-        const distSq = dx * dx + dy * dy;
-        if (distSq < sepRadiusSq) {
-          const dist = Math.sqrt(distSq);
-          if (dist > 1e-4) {
-            const weight = ((sepRadius - dist) / sepRadius) * 1.4 * sepScale;
-            avoidVx += (dx / dist) * weight;
-            avoidVy += (dy / dist) * weight;
-          } else {
-            const sign = npc.id < other.id ? 1 : -1;
-            avoidVx += sign * 0.9 * sepScale;
-          }
-        }
-      }
+      const sep = queryNpcSeparation(
+        npc.id,
+        npc.x,
+        npc.y,
+        sepScale,
+        outdoorPositions,
+        this.sepGrid,
+        this.sepCandidateIndicesScratch,
+      );
+      avoidVx += sep.vx;
+      avoidVy += sep.vy;
     }
 
     if (avoidance) {

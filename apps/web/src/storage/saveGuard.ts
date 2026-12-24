@@ -56,3 +56,41 @@ export class MonotonicSaveQueue {
     return this.chain;
   }
 }
+
+export const AUTOSAVE_INTERVAL_SEC = 10.0;
+
+/**
+ * Prevents late async storage hydration inside init() from overwriting a user-initiated
+ * startNewLife() or continueLife() session that bumped lifeGenRef before hydration resolved.
+ */
+export function shouldApplyInitResult(
+  initGen: number,
+  currentLifeGen: number,
+  cancelled: boolean,
+): boolean {
+  return !cancelled && initGen === currentLifeGen;
+}
+
+/**
+ * Schedules non-urgent work off the hot rAF tick via requestIdleCallback when available,
+ * falling back cleanly to setTimeout(..., 0). Returns a cancellation function.
+ */
+export function scheduleIdleTask(task: () => void, timeoutMs = 2000): () => void {
+  const g = globalThis as {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+    setTimeout: typeof setTimeout;
+    clearTimeout: typeof clearTimeout;
+  };
+  if (typeof g.requestIdleCallback === 'function') {
+    const id = g.requestIdleCallback(task, { timeout: timeoutMs });
+    return () => {
+      g.cancelIdleCallback?.(id);
+    };
+  }
+  const timer = g.setTimeout(task, 0);
+  return () => {
+    g.clearTimeout(timer);
+  };
+}
+

@@ -289,12 +289,12 @@ describe('engine3d — PR 2B World PBR, Cross-Chunk Buildings, Roads, Flora & Di
     expect(lib.gravelShoulder.transparent).toBe(true);
     expect(lib.gravelShoulder.depthWrite).toBe(false);
 
-    const hasShoulderMesh = roads.group.children.some(
-      (c) => c instanceof THREE.Mesh && c.material === lib.gravelShoulder,
-    );
-    const hasVergeMesh = roads.group.children.some(
-      (c) => c instanceof THREE.Mesh && c.material === lib.grassVerge,
-    );
+    let hasShoulderMesh = false;
+    let hasVergeMesh = false;
+    roads.group.traverse((c) => {
+      if (c instanceof THREE.Mesh && c.material === lib.gravelShoulder) hasShoulderMesh = true;
+      if (c instanceof THREE.Mesh && c.material === lib.grassVerge) hasVergeMesh = true;
+    });
     expect(hasShoulderMesh).toBe(true);
     expect(hasVergeMesh).toBe(true);
 
