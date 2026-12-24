@@ -29,6 +29,11 @@ import {
   getAppearanceKey,
   updateCharacterRig3D,
 } from './characterBuilder3d';
+import {
+  type TwoFingerGestureSnapshot,
+  computeTwoFingerGestureDelta,
+  snapshotTwoFingerGesture,
+} from './gestureMath';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import {
   GraphicsQualityMode,
@@ -182,7 +187,7 @@ export class ThreeWorldRenderer {
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerMoved = false;
   private pointerButton = 0;
-  private lastPinchDist = 0;
+  private lastTwoFinger: TwoFingerGestureSnapshot | null = null;
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.06);
 
@@ -387,7 +392,7 @@ export class ThreeWorldRenderer {
       this.pointerMoved = false;
     } else if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
-      this.lastPinchDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      this.lastTwoFinger = snapshotTwoFingerGesture(pts[0]!, pts[1]!);
     }
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -408,11 +413,17 @@ export class ThreeWorldRenderer {
 
     if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
-      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-      if (this.lastPinchDist > 4 && mode === 'isometric') {
-        this.cameraController.zoomByFactor(this.lastPinchDist / Math.max(4, dist));
+      const next = snapshotTwoFingerGesture(pts[0]!, pts[1]!);
+      if (this.lastTwoFinger) {
+        const delta = computeTwoFingerGestureDelta(this.lastTwoFinger, next);
+        if (mode === 'isometric' && delta.zoomFactor !== 1) {
+          this.cameraController.zoomByFactor(delta.zoomFactor);
+        }
+        if (delta.deltaYaw !== 0 || delta.deltaPitch !== 0) {
+          this.cameraController.rotateBy(delta.deltaYaw, delta.deltaPitch, inCar);
+        }
       }
-      this.lastPinchDist = dist;
+      this.lastTwoFinger = next;
       this.pointerMoved = true;
       return;
     }
@@ -444,9 +455,14 @@ export class ThreeWorldRenderer {
   private handlePointerUp = (e: PointerEvent): void => {
     const wasTap = this.activePointers.size === 1 && !this.pointerMoved && this.pointerButton === 0;
     this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      this.lastTwoFinger = snapshotTwoFingerGesture(pts[0]!, pts[1]!);
+    } else if (this.activePointers.size < 2) {
+      this.lastTwoFinger = null;
+    }
     if (this.activePointers.size === 0) {
       this.pointerDownPos = null;
-      this.lastPinchDist = 0;
     }
     if (wasTap && this.lastSnapshot) {
       this.handleCanvasTap(e.clientX, e.clientY);

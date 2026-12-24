@@ -5,9 +5,64 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.5.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.5.0',
+    date: '24/12/2026',
+    title: 'HUD Zero-Overlap, Alvos Táteis 44px, Gestos 2 Dedos e Cockpit Mobile Refinado',
+    highlights: [
+      'Coluna unificada do HUD superior esquerdo: botão de câmera, bússola/pad de órbita, multas/entregas e chips de ferimentos/clima agora fluem sem nenhuma sobreposição no desktop e no mobile.',
+      'Todos os controles táteis elevados para >= 44×44px (incluindo Auto/Sempre/Oculto, Qualidade Gráfica, Painel Dev, chips de alerta e barra de direção desktop), botão × do Mini Mapa deslocado para fora do card e ContextActionBar sem corte no mobile.',
+      'Gestos reais de 2 dedos na câmera (pinch zoom, giro twist e inclinação vertical com deadzones) e correção do botão "Continuar Vida" fantasma quando não há save gravado.',
+      'Cockpit 3D mobile com teto elevado e forro iluminado (eliminando a faixa preta), antebraços/mangas alinhados sem cortes nos pulsos, velocímetro instantâneo sincronizado ao HUD e recuo de segurança em 1ª pessoa fora de casa.',
+      'Prompts contextuais mais coerentes: cortinas/janelas disponíveis apenas dentro de imóveis e opção "Entrar no Carro" priorizada sobre "Porta-Malas" ao lado do veículo.',
+    ],
+  },
+  {
+    version: '3.4.0',
+    date: '24/12/2026',
+    title: 'Reconstrução do Cockpit 3D, Qualidade Gráfica e Colisão DDA de Câmera',
+    highlights: [
+      'Novo seletor de Qualidade Gráfica (Baixa / Média / Alta) com bypass direto ACES sem bloom em Baixa e calibração de brilho para eliminar glare branco em tetos de carro, paredes internas e postes.',
+      'Cockpit 3D reconstruído: painel esculpido, saídas de ar, infotainment ao vivo (hora, cidade, clima e rádio), câmbio/freio de mão animados, mostradores 512×208, filetes de chuva e trincas progressivas no para-brisa.',
+      'Sincronização unificada de marchas (P / R / N / D) entre Cockpit e HUD, colisão 3D Amanatides & Woo DDA de 5 raios com limite de teto interno em 3ª pessoa e FOV adaptativo em telas mobile retrato.',
+      'Poças escuras com bordas orgânicas suaves, lanternas traseiras carmesim texturizadas e mangas em 1ª pessoa sincronizadas à cor da jaqueta/camisa.',
+    ],
+  },
+  {
+    version: '3.3.0',
+    date: '24/12/2026',
+    title: 'Céu Dinâmico, IBL, Bloom Seletivo, Clima Úmido e Costura Urbana',
+    highlights: [
+      'Correção completa de meios-fios/calçadas, acostamentos suaves em Serra Verde, acabamento de pontas viárias, asfalto sem efeito "lava" e grama mais natural.',
+      'Sky dome dinâmico Rayleigh/Mie com nuvens, sol, lua, estrelas pontuais e relâmpagos, além de iluminação indireta (PMREM IBL) em buckets de 20 minutos.',
+      'Pós-processamento ACES com bloom seletivo, passagem dedicada para mãos em 1ª pessoa, cones volumétricos de farol e luzes noturnas emissivas.',
+      'Chuva GPU em 2 camadas com poças refletivas/ondulações e partículas suaves de fumaça, faíscas, exaustão e pólen (congeladas na pausa).',
+    ],
+  },
+  {
+    version: '3.2.0',
+    date: '24/12/2026',
+    title: 'Mundo PBR, 3 Cidades Distintas, Frota Esculpida e Remoção do Legado 2D',
+    highlights: [
+      'Biblioteca PBR procedural do mundo e identidade arquitetônica distinta entre Vila Aurora, Porto Sol e Serra Verde, com correção de paredes entre chunks e rodovias suaves em Serra Verde.',
+      'Tetos drywall internos, vegetação orgânica com vento, 25 tipos de móveis esculpidos (incluindo cozinha completa) e sinalização urbana legível.',
+      'Frota 3D esculpida (8 estilos, placas Mercosul, rodas de liga, 6 zonas visuais de dano e braços do motorista corrigidos segurando o volante) com pool GPU compartilhado.',
+      'Remoção do renderizador legado PixiJS (-27.1k linhas), unificação das constantes de câmera (35°/80°) e menor peso no cache offline PWA.',
+    ],
+  },
+  {
+    version: '3.1.0',
+    date: '24/12/2026',
+    title: 'Personagens 3D Esculturais, Guarda-Chuva Vertical e Ferramentas Dev QA',
+    highlights: [
+      'Overhaul anatômico 3D (proporção 1:7.25) com rostos, cabelos, roupas, óculos/barba e texturas PBR de pele e tecido, 100% sincronizados ao retrato do HUD.',
+      'Guarda-chuva vertical com cabo em J na chuva/tempestade, mãos esculpidas em 1ª pessoa com relógio e busto do motorista visível na cabine.',
+      'Migração de sombras para PCFShadowMap (eliminando warnings no console) e novos controles Dev QA determinísticos de horário, clima e teleporte seguro (>= 44px).',
+    ],
+  },
   {
     version: '3.0.0',
     date: '23/12/2026',

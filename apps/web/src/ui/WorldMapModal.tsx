@@ -54,6 +54,7 @@ const DEFAULT_TILE_RGB: readonly [number, number, number] = [34, 73, 51];
 export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticLayerRef = useRef<HTMLCanvasElement | null>(null);
+  const staticLayerKeyRef = useRef<string>('');
 
   const containingCity =
     snapshot.currentContainingCityId !== null
@@ -100,7 +101,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
     const scale = computeWorldMapScale(WORLD_SIZE_TILES, WORLD_MAP_CANVAS_PX);
 
     // 1. Pre-render static terrain via single-pass ImageData (< 2ms on mobile) + buildings + city labels
-    if (!staticLayerRef.current) {
+    if (!staticLayerRef.current || staticLayerKeyRef.current !== popKey) {
       const offscreen = document.createElement('canvas');
       offscreen.width = WORLD_MAP_CANVAS_PX;
       offscreen.height = WORLD_MAP_CANVAS_PX;
@@ -169,6 +170,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
         }
       }
       staticLayerRef.current = offscreen;
+      staticLayerKeyRef.current = popKey;
     }
 
     ctx.clearRect(0, 0, WORLD_MAP_CANVAS_PX, WORLD_MAP_CANVAS_PX);
@@ -236,8 +238,8 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
         className="modal-card memorial-card worldmap-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="memorial-header">
-          <div>
+        <div className="memorial-header worldmap-header">
+          <div className="worldmap-header-meta">
             <h2>🌍 Mapa das Cidades</h2>
             <span className="changelog-current-pill">Você está em: {locationLabel}</span>
           </div>

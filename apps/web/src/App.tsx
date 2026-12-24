@@ -14,6 +14,7 @@ import {
   VehicleControlInput,
   VehicleTierId,
   WeatherKind,
+  deriveCarGearLabel,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import type { CameraMode } from './engine3d/types';
@@ -144,6 +145,7 @@ export function App() {
     touchControlsMode === 'always' || (touchControlsMode === 'auto' && isTouchLayout);
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
+  const [hasPersistedSave, setHasPersistedSave] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     loadOnboardingDismissed(),
   );
@@ -160,6 +162,8 @@ export function App() {
   const activeEventRef = useRef(false);
   const uiDirtyRef = useRef(false);
   const lastPublishedSpeedRef = useRef<GameSpeed | null>(null);
+  const lastPublishedCarKmhRef = useRef<number | null>(null);
+  const lastPublishedCarGearRef = useRef<string | null>(null);
 
   const [activityTransition, setActivityTransition] = useState<ActivityTransitionView | null>(null);
   const transitionInProgressRef = useRef(false);
@@ -202,6 +206,10 @@ export function App() {
 
   const publishSnapshot = useCallback((next: GameSnapshot) => {
     lastPublishedSpeedRef.current = next.speed;
+    lastPublishedCarKmhRef.current = next.car.inCar
+      ? Math.round(Math.abs(next.car.speed) * 6.5)
+      : null;
+    lastPublishedCarGearRef.current = next.car.inCar ? deriveCarGearLabel(next.car) : null;
     uiDirtyRef.current = false;
     const unlockedNow = new Set<string>();
     let newlyUnlocked: LifeMilestoneState | null = null;
@@ -422,6 +430,7 @@ export function App() {
           recordedDeathSeedRef.current !== updated.seed
         ) {
           recordedDeathSeedRef.current = updated.seed;
+          setHasPersistedSave(false);
           setSettingsOpen(false);
           void storage.appendMemorial(updated.summary).then(async () => {
             const list = await storage.loadMemorial();
@@ -461,6 +470,7 @@ export function App() {
       rendererRef.current?.resetLifeVisuals();
       rendererRef.current?.recenterOnPlayer();
       rendererRef.current?.resetCameraView();
+      setHasPersistedSave(true);
       void storage.saveCurrentLife(fresh.serialize());
     },
     [clearTransitionTimers, publishSnapshot, storage],
@@ -474,6 +484,7 @@ export function App() {
 
   const handleReturnToMenu = useCallback(() => {
     persistEngine();
+    setHasPersistedSave(engineRef.current?.isAlive() ?? false);
     setMenuOpen(true);
     soundEngineRef.current?.playUiClose();
   }, [persistEngine]);
@@ -609,10 +620,11 @@ export function App() {
 
       setMemorial(savedMemorial);
 
-      const engine =
-        savedLife && savedLife.status === 'alive'
-          ? GameEngine.deserialize(savedLife)
-          : new GameEngine({ seed: generateRandomSeed() });
+      const hasAliveSave = Boolean(savedLife && savedLife.status === 'alive');
+      setHasPersistedSave(hasAliveSave);
+      const engine = hasAliveSave && savedLife
+        ? GameEngine.deserialize(savedLife)
+        : new GameEngine({ seed: generateRandomSeed() });
 
       engineRef.current = engine;
       publishSnapshot(engine.getSnapshot());
@@ -706,6 +718,7 @@ export function App() {
             recordedDeathSeedRef.current !== current.seed
           ) {
             recordedDeathSeedRef.current = current.seed;
+            setHasPersistedSave(false);
             publishSnapshot(current);
             void storage.saveCurrentLife(currentEngine.serialize());
             void storage.appendMemorial(current.summary).then(async () => {
@@ -717,8 +730,15 @@ export function App() {
           } else {
             const speedChanged = lastPublishedSpeedRef.current !== current.speed;
             const eventTriggered = current.activeEvent !== null && !activeEventRef.current;
+            const carKmhNow = current.car.inCar
+              ? Math.round(Math.abs(current.car.speed) * 6.5)
+              : null;
+            const carGearNow = current.car.inCar ? deriveCarGearLabel(current.car) : null;
+            const carTelemetryChanged =
+              carKmhNow !== lastPublishedCarKmhRef.current ||
+              carGearNow !== lastPublishedCarGearRef.current;
             uiAccumulator += dt;
-            if (eventTriggered || speedChanged) {
+            if (eventTriggered || speedChanged || carTelemetryChanged) {
               uiAccumulator = 0;
               publishSnapshot(current);
             } else if (uiAccumulator >= 0.15) {
@@ -1292,6 +1312,13 @@ export function App() {
     Boolean(snapshot?.activeNotice);
 
   const anyModalOpen = menuOpen || anyGameplayModalOpen;
+  const onboardingOpen =
+    !menuOpen &&
+    !anyGameplayModalOpen &&
+    !onboardingDismissed &&
+    snapshot !== null &&
+    snapshot.status === 'alive' &&
+    snapshot.clock.day === 1;
 
   anyModalOpenRef.current = anyModalOpen;
   menuOpenRef.current = menuOpen;
@@ -1474,12 +1501,14 @@ export function App() {
           onOpenCareerHub={handleOpenCareerHub}
           onOpenSettings={handleOpenSettings}
           hideCarTelemetry={snapshot.car.inCar && !showTouchOverlay}
+          onboardingOpen={onboardingOpen}
+          hideStatusChips={anyGameplayModalOpen}
         />
       )}
 
       {menuOpen && (
         <MainMenu
-          activeSaveSnapshot={snapshot}
+          activeSaveSnapshot={hasPersistedSave ? snapshot : null}
           memorialCount={memorial.length}
           onContinue={handleContinueFromMenu}
           onStartNewLifeWithSeed={(seed) => startNewLife(seed)}
@@ -1498,12 +1527,7 @@ export function App() {
         />
       )}
 
-      {!menuOpen &&
-        !anyGameplayModalOpen &&
-        !onboardingDismissed &&
-        snapshot &&
-        snapshot.status === 'alive' &&
-        snapshot.clock.day === 1 && <OnboardingCard onDismiss={handleDismissOnboarding} />}
+      {onboardingOpen && <OnboardingCard onDismiss={handleDismissOnboarding} />}
 
       {snapshot &&
         snapshot.status === 'alive' &&
@@ -1519,6 +1543,7 @@ export function App() {
             onHonkHorn={handleHonkCarHorn}
             onToggleSeatbelt={handleToggleCarSeatbelt}
             compactDesktop={!showTouchOverlay}
+            cameraMode={cameraMode}
           />
         )}
 
@@ -1669,28 +1694,6 @@ export function App() {
           >
             ⚔️
           </button>
-        )}
-
-      {snapshot &&
-        snapshot.status === 'alive' &&
-        !anyModalOpen &&
-        (snapshot.player.injuries.length > 0 ||
-          snapshot.player.hasCold ||
-          snapshot.player.wetness >= 65) && (
-          <div className="status-chips-stack" role="status" aria-live="polite">
-            {snapshot.player.injuries.length > 0 && (
-              <div className="status-chip status-chip-injury">
-                {snapshot.player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
-                  ? '🩸 Sangramento'
-                  : `🩹 ${snapshot.player.injuries.length} ${snapshot.player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
-              </div>
-            )}
-            {(snapshot.player.hasCold || snapshot.player.wetness >= 65) && (
-              <div className="status-chip status-chip-weather">
-                {snapshot.player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
-              </div>
-            )}
-          </div>
         )}
 
       {inventoryOpen && snapshot?.status === 'alive' && (

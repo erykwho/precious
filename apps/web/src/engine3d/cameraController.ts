@@ -102,7 +102,7 @@ export function resolveModeVerticalFov(
   const s = clamp(Number.isFinite(speedRatio) ? speedRatio : 0, 0, 1);
   if (mode === 'isometric') return 32;
   if (inCar && mode === 'first_person') {
-    return Math.min(96, computeResponsiveVerticalFov(66, 62, aspect, 96) + s * 4);
+    return Math.min(89, computeResponsiveVerticalFov(66, 56, aspect, 86) + s * 3);
   }
   if (!inCar && mode === 'first_person') {
     return computeResponsiveVerticalFov(70, 62, aspect, 96);
@@ -916,14 +916,34 @@ export class CameraController {
         z: pWorld.z + right.z * swayX,
       };
       // Forward DDA door/wall probe prevents pushing eye into closed doors (e.g. m05 solid brown slab!)
+      const isOutdoors = !wallOpts.activeBuildingId;
+      const fwdProbeDist = isOutdoors ? 1.35 : FIRST_PERSON_FWD_PROBE_M;
       const probeEnd: Vec3 = {
-        x: eyeCenter.x + fwd.x * FIRST_PERSON_FWD_PROBE_M,
+        x: eyeCenter.x + fwd.x * fwdProbeDist,
         y: eyeCenter.y,
-        z: eyeCenter.z + fwd.z * FIRST_PERSON_FWD_PROBE_M,
+        z: eyeCenter.z + fwd.z * fwdProbeDist,
       };
       const hitT = traceCameraRayFractionDDA(eyeCenter, probeEnd, input.isWallBlocked, wallOpts);
-      const fwdOffset =
-        hitT !== null ? clamp(hitT * FIRST_PERSON_FWD_PROBE_M - 0.36, -0.08, 0.14) : 0.14;
+      let fwdOffset = 0.14;
+      if (hitT !== null) {
+        if (isOutdoors) {
+          const hitDist = hitT * fwdProbeDist;
+          const desiredPull = Math.min(0.58, Math.max(0.08, 1.48 - hitDist));
+          const backEnd: Vec3 = {
+            x: eyeCenter.x - fwd.x * (desiredPull + CAMERA_MIN_WALL_MARGIN_M),
+            y: eyeCenter.y,
+            z: eyeCenter.z - fwd.z * (desiredPull + CAMERA_MIN_WALL_MARGIN_M),
+          };
+          const backHit = traceCameraRayFractionDDA(eyeCenter, backEnd, input.isWallBlocked, wallOpts);
+          const safePull =
+            backHit !== null
+              ? Math.max(0, backHit * (desiredPull + CAMERA_MIN_WALL_MARGIN_M) - CAMERA_MIN_WALL_MARGIN_M)
+              : desiredPull;
+          fwdOffset = -safePull;
+        } else {
+          fwdOffset = clamp(hitT * FIRST_PERSON_FWD_PROBE_M - 0.36, -0.08, 0.14);
+        }
+      }
       const maxIndoorY = getIndoorCameraMaxY(wallOpts.activeBuildingId);
       desiredPos = {
         x: eyeCenter.x + fwd.x * fwdOffset,
@@ -1000,7 +1020,8 @@ export class CameraController {
       };
       const lookYawTotal = wrapAngleRad(car.heading + this.vehicleHeadYawOffset);
       const lookFwd = coreHeadingToForwardXZ(lookYawTotal);
-      const pitchLook = -0.05 - car.pitch * 0.04 + this.vehicleHeadPitchOffset;
+      const baseCockpitPitch = aspect < 0.85 ? -0.09 : -0.05;
+      const pitchLook = baseCockpitPitch - car.pitch * 0.04 + this.vehicleHeadPitchOffset;
       desiredTarget = {
         x: desiredPos.x + lookFwd.x * 16,
         y: desiredPos.y + Math.sin(pitchLook) * 16,

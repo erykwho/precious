@@ -33,6 +33,9 @@ describe('engine3d — Epoch 4 PR 4B CarCockpitRig3D & 1P Portrait Framing', () 
     // Binnacle sits strictly flush on dash top (y = 0.94m), zero floating gap!
     expect(COCKPIT_METRICS.binnacle.floorY).toBeLessThanOrEqual(COCKPIT_METRICS.dashTopY);
     expect(COCKPIT_METRICS.aPillarBottom.y).toBeLessThanOrEqual(COCKPIT_METRICS.dashTopY);
+    // Raised windshield header reduces portrait mobile black headliner band
+    expect(COCKPIT_METRICS.headlinerMinY).toBeGreaterThanOrEqual(1.66);
+    expect(COCKPIT_METRICS.windshield.height).toBeGreaterThanOrEqual(0.78);
   });
 
   it('adapts hood bounds and seat height delta across all 5 VehicleTierIds', () => {

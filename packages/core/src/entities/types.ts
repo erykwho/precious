@@ -76,6 +76,7 @@ export type WorldInteractionKind =
   | 'appliance_use'
   | 'container_search'
   | 'shop_open'
+  | 'car_enter'
   | 'car_trunk'
   | 'car_refuel'
   | 'car_emergency_fuel'
