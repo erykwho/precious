@@ -474,10 +474,10 @@
 .career-hub-card {
   width: min(580px, calc(100vw - 24px));
   max-width: min(580px, calc(100vw - 24px));
-  max-height: min(82vh, 720px);
+  max-height: min(88vh, 680px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .career-hub-card .modal-header {
@@ -525,7 +525,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   padding-right: 4px;
 }
 
@@ -553,17 +553,17 @@
 .career-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .career-item {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 12px;
   background: rgba(16, 18, 22, 0.60);
   border: 1px solid rgba(242, 232, 214, 0.14);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .career-item.completed {

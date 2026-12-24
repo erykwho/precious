@@ -449,16 +449,48 @@ export function hydrateEngineStateFromSave(
 
   const restoredConsciousness: 'awake' | 'hospital_recovery' =
     saved.consciousness === 'hospital_recovery' && !inCar ? 'hospital_recovery' : 'awake';
+  const isNearValidSeat = (): boolean => {
+    const cx = Math.round(playerX);
+    const cy = Math.round(playerY);
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const tx = cx + dx;
+        const ty = cy + dy;
+        if (!isInsideFixedWorld(tx, ty)) continue;
+        const furn = s.world.getFurnitureAt(tx, ty);
+        if (
+          furn &&
+          (furn.kind === 'sofa' || furn.kind === 'chair') &&
+          Math.hypot(furn.tx - playerX, furn.ty - playerY) < 1.05
+        ) {
+          return true;
+        }
+        const prop = s.world.getStreetPropAt(tx, ty);
+        if (
+          prop &&
+          prop.kind === 'bench' &&
+          Math.hypot(prop.tx - playerX, prop.ty - playerY) < 1.1
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   const rawPosture = saved.posture as string | undefined;
   const restoredPosture: PlayerPosture = inCar
     ? 'seated'
     : rawPosture === 'driving'
       ? 'standing'
-      : rawPosture === 'lying' || rawPosture === 'seated' || rawPosture === 'standing'
-        ? rawPosture
-        : restoredConsciousness === 'hospital_recovery'
-          ? 'lying'
-          : 'standing';
+      : rawPosture === 'seated'
+        ? isNearValidSeat()
+          ? 'seated'
+          : 'standing'
+        : rawPosture === 'lying' || rawPosture === 'standing'
+          ? rawPosture
+          : restoredConsciousness === 'hospital_recovery'
+            ? 'lying'
+            : 'standing';
 
   s.basePlayerAppearance = sanitizePlayerAppearance(saved.playerAppearance, saved.seed);
   s.player = {
@@ -617,7 +649,10 @@ export function hydrateEngineStateFromSave(
       : s.clock.elapsedMinutes + EVENT_CHECK_INTERVAL_MINUTES;
   s.summary = saved.summary ? { ...saved.summary } : null;
   s.logs = Array.isArray(saved.logs)
-    ? saved.logs.slice(-MAX_LOG_ENTRIES).map((l) => ({ ...l }))
+    ? saved.logs
+        .filter((l) => typeof l?.message === 'string' && !l.message.startsWith('[DEV]'))
+        .slice(-MAX_LOG_ENTRIES)
+        .map((l) => ({ ...l }))
     : [];
   s.nextLogId =
     s.logs.reduce((max, item) => Math.max(max, Number.isFinite(item.id) ? item.id : 0), 0) + 1;

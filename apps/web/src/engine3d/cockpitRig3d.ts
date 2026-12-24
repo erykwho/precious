@@ -1732,11 +1732,12 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     let watchGroup: THREE.Group | null = null;
     if (hasWatch) {
       watchGroup = new THREE.Group();
-      const strapGeo = trackGeo(new THREE.TorusGeometry(0.0245, 0.0045, 6, 16));
+      const strapGeo = trackGeo(new THREE.TorusGeometry(0.023, 0.0036, 6, 16));
       strapGeo.rotateX(Math.PI / 2);
+      strapGeo.scale(1.0, 1.0, 0.88);
       const strap = new THREE.Mesh(strapGeo, watchStrapMat);
       const bezel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12)), chromeMat);
-      bezel.position.set(-0.018, 0, -0.014);
+      bezel.position.set(-0.0185, 0, -0.0132);
       bezel.rotation.z = Math.PI * 0.45;
       watchGroup.add(strap, bezel);
       cabinGroup.add(watchGroup);

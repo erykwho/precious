@@ -135,7 +135,7 @@
 
 .main-menu-tagline {
   margin: 0;
-  max-width: 30ch;
+  max-width: 38ch;
   font-size: 0.88rem;
   line-height: 1.5;
   color: rgba(244, 239, 230, 0.92);
@@ -401,7 +401,7 @@
   }
 
   .main-menu-shell {
-    max-width: 400px;
+    max-width: 436px;
   }
 
   .main-menu-overlay.is-creating .main-menu-shell {

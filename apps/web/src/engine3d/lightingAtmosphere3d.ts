@@ -92,6 +92,7 @@ export class LightingAtmosphere3D {
     this.sunLight.shadow.camera.right = frustum;
     this.sunLight.shadow.camera.top = frustum;
     this.sunLight.shadow.camera.bottom = -frustum;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.shadow.bias = -0.0002;
     this.sunLight.shadow.normalBias = isMobile ? 0.032 : 0.022;
     this.sunLight.shadow.radius = isMobile ? 2.4 : 2.8;
@@ -331,6 +332,11 @@ export class LightingAtmosphere3D {
     const sunY = elev * 42;
     const sunZ = fz + sz;
     if (
+      !Number.isFinite(this.lastSunKeyX) ||
+      !Number.isFinite(this.lastSunKeyY) ||
+      !Number.isFinite(this.lastSunKeyZ) ||
+      !Number.isFinite(this.lastSunTargetX) ||
+      !Number.isFinite(this.lastSunTargetZ) ||
       Math.abs(sunX - this.lastSunKeyX) > 0.001 ||
       Math.abs(sunY - this.lastSunKeyY) > 0.001 ||
       Math.abs(sunZ - this.lastSunKeyZ) > 0.001 ||
