@@ -563,6 +563,77 @@ export function buildChunkTerrain3D(
 
       b.addTopQuad(cx, cz, half, topY, uvScale);
 
+      // Emit concave diagonal corner fillets on road tiles bordering 2 perpendicular sidewalks
+      // (eliminates inner 1-tile stairsteps at diagonal street junctions without encroaching on lane centerlines)
+      if (kind === 'road') {
+        const nbRaw = (dx: number, dy: number): TileKind => {
+          const nlx = lx + dx;
+          const nly = ly + dy;
+          if (nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE) {
+            return rawKinds[nly * CHUNK_SIZE + nlx]!;
+          }
+          return sampleRawWorld(tx + dx, ty + dy);
+        };
+        const sN = nbRaw(0, -1) === 'sidewalk';
+        const sS = nbRaw(0, 1) === 'sidewalk';
+        const sW = nbRaw(-1, 0) === 'sidewalk';
+        const sE = nbRaw(1, 0) === 'sidewalk';
+        let concaveCorner: 'nw' | 'ne' | 'sw' | 'se' | null = null;
+        if (sN && sW && !sS && !sE && nbRaw(-1, -1) === 'sidewalk') concaveCorner = 'nw';
+        else if (sN && sE && !sS && !sW && nbRaw(1, -1) === 'sidewalk') concaveCorner = 'ne';
+        else if (sS && sW && !sN && !sE && nbRaw(-1, 1) === 'sidewalk') concaveCorner = 'sw';
+        else if (sS && sE && !sN && !sW && nbRaw(1, 1) === 'sidewalk') concaveCorner = 'se';
+
+        if (concaveCorner) {
+          const f = TILE_WORLD_SIZE * 0.45; // 0.9m leg fillet tucked cleanly into inner corner
+          const dOff = Math.min(f - 0.02, curbLipW * Math.SQRT2);
+          const swY = TILE_TOP_Y.sidewalk ?? 0.14;
+          const swBuilder = getBuilder('sidewalk');
+          const swUv = getWorldUvScale('sidewalk');
+          if (concaveCorner === 'nw') {
+            swBuilder.addTopTriangle(x0, z0, x0, z0 + f, x0 + f, z0, swY, swUv);
+            curbBuilder.addSideWall(x0, z0 + f, x0 + f, z0, topY, swY, Math.SQRT1_2, Math.SQRT1_2, uvScale);
+            curbBuilder.addTopQuadPts(
+              x0, z0 + f,
+              x0 + f, z0,
+              x0 + f - dOff, z0,
+              x0, z0 + f - dOff,
+              curbCapY, uvScale,
+            );
+          } else if (concaveCorner === 'ne') {
+            swBuilder.addTopTriangle(x1, z0, x1 - f, z0, x1, z0 + f, swY, swUv);
+            curbBuilder.addSideWall(x1 - f, z0, x1, z0 + f, topY, swY, -Math.SQRT1_2, Math.SQRT1_2, uvScale);
+            curbBuilder.addTopQuadPts(
+              x1 - f, z0,
+              x1, z0 + f,
+              x1, z0 + f - dOff,
+              x1 - f + dOff, z0,
+              curbCapY, uvScale,
+            );
+          } else if (concaveCorner === 'sw') {
+            swBuilder.addTopTriangle(x0, z1, x0 + f, z1, x0, z1 - f, swY, swUv);
+            curbBuilder.addSideWall(x0 + f, z1, x0, z1 - f, topY, swY, Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+            curbBuilder.addTopQuadPts(
+              x0 + f, z1,
+              x0, z1 - f,
+              x0, z1 - f + dOff,
+              x0 + f - dOff, z1,
+              curbCapY, uvScale,
+            );
+          } else {
+            swBuilder.addTopTriangle(x1, z1, x1, z1 - f, x1 - f, z1, swY, swUv);
+            curbBuilder.addSideWall(x1, z1 - f, x1 - f, z1, topY, swY, -Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+            curbBuilder.addTopQuadPts(
+              x1, z1 - f,
+              x1 - f, z1,
+              x1 - f + dOff, z1,
+              x1, z1 - f + dOff,
+              curbCapY, uvScale,
+            );
+          }
+        }
+      }
+
       // Add vertical side lips where this tile sits noticeably higher than its neighbor
       // (sidewalks, interior floor slabs, grass edges) and flush granite curbs on sidewalk-to-road seams
       if (topY > 0.0) {

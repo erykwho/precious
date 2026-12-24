@@ -3083,6 +3083,7 @@ export class GameEngine {
           carVx: this.car.vx,
           carVy: this.car.vy,
           carSpeed: this.car.speed,
+          carHeading: this.car.heading,
           trafficCars: this.trafficManager.getAvoidanceList(),
           playerArmed: this.player.equippedWeaponId !== null,
           getRelationshipTier: (personaId: string) =>

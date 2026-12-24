@@ -16,6 +16,11 @@ export class MaterialGeometryBatcher {
   private readonly buckets = new Map<string, GeometryBucketEntry>();
   private readonly matIds = new WeakMap<THREE.Material, number>();
   private nextMatId = 1;
+  private nonCutawayTarget: MaterialGeometryBatcher | null = null;
+
+  public setNonCutawayTarget(target: MaterialGeometryBatcher | null): void {
+    this.nonCutawayTarget = target === this ? null : target;
+  }
 
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNrm = new THREE.Vector3();
@@ -70,6 +75,10 @@ export class MaterialGeometryBatcher {
     castShadow: boolean;
     receiveShadow: boolean;
   }): void {
+    if (!params.cutaway && this.nonCutawayTarget) {
+      this.nonCutawayTarget.appendBoxFaces(params);
+      return;
+    }
     const {
       w,
       h,
@@ -219,6 +228,10 @@ export class MaterialGeometryBatcher {
     receiveShadow: boolean;
     disposeSource?: boolean;
   }): void {
+    if (!params.cutaway && this.nonCutawayTarget) {
+      this.nonCutawayTarget.appendGeometry(params);
+      return;
+    }
     const {
       geometry,
       material,

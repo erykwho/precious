@@ -153,8 +153,8 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
   },
   {
     hour: 17.5,
-    zenith: 0x2258ad,
-    horizon: 0xffb36b,
+    zenith: 0x1e60bd,
+    horizon: 0xffc978,
     sunLight: 0xffca88,
     sunIntensity: 1.72,
     hemiSky: 0xffe2c2,
@@ -426,9 +426,9 @@ export function evaluateSkyMood(
   // Keep linear sky radiance restrained (< 0.78) so clear daytime sky NEVER triggers bloom washout!
   out.fogColor.copy(out.horizonColor);
   if (out.goldenFactor > 0.01 && weatherKind === 'clear') {
-    // Soft luminous apricot-rose golden-hour aerial haze (zero murky olive-brown!)
-    _tmpC.setHex(0xf5c8a8);
-    out.fogColor.lerp(_tmpC, out.goldenFactor * 0.3);
+    // Subtle warm golden-cream aerial haze (avoids pinkish-taupe desaturation)
+    _tmpC.setHex(0xf7d8ae);
+    out.fogColor.lerp(_tmpC, out.goldenFactor * 0.12);
   }
 
   const flash = Math.max(0, Math.min(1, lightningFlash));
@@ -527,9 +527,12 @@ void main() {
   float up = clamp(dir.y, -1.0, 1.0);
   float skyH = clamp(up, 0.0, 1.0);
 
-  // Smooth Rayleigh-like zenith-to-horizon scattering curve
-  float grad = pow(skyH, 0.58);
-  vec3 sky = mix(uHorizonColor, uZenithColor, grad);
+  // 3-stop Rayleigh horizon band (prevents muddy orange->blue taupe midpoint during golden hour)
+  float warmAmt = clamp((uHorizonColor.r - uHorizonColor.b) * 1.15, 0.0, 1.0);
+  vec3 midWarm = mix(uHorizonColor, mix(uHorizonColor, vec3(1.0, 0.92, 0.78), 0.36), warmAmt);
+  vec3 lowSky = mix(uHorizonColor, midWarm, smoothstep(0.0, 0.14, skyH));
+  float grad = mix(pow(skyH, 0.58), smoothstep(0.06, 0.62, pow(skyH, 0.42)), warmAmt);
+  vec3 sky = mix(lowSky, uZenithColor, grad);
 
   // Subtle lower hemisphere ground haze below horizon
   if (up < 0.0) {

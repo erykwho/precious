@@ -17,12 +17,30 @@ export interface PerfPhaseTimingMs {
   mainRenderMs: number;
 }
 
+export interface MaxFrameDebugInfo {
+  frameMs: number;
+  calls: number;
+  mainCalls: number;
+  shadowCalls: number;
+  mirrorCalls: number;
+  texDelta: number;
+  geomDelta: number;
+  programCount: number;
+  shadowUpdated: boolean;
+  mirrorUpdated: boolean;
+  phases: PerfPhaseTimingMs;
+}
+
 export interface PerfDebugInfo {
   calls: number;
   mainCalls: number;
   mirrorCalls: number;
   shadowCalls: number;
   triangles: number;
+  mainTris: number;
+  shadowTris: number;
+  mirrorTris: number;
+  shadowUpdated: boolean;
   geometries: number;
   textures: number;
   shadowUpdatesPerSec: number;
@@ -38,6 +56,7 @@ export interface PerfDebugInfo {
   targetFps: number;
   slowFrameCount: number;
   trueMaxFrameMs: number;
+  maxFrameInfo: MaxFrameDebugInfo | null;
   phases: PerfPhaseTimingMs;
   frameMs: FrameMsStats;
   rendererMode: string;
@@ -46,7 +65,7 @@ export interface PerfDebugInfo {
 export const MAX_CACHED_CHUNKS = 40;
 export const RIG_CULL_DIST_M = 85;
 export const RIG_CULL_DIST_SQ = RIG_CULL_DIST_M * RIG_CULL_DIST_M;
-export const PARKED_CAR_SHADOW_DIST_M = 48;
+export const PARKED_CAR_SHADOW_DIST_M = 32;
 export const PARKED_CAR_SHADOW_DIST_SQ = PARKED_CAR_SHADOW_DIST_M * PARKED_CAR_SHADOW_DIST_M;
 export const MAX_CHUNKS_BUILT_PER_FRAME = 1;
 export const PARKED_CARS_PER_FRAME_BUDGET = 2;
@@ -502,5 +521,61 @@ export class RollingRateCounter {
   public clear(): void {
     this.count = 0;
     this.cursor = 0;
+  }
+}
+
+export interface PassMetricsResult {
+  mainCalls: number;
+  shadowCalls: number;
+  mainTris: number;
+  shadowTris: number;
+}
+
+/**
+ * Keys pure (non-shadow) main pass calls & triangles by (effectiveMode, visibleChunks, yawBucket)
+ * so cross-view or cross-angle frames never corrupt reported shadowCalls / shadowTris.
+ */
+export class KeyedPassMetricsTracker {
+  private readonly pureMainByKey = new Map<string, { calls: number; tris: number }>();
+  private readonly maxKeys: number;
+
+  constructor(maxKeys = 48) {
+    this.maxKeys = Math.max(4, maxKeys);
+  }
+
+  public static buildKey(effectiveMode: string, visibleChunks: number, yawRad: number): string {
+    const yawBucket = Number.isFinite(yawRad) ? Math.round((yawRad * 6) / Math.PI) : 0;
+    return `${effectiveMode}:${visibleChunks}:${yawBucket}`;
+  }
+
+  public record(
+    key: string,
+    shadowUpdated: boolean,
+    combinedCalls: number,
+    combinedTris: number,
+  ): PassMetricsResult {
+    const safeCalls = Math.max(0, combinedCalls);
+    const safeTris = Math.max(0, combinedTris);
+    if (!shadowUpdated) {
+      if (!this.pureMainByKey.has(key) && this.pureMainByKey.size >= this.maxKeys) {
+        const oldest = this.pureMainByKey.keys().next().value;
+        if (oldest !== undefined) this.pureMainByKey.delete(oldest);
+      }
+      this.pureMainByKey.set(key, { calls: safeCalls, tris: safeTris });
+      return { mainCalls: safeCalls, shadowCalls: 0, mainTris: safeTris, shadowTris: 0 };
+    }
+    const baseline = this.pureMainByKey.get(key);
+    if (!baseline) {
+      return { mainCalls: safeCalls, shadowCalls: 0, mainTris: safeTris, shadowTris: 0 };
+    }
+    const shadowCalls = Math.max(0, safeCalls - baseline.calls);
+    const mainCalls = Math.max(0, safeCalls - shadowCalls);
+    const shadowTris = Math.max(0, safeTris - baseline.tris);
+    const mainTris = Math.max(0, safeTris - shadowTris);
+    return { mainCalls, shadowCalls, mainTris, shadowTris };
+  }
+
+  public clear(): void {
+    this.pureMainByKey.clear();
   }
 }

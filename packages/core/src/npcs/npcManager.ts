@@ -302,6 +302,7 @@ export interface NpcAvoidanceContext {
   carVx: number;
   carVy: number;
   carSpeed: number;
+  carHeading?: number;
   trafficCars?: ReadonlyArray<TrafficCarAvoidanceItem>;
   playerArmed?: boolean;
   getRelationshipTier?: (personaId: string) => RelationshipTier | null;
@@ -1561,12 +1562,62 @@ export class NpcManager {
           carSpeed = tc.speed;
         }
         const carAbsSpeed = Math.abs(carSpeed);
-        if (carAbsSpeed <= 0.5) {
-          continue;
-        }
         const relX = npc.x - carX;
         const relY = npc.y - carY;
         const distToCarSq = relX * relX + relY * relY;
+        if (carAbsSpeed <= 0.5) {
+          // Stationary OBB pushout keeps NPCs from clipping parked car doors (especially player sedan at spawn)
+          if (cIdx === 0 && distToCarSq < 2.2 * 2.2 && (isWalking || npc.activity === 'idle')) {
+            const halfL = 1.15;
+            const halfW = 0.58;
+            const clearance = 0.36;
+            const h = avoidance.carHeading;
+            if (typeof h === 'number' && Number.isFinite(h)) {
+              const cosH = Math.cos(h);
+              const sinH = Math.sin(h);
+              const localF = relX * cosH + relY * sinH;
+              const localR = -relX * sinH + relY * cosH;
+              const clampedF = Math.max(-halfL, Math.min(halfL, localF));
+              const clampedR = Math.max(-halfW, Math.min(halfW, localR));
+              const diffF = localF - clampedF;
+              const diffR = localR - clampedR;
+              const outDist = Math.hypot(diffF, diffR);
+              if (outDist < clearance) {
+                let pushF = 0;
+                let pushR = 0;
+                if (outDist > 1e-4) {
+                  pushF = diffF / outDist;
+                  pushR = diffR / outDist;
+                } else {
+                  // Inside box: push out through the nearest side door/bumper
+                  const penF = halfL - Math.abs(localF);
+                  const penR = halfW - Math.abs(localR);
+                  if (penR <= penF) {
+                    pushR = localR >= 0 ? 1 : -1;
+                  } else {
+                    pushF = localF >= 0 ? 1 : -1;
+                  }
+                }
+                const weight = (1 - outDist / clearance) * 2.2 + 0.85;
+                avoidVx += (pushF * cosH - pushR * sinH) * weight;
+                avoidVy += (pushF * sinH + pushR * cosH) * weight;
+                isEvadingCar = true;
+              }
+            } else {
+              const d = Math.sqrt(distToCarSq);
+              const minR = 1.15;
+              if (d < minR) {
+                const weight = (1 - d / minR) * 2.2 + 0.85;
+                const ax = d > 1e-4 ? relX / d : 0;
+                const ay = d > 1e-4 ? relY / d : 1;
+                avoidVx += ax * weight;
+                avoidVy += ay * weight;
+                isEvadingCar = true;
+              }
+            }
+          }
+          continue;
+        }
         if (distToCarSq >= 25.0) {
           continue;
         }

@@ -396,7 +396,7 @@ describe('engine3d — cameraController & strict in-car lock', () => {
     expect(mobFoot1pH).toBeGreaterThan(54);
   });
 
-  it('tilts portrait mobile cockpit eye pitch downward (-0.09 rad) vs desktop (-0.05 rad)', () => {
+  it('tilts portrait mobile cockpit eye pitch slightly downward (-0.055 rad) vs desktop (-0.05 rad) keeping sleeves above pedals', () => {
     const player = makeTestPlayer({ x: 10, y: 12 });
     const car = createDefaultCarState(10, 12, 0, true, 'road');
     const deskCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
@@ -419,7 +419,8 @@ describe('engine3d — cameraController & strict in-car lock', () => {
       aspect: 390 / 844,
     });
 
-    expect(mobPose.target.y).toBeLessThan(deskPose.target.y - 0.5);
+    expect(mobPose.target.y).toBeLessThan(deskPose.target.y);
+    expect(mobPose.target.y).toBeGreaterThan(deskPose.target.y - 0.15);
   });
 
   it('pulls outdoor 1P eye back safely from closed front door (m05 slab regression)', () => {

@@ -208,7 +208,7 @@ function populateHeadGroup(
   const hairGeo = assets.getHairGeo(appearance.hairStyle, build, lod);
   if (hairGeo) {
     const hairMesh = new THREE.Mesh(hairGeo, hairMat);
-    hairMesh.castShadow = appearance.hairStyle !== 'buzz';
+    hairMesh.castShadow = false;
     hairMesh.receiveShadow = true;
     head.add(hairMesh);
   }
@@ -316,7 +316,7 @@ export function createCharacterRig3D(
 
   // Neck
   const neck = new THREE.Mesh(assets.getNeckGeo(build, lod), skinMat);
-  neck.castShadow = true;
+  neck.castShadow = false;
   neck.receiveShadow = true;
   torso.add(neck);
 
@@ -342,16 +342,16 @@ export function createCharacterRig3D(
 
     if (hasDistinctJacket) {
       const upper = new THREE.Mesh(assets.getUpperArmLongGeo(build, lod), jacketMat);
-      upper.castShadow = true;
+      upper.castShadow = false;
       upper.receiveShadow = true;
       shoulder.add(upper);
     } else {
       const parts = assets.getUpperArmShortGeos(build, lod);
       const sleeve = new THREE.Mesh(parts.sleeve, shirtMat);
-      sleeve.castShadow = true;
+      sleeve.castShadow = false;
       sleeve.receiveShadow = true;
       const skinUpper = new THREE.Mesh(parts.skin, skinMat);
-      skinUpper.castShadow = true;
+      skinUpper.castShadow = false;
       skinUpper.receiveShadow = true;
       shoulder.add(sleeve, skinUpper);
     }
@@ -362,14 +362,14 @@ export function createCharacterRig3D(
 
     if (hasDistinctJacket) {
       const fore = new THREE.Mesh(assets.getForearmGeo(build, lod, true), jacketMat);
-      fore.castShadow = true;
+      fore.castShadow = false;
       fore.receiveShadow = true;
       const cuffPeek = new THREE.Mesh(assets.getShirtCuffPeekGeo(build), accentMat);
       const wristSkin = new THREE.Mesh(assets.getBareWristGeo(build), skinMat);
       elbow.add(fore, cuffPeek, wristSkin);
     } else {
       const fore = new THREE.Mesh(assets.getForearmGeo(build, lod, false), skinMat);
-      fore.castShadow = true;
+      fore.castShadow = false;
       fore.receiveShadow = true;
       elbow.add(fore);
     }
@@ -379,8 +379,7 @@ export function createCharacterRig3D(
     elbow.add(wrist);
 
     const hand = new THREE.Mesh(assets.getHandGeo(side, lod), skinMat);
-    hand.castShadow = lod === 1;
-    detailShadowMeshes.push(hand);
+    hand.castShadow = false;
     wrist.add(hand);
 
     return { shoulder, elbow, wrist };
@@ -424,7 +423,7 @@ export function createCharacterRig3D(
     hip.add(knee);
 
     const shin = new THREE.Mesh(assets.getShinGeo(build, lod), pantsMat);
-    shin.castShadow = true;
+    shin.castShadow = false;
     shin.receiveShadow = true;
     knee.add(shin);
 
@@ -434,10 +433,10 @@ export function createCharacterRig3D(
 
     const shoeGeos = assets.getShoeGeos(lod);
     const shoeUpper = new THREE.Mesh(shoeGeos.upper, shoeMat);
-    shoeUpper.castShadow = true;
+    shoeUpper.castShadow = false;
     shoeUpper.receiveShadow = true;
     const shoeSole = new THREE.Mesh(shoeGeos.sole, assets.shoeSoleMat);
-    shoeSole.castShadow = true;
+    shoeSole.castShadow = false;
     shoeSole.receiveShadow = true;
     ankle.add(shoeUpper, shoeSole);
 

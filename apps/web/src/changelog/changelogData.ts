@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.22.0';
+export const APP_VERSION = '3.23.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.23.0',
+    date: '24/12/2026',
+    title: 'Loteamento por Chunk, Sombras Calibradas, Zero Travamentos de Shader e Acabamento Visual',
+    highlights: [
+      'Menos draw calls e sombras muito mais leves sem perda visual: paredes, rodapes, molduras e janelas nao-cutaway de predios entraveis agora sao mesclados em lote unico por chunk (portas internas ficam ocultas em casas fechadas), postes/hidrantes/lixeiras/caixas de correio/placas/pontos de onibus/caixas eletronicos/maquinas/bombas e estrutura de semaforos usam instancing na GPU (preservando quebra e geiser de hidrantes), coretos/fontes/lagos sao mesclados por material e sombras de NPCs/veiculos passam a focar apenas na silhueta principal (alcance 32 m).',
+      'Fim dos travamentos de shader e da tela borrada pos-colisao: luzes de rua, interiores e farois mantem contagem constante com intensidade zero quando desligadas (sem recompilacao de shader ao anoitecer ou chover), efeitos ocultos sao pre-compilados na abertura, o filtro blur CSS foi removido do canvas (preservando a vinheta de impacto nitida) e a telemetria separa chamadas e triangulos por passe (main/shadow/mirror) alem de registrar maxFrameInfo do pior quadro.',
+      'Menu Principal, ceu e cromo calibrados: enquadramento desktop e mobile mantem postes e telhados vizinhos fora da frente da camera; o ceu do por do sol ganhou banda Rayleigh de 3 paradas (azul vivo para dourado quente sem faixa acinzentada); e o cromado dos veiculos foi ajustado para metalico acetinado abaixo do limiar de bloom.',
+      'Transito, meios-fios concavos, cockpit mobile, cabelo e NPCs: curvas e spawn de trafego validam os 4 cantos OBB do veiculo; esquinas concavas entre duas calcadas receberam chanfro de granito; o braco direito do cockpit retraiu atras da coluna longe dos pedais mobile com leve otimizacao dos chanfros das maos; o cabelo cacheado ganhou volume escultural continuo; e NPCs passam a contornar portas de carros estacionados.',
+    ],
+  },
   {
     version: '3.22.0',
     date: '24/12/2026',

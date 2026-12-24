@@ -30,11 +30,13 @@ export function computeMenuShowcasePose(
   const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
   const isPortrait = safeAspect < 0.85;
 
-  // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun while keeping left edge clear of poles
-  const yaw = 1.38 + Math.sin(safeTime * 0.13) * 0.14;
-  const pitch = isPortrait ? 0.085 : 0.085;
-  const dist = isPortrait ? 25.5 : 18.8;
-  const fov = isPortrait ? 52 : 41;
+  // Smooth orbit keeping streetlamp:88 & neighbor_house:3,21 strictly behind the lens
+  const yaw = isPortrait
+    ? 1.57 + Math.sin(safeTime * 0.13) * 0.08
+    : 1.62 + Math.sin(safeTime * 0.13) * 0.10;
+  const pitch = isPortrait ? 0.11 : 0.09;
+  const dist = isPortrait ? 17.5 : 12.6;
+  const fov = isPortrait ? 58 : 52;
 
   const hero = tileToWorld3D(MENU_SHOWCASE_CENTER_TX, MENU_SHOWCASE_CENTER_TY, 0);
 
@@ -46,12 +48,12 @@ export function computeMenuShowcasePose(
   const rightZ = -cosY;
 
   // On landscape desktop, shift the look target slightly screen-left so Vila Aurora
-  // shines clearly in the unblurred right 60% opposite the left editorial wordmark.
+  // shines clearly in the right 60% opposite the left editorial wordmark.
   // On portrait mobile, frame house + car cleanly below the mobile eyebrow.
-  const desktopShiftLeft = isPortrait ? 0 : -4.6;
+  const desktopShiftLeft = isPortrait ? 0 : -3.6;
   const targetX = hero.x + rightX * desktopShiftLeft;
   const targetZ = hero.z + rightZ * desktopShiftLeft;
-  const targetY = isPortrait ? 0.35 : 3.3;
+  const targetY = isPortrait ? 0.9 : 2.5;
 
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);

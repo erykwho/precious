@@ -1598,8 +1598,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
         bevelEnabled: true,
         bevelThickness: 0.0065,
         bevelSize: 0.0045,
-        bevelSegments: 3,
-        curveSegments: 8,
+        bevelSegments: 2,
+        curveSegments: 5,
       }),
     );
     palmGeo.center();
@@ -1609,7 +1609,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     handAnchor.add(palmMesh);
 
     // Subtle metacarpal knuckle bridge blending palm seamlessly into wrapped fingers
-    const knuckleGeo = trackGeo(new THREE.CapsuleGeometry(0.011, 0.040, 5, 10));
+    const knuckleGeo = trackGeo(new THREE.CapsuleGeometry(0.011, 0.040, 4, 8));
     const knuckle = new THREE.Mesh(knuckleGeo, handSkinMat);
     knuckle.position.set(0.006, 0.0, side * -0.002);
     knuckle.scale.set(0.86, 1.0, 0.82);
@@ -1624,7 +1624,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     ];
     for (const fs of fingerSpecs) {
       const prox = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(fs.r, fs.len, 5, 8)),
+        trackGeo(new THREE.CapsuleGeometry(fs.r, fs.len, 4, 6)),
         handSkinMat,
       );
       prox.rotation.z = Math.PI * 0.5 - 0.18;
@@ -1633,7 +1633,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       handAnchor.add(prox);
 
       const dist = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(fs.r * 0.88, fs.len * 0.72, 4, 8)),
+        trackGeo(new THREE.CapsuleGeometry(fs.r * 0.88, fs.len * 0.72, 3, 6)),
         handSkinMat,
       );
       dist.rotation.y = side * -0.82;
@@ -1744,9 +1744,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       sleeveLenM: 0,
     };
   };
-  // Tucked shoulder anchors keep sleeves ergonomically bent & cleanly clear of the mobile pedal dock
+  // Tucked shoulder anchors keep sleeves ergonomically bent & cleanly clear of the mobile v/P pedal dock
   const leftArm = makeDynamicArm(new THREE.Vector3(-0.34, 0.68, -0.50), -1, true);
-  const rightArm = makeDynamicArm(new THREE.Vector3(-0.34, 0.68, -0.18), 1, false);
+  const rightArm = makeDynamicArm(new THREE.Vector3(-0.38, 0.62, -0.28), 1, false);
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
@@ -1766,10 +1766,10 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     localWristOnWheel: THREE.Vector3,
   ) => {
     _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
-    // Bent elbow joint sits low/midway between wrist and shoulder without jutting into mobile pedals
+    // Bent elbow joint sits low/midway between wrist and shoulder, tucked left behind wheel column away from v/P pedals
     _armElbowPos.lerpVectors(_armWristPos, arm.shoulderPos, 0.54);
     _armElbowPos.y -= 0.045;
-    _armElbowPos.z += arm.sideSign === -1 ? -0.028 : 0.012;
+    _armElbowPos.z += arm.sideSign === -1 ? -0.028 : -0.020;
 
     _forearmDir.subVectors(_armElbowPos, _armWristPos);
     const forearmTotalLen = Math.max(0.08, _forearmDir.length());

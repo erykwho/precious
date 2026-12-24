@@ -22,6 +22,7 @@ export interface WindowNightMeta {
   mat: THREE.MeshStandardMaterial;
   litAtNight: boolean;
   nightIntensity: number;
+  isChunkShared?: boolean;
 }
 
 export interface InteriorLightAnchor {
@@ -127,7 +128,7 @@ export function updateBuildingsState(
       bm.emissiveIntensity = anyRoomLit ? 2.4 : 0.02;
     }
     for (const wm of b.windowNightMeta) {
-      if (anyRoomLit) {
+      if (anyRoomLit && !wm.isChunkShared) {
         wm.mat.emissiveIntensity = wm.nightIntensity;
       } else if (lightsOnFactor > 0.05 && wm.litAtNight) {
         wm.mat.emissiveIntensity = 0.04 + lightsOnFactor * (wm.nightIntensity - 0.04);

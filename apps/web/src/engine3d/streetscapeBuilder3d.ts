@@ -315,6 +315,13 @@ export function buildChunkStreetscape3D(
   const brickWallItems: Array<{ tx: number; ty: number; yaw: number; matrix: THREE.Matrix4 }> = [];
   const ironFenceMats: THREE.Matrix4[] = [];
   const woodFenceEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const hydrantEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const mailboxEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const trashBinEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const bollardEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const trafficSignStopEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const trafficSignOtherEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
+  const streetSignPostEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number; targetGroup: THREE.Group }> = [];
   const streetlampBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
   const lanternBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
   const benchBases: THREE.Matrix4[] = [];
@@ -323,6 +330,11 @@ export function buildChunkStreetscape3D(
   const bikeRackBases: THREE.Matrix4[] = [];
   const planterBases: THREE.Matrix4[] = [];
   const waterFountainBases: THREE.Matrix4[] = [];
+  const busStopBases: THREE.Matrix4[] = [];
+  const atmBases: THREE.Matrix4[] = [];
+  const vendingBases: THREE.Matrix4[] = [];
+  const fuelPumpBases: THREE.Matrix4[] = [];
+  const trafficLightBases: THREE.Matrix4[] = [];
   const streetLightSpillMeshes: THREE.Object3D[] = [];
   let streetLightBulbMat: THREE.MeshStandardMaterial | null = null;
   let streetLightSpillMat: THREE.MeshBasicMaterial | null = null;
@@ -403,18 +415,25 @@ export function buildChunkStreetscape3D(
       ironFenceMats.push(dummy.matrix.clone());
       continue;
     }
-    if (prop.kind === 'wood_fence') {
+    if (prop.kind === 'wood_fence' || prop.kind === 'fire_hydrant' || prop.kind === 'mailbox' || prop.kind === 'trash_bin' || prop.kind === 'bollard' || prop.kind === 'traffic_sign') {
       const yaw = facingToYaw(prop.facing);
       dummy.position.set(pos.x, pos.y, pos.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      woodFenceEntries.push({
+      const entry = {
         id: prop.id,
         mat: dummy.matrix.clone(),
         pos: { x: pos.x, y: pos.y, z: pos.z },
         yaw,
-      });
+      };
+      if (prop.kind === 'wood_fence') woodFenceEntries.push(entry);
+      else if (prop.kind === 'fire_hydrant') hydrantEntries.push(entry);
+      else if (prop.kind === 'mailbox') mailboxEntries.push(entry);
+      else if (prop.kind === 'trash_bin') trashBinEntries.push(entry);
+      else if (prop.kind === 'bollard') bollardEntries.push(entry);
+      else if (prop.metadata?.signType === 'stop') trafficSignStopEntries.push(entry);
+      else trafficSignOtherEntries.push(entry);
       continue;
     }
 
@@ -446,10 +465,16 @@ export function buildChunkStreetscape3D(
       prop.kind === 'dumpster' ||
       prop.kind === 'bike_rack' ||
       prop.kind === 'planter' ||
-      prop.kind === 'water_fountain'
+      prop.kind === 'water_fountain' ||
+      prop.kind === 'bus_stop' ||
+      prop.kind === 'atm' ||
+      prop.kind === 'vending_machine' ||
+      prop.kind === 'fuel_pump'
     ) {
-      dummy.position.set(pos.x, pos.y, pos.z);
-      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      const yaw = facingToYaw(prop.facing);
+      const curbShift = prop.kind === 'bus_stop' ? 0.18 : 0;
+      dummy.position.set(pos.x - Math.cos(yaw) * curbShift, pos.y, pos.z + Math.sin(yaw) * curbShift);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       const base = dummy.matrix.clone();
@@ -458,7 +483,71 @@ export function buildChunkStreetscape3D(
       else if (prop.kind === 'dumpster') dumpsterBases.push(base);
       else if (prop.kind === 'bike_rack') bikeRackBases.push(base);
       else if (prop.kind === 'planter') planterBases.push(base);
-      else waterFountainBases.push(base);
+      else if (prop.kind === 'water_fountain') waterFountainBases.push(base);
+      else if (prop.kind === 'bus_stop') busStopBases.push(base);
+      else if (prop.kind === 'atm') atmBases.push(base);
+      else if (prop.kind === 'vending_machine') vendingBases.push(base);
+      else fuelPumpBases.push(base);
+      continue;
+    }
+
+    if (prop.kind === 'street_sign') {
+      const yaw = facingToYaw(prop.facing);
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      const g = new THREE.Group();
+      g.position.set(pos.x, pos.y, pos.z);
+      g.rotation.y = yaw;
+      const streetName = String(prop.metadata?.streetName ?? prop.label ?? 'Rua');
+      const sTex = lib.getStreetSignTexture(streetName);
+      const bladeMat = new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.36, metalness: 0.15 });
+      const bBatch = new MaterialGeometryBatcher();
+      const bm = new THREE.Matrix4();
+      composeBoxMatrix(bm, 0, 2.62, 0);
+      bBatch.appendBoxFaces({ w: 0.96, h: 0.24, d: 0.05, matrix: bm, materials: bladeMat, cutaway: false, castShadow: false, receiveShadow: true });
+      composeBoxMatrix(bm, 0, 2.38, 0);
+      bBatch.appendBoxFaces({ w: 0.05, h: 0.24, d: 0.96, matrix: bm, materials: bladeMat, cutaway: false, castShadow: false, receiveShadow: true });
+      for (const fl of bBatch.flush()) g.add(fl.mesh);
+      g.userData.propId = prop.id;
+      g.userData.propKind = prop.kind;
+      propMeshMap.set(prop.id, g);
+      group.add(g);
+      streetSignPostEntries.push({
+        id: prop.id,
+        mat: dummy.matrix.clone(),
+        pos: { x: pos.x, y: pos.y, z: pos.z },
+        yaw,
+        targetGroup: g,
+      });
+      continue;
+    }
+
+    if (prop.kind === 'traffic_light') {
+      const yaw = facingToYaw(prop.facing);
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trafficLightBases.push(dummy.matrix.clone());
+      const g = new THREE.Group();
+      g.position.set(pos.x, pos.y, pos.z);
+      g.rotation.y = yaw;
+      const redMat = new THREE.MeshStandardMaterial({ color: 0x3b0d0d, emissive: 0xef4444, emissiveIntensity: 0 });
+      const yellowMat = new THREE.MeshStandardMaterial({ color: 0x3b2f0b, emissive: 0xf59e0b, emissiveIntensity: 0 });
+      const greenMat = new THREE.MeshStandardMaterial({ color: 0x0b3b1e, emissive: 0x22c55e, emissiveIntensity: 0 });
+      for (const [oy, mat] of [[3.82, redMat], [3.55, yellowMat], [3.28, greenMat]] as const) {
+        const lens = new THREE.Mesh(pSphere(0.085, 8, 8), mat);
+        lens.position.set(0.46, oy, 0);
+        g.add(lens);
+      }
+      const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
+      trafficLights.push({ axis, redMat, yellowMat, greenMat });
+      g.userData.propId = prop.id;
+      g.userData.propKind = prop.kind;
+      propMeshMap.set(prop.id, g);
+      group.add(g);
       continue;
     }
 
@@ -696,7 +785,37 @@ export function buildChunkStreetscape3D(
     group.add(plinth, topRail, botRail, pickets);
   }
 
-  // Emit instanced wood_fence panels with lightweight knockable sentinel handles in propMeshMap
+  // Emit instanced knockable props with lightweight sentinel handles in propMeshMap
+  const registerInstancedKnockables = (
+    kind: StreetProp['kind'],
+    entries: ReadonlyArray<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number; targetGroup?: THREE.Group }>,
+    parts: ReadonlyArray<InstancedPartSpec>,
+    extra?: Record<string, unknown>,
+  ) => {
+    if (entries.length === 0) return;
+    const instMeshes = emitInstancedParts(group, entries.map((e) => e.mat), parts);
+    for (let i = 0; i < entries.length; i += 1) {
+      const e = entries[i]!;
+      const handle = e.targetGroup ?? new THREE.Group();
+      if (!e.targetGroup) {
+        handle.position.set(e.pos.x, e.pos.y, e.pos.z);
+        handle.rotation.y = e.yaw;
+      }
+      handle.userData.propId = e.id;
+      handle.userData.propKind = kind;
+      handle.userData.instancedProp = {
+        kind,
+        meshes: instMeshes,
+        index: i,
+        pos: e.pos,
+        yaw: e.yaw,
+        hasExistingVisual: Boolean(e.targetGroup),
+        ...extra,
+      };
+      propMeshMap.set(e.id, handle);
+    }
+  };
+
   if (woodFenceEntries.length > 0) {
     const picketMat = cMat(0x9a6d45, 0.84);
     const parts: InstancedPartSpec[] = [
@@ -706,35 +825,146 @@ export function buildChunkStreetscape3D(
       { geo: pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), mat: lib.woodTrim, localMatrix: mkLocalMat(0, 0.78, 0) },
     ];
     for (let i = -3; i <= 3; i += 1) {
-      parts.push({
-        geo: pBox(0.14, 0.98, 0.04),
-        mat: picketMat,
-        localMatrix: mkLocalMat(i * 0.24, 0.52, 0.04),
-        castShadow: true,
-      });
+      parts.push({ geo: pBox(0.14, 0.98, 0.04), mat: picketMat, localMatrix: mkLocalMat(i * 0.24, 0.52, 0.04), castShadow: false });
     }
-    const instMeshes = emitInstancedParts(
-      group,
-      woodFenceEntries.map((e) => e.mat),
-      parts,
-    );
-    for (let i = 0; i < woodFenceEntries.length; i += 1) {
-      const e = woodFenceEntries[i]!;
-      const sentinel = new THREE.Group();
-      sentinel.position.set(e.pos.x, e.pos.y, e.pos.z);
-      sentinel.rotation.y = e.yaw;
-      sentinel.userData.propId = e.id;
-      sentinel.userData.propKind = 'wood_fence';
-      sentinel.userData.instancedFence = {
-        meshes: instMeshes,
-        index: i,
-        pos: e.pos,
-        yaw: e.yaw,
-        picketMat,
-        woodMat: lib.woodTrim,
-      };
-      propMeshMap.set(e.id, sentinel);
-    }
+    registerInstancedKnockables('wood_fence', woodFenceEntries, parts, { picketMat, woodMat: lib.woodTrim });
+  }
+
+  if (hydrantEntries.length > 0) {
+    registerInstancedKnockables('fire_hydrant', hydrantEntries, [
+      { geo: pCyl(0.19, 0.21, 0.08, 8), mat: cMat(0x991b1b, 0.45, 0.45), localMatrix: mkLocalMat(0, 0.04, 0) },
+      { geo: pCyl(0.13, 0.15, 0.54, 10), mat: cMat(0xc82333, 0.42, 0.35), localMatrix: mkLocalMat(0, 0.32, 0), castShadow: true },
+      { geo: pCyl(0.17, 0.17, 0.06, 10), mat: cMat(0xdc2626, 0.4, 0.4), localMatrix: mkLocalMat(0, 0.58, 0) },
+      { geo: pSphere(0.135, 10, 8), mat: cMat(0xdc2626, 0.38, 0.4), localMatrix: mkLocalMat(0, 0.62, 0) },
+      { geo: pCyl(0.04, 0.04, 0.07, 5), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.76, 0) },
+      { geo: pCyl(0.055, 0.055, 0.1, 8), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.42, -0.15, Math.PI / 2, 0, 0) },
+      { geo: pCyl(0.055, 0.055, 0.1, 8), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.42, 0.15, Math.PI / 2, 0, 0) },
+    ]);
+  }
+
+  if (mailboxEntries.length > 0) {
+    registerInstancedKnockables('mailbox', mailboxEntries, [
+      { geo: pBox(0.09, 0.88, 0.09), mat: lib.woodTrim, localMatrix: mkLocalMat(0, 0.44, 0), castShadow: true },
+      { geo: pBox(0.46, 0.22, 0.28), mat: cMat(0x1d4ed8, 0.42, 0.35), localMatrix: mkLocalMat(0.04, 0.96, 0), castShadow: false },
+      { geo: pCyl(0.14, 0.14, 0.46, 10), mat: cMat(0x1d4ed8, 0.42, 0.35), localMatrix: mkLocalMat(0.04, 1.07, 0, 0, 0, Math.PI / 2) },
+      { geo: pBox(0.03, 0.18, 0.24), mat: cMat(0x1e40af, 0.4, 0.4), localMatrix: mkLocalMat(0.28, 0.96, 0) },
+      { geo: pBox(0.03, 0.18, 0.06), mat: cMat(0xdc2626, 0.45), localMatrix: mkLocalMat(0.12, 1.15, 0.16) },
+    ]);
+  }
+
+  if (trashBinEntries.length > 0) {
+    registerInstancedKnockables('trash_bin', trashBinEntries, [
+      { geo: pCyl(0.24, 0.2, 0.62, 10), mat: cMat(0x3f4854, 0.62, 0.42), localMatrix: mkLocalMat(0, 0.31, 0), castShadow: true },
+      { geo: pCyl(0.25, 0.25, 0.06, 10), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.63, 0) },
+      { geo: pSphere(0.22, 10, 6, Math.PI * 2, Math.PI * 0.5), mat: cMat(0x4b5563, 0.58, 0.42), localMatrix: mkLocalMat(0, 0.65, 0) },
+    ]);
+  }
+
+  if (bollardEntries.length > 0) {
+    registerInstancedKnockables('bollard', bollardEntries, [
+      { geo: pCyl(0.09, 0.11, 0.68, 10), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.34, 0), castShadow: true },
+      { geo: pCyl(0.095, 0.095, 0.08, 10), mat: cMat(0xfacc15, 0.35), localMatrix: mkLocalMat(0, 0.56, 0) },
+      { geo: pSphere(0.09, 10, 6), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.68, 0) },
+    ]);
+  }
+
+  const emitTrafficSigns = (entries: typeof trafficSignStopEntries, isStop: boolean) => {
+    if (entries.length === 0) return;
+    const signMat = new THREE.MeshStandardMaterial({ map: lib.getTrafficSignTexture(isStop), transparent: true, alphaTest: 0.25, roughness: 0.35 });
+    registerInstancedKnockables('traffic_sign', entries, [
+      { geo: pCyl(0.036, 0.045, 2.35, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 1.175, 0), castShadow: true },
+      { geo: pPlane(0.66, 0.66), mat: signMat, localMatrix: mkLocalMat(0.04, 2.35, 0, 0, Math.PI / 2, 0), receiveShadow: false },
+      { geo: pPlane(0.66, 0.66), mat: cMat(0xdbe2ea, 0.4, 0.5), localMatrix: mkLocalMat(0.015, 2.35, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
+    ], { isStop, signMat });
+  };
+  emitTrafficSigns(trafficSignStopEntries, true);
+  emitTrafficSigns(trafficSignOtherEntries, false);
+
+  if (streetSignPostEntries.length > 0) {
+    registerInstancedKnockables('street_sign', streetSignPostEntries, [
+      { geo: pCyl(0.04, 0.05, 2.75, 8), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 1.375, 0), castShadow: true },
+    ], { woodMat: lib.brushedMetal });
+  }
+
+  if (busStopBases.length > 0) {
+    const busTex = lib.getBusStopSignTexture();
+    const signMat = new THREE.MeshStandardMaterial({ map: busTex, emissive: 0xffffff, emissiveMap: busTex, emissiveIntensity: 0.12, roughness: 0.35 });
+    emissiveSigns.push({ mat: signMat, dayIntensity: 0.12, nightIntensity: 1.18 });
+    const windMat = getBusStopGlassMat();
+    const roofBlue = cMat(0x1d4ed8, 0.38, 0.35);
+    const woodSlat = cMat(0x8a5630, 0.78);
+    emitInstancedParts(group, busStopBases, [
+      { geo: pBox(1.18, 0.06, 1.98), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.03, 0) },
+      { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(-0.48, 1.18, -0.84), castShadow: true },
+      { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(-0.48, 1.18, 0.84), castShadow: true },
+      { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(0.48, 1.18, -0.84), castShadow: true },
+      { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(0.48, 1.18, 0.84), castShadow: true },
+      { geo: pBox(0.04, 1.88, 1.64), mat: windMat, localMatrix: mkLocalMat(-0.48, 1.14, 0), receiveShadow: false },
+      { geo: pBox(0.92, 1.88, 0.04), mat: windMat, localMatrix: mkLocalMat(0, 1.14, -0.84), receiveShadow: false },
+      { geo: pBox(0.92, 1.88, 0.04), mat: windMat, localMatrix: mkLocalMat(0, 1.14, 0.84), receiveShadow: false },
+      { geo: pBox(0.36, 0.06, 1.32), mat: woodSlat, localMatrix: mkLocalMat(-0.22, 0.48, 0) },
+      { geo: pBox(0.06, 0.44, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(-0.22, 0.24, -0.52) },
+      { geo: pBox(0.06, 0.44, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(-0.22, 0.24, 0.52) },
+      { geo: pBox(1.24, 0.12, 2.08), mat: roofBlue, localMatrix: mkLocalMat(0.02, 2.38, 0, 0, 0, -0.06), castShadow: true },
+      { geo: pBox(0.14, 0.36, 0.96), mat: lib.darkTrim, localMatrix: mkLocalMat(0.5, 2.58, 0) },
+      { geo: pPlane(0.88, 0.3), mat: signMat, localMatrix: mkLocalMat(0.575, 2.58, 0, 0, Math.PI / 2, 0), receiveShadow: false },
+      { geo: pPlane(0.88, 0.3), mat: signMat, localMatrix: mkLocalMat(0.425, 2.58, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
+    ]);
+  }
+
+  if (atmBases.length > 0) {
+    const scrTex = lib.getAtmScreenTexture();
+    const scrMat = new THREE.MeshStandardMaterial({ map: scrTex, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 0.14, roughness: 0.18 });
+    emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.24 });
+    emitInstancedParts(group, atmBases, [
+      { geo: pBox(0.62, 1.82, 0.92), mat: cMat(0x1e3a5f, 0.42, 0.38), localMatrix: mkLocalMat(0, 0.91, 0), castShadow: true },
+      { geo: pBox(0.86, 0.12, 0.98), mat: lib.darkTrim, localMatrix: mkLocalMat(0.12, 1.8, 0) },
+      { geo: pBox(0.06, 0.96, 0.78), mat: cMat(0x0f172a, 0.6, 0.3), localMatrix: mkLocalMat(0.32, 1.18, 0) },
+      { geo: pPlane(0.5, 0.5), mat: scrMat, localMatrix: mkLocalMat(0.355, 1.32, -0.06, 0, Math.PI / 2, 0), receiveShadow: false },
+      { geo: pBox(0.18, 0.04, 0.36), mat: lib.brushedMetal, localMatrix: mkLocalMat(0.39, 0.94, -0.06, 0, 0, -0.32) },
+      { geo: pBox(0.05, 0.08, 0.1), mat: cMat(0x22c55e, 0.35), localMatrix: mkLocalMat(0.34, 1.24, 0.28) },
+      { geo: pBox(0.04, 0.08, 0.34), mat: lib.ironDark, localMatrix: mkLocalMat(0.34, 0.78, -0.04) },
+      { geo: pBox(0.04, 0.04, 0.1), mat: lib.ironDark, localMatrix: mkLocalMat(0.34, 1.06, 0.28) },
+    ]);
+  }
+
+  if (vendingBases.length > 0) {
+    const vfTex = lib.getVendingFrontTexture();
+    const vfMat = new THREE.MeshStandardMaterial({ map: vfTex, emissive: 0xffffff, emissiveMap: vfTex, emissiveIntensity: 0.14, roughness: 0.16 });
+    emissiveSigns.push({ mat: vfMat, dayIntensity: 0.14, nightIntensity: 1.26 });
+    emitInstancedParts(group, vendingBases, [
+      { geo: pBox(0.68, 1.88, 0.96), mat: cMat(0x991b1b, 0.38, 0.35), localMatrix: mkLocalMat(0, 0.94, 0), castShadow: true },
+      { geo: pBox(0.72, 0.08, 1.0), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 1.9, 0) },
+      { geo: pPlane(0.64, 1.18), mat: vfMat, localMatrix: mkLocalMat(0.345, 1.2, -0.09, 0, Math.PI / 2, 0), receiveShadow: false },
+      { geo: pBox(0.04, 0.42, 0.16), mat: lib.ironDark, localMatrix: mkLocalMat(0.35, 1.2, 0.35) },
+      { geo: pBox(0.06, 0.28, 0.76), mat: lib.ironDark, localMatrix: mkLocalMat(0.35, 0.32, 0) },
+    ]);
+  }
+
+  if (fuelPumpBases.length > 0) {
+    const scrTex = lib.getFuelPumpScreenTexture();
+    const scrMat = new THREE.MeshStandardMaterial({ map: scrTex, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 0.14, roughness: 0.2 });
+    emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.15 });
+    emitInstancedParts(group, fuelPumpBases, [
+      { geo: pBox(0.56, 0.14, 0.96), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.07, 0) },
+      { geo: pBox(0.46, 1.48, 0.78), mat: cMat(0xdc2626, 0.38, 0.25), localMatrix: mkLocalMat(0, 0.88, 0), castShadow: true },
+      { geo: pBox(0.5, 0.26, 0.82), mat: lib.whiteTrim, localMatrix: mkLocalMat(0, 1.56, 0) },
+      { geo: pPlane(0.56, 0.34), mat: scrMat, localMatrix: mkLocalMat(0.236, 1.2, 0, 0, Math.PI / 2, 0), receiveShadow: false },
+      { geo: pPlane(0.56, 0.34), mat: scrMat, localMatrix: mkLocalMat(-0.236, 1.2, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
+      { geo: pCyl(0.025, 0.025, 0.85, 6), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.86, 0.44) },
+      { geo: pBox(0.08, 0.18, 0.08), mat: lib.ironDark, localMatrix: mkLocalMat(0.12, 1.15, 0.42) },
+    ]);
+  }
+
+  if (trafficLightBases.length > 0) {
+    emitInstancedParts(group, trafficLightBases, [
+      { geo: pCyl(0.06, 0.09, 3.85, 8), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 1.92, 0), castShadow: true },
+      { geo: pBox(0.45, 0.08, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(0.2, 3.65, 0) },
+      { geo: pBox(0.28, 0.88, 0.28), mat: cMat(0xd99b26, 0.45, 0.35), localMatrix: mkLocalMat(0.32, 3.55, 0), castShadow: true },
+      { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.9, 0) },
+      { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.63, 0) },
+      { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.36, 0) },
+    ]);
   }
 
   return {
@@ -942,38 +1172,60 @@ export function syncBrokenProps3D(
         owner = s;
         if (!mesh.userData.knockedDown) {
           mesh.userData.knockedDown = true;
-          const instInfo = mesh.userData.instancedFence as
+          const instInfo = (mesh.userData.instancedProp ?? mesh.userData.instancedFence) as
             | {
+                kind?: StreetProp['kind'];
                 meshes: THREE.InstancedMesh[];
                 index: number;
                 pos: { x: number; y: number; z: number };
                 yaw: number;
-                picketMat: THREE.Material;
-                woodMat: THREE.Material;
+                hasExistingVisual?: boolean;
+                picketMat?: THREE.Material;
+                woodMat?: THREE.Material;
+                signMat?: THREE.Material;
               }
             | undefined;
           if (instInfo) {
-            // Hide the intact instance in-place and spawn a single knocked-down fence group
+            // Hide the intact instance in-place and spawn/tilt knocked-down visual
             const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
             for (const im of instInfo.meshes) {
               im.setMatrixAt(instInfo.index, zeroMat);
               im.instanceMatrix.needsUpdate = true;
             }
-            const knocked = new THREE.Group();
-            knocked.position.set(instInfo.pos.x, 0.22, instInfo.pos.z);
-            knocked.rotation.y = instInfo.yaw;
-            knocked.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
-            knocked.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
-            for (const px of [-0.9, 0.9]) {
-              addM(knocked, pBox(0.12, 1.08, 0.12), instInfo.woodMat, px, 0.54, 0, true);
+            const kKind = instInfo.kind ?? 'wood_fence';
+            if (instInfo.hasExistingVisual) {
+              mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+              mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+              mesh.position.y = 0.22;
+            } else {
+              const knocked = new THREE.Group();
+              knocked.position.set(instInfo.pos.x, 0.22, instInfo.pos.z);
+              knocked.rotation.y = instInfo.yaw;
+              knocked.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+              knocked.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+              const pickMat = (im: THREE.InstancedMesh | undefined, fallbackHex: number): THREE.Material => {
+                const m = im?.material;
+                return m && !Array.isArray(m) ? m : new THREE.MeshBasicMaterial({ color: fallbackHex });
+              };
+              if (kKind === 'wood_fence' && instInfo.woodMat && instInfo.picketMat) {
+                for (const px of [-0.9, 0.9]) addM(knocked, pBox(0.12, 1.08, 0.12), instInfo.woodMat, px, 0.54, 0, true);
+                for (const ry of [0.3, 0.78]) addM(knocked, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), instInfo.woodMat, 0, ry, 0);
+                for (let pi = -3; pi <= 3; pi += 1) addM(knocked, pBox(0.14, 0.98, 0.04), instInfo.picketMat, pi * 0.24, 0.52, 0.04);
+              } else if (kKind === 'fire_hydrant') {
+                addM(knocked, pCyl(0.13, 0.15, 0.58, 8), pickMat(instInfo.meshes[1], 0xc82333), 0, 0.3, 0);
+              } else if (kKind === 'mailbox' || kKind === 'trash_bin' || kKind === 'bollard') {
+                addM(knocked, pCyl(0.12, 0.14, 0.65, 8), pickMat(instInfo.meshes[0], 0x3f4854), 0, 0.32, 0);
+              } else if (kKind === 'traffic_sign') {
+                addM(knocked, pCyl(0.036, 0.045, 2.35, 7), pickMat(instInfo.meshes[0], 0x94a3b8), 0, 1.175, 0);
+                if (instInfo.signMat) {
+                  const pl = new THREE.Mesh(pPlane(0.66, 0.66), instInfo.signMat);
+                  pl.position.set(0.04, 2.35, 0);
+                  pl.rotation.y = Math.PI / 2;
+                  knocked.add(pl);
+                }
+              }
+              owner.group.add(knocked);
             }
-            for (const ry of [0.3, 0.78]) {
-              addM(knocked, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), instInfo.woodMat, 0, ry, 0);
-            }
-            for (let pi = -3; pi <= 3; pi += 1) {
-              addM(knocked, pBox(0.14, 0.98, 0.04), instInfo.picketMat, pi * 0.24, 0.52, 0.04, true);
-            }
-            owner.group.add(knocked);
           } else {
             mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
             mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
@@ -1475,34 +1727,32 @@ function buildPropMesh(
     }
 
     case 'gazebo': {
-      addM(g, pCyl(1.82, 1.9, 0.28, 8), lib.woodTrim, 0, 0.14, 0, true);
+      const batch = new MaterialGeometryBatcher();
+      batch.appendGeometry({ geometry: pCyl(1.82, 1.9, 0.28, 8), material: lib.woodTrim, matrix: mkLocalMat(0, 0.14, 0), cutaway: false, castShadow: true, receiveShadow: true });
       for (let i = 0; i < 8; i += 1) {
         const a = (i / 8) * Math.PI * 2;
-        addM(g, pCyl(0.07, 0.08, 2.55, 7), lib.whiteTrim, Math.cos(a) * 1.54, 1.54, Math.sin(a) * 1.54, true);
+        batch.appendGeometry({ geometry: pCyl(0.07, 0.08, 2.55, 7), material: lib.whiteTrim, matrix: mkLocalMat(Math.cos(a) * 1.54, 1.54, Math.sin(a) * 1.54), cutaway: false, castShadow: true, receiveShadow: true });
         const nextA = ((i + 1) / 8) * Math.PI * 2;
         if (i !== 2) {
-          // Leave 1 open entry bay!
           const mx = (Math.cos(a) + Math.cos(nextA)) * 0.77;
           const mz = (Math.sin(a) + Math.sin(nextA)) * 0.77;
-          const rail = addM(g, pBox(1.18, 0.08, 0.08), lib.whiteTrim, mx, 0.96, mz);
-          rail.rotation.y = -(a + nextA) * 0.5 + Math.PI / 2;
+          batch.appendBoxFaces({ w: 1.18, h: 0.08, d: 0.08, matrix: mkLocalMat(mx, 0.96, mz, 0, -(a + nextA) * 0.5 + Math.PI / 2, 0), materials: lib.whiteTrim, cutaway: false, castShadow: false, receiveShadow: true });
         }
       }
-      const roof = new THREE.Mesh(pCone(2.12, 1.35, 8), lib.getRoofMaterial('terracotta', 0x8c4a32));
-      roof.position.y = 3.45;
-      roof.castShadow = true;
-      g.add(roof);
-      addM(g, pCyl(0.04, 0.08, 0.38, 6), lib.darkTrim, 0, 4.24, 0);
+      batch.appendGeometry({ geometry: pCone(2.12, 1.35, 8), material: lib.getRoofMaterial('terracotta', 0x8c4a32), matrix: mkLocalMat(0, 3.45, 0), cutaway: false, castShadow: true, receiveShadow: true });
+      batch.appendGeometry({ geometry: pCyl(0.04, 0.08, 0.38, 6), material: lib.darkTrim, matrix: mkLocalMat(0, 4.24, 0), cutaway: false, castShadow: false, receiveShadow: true });
+      for (const fl of batch.flush()) g.add(fl.mesh);
       return g;
     }
 
     case 'fountain': {
-      // 2-tier carved stone basin + shimmering water + animated arc jet
-      addM(g, pCyl(1.36, 1.48, 0.52, 16), lib.stoneTrim, 0, 0.26, 0, true);
-      addM(g, pCyl(1.18, 1.18, 0.08, 16), lib.water, 0, 0.48, 0);
-      addM(g, pCyl(0.28, 0.38, 0.9, 12), lib.stoneTrim, 0, 0.72, 0, true);
-      addM(g, pCyl(0.68, 0.46, 0.24, 14), lib.stoneTrim, 0, 1.18, 0, true);
-      addM(g, pCyl(0.58, 0.58, 0.06, 14), lib.water, 0, 1.28, 0);
+      const batch = new MaterialGeometryBatcher();
+      batch.appendGeometry({ geometry: pCyl(1.36, 1.48, 0.52, 16), material: lib.stoneTrim, matrix: mkLocalMat(0, 0.26, 0), cutaway: false, castShadow: true, receiveShadow: true });
+      batch.appendGeometry({ geometry: pCyl(1.18, 1.18, 0.08, 16), material: lib.water, matrix: mkLocalMat(0, 0.48, 0), cutaway: false, castShadow: false, receiveShadow: true });
+      batch.appendGeometry({ geometry: pCyl(0.28, 0.38, 0.9, 12), material: lib.stoneTrim, matrix: mkLocalMat(0, 0.72, 0), cutaway: false, castShadow: true, receiveShadow: true });
+      batch.appendGeometry({ geometry: pCyl(0.68, 0.46, 0.24, 14), material: lib.stoneTrim, matrix: mkLocalMat(0, 1.18, 0), cutaway: false, castShadow: true, receiveShadow: true });
+      batch.appendGeometry({ geometry: pCyl(0.58, 0.58, 0.06, 14), material: lib.water, matrix: mkLocalMat(0, 1.28, 0), cutaway: false, castShadow: false, receiveShadow: true });
+      for (const fl of batch.flush()) g.add(fl.mesh);
       const jet = new THREE.Mesh(
         pCone(0.22, 0.95, 10),
         new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.68 }),
@@ -1514,24 +1764,20 @@ function buildPropMesh(
     }
 
     case 'pond': {
-      // Stone-rimmed pond + animated water + lily pads + reeds
-      const pond = addM(g, pCyl(1.62, 1.62, 0.08, 18), lib.water, 0, 0.02, 0);
-      void pond;
+      const batch = new MaterialGeometryBatcher();
+      batch.appendGeometry({ geometry: pCyl(1.62, 1.62, 0.08, 18), material: lib.water, matrix: mkLocalMat(0, 0.02, 0), cutaway: false, castShadow: false, receiveShadow: true });
+      const sm = new THREE.Matrix4();
       for (let i = 0; i < 12; i += 1) {
         const a = (i / 12) * Math.PI * 2;
         const r = 1.56 + (i % 2) * 0.14;
-        const stone = new THREE.Mesh(pIco(0.24 + (i % 3) * 0.08, 0), lib.stoneTrim);
-        stone.scale.set(1.2, 0.55, 1.0);
-        stone.position.set(Math.cos(a) * r, 0.06, Math.sin(a) * r);
-        g.add(stone);
+        composeBoxMatrix(sm, Math.cos(a) * r, 0.06, Math.sin(a) * r, 0, 0, 0, 1.2, 0.55, 1.0);
+        batch.appendGeometry({ geometry: pIco(0.24 + (i % 3) * 0.08, 0), material: lib.stoneTrim, matrix: sm, cutaway: false, castShadow: false, receiveShadow: true });
       }
-      for (const [lx, lz] of [
-        [-0.45, 0.32],
-        [0.52, -0.25],
-        [-0.18, -0.68],
-      ] as const) {
-        addM(g, pCyl(0.22, 0.22, 0.025, 9), cMat(0x3f7b38, 0.72), lx, 0.07, lz);
+      const padMat = cMat(0x3f7b38, 0.72);
+      for (const [lx, lz] of [[-0.45, 0.32], [0.52, -0.25], [-0.18, -0.68]] as const) {
+        batch.appendGeometry({ geometry: pCyl(0.22, 0.22, 0.025, 9), material: padMat, matrix: mkLocalMat(lx, 0.07, lz), cutaway: false, castShadow: false, receiveShadow: true });
       }
+      for (const fl of batch.flush()) g.add(fl.mesh);
       return g;
     }
 
