@@ -4,6 +4,7 @@ import {
   ISO_DEFAULT_YAW as DEFAULT_YAW,
   projectDeltaToMinimap as projectTileDeltaToMinimap,
 } from '../engine3d/worldCoords';
+import { IconCompass, IconX } from './icons';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
@@ -95,7 +96,7 @@ export function MiniMap({
           aria-label="Mostrar mini mapa"
           title="Mostrar mini mapa"
         >
-          ⌖
+          <IconCompass size={19} />
         </button>
       </div>
     );
@@ -162,7 +163,7 @@ export function MiniMap({
                   r={2.1}
                   fill={b.mapColor}
                   fillOpacity={0.85}
-                  stroke="#0f172a"
+                  stroke="#0d0f12"
                   strokeWidth={0.6}
                 />
               );
@@ -177,8 +178,8 @@ export function MiniMap({
                 viewRangeTiles,
               );
               const isHome = marker.kind === 'home';
-              const color = isHome ? '#38bdf8' : '#fbbf24';
-              const stroke = '#0f172a';
+              const color = isHome ? '#6aa9c9' : '#e8b25c';
+              const stroke = '#0d0f12';
 
               return (
                 <g
@@ -222,18 +223,18 @@ export function MiniMap({
             <g transform={`translate(${northX.toFixed(1)}, ${northY.toFixed(1)})`}>
               <circle
                 r={4.5}
-                fill="rgba(15, 23, 42, 0.92)"
-                stroke="rgba(248, 113, 113, 0.85)"
+                fill="rgba(13, 15, 18, 0.92)"
+                stroke="rgba(217, 107, 107, 0.85)"
                 strokeWidth={0.85}
               />
               <text
                 x={0}
                 y={2.2}
                 textAnchor="middle"
-                fill="#fca5a5"
+                fill="#f3b2b2"
                 fontSize="6.3"
                 fontWeight="800"
-                fontFamily="system-ui, -apple-system, sans-serif"
+                fontFamily="var(--font-sans)"
               >
                 N
               </text>
@@ -245,7 +246,7 @@ export function MiniMap({
               y1={CENTER}
               x2={dirX}
               y2={dirY}
-              stroke="#f8fafc"
+              stroke="#f4efe6"
               strokeWidth={1.6}
               strokeLinecap="round"
             />
@@ -253,8 +254,8 @@ export function MiniMap({
               cx={CENTER}
               cy={CENTER}
               r={3.2}
-              fill="#f8fafc"
-              stroke="#0f172a"
+              fill="#f4efe6"
+              stroke="#0d0f12"
               strokeWidth={1.2}
             />
           </svg>
@@ -266,7 +267,7 @@ export function MiniMap({
           aria-label="Esconder mini mapa"
           title="Esconder mini mapa"
         >
-          ✕
+          <IconX size={13} />
         </button>
       </div>
     </div>

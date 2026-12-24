@@ -5,6 +5,7 @@ import {
 } from '@precious/core';
 import { CharacterPortrait } from './CharacterPortrait';
 import type { PortraitMood } from './portraitRenderer';
+import { IconX } from './icons';
 
 interface DialogueModalProps {
   dialogue: ActiveDialogue;
@@ -89,7 +90,7 @@ export function DialogueModal({ dialogue, onSelectOption, onClose }: DialogueMod
             onClick={onClose}
             aria-label="Encerrar conversa"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 

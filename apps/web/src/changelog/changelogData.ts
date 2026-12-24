@@ -5,9 +5,21 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.5.0';
+export const APP_VERSION = '3.6.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.6.0',
+    date: '24/12/2026',
+    title: 'Identidade Visual Editorial, Ícones SVG Exclusivos e Menu Cinematográfico Golden-Hour',
+    highlights: [
+      'Nova paleta editorial quente (vidro obsidiana-espresso, bordas creme e âmbar fosco) unificando HUD, barras de direção, modais, cartões de diálogo, mapa completo, carreira, inventário e memorial.',
+      'Tipografia editorial offline-first (Fraunces em títulos, Plus Jakarta Sans na interface e JetBrains Mono tabular para relógio, dinheiro, velocidades e versões), empacotada no cache PWA sem depender de CDNs externos.',
+      'Kit exclusivo de ícones vetoriais SVG monocromáticos (1.75px) substituindo emojis do sistema em todo o HUD, menu principal, controles de direção, ações contextuais e modais.',
+      'Menu Principal sem moldura sobre Vila Aurora ao vivo no entardecer dourado (17:15, céu limpo e órbita suave), preservando o estado real da partida e com selo clicável de versão v3.6.0.',
+      'Ajuste de altura máxima nos toasts durante direção mobile (390×844) para evitar qualquer contato com os chips de multas ou ferimentos.',
+    ],
+  },
   {
     version: '3.5.0',
     date: '24/12/2026',

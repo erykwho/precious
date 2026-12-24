@@ -1,4 +1,13 @@
+import type { ReactNode } from 'react';
 import { ActivityTransitionResult } from '@precious/core';
+import {
+  IconAlertTriangle,
+  IconBolt,
+  IconBriefcase,
+  IconHeart,
+  IconMoon,
+  IconUtensils,
+} from './icons';
 
 export interface ActivityTransitionView {
   phase: 'entering' | 'summary' | 'exiting';
@@ -17,7 +26,6 @@ export function ActivityTransitionOverlay({
   onDismiss,
 }: ActivityTransitionOverlayProps) {
   const isSleep = transition.actionKind === 'bed' || transition.actionKind === 'home';
-  const icon = isSleep ? '🌙' : '💼';
   const result = transition.result;
 
   const isInterrupted = result !== null && result.outcome !== 'completed';
@@ -35,15 +43,32 @@ export function ActivityTransitionOverlay({
           : 'Trabalho interrompido'
         : 'Atividade interrompida';
 
-  const deltas: string[] = [];
+  const deltas: Array<{ key: string; icon?: ReactNode; text: string }> = [];
   if (result) {
-    if (result.moneyDelta > 0) deltas.push(`+$${result.moneyDelta}`);
-    if (result.energyDelta !== 0)
-      deltas.push(`${result.energyDelta > 0 ? '+' : ''}${result.energyDelta}⚡`);
-    if (result.hungerDelta !== 0)
-      deltas.push(`${result.hungerDelta > 0 ? '+' : ''}${result.hungerDelta}🍽`);
-    if (result.healthDelta !== 0)
-      deltas.push(`${result.healthDelta > 0 ? '+' : ''}${result.healthDelta}♥`);
+    if (result.moneyDelta > 0) {
+      deltas.push({ key: 'money', text: `+$${result.moneyDelta}` });
+    }
+    if (result.energyDelta !== 0) {
+      deltas.push({
+        key: 'energy',
+        icon: <IconBolt size={14} />,
+        text: `${result.energyDelta > 0 ? '+' : ''}${result.energyDelta}`,
+      });
+    }
+    if (result.hungerDelta !== 0) {
+      deltas.push({
+        key: 'hunger',
+        icon: <IconUtensils size={14} />,
+        text: `${result.hungerDelta > 0 ? '+' : ''}${result.hungerDelta}`,
+      });
+    }
+    if (result.healthDelta !== 0) {
+      deltas.push({
+        key: 'health',
+        icon: <IconHeart size={14} />,
+        text: `${result.healthDelta > 0 ? '+' : ''}${result.healthDelta}`,
+      });
+    }
   }
 
   return (
@@ -55,7 +80,13 @@ export function ActivityTransitionOverlay({
     >
       <div className={`activity-transition-card ${isInterrupted ? 'interrupted' : ''}`}>
         <div className="activity-transition-icon" aria-hidden="true">
-          {isInterrupted ? '⚠' : icon}
+          {isInterrupted ? (
+            <IconAlertTriangle size={32} />
+          ) : isSleep ? (
+            <IconMoon size={32} />
+          ) : (
+            <IconBriefcase size={32} />
+          )}
         </div>
         <div className="activity-transition-title">{title}</div>
         {result ? (
@@ -66,7 +97,15 @@ export function ActivityTransitionOverlay({
                 : `${result.startTime} → ${result.endTime}`}
             </div>
             {deltas.length > 0 && (
-              <div className="activity-transition-deltas">{deltas.join(' · ')}</div>
+              <div className="activity-transition-deltas">
+                {deltas.map((d, idx) => (
+                  <span key={d.key} className="activity-delta-chip">
+                    {idx > 0 && <span className="clock-sep">·</span>}
+                    {d.icon}
+                    <span>{d.text}</span>
+                  </span>
+                ))}
+              </div>
             )}
             <div className="activity-transition-hint">Toque para continuar</div>
           </>

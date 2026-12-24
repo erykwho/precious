@@ -11,6 +11,13 @@ import {
   normalizeYaw,
   shortestAngleDelta,
 } from '../engine3d/worldCoords';
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconCrosshair,
+  IconRotateCcw,
+  IconRotateCw,
+} from './icons';
 
 export interface CameraCompassProps {
   yaw: number;
@@ -250,27 +257,27 @@ export function CameraCompass({
             <circle className="compass-ring" cx="19" cy="19" r="16.5" />
             <g transform={`rotate(${needleRotationDeg.toFixed(1)} 19 19)`}>
               {/* Subtle E/S/W cardinal ticks on the dial rim */}
-              <line x1="33.5" y1="19" x2="35.3" y2="19" stroke="rgba(148,163,184,0.45)" strokeWidth="1.1" strokeLinecap="round" />
-              <line x1="19" y1="33.5" x2="19" y2="35.3" stroke="rgba(148,163,184,0.45)" strokeWidth="1.1" strokeLinecap="round" />
-              <line x1="2.7" y1="19" x2="4.5" y2="19" stroke="rgba(148,163,184,0.45)" strokeWidth="1.1" strokeLinecap="round" />
-              {/* North needle (red) */}
-              <polygon points="19,10.5 22,19 19,17.3 16,19" fill="#f87171" />
-              {/* South needle (slate) */}
-              <polygon points="19,28.5 22,19 19,20.7 16,19" fill="#94a3b8" fillOpacity="0.72" />
+              <line x1="33.5" y1="19" x2="35.3" y2="19" stroke="rgba(242,232,214,0.42)" strokeWidth="1.1" strokeLinecap="round" />
+              <line x1="19" y1="33.5" x2="19" y2="35.3" stroke="rgba(242,232,214,0.42)" strokeWidth="1.1" strokeLinecap="round" />
+              <line x1="2.7" y1="19" x2="4.5" y2="19" stroke="rgba(242,232,214,0.42)" strokeWidth="1.1" strokeLinecap="round" />
+              {/* North needle (crimson) */}
+              <polygon points="19,10.5 22,19 19,17.3 16,19" fill="#d96b6b" />
+              {/* South needle (parchment muted) */}
+              <polygon points="19,28.5 22,19 19,20.7 16,19" fill="#938a7c" fillOpacity="0.72" />
             </g>
             {/* Upright rotating North glyph synced with the red needle */}
             <text
               x={northGlyphX.toFixed(1)}
               y={(northGlyphY + 2.3).toFixed(1)}
               textAnchor="middle"
-              fill="#fca5a5"
+              fill="#f3b2b2"
               fontSize="6.6"
               fontWeight="800"
-              fontFamily="system-ui, -apple-system, sans-serif"
+              fontFamily="var(--font-sans)"
             >
               N
             </text>
-            <circle cx="19" cy="19" r="2.1" fill="#f8fafc" stroke="#0f172a" strokeWidth="0.9" />
+            <circle cx="19" cy="19" r="2.1" fill="#f4efe6" stroke="#0d0f12" strokeWidth="0.9" />
           </svg>
         </button>
 
@@ -282,7 +289,7 @@ export function CameraCompass({
             aria-label="Voltar à visão isométrica padrão"
             title="Voltar à visão isométrica padrão (Home / 0)"
           >
-            ↺
+            <IconRotateCcw size={16} />
           </button>
         )}
       </div>
@@ -311,7 +318,7 @@ export function CameraCompass({
               aria-label="Inclinar câmera para cima (ângulo mais baixo)"
               title="Inclinar para cima (R / PageUp)"
             >
-              ▲
+              <IconArrowUp size={17} />
             </button>
             <span className="orbit-pad-spacer" aria-hidden="true" />
 
@@ -331,7 +338,7 @@ export function CameraCompass({
               aria-label="Girar mapa para a esquerda"
               title="Girar para a esquerda (Z / ,)"
             >
-              ↺
+              <IconRotateCcw size={16} />
             </button>
             <button
               type="button"
@@ -340,7 +347,7 @@ export function CameraCompass({
               aria-label="Redefinir visão isométrica padrão"
               title="Visão isométrica padrão (Home / 0)"
             >
-              ◎
+              <IconCrosshair size={16} />
             </button>
             <button
               type="button"
@@ -358,7 +365,7 @@ export function CameraCompass({
               aria-label="Girar mapa para a direita"
               title="Girar para a direita (X / .)"
             >
-              ↻
+              <IconRotateCw size={16} />
             </button>
 
             <span className="orbit-pad-spacer" aria-hidden="true" />
@@ -378,7 +385,7 @@ export function CameraCompass({
               aria-label="Inclinar câmera para baixo (visão mais aérea)"
               title="Inclinar para baixo (F / PageDown)"
             >
-              ▼
+              <IconArrowDown size={17} />
             </button>
             <span className="orbit-pad-spacer" aria-hidden="true" />
           </div>

@@ -1,5 +1,6 @@
 import { BODY_BUILD_LABELS, DeathCause, HAIR_STYLE_LABELS, LifeSummary } from '@precious/core';
 import { CharacterPortrait } from './CharacterPortrait';
+import { IconMonument, IconX } from './icons';
 
 interface MemorialModalProps {
   entries: LifeSummary[];
@@ -25,9 +26,12 @@ export function MemorialModal({ entries, onClose }: MemorialModalProps) {
     >
       <div className="modal-card memorial-card" onClick={(e) => e.stopPropagation()}>
         <div className="memorial-header">
-          <h2>Memorial de Vidas</h2>
+          <h2 className="ui-heading-inline">
+            <IconMonument size={18} />
+            <span>Memorial de Vidas</span>
+          </h2>
           <button type="button" className="icon-btn small-icon" onClick={onClose} aria-label="Fechar">
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 

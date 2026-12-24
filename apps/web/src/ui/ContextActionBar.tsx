@@ -1,4 +1,5 @@
 import type { WorldInteractionOption } from '@precious/core';
+import { InteractionIcon } from './icons';
 
 export interface ContextActionBarProps {
   interactions: ReadonlyArray<WorldInteractionOption>;
@@ -34,7 +35,7 @@ export function ContextActionBar({
             title={opt.detail ?? opt.label}
           >
             <span className="context-pill-icon" aria-hidden="true">
-              {opt.icon}
+              <InteractionIcon kind={opt.kind} label={opt.label} size={15} />
             </span>
             <span className="context-pill-label">{opt.label}</span>
           </button>

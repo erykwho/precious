@@ -7,6 +7,7 @@ import {
   isResidentialBuildingKind,
 } from '@precious/core';
 import { BUILDING_MAP_COLORS } from './buildingMapColors';
+import { IconGlobe, IconX } from './icons';
 
 interface WorldMapModalProps {
   snapshot: GameSnapshot;
@@ -145,27 +146,27 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
           octx.fillRect(bx, by, bw, bh);
 
           if (!isResidentialBuildingKind(b.kind)) {
-            octx.strokeStyle = '#0f172a';
+            octx.strokeStyle = '#0d0f12';
             octx.lineWidth = 0.9;
             octx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
           }
         }
 
-        octx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
+        octx.font = 'bold 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
         octx.textAlign = 'center';
         for (const city of FIXED_CITIES) {
           const cx = city.centerTx * scale;
           const cy = city.centerTy * scale;
           const pop = populationByCity.get(city.id);
           const labelText = pop !== undefined ? `${city.name} · ${pop} hab.` : city.name;
-          octx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+          octx.fillStyle = 'rgba(13, 15, 18, 0.84)';
           const w = octx.measureText(labelText).width + 12;
           const clampedCx = Math.max(w / 2 + 4, Math.min(WORLD_MAP_CANVAS_PX - w / 2 - 4, cx));
           const clampedCy = Math.max(14, Math.min(WORLD_MAP_CANVAS_PX - 10, cy));
           octx.beginPath();
           octx.roundRect(clampedCx - w / 2, clampedCy - 11, w, 16, 6);
           octx.fill();
-          octx.fillStyle = '#f8fafc';
+          octx.fillStyle = '#f4efe6';
           octx.fillText(labelText, clampedCx, clampedCy + 1);
         }
       }
@@ -180,7 +181,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
 
     // 2. Active travel route (walking or driving)
     if (playerPath.length > 0) {
-      ctx.strokeStyle = inCar ? '#38bdf8' : '#e0f2fe';
+      ctx.strokeStyle = inCar ? '#e8b25c' : '#f4efe6';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(tileToWorldMapPx(playerX), tileToWorldMapPx(playerY));
@@ -199,13 +200,13 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       ctx.fillStyle = fill;
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#0f172a';
+      ctx.strokeStyle = '#0d0f12';
       ctx.stroke();
 
-      ctx.font = 'bold 9px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 9px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#0f172a';
+      ctx.fillStyle = '#f4efe6';
+      ctx.strokeStyle = '#0d0f12';
       ctx.lineWidth = 2.5;
       ctx.strokeText(label, px, py - 8);
       ctx.fillText(label, px, py - 8);
@@ -213,17 +214,17 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
 
     for (const marker of minimapMarkers) {
       if (marker.kind === 'home') {
-        drawPin(marker.tx, marker.ty, '#38bdf8', 'Casa');
+        drawPin(marker.tx, marker.ty, '#6aa9c9', 'Casa');
       } else if (marker.kind === 'work') {
-        drawPin(marker.tx, marker.ty, '#fbbf24', 'Trabalho');
+        drawPin(marker.tx, marker.ty, '#e8b25c', 'Trabalho');
       }
     }
 
     if (!inCar) {
-      drawPin(carX, carY, '#60a5fa', 'Carro');
+      drawPin(carX, carY, '#6aa9c9', 'Carro');
     }
 
-    drawPin(playerX, playerY, '#ffffff', inCar ? 'Você (🚗)' : 'Você');
+    drawPin(playerX, playerY, '#f4efe6', inCar ? 'Você (carro)' : 'Você');
   }, [playerX, playerY, carX, carY, inCar, pathKey, playerPath, minimapMarkers, popKey]);
 
   return (
@@ -240,7 +241,10 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
       >
         <div className="memorial-header worldmap-header">
           <div className="worldmap-header-meta">
-            <h2>🌍 Mapa das Cidades</h2>
+            <h2 className="ui-heading-inline">
+              <IconGlobe size={18} />
+              <span>Mapa das Cidades</span>
+            </h2>
             <span className="changelog-current-pill">Você está em: {locationLabel}</span>
           </div>
           <button
@@ -249,7 +253,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
             onClick={onClose}
             aria-label="Fechar mapa"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 

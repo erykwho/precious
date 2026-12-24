@@ -1,3 +1,5 @@
+import { IconFootprints, IconHome, IconMessage, IconX } from './icons';
+
 interface OnboardingCardProps {
   onDismiss: () => void;
 }
@@ -13,13 +15,13 @@ export function OnboardingCard({ onDismiss }: OnboardingCardProps) {
           onClick={onDismiss}
           aria-label="Fechar guia rápido"
         >
-          ✕
+          <IconX size={18} />
         </button>
       </div>
       <ul className="onboarding-list">
         <li>
           <span className="onboarding-icon" aria-hidden="true">
-            👣
+            <IconFootprints size={16} />
           </span>
           <span>
             <strong>Mover:</strong> toque/arraste no mapa (ou <code>WASD</code>). Toque no carro
@@ -28,7 +30,7 @@ export function OnboardingCard({ onDismiss }: OnboardingCardProps) {
         </li>
         <li>
           <span className="onboarding-icon" aria-hidden="true">
-            🏠
+            <IconHome size={16} />
           </span>
           <span>
             <strong>Sobreviver:</strong> descanse na cama, compre comida no Mercado e trabalhe em
@@ -37,7 +39,7 @@ export function OnboardingCard({ onDismiss }: OnboardingCardProps) {
         </li>
         <li>
           <span className="onboarding-icon" aria-hidden="true">
-            💬
+            <IconMessage size={16} />
           </span>
           <span>
             <strong>Viver:</strong> converse com moradores, explore interiores e acompanhe seus

@@ -5,6 +5,7 @@ import {
   InventorySnapshot,
   ItemCategory,
 } from '@precious/core';
+import { FoodItemCategoryIcon, IconBackpack, IconX } from './icons';
 
 interface InventoryModalProps {
   inventory: InventorySnapshot;
@@ -55,14 +56,17 @@ export function InventoryModal({
     >
       <div className="modal-card memorial-card" onClick={(e) => e.stopPropagation()}>
         <div className="memorial-header">
-          <h2>🎒 Inventário</h2>
+          <h2 className="ui-heading-inline">
+            <IconBackpack size={18} />
+            <span>Inventário</span>
+          </h2>
           <button
             type="button"
             className="icon-btn small-icon"
             onClick={onClose}
             aria-label="Fechar inventário"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
@@ -95,7 +99,9 @@ export function InventoryModal({
               return (
                 <li key={slot.itemId} className="inv-row">
                   <div className="inv-item-info">
-                    <span className="inv-item-icon">{def.icon}</span>
+                    <span className="inv-item-icon" aria-hidden="true">
+                      <FoodItemCategoryIcon category={def.category} size={18} />
+                    </span>
                     <div>
                       <div className="inv-item-name">
                         {def.name} <span className="inv-qty">×{slot.quantity}</span>

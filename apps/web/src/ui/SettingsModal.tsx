@@ -19,6 +19,36 @@ import {
   GraphicsQuality,
   TouchControlsMode,
 } from '../storage/uiPrefsStorage';
+import type { ReactNode } from 'react';
+import {
+  IconBolt,
+  IconCar,
+  IconChevronRight,
+  IconClock,
+  IconCloudSun,
+  IconCoin,
+  IconCompass,
+  IconDownload,
+  IconFlask,
+  IconFuel,
+  IconGamepad,
+  IconHeart,
+  IconHome,
+  IconMap,
+  IconMessage,
+  IconMonument,
+  IconPin,
+  IconRotateCw,
+  IconScroll,
+  IconSettings,
+  IconSparkles,
+  IconTrophy,
+  IconUsers,
+  IconUtensils,
+  IconVolume,
+  IconWrench,
+  IconX,
+} from './icons';
 
 interface SettingsModalProps {
   minimapVisible: boolean;
@@ -83,10 +113,10 @@ const AUDIO_CHANNEL_SPECS: ReadonlyArray<{ key: AudioChannel; label: string }> =
   { key: 'ui', label: 'Interface (UI)' },
 ];
 
-const DEV_NEED_SPECS: ReadonlyArray<{ key: DevNeedKey; icon: string; label: string }> = [
-  { key: 'health', icon: '♥', label: 'Saúde' },
-  { key: 'energy', icon: '⚡', label: 'Energia' },
-  { key: 'hunger', icon: '🍽', label: 'Fome' },
+const DEV_NEED_SPECS: ReadonlyArray<{ key: DevNeedKey; icon: ReactNode; label: string }> = [
+  { key: 'health', icon: <IconHeart size={14} />, label: 'Saúde' },
+  { key: 'energy', icon: <IconBolt size={14} />, label: 'Energia' },
+  { key: 'hunger', icon: <IconUtensils size={14} />, label: 'Fome' },
 ];
 
 const DEV_NEED_PRESETS: ReadonlyArray<number> = [0, 25, 50, 100];
@@ -160,34 +190,46 @@ export function SettingsModal({
     >
       <div className="modal-card settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header-row">
-          <h2>⚙ Configurações</h2>
+          <h2 className="ui-heading-inline">
+            <IconSettings size={19} />
+            <span>Configurações</span>
+          </h2>
           <button
             type="button"
             className="icon-btn small-icon"
             onClick={onClose}
             aria-label="Fechar configurações"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
         <div className="settings-section">
           <div className="settings-section-title">Interface &amp; Áudio</div>
           <button type="button" className="settings-row" onClick={onToggleMinimap}>
-            <span>📍 Mini Mapa</span>
+            <span className="settings-row-label">
+              <IconPin size={16} />
+              <span>Mini Mapa</span>
+            </span>
             <span className={`settings-pill ${minimapVisible ? 'on' : 'off'}`}>
               {minimapVisible ? 'Visível' : 'Oculto'}
             </span>
           </button>
           <button type="button" className="settings-row" onClick={onToggleLogs}>
-            <span>💬 Avisos na tela</span>
+            <span className="settings-row-label">
+              <IconMessage size={16} />
+              <span>Avisos na tela</span>
+            </span>
             <span className={`settings-pill ${showLogs ? 'on' : 'off'}`}>
               {showLogs ? 'Visível' : 'Oculto'}
             </span>
           </button>
           {onChangeTouchControlsMode && (
             <div className="settings-row settings-row-static">
-              <span>🎮 Controles táteis</span>
+              <span className="settings-row-label">
+                <IconGamepad size={16} />
+                <span>Controles táteis</span>
+              </span>
               <div className="settings-mode-group" role="group" aria-label="Modo de controles táteis">
                 {(['auto', 'always', 'off'] as const).map((m) => (
                   <button
@@ -205,7 +247,10 @@ export function SettingsModal({
           {onChangeGraphicsQuality && (
             <div className="settings-row settings-row-static settings-row-quality">
               <div className="settings-quality-label">
-                <span>✨ Qualidade Gráfica</span>
+                <span className="settings-row-label">
+                  <IconSparkles size={16} />
+                  <span>Qualidade Gráfica</span>
+                </span>
                 <small className="settings-quality-hint">
                   {GRAPHICS_QUALITY_META[graphicsQuality].hint}
                 </small>
@@ -231,7 +276,10 @@ export function SettingsModal({
           )}
           {onToggleSound && (
             <button type="button" className="settings-row" onClick={onToggleSound}>
-              <span>🔊 Áudio Ambiente &amp; Efeitos</span>
+              <span className="settings-row-label">
+                <IconVolume size={16} />
+                <span>Áudio Ambiente &amp; Efeitos</span>
+              </span>
               <span className={`settings-pill ${soundEnabled ? 'on' : 'off'}`}>
                 {soundEnabled ? 'Ativo' : 'Mudo'}
               </span>
@@ -274,8 +322,13 @@ export function SettingsModal({
               onOpenWorldMap();
             }}
           >
-            <span>🗺 Mapa das 3 Cidades</span>
-            <span className="settings-chevron">›</span>
+            <span className="settings-row-label">
+              <IconMap size={16} />
+              <span>Mapa das 3 Cidades</span>
+            </span>
+            <span className="settings-chevron">
+              <IconChevronRight size={16} />
+            </span>
           </button>
           <button
             type="button"
@@ -285,9 +338,13 @@ export function SettingsModal({
               onOpenRelationships();
             }}
           >
-            <span>👥 Relações</span>
+            <span className="settings-row-label">
+              <IconUsers size={16} />
+              <span>Relações</span>
+            </span>
             <span className="settings-meta">
-              {relationshipsCount > 0 ? `${relationshipsCount} ›` : '›'}
+              {relationshipsCount > 0 && <span>{relationshipsCount}</span>}
+              <IconChevronRight size={16} />
             </span>
           </button>
           {onOpenMilestones && (
@@ -299,9 +356,17 @@ export function SettingsModal({
                 onOpenMilestones();
               }}
             >
-              <span>🏆 Marcos de Vida</span>
+              <span className="settings-row-label">
+                <IconTrophy size={16} />
+                <span>Marcos de Vida</span>
+              </span>
               <span className="settings-meta">
-                {milestonesTotal > 0 ? `${milestonesUnlocked}/${milestonesTotal} ›` : '›'}
+                {milestonesTotal > 0 && (
+                  <span>
+                    {milestonesUnlocked}/{milestonesTotal}
+                  </span>
+                )}
+                <IconChevronRight size={16} />
               </span>
             </button>
           )}
@@ -313,9 +378,13 @@ export function SettingsModal({
               onOpenMemorial();
             }}
           >
-            <span>🪦 Memorial de Vidas</span>
+            <span className="settings-row-label">
+              <IconMonument size={16} />
+              <span>Memorial de Vidas</span>
+            </span>
             <span className="settings-meta">
-              {memorialCount > 0 ? `${memorialCount} ›` : '›'}
+              {memorialCount > 0 && <span>{memorialCount}</span>}
+              <IconChevronRight size={16} />
             </span>
           </button>
           {onReturnToMenu && (
@@ -327,8 +396,13 @@ export function SettingsModal({
                 onReturnToMenu();
               }}
             >
-              <span>🏠 Menu Principal</span>
-              <span className="settings-chevron">›</span>
+              <span className="settings-row-label">
+                <IconHome size={16} />
+                <span>Menu Principal</span>
+              </span>
+              <span className="settings-chevron">
+                <IconChevronRight size={16} />
+              </span>
             </button>
           )}
           <button
@@ -339,15 +413,23 @@ export function SettingsModal({
               onRequestNewLife();
             }}
           >
-            <span>✦ Iniciar Nova Vida</span>
-            <span className="settings-chevron">›</span>
+            <span className="settings-row-label">
+              <IconSparkles size={16} />
+              <span>Iniciar Nova Vida</span>
+            </span>
+            <span className="settings-chevron">
+              <IconChevronRight size={16} />
+            </span>
           </button>
         </div>
 
         <div className="settings-section">
           <div className="settings-section-title">Desenvolvedor</div>
           <button type="button" className="settings-row" onClick={onToggleDevMode}>
-            <span>🛠 Modo Dev</span>
+            <span className="settings-row-label">
+              <IconWrench size={16} />
+              <span>Modo Dev</span>
+            </span>
             <span className={`settings-pill ${devMode ? 'on' : 'off'}`}>
               {devMode ? 'Ativo' : 'Inativo'}
             </span>
@@ -357,7 +439,10 @@ export function SettingsModal({
             <div className="dev-panel">
               <div className="dev-subsection">
                 <div className="dev-sub-header">
-                  <span>💵 Dinheiro</span>
+                  <span className="settings-row-label">
+                    <IconCoin size={14} />
+                    <span>Dinheiro</span>
+                  </span>
                   <strong className="dev-money-val">
                     ${Math.round(needs.money).toLocaleString('pt-BR')}
                   </strong>
@@ -384,14 +469,20 @@ export function SettingsModal({
                   disabled={!isAlive}
                   onClick={() => onDevSetInfiniteFuel(!devInfiniteFuel)}
                 >
-                  <span>⛽ Combustível Infinito</span>
+                  <span className="settings-row-label">
+                    <IconFuel size={15} />
+                    <span>Combustível Infinito</span>
+                  </span>
                   <span className={`settings-pill ${devInfiniteFuel ? 'on' : 'off'}`}>
                     {devInfiniteFuel ? 'Ativo' : 'Inativo'}
                   </span>
                 </button>
                 <div className="dev-need-card" style={{ marginTop: 8 }}>
                   <div className="dev-need-top">
-                    <span>🚗 Saúde do Carro</span>
+                    <span className="settings-row-label">
+                      <IconCar size={14} />
+                      <span>Saúde do Carro</span>
+                    </span>
                     <span className="dev-need-pct">{Math.round(carHealth)}%</span>
                   </div>
                   <input
@@ -423,7 +514,10 @@ export function SettingsModal({
 
               <div className="dev-subsection">
                 <div className="dev-sub-header">
-                  <span>🧪 Estados do Personagem</span>
+                  <span className="settings-row-label">
+                    <IconFlask size={14} />
+                    <span>Estados do Personagem</span>
+                  </span>
                   <button
                     type="button"
                     className="dev-restore-btn"
@@ -443,8 +537,9 @@ export function SettingsModal({
                   return (
                     <div key={spec.key} className="dev-need-card">
                       <div className="dev-need-top">
-                        <span>
-                          {spec.icon} {spec.label}
+                        <span className="settings-row-label">
+                          {spec.icon}
+                          <span>{spec.label}</span>
                         </span>
                         <span className="dev-need-pct">{value}%</span>
                       </div>
@@ -480,7 +575,10 @@ export function SettingsModal({
               {(onDevSetTimeOfDay || onDevAdvanceHour) && (
                 <div className="dev-subsection">
                   <div className="dev-sub-header">
-                    <span>🕒 Horário (QA)</span>
+                    <span className="settings-row-label">
+                      <IconClock size={14} />
+                      <span>Horário (QA)</span>
+                    </span>
                     {clock && (
                       <strong className="dev-meta-val">
                         D{clock.day} · {formatClockTime(clock)}
@@ -517,7 +615,10 @@ export function SettingsModal({
               {onDevSetWeather && (
                 <div className="dev-subsection">
                   <div className="dev-sub-header">
-                    <span>🌦 Clima (QA)</span>
+                    <span className="settings-row-label">
+                      <IconCloudSun size={14} />
+                      <span>Clima (QA)</span>
+                    </span>
                     {weather && (
                       <strong className="dev-meta-val">
                         {WEATHER_LABELS[weather.kind]} ({Math.round(weather.intensity * 100)}%)
@@ -543,7 +644,10 @@ export function SettingsModal({
               {onDevTeleport && (
                 <div className="dev-subsection">
                   <div className="dev-sub-header">
-                    <span>🧭 Teleporte Seguro (QA)</span>
+                    <span className="settings-row-label">
+                      <IconCompass size={14} />
+                      <span>Teleporte Seguro (QA)</span>
+                    </span>
                   </div>
                   <div className="dev-chip-grid-2">
                     {DEV_TELEPORT_TARGETS.map((target) => (
@@ -574,8 +678,14 @@ export function SettingsModal({
               onOpenChangelog();
             }}
           >
-            <span>📜 Histórico &amp; Versão</span>
-            <span className="settings-meta">v{APP_VERSION} ›</span>
+            <span className="settings-row-label">
+              <IconScroll size={16} />
+              <span>Histórico &amp; Versão</span>
+            </span>
+            <span className="settings-meta">
+              <span>v{APP_VERSION}</span>
+              <IconChevronRight size={16} />
+            </span>
           </button>
           <button
             type="button"
@@ -583,8 +693,13 @@ export function SettingsModal({
             onClick={onForceUpdate}
             disabled={updatingApp}
           >
-            <span>{updatingApp ? '↻ Atualizando...' : '↻ Forçar Atualização'}</span>
-            <span className="settings-chevron">›</span>
+            <span className="settings-row-label">
+              <IconRotateCw size={16} />
+              <span>{updatingApp ? 'Atualizando...' : 'Forçar Atualização'}</span>
+            </span>
+            <span className="settings-chevron">
+              <IconChevronRight size={16} />
+            </span>
           </button>
           {canInstallPwa && (
             <button
@@ -595,8 +710,13 @@ export function SettingsModal({
                 onInstallPwa();
               }}
             >
-              <span>📲 Instalar Aplicativo</span>
-              <span className="settings-chevron">›</span>
+              <span className="settings-row-label">
+                <IconDownload size={16} />
+                <span>Instalar Aplicativo</span>
+              </span>
+              <span className="settings-chevron">
+                <IconChevronRight size={16} />
+              </span>
             </button>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { LifeMilestoneState } from '@precious/core';
+import { IconTrophy, IconX, MilestoneIcon } from './icons';
 
 interface MilestonesModalProps {
   milestones: ReadonlyArray<LifeMilestoneState>;
@@ -20,7 +21,10 @@ export function MilestonesModal({ milestones, onClose }: MilestonesModalProps) {
       <div className="modal-card milestones-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header-row">
           <div>
-            <h2>🏆 Marcos de Vida</h2>
+            <h2 className="ui-heading-inline">
+              <IconTrophy size={18} />
+              <span>Marcos de Vida</span>
+            </h2>
             <p className="modal-subtitle milestones-subtitle">
               {unlockedCount} de {totalCount} alcançados nesta vida
             </p>
@@ -31,7 +35,7 @@ export function MilestonesModal({ milestones, onClose }: MilestonesModalProps) {
             onClick={onClose}
             aria-label="Fechar marcos de vida"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
@@ -44,7 +48,7 @@ export function MilestonesModal({ milestones, onClose }: MilestonesModalProps) {
                 className={`milestone-row ${m.unlocked ? 'unlocked' : ''}`}
               >
                 <span className="milestone-icon" aria-hidden="true">
-                  {m.icon}
+                  <MilestoneIcon id={m.id} size={18} />
                 </span>
                 <div className="milestone-body">
                   <div className="milestone-top">

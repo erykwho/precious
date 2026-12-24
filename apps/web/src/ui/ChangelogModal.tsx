@@ -1,4 +1,5 @@
 import { APP_VERSION, CHANGELOG_ENTRIES } from '../changelog/changelogData';
+import { IconScroll, IconX } from './icons';
 
 interface ChangelogModalProps {
   onClose: () => void;
@@ -19,7 +20,10 @@ export function ChangelogModal({ onClose }: ChangelogModalProps) {
       >
         <div className="memorial-header">
           <div>
-            <h2>📜 Novidades</h2>
+            <h2 className="ui-heading-inline">
+              <IconScroll size={18} />
+              <span>Novidades</span>
+            </h2>
             <span className="changelog-current-pill">Versão atual: v{APP_VERSION}</span>
           </div>
           <button
@@ -28,7 +32,7 @@ export function ChangelogModal({ onClose }: ChangelogModalProps) {
             onClick={onClose}
             aria-label="Fechar histórico de mudanças"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 

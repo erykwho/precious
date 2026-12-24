@@ -10,6 +10,7 @@ import {
   SHOP_CATALOGS,
   countInventoryItems,
 } from '@precious/core';
+import { FoodItemCategoryIcon, IconShopMenu, IconX } from './icons';
 
 interface FoodShopModalProps {
   menu: ActiveFoodMenu;
@@ -22,16 +23,6 @@ interface FoodShopModalProps {
   onStoreInCarTrunk: (itemId: FoodItemId) => void;
   onClose: () => void;
 }
-
-const MENU_ICON: Record<ActiveFoodMenu['kind'], string> = {
-  market: '🛒',
-  cafe: '☕',
-  bakery: '🥐',
-  clinic: '🏥',
-  bookstore: '📚',
-  fridge: '🧊',
-  car_trunk: '🧳',
-};
 
 function formatItemEffects(item: FoodItemDefinition): string {
   const parts: string[] = [];
@@ -76,8 +67,9 @@ export function FoodShopModal({
     >
       <div className="interaction-sheet shop-sheet" onPointerDown={(e) => e.stopPropagation()}>
         <div className="interaction-sheet-header">
-          <strong className="interaction-sheet-title">
-            {MENU_ICON[menu.kind]} {menu.title}
+          <strong className="interaction-sheet-title ui-heading-inline">
+            <IconShopMenu kind={menu.kind} size={17} />
+            <span>{menu.title}</span>
           </strong>
           <button
             type="button"
@@ -85,7 +77,7 @@ export function FoodShopModal({
             onClick={onClose}
             aria-label="Fechar"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
@@ -116,7 +108,9 @@ export function FoodShopModal({
               return (
                 <li key={item.id} className="inv-row">
                   <div className="inv-item-info">
-                    <span className="inv-item-icon">{item.icon}</span>
+                    <span className="inv-item-icon" aria-hidden="true">
+                      <FoodItemCategoryIcon category={item.category} size={18} />
+                    </span>
                     <div>
                       <div className="inv-item-name">{item.name}</div>
                       <div className="inv-item-stats">{formatItemEffects(item)}</div>
@@ -150,7 +144,9 @@ export function FoodShopModal({
                   return (
                     <li key={slot.itemId} className="inv-row">
                       <div className="inv-item-info">
-                        <span className="inv-item-icon">{item.icon}</span>
+                        <span className="inv-item-icon" aria-hidden="true">
+                          <FoodItemCategoryIcon category={item.category} size={18} />
+                        </span>
                         <div>
                           <div className="inv-item-name">
                             {item.name} <span className="inv-qty">×{slot.quantity}</span>
@@ -186,7 +182,9 @@ export function FoodShopModal({
                     return (
                       <li key={`store-${slot.itemId}`} className="inv-row">
                         <div className="inv-item-info">
-                          <span className="inv-item-icon">{item.icon}</span>
+                          <span className="inv-item-icon" aria-hidden="true">
+                            <FoodItemCategoryIcon category={item.category} size={18} />
+                          </span>
                           <div>
                             <div className="inv-item-name">
                               {item.name} <span className="inv-qty">×{slot.quantity}</span>
