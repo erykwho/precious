@@ -42,6 +42,8 @@ interface HudProps {
   onOpenCareerHub?: (tab?: 'career' | 'deliveries' | 'upgrades') => void;
   onOpenSettings: () => void;
   hideCarTelemetry?: boolean;
+  onboardingOpen?: boolean;
+  hideStatusChips?: boolean;
 }
 
 const ATTENTION_THRESHOLD = 50;
@@ -163,6 +165,8 @@ export function Hud({
   onOpenCareerHub,
   onOpenSettings,
   hideCarTelemetry = false,
+  onboardingOpen = false,
+  hideStatusChips = false,
 }: HudProps) {
   const { clock, player, car, speed, logs, carFuel, currentContainingCityId, cityPopulations } = snapshot;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
@@ -301,34 +305,6 @@ export function Hud({
                 <span style={{ width: `${Math.max(4, Math.min(100, Math.round(player.needs.hunger)))}%` }} />
               </div>
             </div>
-            {(snapshot.unpaidFines > 0 || snapshot.activeDelivery) && (
-              <div
-                className={`hud-status-chips ${
-                  !car.inCar && cameraMode === 'isometric' ? 'iso-offset' : ''
-                }`}
-              >
-                {snapshot.unpaidFines > 0 && (
-                  <button
-                    type="button"
-                    className="hud-alert-chip fine"
-                    onClick={() => onOpenCareerHub?.('upgrades')}
-                    title="Abrir Central para quitar multas"
-                  >
-                    🚨 Multas ${snapshot.unpaidFines}
-                  </button>
-                )}
-                {snapshot.activeDelivery && (
-                  <button
-                    type="button"
-                    className="hud-alert-chip delivery"
-                    onClick={() => onOpenCareerHub?.('deliveries')}
-                    title={`Entrega até ${snapshot.activeDelivery.toName}`}
-                  >
-                    📦 {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
@@ -408,56 +384,110 @@ export function Hud({
         </div>
       </header>
 
-      {!car.inCar && cameraMode === 'isometric' && (
-        <CameraCompass
-          yaw={cameraYaw}
-          pitch={cameraPitch}
-          onRotateBy={onRotateCameraBy}
-          onSetAngles={onSetCameraAngles}
-          onResetView={onResetCameraView}
-        />
-      )}
+      {(() => {
+        const cameraModeBtn = (
+          <button
+            type="button"
+            className={`camera-mode-btn ${car.inCar ? 'in-car' : ''}`}
+            disabled={eventLocked}
+            onClick={onCycleCameraMode}
+            aria-label={
+              car.inCar
+                ? cameraMode === 'first_person'
+                  ? 'Câmera do carro: 1ª Pessoa Cockpit — alternar para 3ª Pessoa'
+                  : 'Câmera do carro: 3ª Pessoa — alternar para 1ª Pessoa Cockpit'
+                : cameraMode === 'isometric'
+                  ? 'Câmera: Isométrica — alternar para 3ª Pessoa'
+                  : cameraMode === 'third_person'
+                    ? 'Câmera: 3ª Pessoa — alternar para 1ª Pessoa'
+                    : 'Câmera: 1ª Pessoa — alternar para Isométrica'
+            }
+            title={
+              car.inCar
+                ? 'Alternar câmera do carro (3ª P. / 1ª P. Cockpit) — tecla V'
+                : 'Alternar câmera (Iso / 3ª P. / 1ª P.) — tecla V'
+            }
+          >
+            <span aria-hidden="true">
+              {cameraMode === 'isometric' ? '◈' : cameraMode === 'third_person' ? '🎥' : '👁'}
+            </span>
+            <span>
+              {cameraMode === 'isometric'
+                ? 'Iso'
+                : cameraMode === 'third_person'
+                  ? '3ª P.'
+                  : car.inCar
+                    ? 'Cockpit'
+                    : '1ª P.'}
+            </span>
+            <span className="camera-mode-key" aria-hidden="true">
+              V
+            </span>
+          </button>
+        );
+        const showPlayerStatusChips =
+          !hideStatusChips &&
+          snapshot.status === 'alive' &&
+          (player.injuries.length > 0 || player.hasCold || player.wetness >= 65);
+        return (
+          <div className={`hud-left-rail ${onboardingOpen ? 'onboarding-open' : ''}`}>
+            {!car.inCar && cameraMode === 'isometric' ? (
+              <CameraCompass
+                yaw={cameraYaw}
+                pitch={cameraPitch}
+                leadingSlot={cameraModeBtn}
+                onRotateBy={onRotateCameraBy}
+                onSetAngles={onSetCameraAngles}
+                onResetView={onResetCameraView}
+              />
+            ) : (
+              <div className="hud-cam-row">{cameraModeBtn}</div>
+            )}
 
-      <button
-        type="button"
-        className={`camera-mode-btn ${car.inCar ? 'in-car' : ''} ${
-          !car.inCar && cameraMode === 'isometric' ? 'camera-mode-btn-iso-offset' : ''
-        }`}
-        disabled={eventLocked}
-        onClick={onCycleCameraMode}
-        aria-label={
-          car.inCar
-            ? cameraMode === 'first_person'
-              ? 'Câmera do carro: 1ª Pessoa Cockpit — alternar para 3ª Pessoa'
-              : 'Câmera do carro: 3ª Pessoa — alternar para 1ª Pessoa Cockpit'
-            : cameraMode === 'isometric'
-              ? 'Câmera: Isométrica — alternar para 3ª Pessoa'
-              : cameraMode === 'third_person'
-                ? 'Câmera: 3ª Pessoa — alternar para 1ª Pessoa'
-                : 'Câmera: 1ª Pessoa — alternar para Isométrica'
-        }
-        title={
-          car.inCar
-            ? 'Alternar câmera do carro (3ª P. / 1ª P. Cockpit) — tecla V'
-            : 'Alternar câmera (Iso / 3ª P. / 1ª P.) — tecla V'
-        }
-      >
-        <span aria-hidden="true">
-          {cameraMode === 'isometric' ? '◈' : cameraMode === 'third_person' ? '🎥' : '👁'}
-        </span>
-        <span>
-          {cameraMode === 'isometric'
-            ? 'Iso'
-            : cameraMode === 'third_person'
-              ? '3ª P.'
-              : car.inCar
-                ? 'Cockpit'
-                : '1ª P.'}
-        </span>
-        <span className="camera-mode-key" aria-hidden="true">
-          V
-        </span>
-      </button>
+            {!hideStatusChips && (snapshot.unpaidFines > 0 || snapshot.activeDelivery) && (
+              <div className="hud-status-chips">
+                {snapshot.unpaidFines > 0 && (
+                  <button
+                    type="button"
+                    className="hud-alert-chip fine"
+                    onClick={() => onOpenCareerHub?.('upgrades')}
+                    title="Abrir Central para quitar multas"
+                  >
+                    🚨 Multas ${snapshot.unpaidFines}
+                  </button>
+                )}
+                {snapshot.activeDelivery && (
+                  <button
+                    type="button"
+                    className="hud-alert-chip delivery"
+                    onClick={() => onOpenCareerHub?.('deliveries')}
+                    title={`Entrega até ${snapshot.activeDelivery.toName}`}
+                  >
+                    📦 {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showPlayerStatusChips && (
+              <div className="status-chips-stack" role="status" aria-live="polite">
+                {player.injuries.length > 0 && (
+                  <div className="status-chip status-chip-injury">
+                    {player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
+                      ? '🩸 Sangramento'
+                      : `🩹 ${player.injuries.length} ${player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
+                  </div>
+                )}
+                {(player.hasCold || player.wetness >= 65) && (
+                  <div className="status-chip status-chip-weather">
+                    {player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {bannerCity && (
         <div className="city-entry-banner" role="status" aria-live="polite">

@@ -52,16 +52,16 @@ export const COCKPIT_METRICS = {
   },
   windshield: {
     centerX: 0.62,
-    centerY: 1.265,
+    centerY: 1.30,
     width: 1.56,
-    height: 0.66,
-    slopeX: 0.48,
+    height: 0.78,
+    slopeX: 0.44,
   },
   aPillarBottom: { x: 0.79, y: 0.94, zAbs: 0.85 },
-  aPillarTop: { x: 0.45, y: 1.59, zAbs: 0.81 },
+  aPillarTop: { x: 0.45, y: 1.66, zAbs: 0.81 },
   bPillarX: -0.78,
-  headlinerMinY: 1.59,
-  headlinerMaxY: 1.64,
+  headlinerMinY: 1.66,
+  headlinerMaxY: 1.71,
   doorCardZAbs: 0.87,
   rearBulkheadX: -0.88,
 } as const;
@@ -853,10 +853,22 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.75 }),
   );
   const pillarMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x181e26, roughness: 0.86, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x1f2632,
+      emissive: new THREE.Color(0x090c12),
+      emissiveIntensity: 0.28,
+      roughness: 0.86,
+      metalness: 0.04,
+    }),
   );
   const headlinerMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.92, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x2b3340,
+      emissive: new THREE.Color(0x131822),
+      emissiveIntensity: 0.5,
+      roughness: 0.92,
+      metalness: 0.02,
+    }),
   );
   const doorCardMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.8, metalness: 0.06 }),
@@ -1178,16 +1190,16 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     thumb.position.set(-0.008, 0.014, side * -0.024);
     handAnchor.add(thumb);
 
-    const wrist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.06, 10)), handSkinMat);
-    wrist.rotation.z = Math.PI / 2 - 0.32;
-    wrist.rotation.y = side * 0.28;
-    wrist.position.set(-0.044, -0.016, side * 0.018);
+    const wrist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.021, 0.065, 10)), handSkinMat);
+    wrist.rotation.z = Math.PI / 2 - 0.34;
+    wrist.rotation.y = side * 0.32;
+    wrist.position.set(-0.042, -0.015, side * 0.016);
     handAnchor.add(wrist);
 
-    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.033, 0.044, 0.28, 12)), handSleeveMat);
-    sleeve.rotation.z = Math.PI / 2 - 0.36;
-    sleeve.rotation.y = side * 0.34;
-    sleeve.position.set(-0.185, -0.072, side * 0.072);
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.032, 0.44, 12)), handSleeveMat);
+    sleeve.rotation.z = Math.PI / 2 - 0.34;
+    sleeve.rotation.y = side * 0.32;
+    sleeve.position.set(-0.245, -0.092, side * 0.088);
     handAnchor.add(sleeve);
 
     steeringWheel.add(handAnchor);
@@ -1210,15 +1222,15 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     cabinGroup.add(makeStrut(aBot, aTop, 0.068, 0.068, pillarMat, ownedGeos));
 
     // B-pillar
-    const bPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.72, 0.068)), pillarMat);
-    bPillar.position.set(COCKPIT_METRICS.bPillarX, 1.24, side * 0.85);
+    const bPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.78, 0.068)), pillarMat);
+    bPillar.position.set(COCKPIT_METRICS.bPillarX, 1.28, side * 0.85);
     cabinGroup.add(bPillar);
 
     // Upper window frame rail tying A-pillar top to B-pillar top
     cabinGroup.add(
       makeStrut(
         aTop,
-        new THREE.Vector3(COCKPIT_METRICS.bPillarX, 1.59, side * 0.83),
+        new THREE.Vector3(COCKPIT_METRICS.bPillarX, COCKPIT_METRICS.headlinerMinY, side * 0.83),
         0.056,
         0.068,
         pillarMat,
@@ -1250,22 +1262,22 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     cabinGroup.add(switchPod);
   }
 
-  // Windshield upper header bar & full fabric headliner roof (Y = 1.59..1.64)
+  // Windshield upper header bar & full fabric headliner roof (Y = 1.66..1.71)
   const topBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.068, 1.72)), pillarMat);
-  topBar.position.set(0.45, 1.605, 0);
+  topBar.position.set(0.45, 1.675, 0);
   cabinGroup.add(topBar);
 
   const headliner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.38, 0.05, 1.74)), headlinerMat);
-  headliner.position.set(-0.19, 1.615, 0);
+  headliner.position.set(-0.19, 1.685, 0);
   cabinGroup.add(headliner);
 
   // --- Realistic Rear-View Mirror (sky/horizon/rear-cabin/traffic-glare CanvasTexture + physical clearcoat) ---
   const mirrorStem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.095, 0.022)), pillarMat);
-  mirrorStem.position.set(0.455, 1.545, 0);
+  mirrorStem.position.set(0.455, 1.605, 0);
   cabinGroup.add(mirrorStem);
 
   const mirrorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.064, 0.224)), cowlMat);
-  mirrorFrame.position.set(0.445, 1.488, 0);
+  mirrorFrame.position.set(0.445, 1.548, 0);
   cabinGroup.add(mirrorFrame);
 
   const mirrorCanvasRes = safeCreateCanvas(256, 64);
@@ -1287,7 +1299,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }),
   );
   const mirrorGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.204, 0.05)), mirrorMat);
-  mirrorGlass.position.set(0.43, 1.488, 0);
+  mirrorGlass.position.set(0.43, 1.548, 0);
   mirrorGlass.rotation.y = -Math.PI / 2;
   cabinGroup.add(mirrorGlass);
 
@@ -1359,6 +1371,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   let currentTier: VehicleTierId = 'compact_sedan';
   let currentSeatDeltaY = 0;
   let lastGaugeUpdate = -1;
+  let lastGaugeKmh = -1;
+  let lastGaugeGear = '';
   let lastCrackTier: 0 | 1 | 2 | 3 = 0;
   let lastMirrorKey = '';
   let lastInfoKey = '';
@@ -1431,9 +1445,20 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       const engineHp = car.damageZones?.engine ?? carHealth;
       hoodPivot.rotation.z = computeCockpitHoodPopAngle(frontHp, engineHp);
 
-      // Refresh live 512x208 instrument cluster (~20Hz)
-      if (gaugeCanvasRes && gaugeTex && (lastGaugeUpdate < 0 || simTime - lastGaugeUpdate > 0.05 || simTime < lastGaugeUpdate)) {
+      // Refresh live 512x208 instrument cluster (~20Hz idle, instant whenever km/h or gear changes!)
+      const currentKmh = Math.round(Math.abs(car.speed) * 6.5);
+      if (
+        gaugeCanvasRes &&
+        gaugeTex &&
+        (lastGaugeUpdate < 0 ||
+          currentKmh !== lastGaugeKmh ||
+          gear !== lastGaugeGear ||
+          simTime - lastGaugeUpdate > 0.05 ||
+          simTime < lastGaugeUpdate)
+      ) {
         lastGaugeUpdate = simTime;
+        lastGaugeKmh = currentKmh;
+        lastGaugeGear = gear;
         drawGaugeCluster(gaugeCanvasRes.ctx, car, carFuel, carHealth, simTime);
         gaugeTex.needsUpdate = true;
       }

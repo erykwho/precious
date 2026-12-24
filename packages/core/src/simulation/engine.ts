@@ -4645,7 +4645,7 @@ export class GameEngine {
             priority: 80,
           });
         }
-      } else if (edge === 'window') {
+      } else if (edge === 'window' && this.player.currentBuildingId !== null) {
         const isOpen = this.openWindows.has(eKey);
         const isCurtainClosed = this.closedCurtains.has(eKey);
         options.push({
@@ -5174,6 +5174,17 @@ export class GameEngine {
     // 5. Player's parked car within Manhattan distance <= 2
     const carDist = Math.abs(px - this.car.tileX) + Math.abs(py - this.car.tileY);
     if (carDist <= 2) {
+      if (!this.car.inCar) {
+        options.push({
+          id: 'car:enter',
+          kind: 'car_enter',
+          label: 'Entrar no Carro',
+          icon: '🚗',
+          targetTx: this.car.tileX,
+          targetTy: this.car.tileY,
+          priority: 92,
+        });
+      }
       options.push({
         id: 'car:trunk',
         kind: 'car_trunk',
@@ -5181,7 +5192,7 @@ export class GameEngine {
         icon: '🧳',
         targetTx: this.car.tileX,
         targetTy: this.car.tileY,
-        priority: 80,
+        priority: 55,
       });
       if (this.carFuel <= 10) {
         const fee = this.player.needs.money >= EMERGENCY_FUEL_COST ? EMERGENCY_FUEL_COST : 0;
@@ -5527,6 +5538,10 @@ export class GameEngine {
         this.activeShopKind = null;
         this.pushLog('Abriu a geladeira de casa.');
         return true;
+      }
+
+      case 'car_enter': {
+        return this.enterCar();
       }
 
       case 'car_trunk': {

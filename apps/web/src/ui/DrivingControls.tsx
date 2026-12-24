@@ -1,5 +1,6 @@
 import { type CarState, type VehicleControlInput, deriveCarGearLabel } from '@precious/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CameraMode } from '../engine3d/types';
 
 export interface DrivingControlsProps {
   car: CarState;
@@ -10,6 +11,7 @@ export interface DrivingControlsProps {
   onHonkHorn: () => void;
   onToggleSeatbelt?: () => void;
   compactDesktop?: boolean;
+  cameraMode?: CameraMode;
 }
 
 type ControlButtonKey = 'left' | 'right' | 'gas' | 'brake' | 'handbrake';
@@ -27,6 +29,7 @@ export function DrivingControls({
   onHonkHorn,
   onToggleSeatbelt,
   compactDesktop = false,
+  cameraMode,
 }: DrivingControlsProps) {
   const activePointersRef = useRef<Map<number, ControlButtonKey>>(new Map());
   const [pressedSet, setPressedSet] = useState<ReadonlySet<ControlButtonKey>>(() => new Set());
@@ -190,10 +193,12 @@ export function DrivingControls({
       </div>
 
       <div className="driving-pedal-group">
-        <div className="driving-speed-pill" aria-live="off">
-          <span className={`driving-gear gear-${gearLabel.toLowerCase()}`}>{gearLabel}</span>
-          <span className="driving-kmh">{speedKmh} km/h</span>
-        </div>
+        {cameraMode !== 'first_person' && (
+          <div className="driving-speed-pill" aria-live="off">
+            <span className={`driving-gear gear-${gearLabel.toLowerCase()}`}>{gearLabel}</span>
+            <span className="driving-kmh">{speedKmh} km/h</span>
+          </div>
+        )}
         <div className="driving-utility-row">
           {onToggleSeatbelt && (
             <button

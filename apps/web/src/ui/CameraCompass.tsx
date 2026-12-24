@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react';
 import {
   ISO_DEFAULT_PITCH as DEFAULT_PITCH,
   ISO_DEFAULT_YAW as DEFAULT_YAW,
@@ -11,6 +15,7 @@ import {
 export interface CameraCompassProps {
   yaw: number;
   pitch: number;
+  leadingSlot?: ReactNode;
   onRotateBy: (deltaYaw: number, deltaPitch: number) => void;
   onSetAngles: (yaw: number, pitch: number) => void;
   onResetView: () => void;
@@ -58,6 +63,7 @@ const ORBIT_DELTAS: Record<
 export function CameraCompass({
   yaw,
   pitch,
+  leadingSlot,
   onRotateBy,
   onSetAngles,
   onResetView,
@@ -221,6 +227,7 @@ export function CameraCompass({
       aria-label="Controles de rotação da câmera"
     >
       <div className="camera-compass-row">
+        {leadingSlot}
         <button
           type="button"
           className={`compass-btn ${isModified ? 'modified' : ''} ${expanded ? 'expanded' : ''}`}

@@ -137,6 +137,13 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
     // Reopen curtain -> (9, 7) becomes visible again
     expect(engine.executeWorldInteraction(curtainOpt!.id)).toBe(true);
     expect(engine.getSnapshot().visibility.visibleTiles).toContain(tileKey(9, 7));
+
+    // Outdoors right next to window 9,7:west -> curtains and windows must NOT be offered
+    const outside = createEngineAt(9, 7, { facingX: -1, facingY: 0 });
+    const outsideOpts = outside.getSnapshot().nearbyInteractions;
+    expect(outside.getSnapshot().player.currentBuildingId).toBeNull();
+    expect(outsideOpts.some((o) => o.kind === 'curtain_toggle')).toBe(false);
+    expect(outsideOpts.some((o) => o.kind === 'window_toggle')).toBe(false);
   });
 
   it('toggles per-room lights (litRooms) and uses interior appliances without mutating clock directly', () => {
@@ -272,8 +279,15 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
     expect(containerKindsFound.size).toBeGreaterThanOrEqual(6);
 
     const nearCar = createEngineAt(6, 11); // car is at (6, 12)
-    const trunkOpt = nearCar.getSnapshot().nearbyInteractions.find((o) => o.kind === 'car_trunk');
+    const nearCarOpts = nearCar.getSnapshot().nearbyInteractions;
+    const enterOpt = nearCarOpts.find((o) => o.kind === 'car_enter');
+    const trunkOpt = nearCarOpts.find((o) => o.kind === 'car_trunk');
+    expect(enterOpt).toBeDefined();
     expect(trunkOpt).toBeDefined();
+    expect(enterOpt!.priority).toBe(92);
+    expect(trunkOpt!.priority).toBe(55);
+    expect(nearCarOpts.indexOf(enterOpt!)).toBeLessThan(nearCarOpts.indexOf(trunkOpt!));
+
     expect(nearCar.executeWorldInteraction(trunkOpt!.id)).toBe(true);
     expect(nearCar.getSnapshot().activeMenu?.kind).toBe('car_trunk');
     expect(nearCar.takeFromCarTrunk('water_bottle')).toBe(true);
@@ -281,6 +295,12 @@ describe('M4: Deep World Interactions, Building Systems & Urban Services', () =>
 
     const restored = GameEngine.deserialize(nearCar.serialize(), { enableRandomEvents: false });
     expect(restored.getSnapshot().carTrunkStock.some((s) => s.itemId === 'cereal_bar')).toBe(true);
+
+    // Executing car_enter boards the car directly
+    const boardEngine = createEngineAt(6, 11);
+    const boardOpt = boardEngine.getSnapshot().nearbyInteractions.find((o) => o.kind === 'car_enter')!;
+    expect(boardEngine.executeWorldInteraction(boardOpt.id)).toBe(true);
+    expect(boardEngine.getSnapshot().car.inCar).toBe(true);
   });
 
   it('places urban service props in all 3 cities and executes bench, water fountain, notice board, vending, ATM, fuel pump, emergency fuel, and bus fast-travel', () => {

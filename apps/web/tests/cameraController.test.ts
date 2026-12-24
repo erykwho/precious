@@ -383,14 +383,70 @@ describe('engine3d — cameraController & strict in-car lock', () => {
     const mobCockpitV = resolveModeVerticalFov('first_person', true, mobileAspect, 0);
     const mobFoot1pV = resolveModeVerticalFov('first_person', false, mobileAspect, 0);
     const mobFoot3pV = resolveModeVerticalFov('third_person', false, mobileAspect, 0);
-    expect(mobCockpitV).toBeCloseTo(96, 3);
+    expect(mobCockpitV).toBeCloseTo(86, 3);
     expect(mobFoot1pV).toBeCloseTo(96, 3);
     expect(mobFoot3pV).toBeCloseTo(88, 3);
 
-    // Verify horizontal FOV >= 54° on mobile cockpit & foot 1P (up from ~36°)
+    // Verify horizontal FOV stays generous (> 46° cockpit, > 54° foot 1P) while cutting ceiling band
     const mobCockpitH =
       (2 * Math.atan(Math.tan(((mobCockpitV * Math.PI) / 180) / 2) * mobileAspect) * 180) / Math.PI;
-    expect(mobCockpitH).toBeGreaterThan(54);
+    const mobFoot1pH =
+      (2 * Math.atan(Math.tan(((mobFoot1pV * Math.PI) / 180) / 2) * mobileAspect) * 180) / Math.PI;
+    expect(mobCockpitH).toBeGreaterThan(46);
+    expect(mobFoot1pH).toBeGreaterThan(54);
+  });
+
+  it('tilts portrait mobile cockpit eye pitch downward (-0.09 rad) vs desktop (-0.05 rad)', () => {
+    const player = makeTestPlayer({ x: 10, y: 12 });
+    const car = createDefaultCarState(10, 12, 0, true, 'road');
+    const deskCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+    const mobCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+
+    const deskPose = deskCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      aspect: 1280 / 720,
+    });
+    const mobPose = mobCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      aspect: 390 / 844,
+    });
+
+    expect(mobPose.target.y).toBeLessThan(deskPose.target.y - 0.5);
+  });
+
+  it('pulls outdoor 1P eye back safely from closed front door (m05 slab regression)', () => {
+    // Player standing outdoors at (6, 9) facing north into player_home front door at z = 17.0m
+    const player = makeTestPlayer({
+      x: 6,
+      y: 9,
+      tileX: 6,
+      tileY: 9,
+      facingAngle: -Math.PI / 2,
+      currentBuildingId: null,
+    });
+    const car = createDefaultCarState(6, 12, 0, false, 'road');
+    const ctrl = new CameraController({ footMode: 'first_person', vehicleMode: 'first_person' });
+    const pose = ctrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      activeBuildingId: null,
+      openDoors: new Set(),
+      lockedDoors: new Set(),
+      aspect: 390 / 844,
+    });
+    // Must pull safely south (z > 18.3m) so door frame & handles stay visible instead of brown slab
+    expect(pose.position.z).toBeGreaterThan(18.3);
   });
 
   it('shifts cockpit camera eye vertically to match vehicle tier seat height', () => {
