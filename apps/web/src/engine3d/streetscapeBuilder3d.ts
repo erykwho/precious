@@ -348,6 +348,7 @@ export function buildChunkStreetscape3D(
   lib: WorldMaterialLibrary3D,
 ): BuiltChunkStreetscape {
   const group = new THREE.Group();
+  group.name = 'ChunkStreetscape';
   const streetLights: StreetLightAnchor[] = [];
   const trafficLights: TrafficLightEntry[] = [];
   const emissiveSigns: EmissiveSignEntry[] = [];
@@ -590,7 +591,12 @@ export function buildChunkStreetscape3D(
   }
 
   // Emit all chunk flora via shared GPU-wind InstancedMeshes
-  appendInstancedFlora(group, floraBuckets, lib);
+  const treeGroup = new THREE.Group();
+  treeGroup.name = 'ChunkTrees';
+  appendInstancedFlora(treeGroup, floraBuckets, lib);
+  if (treeGroup.children.length > 0) {
+    group.add(treeGroup);
+  }
 
   // Emit instanced streetlamps & lantern posts sharing 1 bulbMat + 1 spillMat per chunk
   if (streetlampBases.length > 0 || lanternBases.length > 0) {

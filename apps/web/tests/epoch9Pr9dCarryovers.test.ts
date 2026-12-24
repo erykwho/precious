@@ -164,8 +164,10 @@ describe('Epoch 9 PR 9D — P1 carryover regressions', () => {
     let zebraCount = 0;
     roads.group.traverse((obj) => {
       if (obj instanceof THREE.InstancedMesh) {
-        if (obj.name === 'road_stop_line') stopLineCount += obj.count;
-        if (obj.name === 'road_zebra') zebraCount += obj.count;
+        if (obj.name === 'road_white_markings') {
+          stopLineCount += (obj.userData.stopLineCount as number) ?? 0;
+          zebraCount += (obj.userData.zebraCount as number) ?? 0;
+        }
       }
     });
     expect(zebraCount).toBeGreaterThan(0);

@@ -105,7 +105,7 @@ function buildLod1Group(
   paintMesh.receiveShadow = true;
   lod1Group.add(paintMesh);
 
-  const glassMesh = new THREE.Mesh(proto.lod1.glass, assets.glassMat);
+  const glassMesh = new THREE.Mesh(proto.lod1.glass, assets.lod1GlassMat);
   lod1Group.add(glassMesh);
 
   const darkMesh = new THREE.Mesh(proto.lod1.dark, assets.lod1DarkMat);

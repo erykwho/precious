@@ -1224,36 +1224,55 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       dashMatricesBySector[s]!,
       'road_dash',
     );
-    addSectorInstanced(
-      () => {
-        const g = new THREE.PlaneGeometry(0.14, 1.0);
-        g.rotateX(-Math.PI / 2);
-        return g;
-      },
-      lib.roadLineWhite,
-      edgeLineMatricesBySector[s]!,
-      'road_edge',
-    );
-    addSectorInstanced(
-      () => {
-        const g = new THREE.PlaneGeometry(0.55, 2.4);
-        g.rotateX(-Math.PI / 2);
-        return g;
-      },
-      lib.roadLineWhite,
-      crosswalkMatricesBySector[s]!,
-      'road_zebra',
-    );
-    addSectorInstanced(
-      () => {
-        const g = new THREE.PlaneGeometry(3.4, 0.36);
-        g.rotateX(-Math.PI / 2);
-        return g;
-      },
-      lib.roadLineWhite,
-      stopLineMatricesBySector[s]!,
-      'road_stop_line',
-    );
+    const edgeList = edgeLineMatricesBySector[s]!;
+    const zebraList = crosswalkMatricesBySector[s]!;
+    const stopList = stopLineMatricesBySector[s]!;
+    const whiteTotal = edgeList.length + zebraList.length + stopList.length;
+    if (whiteTotal > 0) {
+      const unitWhiteGeo = new THREE.PlaneGeometry(1, 1);
+      unitWhiteGeo.rotateX(-Math.PI / 2);
+      const whiteInst = new THREE.InstancedMesh(unitWhiteGeo, lib.roadLineWhite, whiteTotal);
+      whiteInst.name = 'road_white_markings';
+      whiteInst.castShadow = false;
+      whiteInst.receiveShadow = true;
+      const edgeScale = new THREE.Matrix4().makeScale(0.14, 1, 1.0);
+      const zebraScale = new THREE.Matrix4().makeScale(0.55, 1, 2.4);
+      const stopScale = new THREE.Matrix4().makeScale(3.4, 1, 0.36);
+      const scaledMat = new THREE.Matrix4();
+      let cursor = 0;
+      for (let i = 0; i < edgeList.length; i += 1) {
+        scaledMat.multiplyMatrices(edgeList[i]!, edgeScale);
+        whiteInst.setMatrixAt(cursor, scaledMat);
+        tmpPt.setFromMatrixPosition(edgeList[i]!);
+        bounds.expandByPoint(tmpPt);
+        cursor += 1;
+      }
+      const zebraOffset = cursor;
+      for (let i = 0; i < zebraList.length; i += 1) {
+        scaledMat.multiplyMatrices(zebraList[i]!, zebraScale);
+        whiteInst.setMatrixAt(cursor, scaledMat);
+        tmpPt.setFromMatrixPosition(zebraList[i]!);
+        bounds.expandByPoint(tmpPt);
+        cursor += 1;
+      }
+      const stopLineOffset = cursor;
+      for (let i = 0; i < stopList.length; i += 1) {
+        scaledMat.multiplyMatrices(stopList[i]!, stopScale);
+        whiteInst.setMatrixAt(cursor, scaledMat);
+        tmpPt.setFromMatrixPosition(stopList[i]!);
+        bounds.expandByPoint(tmpPt);
+        cursor += 1;
+      }
+      whiteInst.instanceMatrix.needsUpdate = true;
+      whiteInst.userData = {
+        edgeCount: edgeList.length,
+        zebraOffset,
+        zebraCount: zebraList.length,
+        stopLineOffset,
+        stopLineCount: stopList.length,
+      };
+      sectorGroup.add(whiteInst);
+    }
     addSectorInstanced(
       () => new THREE.BoxGeometry(0.12, 0.1, 1.0),
       lib.ironDark,

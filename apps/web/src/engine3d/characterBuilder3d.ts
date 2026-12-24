@@ -174,14 +174,10 @@ function populateHeadGroup(
   skull.receiveShadow = true;
   head.add(skull);
 
-  // Expressive eyeballs seated inside recessed orbital sockets
+  // Expressive eyeballs seated inside recessed orbital sockets (merged pair: -1 draw call per LOD1 rig)
   const eyePos = getEyePositions(build);
-  const eyeGeo = assets.getEyeballGeo(lod);
-  const eyeL = new THREE.Mesh(eyeGeo, assets.eyeMat);
-  eyeL.position.copy(eyePos.left);
-  const eyeR = new THREE.Mesh(eyeGeo, assets.eyeMat);
-  eyeR.position.copy(eyePos.right);
-  head.add(eyeL, eyeR);
+  const eyesPair = new THREE.Mesh(assets.getEyesPairGeo(build, lod), assets.eyeMat);
+  head.add(eyesPair);
 
   // Upper eyelids (blink / sleep)
   const lidGeo = assets.getEyelidGeo();

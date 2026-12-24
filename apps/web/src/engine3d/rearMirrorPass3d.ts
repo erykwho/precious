@@ -84,6 +84,7 @@ export interface ExecuteRearMirrorParams {
   chunkCache: ReadonlyMap<string, CachedChunk3D>;
   trafficRigs: ReadonlyMap<string, { rig: VehicleRig3D }>;
   npcRigs?: ReadonlyMap<string, CharacterRig3D>;
+  horizonGroup?: THREE.Group | null;
 }
 
 const MIRROR_FAR_SQ = MIRROR_CAM_FAR_M * MIRROR_CAM_FAR_M;
@@ -101,7 +102,7 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
   updated: boolean;
   mirrorCalls: number;
 } {
-  const { state, renderer, scene, playerCarRig, carCockpitRig, chunkCache, trafficRigs, npcRigs } = params;
+  const { state, renderer, scene, playerCarRig, carCockpitRig, chunkCache, trafficRigs, npcRigs, horizonGroup } = params;
   if (!state.rt || !state.cam) {
     return { updated: false, mirrorCalls: 0 };
   }
@@ -124,6 +125,7 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
   const prevNeedsShadow = renderer.shadowMap.needsUpdate;
   const prevCarVis = playerCarRig.root.visible;
   const prevCockpitVis = carCockpitRig.root.visible;
+  const savedHorizonTreeVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
   const camX = state.cam.position.x;
   const camZ = state.cam.position.z;
 
@@ -137,6 +139,18 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
     renderer.shadowMap.needsUpdate = false;
     playerCarRig.root.visible = false;
     carCockpitRig.root.visible = false;
+    if (horizonGroup) {
+      for (let i = 0; i < horizonGroup.children.length; i += 1) {
+        const child = horizonGroup.children[i]!;
+        if (
+          child.visible &&
+          (child.name === 'HorizonDistantTrees' || child.name === 'HorizonFoothillTrees')
+        ) {
+          savedHorizonTreeVis.push({ obj: child, vis: child.visible });
+          child.visible = false;
+        }
+      }
+    }
 
     for (const entry of chunkCache.values()) {
       state.savedChunkVis.set(entry.key, entry.group.visible);
@@ -236,6 +250,10 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
       }
     }
     state.savedChunkVis.clear();
+    for (let i = savedHorizonTreeVis.length - 1; i >= 0; i -= 1) {
+      const s = savedHorizonTreeVis[i]!;
+      s.obj.visible = s.vis;
+    }
     playerCarRig.root.visible = prevCarVis;
     carCockpitRig.root.visible = prevCockpitVis;
     renderer.shadowMap.autoUpdate = prevAutoShadow;

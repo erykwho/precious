@@ -39,6 +39,15 @@ export interface SceneBreakdownEntry {
   uniqueMats: number;
 }
 
+export interface ShadowMapDiagInfo {
+  invocations: number;
+  lightsLen: number;
+  scopeNeedsUpdate: boolean;
+  scopeAutoUpdate: boolean;
+  callsDelta: number;
+  trisDelta: number;
+}
+
 export interface PerfDebugInfo {
   calls: number;
   mainCalls: number;
@@ -49,6 +58,7 @@ export interface PerfDebugInfo {
   shadowTris: number;
   mirrorTris: number;
   shadowUpdated: boolean;
+  shadowDiag?: ShadowMapDiagInfo;
   geometries: number;
   textures: number;
   programCount?: number;

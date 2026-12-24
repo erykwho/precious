@@ -1142,12 +1142,24 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     return t;
   };
 
-  // --- Layered satin-graphite interior PBR materials (lifted so roof shadow never crushes to #000) ---
+  // --- Layered satin-graphite interior PBR materials (subtle slate-blue dome fill replaces PointLight) ---
   const dashMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x343d4b, roughness: 0.68, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x343d4b,
+      emissive: new THREE.Color(0x131d2d),
+      emissiveIntensity: 0.14,
+      roughness: 0.68,
+      metalness: 0.1,
+    }),
   );
   const cowlMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x252c38, roughness: 0.78, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x252c38,
+      emissive: new THREE.Color(0x101724),
+      emissiveIntensity: 0.1,
+      roughness: 0.78,
+      metalness: 0.08,
+    }),
   );
   const stitchMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x6b7c93, roughness: 0.74, metalness: 0.12 }),
@@ -1186,20 +1198,32 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }),
   );
   const doorCardMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.72, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x2b3340,
+      emissive: new THREE.Color(0x111a28),
+      emissiveIntensity: 0.14,
+      roughness: 0.72,
+      metalness: 0.08,
+    }),
   );
   const leatherMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x282f3b, roughness: 0.52, metalness: 0.16 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x282f3b,
+      emissive: new THREE.Color(0x111927),
+      emissiveIntensity: 0.12,
+      roughness: 0.52,
+      metalness: 0.16,
+    }),
   );
   const seatMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x2d3644, roughness: 0.84, metalness: 0.03 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x2d3644,
+      emissive: new THREE.Color(0x101724),
+      emissiveIntensity: 0.14,
+      roughness: 0.84,
+      metalness: 0.03,
+    }),
   );
-  // Subtle non-shadow overhead dome bounce light synced to SkyMood + night cluster glow
-  // Positioned high/rear of the steering wheel so it NEVER blows out the driver's thumbs!
-  const interiorBounceLight = new THREE.PointLight(0xa8c4e4, 0.0, 3.6, 1.0);
-  interiorBounceLight.position.set(-0.04, 1.50, -0.08);
-  interiorBounceLight.castShadow = false;
-  cabinGroup.add(interiorBounceLight);
   const markerMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xdc2626,
@@ -1210,13 +1234,22 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const handSkinMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xcf9670,
+      emissive: new THREE.Color(0x281e18),
+      emissiveIntensity: 0.12,
       roughness: 0.86,
       metalness: 0.0,
       envMapIntensity: 0.26,
     }),
   );
   const handSleeveMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.3 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x1e3a5f,
+      emissive: new THREE.Color(0x0f1a29),
+      emissiveIntensity: 0.14,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+    }),
   );
   // Preserves PR 4A satin clearcoat tuning to avoid night streetlamp glare hotspots on hood
   const hoodMat = trackMat(
@@ -1751,7 +1784,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
-  const _portraitRightShoulder = new THREE.Vector3(-0.24, 0.66, 0.22);
+  const _portraitRightShoulder = new THREE.Vector3(-0.36, 0.50, -0.02);
   const _activeShoulder = new THREE.Vector3();
   const _forearmDir = new THREE.Vector3();
   const _elbowToWristDir = new THREE.Vector3();
@@ -1773,9 +1806,10 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     _activeShoulder.copy(portraitRight ? _portraitRightShoulder : arm.shoulderPos);
     _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
     if (portraitRight) {
-      // Route portrait right sleeve outboard-right so it clears P/v/^/>/hazard/lamp/horn with 0px overlap
-      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.5);
-      _armElbowPos.z += 0.14;
+      // Tuck portrait right forearm cleanly below the wheel rim (clears FM 98.7, right rail & mobile pedals)
+      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.44);
+      _armElbowPos.y -= 0.065;
+      _armElbowPos.z += 0.015;
     } else {
       _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.54);
       _armElbowPos.y -= 0.045;
@@ -1804,7 +1838,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
     const sleeveStart = wristSegLen * 0.92 - 0.008;
     const forearmLen = Math.max(0.06, forearmTotalLen - sleeveStart);
-    const rScale = portraitRight ? 0.034 / 0.041 : 1;
+    const rScale = portraitRight ? 0.030 / 0.041 : 1;
     arm.forearmMesh.position
       .copy(_armWristPos)
       .addScaledVector(_forearmDir, sleeveStart + forearmLen * 0.5);
@@ -1821,7 +1855,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     _upperQuat.setFromUnitVectors(unitUp, _shoulderToElbowDir);
     arm.upperMesh.position.copy(_armElbowPos).addScaledVector(_upperDir, upperLen * 0.5);
     arm.upperMesh.quaternion.copy(_upperQuat);
-    arm.upperMesh.scale.set(1, upperLen, 1);
+    arm.upperMesh.scale.set(rScale, upperLen, rScale);
 
     _expectedEnd.copy(_armWristPos).addScaledVector(_forearmDir, wristSegLen * 0.92);
     _sleeveTopEnd.copy(arm.forearmMesh.position).addScaledVector(_elbowToWristDir, forearmLen * 0.5);
@@ -2189,21 +2223,20 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     update(car, carFuel, carHealth, weatherKind, simTime, visible, opts) {
       root.visible = visible;
       if (!visible) {
-        interiorBounceLight.intensity = 0;
         return;
       }
 
       const lightsOn = Math.max(0, Math.min(1, opts?.lightsOnFactor ?? 0));
       const skyHorizonHex = opts?.skyHorizonHex ?? 0xbfdbfe;
-
-      // Subtle non-shadow dome bounce light synced to SkyMood + night cluster glow
-      if (lightsOn > 0.25) {
-        interiorBounceLight.color.setHex(0x88b2e0);
-        interiorBounceLight.intensity = 0.26 + lightsOn * 0.24;
-      } else {
-        interiorBounceLight.color.setHex(skyHorizonHex).lerp(new THREE.Color(0xdce8f8), 0.55);
-        interiorBounceLight.intensity = 0.22;
-      }
+      // Subtle dome/cluster emissive fill keeps dashboard, wheel & hands crisp at night with ZERO PointLight
+      const domeFill = lightsOn > 0.25 ? 0.22 + lightsOn * 0.22 : 0.14;
+      dashMat.emissiveIntensity = domeFill;
+      cowlMat.emissiveIntensity = domeFill * 0.72;
+      doorCardMat.emissiveIntensity = domeFill;
+      leatherMat.emissiveIntensity = domeFill * 0.85;
+      seatMat.emissiveIntensity = domeFill;
+      handSkinMat.emissiveIntensity = lightsOn > 0.25 ? 0.18 + lightsOn * 0.12 : 0.1;
+      handSleeveMat.emissiveIntensity = lightsOn > 0.25 ? 0.2 + lightsOn * 0.14 : 0.12;
 
       // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
       steeringWheel.rotation.x = car.steeringAngle * 4.4;

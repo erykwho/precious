@@ -173,8 +173,10 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
             inst.getMatrixAt(i, m);
             dashPts.push(new THREE.Vector3().setFromMatrixPosition(m));
           }
-        } else if (inst.name === 'road_zebra') {
-          for (let i = 0; i < inst.count; i += 1) {
+        } else if (inst.name === 'road_white_markings') {
+          const zStart = (inst.userData.zebraOffset as number) ?? 0;
+          const zCount = (inst.userData.zebraCount as number) ?? 0;
+          for (let i = zStart; i < zStart + zCount; i += 1) {
             inst.getMatrixAt(i, m);
             zPts.push(new THREE.Vector3().setFromMatrixPosition(m));
           }

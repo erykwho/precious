@@ -160,10 +160,12 @@ export function buildChunkBuildings3D(
       );
 
     const root = new THREE.Group();
+    root.name = 'BuildingDynamic';
     const roofGroup = new THREE.Group();
     roofGroup.userData.ceilingY = ceilingY;
     roofGroup.userData.roofMinY = roofMinY;
     const interiorGroup = new THREE.Group();
+    interiorGroup.name = 'BuildingInterior';
     // Closed neighbor buildings hide interior furniture until entered or cutaway in Isometric view.
     interiorGroup.visible = false;
 
@@ -279,16 +281,18 @@ export function buildChunkBuildings3D(
       const metaRef = useChunkPool ? chunkWindowNightMeta : windowNightMeta;
       let mat = mapRef.get(k);
       if (!mat) {
-        mat = new THREE.MeshStandardMaterial({
-          color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
-          emissive: warmBucket === 1 ? 0xffe2a8 : 0xffca6e,
-          emissiveIntensity: 0.04,
-          roughness: 0.08,
-          metalness: 0.32,
-          envMapIntensity: 1.35,
-          transparent: true,
-          opacity: isCommercialStorefront ? 0.46 : 0.62,
-        });
+        mat = useChunkPool
+          ? lib.getWindowGlassMaterial(isCommercialStorefront, litAtNight, warmBucket)
+          : new THREE.MeshStandardMaterial({
+              color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
+              emissive: warmBucket === 1 ? 0xffe2a8 : 0xffca6e,
+              emissiveIntensity: 0.04,
+              roughness: 0.08,
+              metalness: 0.32,
+              envMapIntensity: 1.35,
+              transparent: true,
+              opacity: isCommercialStorefront ? 0.46 : 0.62,
+            });
         mapRef.set(k, mat);
         if (!useChunkPool) {
           windowGlassMats.push(mat);
@@ -527,7 +531,7 @@ export function buildChunkBuildings3D(
           isCommercialStorefront,
           litAtNight,
           warmBucket,
-          batchGlass && !isExteriorSouthOrEast,
+          batchGlass && !(canEnterBuilding && isExteriorSouthOrEast),
         );
 
         const winCenterY = FLOOR_Y + winBot + winH * 0.5;
@@ -925,6 +929,7 @@ export function buildChunkBuildings3D(
     root.add(interiorGroup);
 
     const ceilingGroup = new THREE.Group();
+    ceilingGroup.name = 'BuildingCeiling';
     ceilingGroup.visible = false;
     ceilingGroup.layers.set(DETAIL_RENDER_LAYER);
 

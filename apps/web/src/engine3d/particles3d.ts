@@ -237,8 +237,10 @@ varying vec4 vColorAlpha;
 
 void main() {
   vUv = uv;
-  vColorAlpha = aColorAlpha;
-  if (aPosSize.w <= 0.001 || aColorAlpha.a <= 0.002) {
+  float camDist = length(cameraPosition - aPosSize.xyz);
+  float nearFade = smoothstep(1.3, 3.6, camDist);
+  vColorAlpha = vec4(aColorAlpha.rgb, aColorAlpha.a * nearFade);
+  if (aPosSize.w <= 0.001 || vColorAlpha.a <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
