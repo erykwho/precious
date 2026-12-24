@@ -190,6 +190,46 @@ export function applyDirectionalZoneDamage(
   }
 }
 
+export function cloneCarDamageZones(zones: Readonly<CarDamageZones>): CarDamageZones {
+  return {
+    front: zones.front,
+    rear: zones.rear,
+    left: zones.left,
+    right: zones.right,
+    engine: zones.engine,
+    windshield: zones.windshield,
+  };
+}
+
+/**
+ * Distributes continuous mechanical driving wear across directional damage zones so
+ * subsequent crashes calling `computeZoneWeightedHealth` never erase prior driving wear.
+ * Weighted multipliers satisfy: 0.30*1.4 + 0.20*1.0 + 0.14*0.9 + 0.14*0.9 + 0.10*0.5 + 0.12*0.65 === 1.0.
+ */
+export function distributeWearAcrossZones(zones: CarDamageZones, wearAmount: number): void {
+  const w = Number.isFinite(wearAmount) && wearAmount > 0 ? wearAmount : 0;
+  if (w <= 0) return;
+  zones.engine = clampCarHealth(Math.round((zones.engine - w * 1.4) * 1000) / 1000);
+  zones.front = clampCarHealth(Math.round((zones.front - w * 1.0) * 1000) / 1000);
+  zones.left = clampCarHealth(Math.round((zones.left - w * 0.9) * 1000) / 1000);
+  zones.right = clampCarHealth(Math.round((zones.right - w * 0.9) * 1000) / 1000);
+  zones.rear = clampCarHealth(Math.round((zones.rear - w * 0.5) * 1000) / 1000);
+  zones.windshield = clampCarHealth(Math.round((zones.windshield - w * 0.65) * 1000) / 1000);
+}
+
+/**
+ * Deterministic lamp breakage telemetry [left, right] derived from front/rear zone integrity.
+ */
+export function computeLightDamageFromZones(zones: Readonly<CarDamageZones>): {
+  headlights: [boolean, boolean];
+  taillights: [boolean, boolean];
+} {
+  return {
+    headlights: [zones.front < 55, zones.front < 35],
+    taillights: [zones.rear < 55, zones.rear < 35],
+  };
+}
+
 /**
  * Returns deterministic lateral steering alignment pull (radians) when left/right
  * suspension zones are unevenly damaged.

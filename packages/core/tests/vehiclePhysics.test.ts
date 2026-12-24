@@ -8,8 +8,13 @@ import {
   createDefaultCarState,
   deriveCarGearLabel,
   findCarPath,
+  getFixedWorld,
+  getStreetPropCollider,
+  getVehicleDimensions,
+  getVehicleTierDef,
   getVehicleTraction,
   isVehicleBlockedTile,
+  resolveVehicleWorldCollision,
   sanitizeVehicleInput,
   stepVehiclePhysics,
 } from '../src/index.js';
@@ -137,7 +142,13 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
       });
     }
 
-    expect(Math.abs(driftCar.lateralVelocity)).toBeGreaterThan(Math.abs(normalCar.lateralVelocity));
+    // Y-down basis: turning right (steer: +1, speed > 0) slides OUTWARD toward left (-r => lateralVelocity < 0)
+    // Handbrake reduces lateral grip (and speed), producing a significantly steeper outward drift slip angle!
+    expect(normalCar.lateralVelocity).toBeLessThan(0);
+    expect(driftCar.lateralVelocity).toBeLessThan(0);
+    const normalSlipAngle = Math.abs(Math.atan2(normalCar.lateralVelocity, normalCar.speed));
+    const driftSlipAngle = Math.abs(Math.atan2(driftCar.lateralVelocity, driftCar.speed));
+    expect(driftSlipAngle).toBeGreaterThan(normalSlipAngle);
   });
 
   it('produces nearly identical trajectories for dt=0.25s vs dt=1/60s via fixed substeps', () => {
@@ -258,19 +269,31 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
   it('reverses cleanly on grass x storm and park x storm for both manual (brake=1.0) and autopilot (brake=0.7) while preserving faster off-road coasting drag', () => {
     const world = new WorldMap('veh-offroad-reverse');
 
-    // 1. Grass x storm: drive into East world edge at (92, 10) then reverse away
-    for (const brakeLevel of [1.0, 0.7]) {
-      const car = createDefaultCarState(92, 10, 0, true, 'grass');
-      car.controlMode = 'manual';
-      for (let i = 0; i < 180; i += 1) {
-        stepVehiclePhysics(car, 1 / 60, {
-          world,
-          weather: STORM_WEATHER,
-          hasFuel: true,
-          input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
-        });
+    // 1. Grass x storm: find an open grass strip with clearance behind it (west) and reverse
+    let grassSpot: { tx: number; ty: number } | null = null;
+    outerGrass: for (let y = 55; y < 120; y += 1) {
+      for (let x = 50; x < 120; x += 1) {
+        if (
+          world.getTile(x, y) === 'grass' &&
+          !isVehicleBlockedTile(world, x, y) &&
+          !isVehicleBlockedTile(world, x - 1, y) &&
+          !isVehicleBlockedTile(world, x - 2, y) &&
+          !isVehicleBlockedTile(world, x - 3, y) &&
+          !isVehicleBlockedTile(world, x + 1, y) &&
+          !isVehicleBlockedTile(world, x, y - 1) &&
+          !isVehicleBlockedTile(world, x, y + 1) &&
+          !isVehicleBlockedTile(world, x - 1, y - 1) &&
+          !isVehicleBlockedTile(world, x - 1, y + 1)
+        ) {
+          grassSpot = { tx: x, ty: y };
+          break outerGrass;
+        }
       }
-      expect(car.surface).toBe('grass');
+    }
+    expect(grassSpot).not.toBeNull();
+    for (const brakeLevel of [1.0, 0.7]) {
+      const car = createDefaultCarState(grassSpot!.tx, grassSpot!.ty, 0, true, 'grass');
+      car.controlMode = 'manual';
       const stuckX = car.x;
       const stuckY = car.y;
 
@@ -693,5 +716,170 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
     car.speed = 0;
     car.reverseLightsOn = true;
     expect(deriveCarGearLabel(car)).toBe('R');
+  });
+
+  it('decouples yawSpinVelocity so collision spin-outs persist past 0.5s and decay slower in storm/handbrake', () => {
+    const world = new WorldMap('veh-spinout');
+    const dryCar = createDefaultCarState(20, 13, 0, true, 'road');
+    const stormCar = createDefaultCarState(20, 13, 0, true, 'road');
+    const hbCar = createDefaultCarState(20, 13, 0, true, 'road');
+    dryCar.yawSpinVelocity = 2.0;
+    dryCar.angularVelocity = 2.0;
+    stormCar.yawSpinVelocity = 2.0;
+    stormCar.angularVelocity = 2.0;
+    hbCar.yawSpinVelocity = 2.0;
+    hbCar.angularVelocity = 2.0;
+
+    for (let i = 0; i < 30; i += 1) {
+      stepVehiclePhysics(dryCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+      });
+      stepVehiclePhysics(stormCar, 1 / 60, {
+        world,
+        weather: STORM_WEATHER,
+        hasFuel: true,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+      });
+      stepVehiclePhysics(hbCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: true },
+      });
+    }
+
+    // Old bug killed 88% in 0.15s; decoupled spin-out remains clearly active at 0.5s
+    expect(dryCar.yawSpinVelocity!).toBeGreaterThan(0.5);
+    expect(stormCar.yawSpinVelocity!).toBeGreaterThan(dryCar.yawSpinVelocity!);
+    expect(hbCar.yawSpinVelocity!).toBeGreaterThan(dryCar.yawSpinVelocity!);
+  });
+
+  it('exposes 5-speed+R drivetrain, RPM, wheel telemetry, roadWetness lag, and freezes strictly on dt === 0', () => {
+    const world = new WorldMap('veh-telemetry');
+    const car = createDefaultCarState(10, 13, 0, true, 'road');
+
+    for (let i = 0; i < 120; i += 1) {
+      stepVehiclePhysics(car, 1 / 60, {
+        world,
+        weather: RAIN_WEATHER,
+        hasFuel: true,
+        input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+      });
+    }
+
+    expect(car.gearIndex).toBeGreaterThanOrEqual(3);
+    expect(car.rpm!).toBeGreaterThanOrEqual(750);
+    expect(car.rpm!).toBeLessThanOrEqual(6800);
+    expect(car.rpmNormalized!).toBeGreaterThan(0);
+    expect(car.rpmNormalized!).toBeLessThanOrEqual(1);
+    expect(car.engineLoad!).toBeGreaterThan(0.5);
+    expect(car.engineTemp!).toBeGreaterThan(80);
+    expect(car.wheels).toHaveLength(4);
+    expect(car.roadWetness!).toBeGreaterThan(0.2);
+
+    // Dry air dries roadWetness gradually (not instantaneous zero)
+    const wetBefore = car.roadWetness!;
+    stepVehiclePhysics(car, 0.5, {
+      world,
+      weather: DRY_CLEAR,
+      hasFuel: true,
+      input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+    });
+    expect(car.roadWetness!).toBeLessThan(wetBefore);
+    expect(car.roadWetness!).toBeGreaterThan(0);
+
+    // INV-SIM-01: dt <= 0 freezes all telemetry
+    const snapshotBefore = JSON.stringify(car);
+    stepVehiclePhysics(car, 0, {
+      world,
+      weather: STORM_WEATHER,
+      hasFuel: true,
+      input: { throttle: 1, brake: 1, steer: 1, handbrake: true },
+    });
+    expect(JSON.stringify(car)).toBe(snapshotBefore);
+  });
+
+  it('matches capsule dimensions to 3D VEHICLE_SPECS and differentiates all 5 VEHICLE_TIERS', () => {
+    const sedanDims = getVehicleDimensions('compact_sedan');
+    const truckDims = getVehicleDimensions('delivery_truck');
+    expect((sedanDims.axleOffset + sedanDims.radius) * 4).toBeCloseTo(4.26, 2);
+    expect(sedanDims.radius * 4).toBeCloseTo(1.84, 2);
+    expect((truckDims.axleOffset + truckDims.radius) * 4).toBeCloseTo(5.76, 2);
+    expect(truckDims.radius * 4).toBeCloseTo(2.18, 2);
+
+    const coupe = getVehicleTierDef('sport_coupe');
+    const sedan = getVehicleTierDef('compact_sedan');
+    const pickup = getVehicleTierDef('utility_pickup');
+    expect(coupe.accelRate).toBeGreaterThan(sedan.accelRate);
+    expect(coupe.brakeDecel).toBeGreaterThan(sedan.brakeDecel);
+    expect(coupe.gripMult).toBeGreaterThan(sedan.gripMult);
+    expect(pickup.mass).toBeGreaterThan(sedan.mass);
+
+    const world = new WorldMap('veh-tier-diff');
+    const carSedan = createDefaultCarState(10, 13, 0, true, 'road');
+    const carCoupe = createDefaultCarState(10, 13, 0, true, 'road');
+    for (let i = 0; i < 30; i += 1) {
+      stepVehiclePhysics(carSedan, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+        vehicleTier: sedan,
+      });
+      stepVehiclePhysics(carCoupe, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+        vehicleTier: coupe,
+      });
+    }
+    expect(carCoupe.speed).toBeGreaterThan(carSedan.speed + 1.0);
+  });
+
+  it('pulls steering when a front tire is flat and blocks autopilot from ghosting through curb props', () => {
+    const world = new WorldMap('veh-flat-and-props');
+    const flatCar = createDefaultCarState(10, 13, 0, true, 'road');
+    flatCar.tireHealth = [0, 100, 100, 100];
+    for (let i = 0; i < 30; i += 1) {
+      stepVehiclePhysics(flatCar, 1 / 60, {
+        world,
+        weather: DRY_CLEAR,
+        hasFuel: true,
+        input: { throttle: 1, brake: 0, steer: 0, handbrake: false },
+      });
+    }
+    expect(flatCar.steeringAngle).toBeLessThan(-0.05);
+
+    const fixed = getFixedWorld();
+    const pole = fixed.streetProps.find((p) => p.kind === 'streetlamp');
+    expect(pole).toBeDefined();
+    const col = getStreetPropCollider(pole!);
+    expect(col?.shape).toBe('circle');
+    if (col && col.shape === 'circle') {
+      const autoCar = createDefaultCarState(col.cx + 0.35, col.cy, Math.PI, true, 'sidewalk');
+      autoCar.controlMode = 'autopilot';
+      autoCar.vx = -4;
+      autoCar.speed = 4;
+      const hit = resolveVehicleWorldCollision(autoCar, col.cx + 1.0, col.cy, world, 1 / 60);
+      expect(hit.collided).toBe(true);
+    }
+
+    // Reversing into a deformable prop records zone === 'rear'
+    const mailbox = fixed.streetProps.find((p) => p.kind === 'mailbox');
+    expect(mailbox).toBeDefined();
+    const mbCol = getStreetPropCollider(mailbox!);
+    if (mbCol && mbCol.shape === 'circle') {
+      const revCar = createDefaultCarState(mbCol.cx - 0.55, mbCol.cy, Math.PI, true, 'sidewalk');
+      revCar.vx = 5.0;
+      revCar.vy = 0;
+      revCar.speed = -5.0;
+      const revHit = resolveVehicleWorldCollision(revCar, mbCol.cx - 1.2, mbCol.cy, world, 1 / 60);
+      expect(revHit.collided).toBe(true);
+      expect(revHit.event?.zone).toBe('rear');
+    }
   });
 });

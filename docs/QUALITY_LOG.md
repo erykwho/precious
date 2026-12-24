@@ -40,7 +40,8 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 2 — Pós-Correção** | `main` @ `f4068fc` (PR #88, #89, #90) | 5.9 | 5.1 | 3.5 | 3.4 | 4.9 | 6.0 | 4.0 | 3.0 | 5.6 | 7.2 | **4.9** | **EPOCH_2_PASS** *(VETO geral)* |
 | **Época 3 — Pós-Correção** | `main` @ `a45f8b0` (PR #91, #92) | 5.9 | 6.1 | 6.4 | 3.5 | 5.0 | 6.0 | 3.8 | 3.4 | 4.7 | 7.4 | **5.2** | **EPOCH_3_PASS** *(VETO geral)* |
 | **Época 4 — Pós-Correção** | `main` @ `539314a` (PR #93, #94) | 6.1 | 6.2 | 7.1 | 6.1 | 5.1 | 6.1 | 3.6 | 3.6 | 4.5 | 7.6 | **5.6** | **EPOCH_4_PASS** *(VETO geral)* |
-| **Época 5 — Em andamento** | PR 5A+ (`main` pós-`539314a`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
+| **Época 5 — Pós-Correção** | `main` @ `5b89d1b` (PR #95, #96) | 6.1 | 6.1 | 7.3 | 6.5 | 5.1 | 6.3 | 7.4 | 3.8 | 5.4 | 7.8 | **6.2** | **EPOCH_5_PASS** *(VETO geral)* |
+| **Época 6 — Em andamento** | PR 6A+ (`main` pós-`5b89d1b`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
 
 ---
 
@@ -414,8 +415,67 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 ---
 
-## 8. Época 5 — Em andamento (UI/UX Editorial, Tipografia Comercial & Mobile Zero-Overlap)
+## 8. Época 5 — Pós-Correção (`main` @ `5b89d1b`, PR #95 + PR #96)
 
-- **Foco principal da Época 5:** atacar o menor pilar atual (**UI/UX Editorial e Apresentação Comercial `3.6 / 10`**), eliminando todas as sobreposições/clippings, alvos `< 44px` e bugs funcionais antes de elevar identidade tipográfica/visual comercial.
-- **PR 5A (`fix/epoch5-ui-zero-overlap-touch-gestures`):** coluna unificada `.hud-left-rail`, `OnboardingCard` `z-index: 42`, `MiniMap ×` fora do card, `ContextActionBar` wrap mobile, eliminação de `scale(0.985)` nos keyframes e `>= 44×44px` em 100% dos controles táteis, gestos reais de 2 dedos (`gestureMath.ts`), correção de `"Continuar Vida"` fantasma, cache `WorldMapModal`, cockpit mobile/velocímetro instantâneo/recuo 1P externo, guardas contextuais em `packages/core` e backfill de `changelogData.ts` (`3.0.0 → 3.5.0`).
-- **PR 5B (planejado):** design tokens editoriais `:root`, fontes offline-first `.woff2` precacheadas no PWA, kit de ícones SVG inline em substituição aos emojis OS e menu principal cinematográfico sem card sobre *Vila Aurora* ao pôr do sol.
+- **Veredito da Época 5:** **`EPOCH_5_PASS`** *(PR #95 `84f4216` e PR #96 `5b89d1b` transformaram a identidade visual e zeraram o pior gargalo da Época 4: **UI/UX Editorial saltou `3.6 → 7.4` (`+3.8`)**, com `overlaps: []`, `smallTouchCount: 0`, `3/3` qualidade `44px`, `3/3` modo `44px`, `36/36` `.dev-panel >= 44×44px`, `5/5` pedais `>= 48px`, 3 fontes variáveis `.woff2` offline carregadas HTTP `200`/`304`, menu cinematográfico sem moldura sobre *Vila Aurora* ao entardecer, ícones SVG monocromáticos com `0` emojis na UI ao vivo, `APP_VERSION = '3.6.0'` com backfill `3.6.0 → 3.0.0`, forro preto do cockpit mobile cortado pela metade (`28.3% → 16.7%`, sightline `+71%`), faróis automáticos acesos na tempestade noturna, pausa congelando `0.0%`, bloqueio estrito da isométrica no carro **`PASS`** e **`0` erros/warnings/pageerrors/falhas de rede** nas 6 suítes + `d01_true`.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética: `61.8 / 10 = 6.18` → **`6.2 / 10.0`**, **`+0.58`** vs Época 4 Pós-Correção `5.60` [`5.6`] e **`+2.52`** vs Época 1 Baseline `3.66` [`3.7`] — ainda **`2.8` pontos abaixo** do gate `>= 9.0 / 10.0`, com Física/Colisão estacionada em `5.1`, Mundo 3D `6.1`, Humanos `6.1`, Cockpit `6.5`, Áudio não auditado ao vivo e 60 FPS em GPU real não comprovado.)*
+- **Data da auditoria:** `2026-12-24`
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch5_after/` (**27 PNGs** inspecionados via `view_file`: `18` desktop + `9` mobile; JSONs `metrics_menu_fonts.json`, `metrics_d01_true.json`, `metrics_desktop_hud_1.json`, `metrics_desktop_modals.json`, `metrics_cockpit_col.json`, `metrics_night_pause_reload.json`, `metrics_mobile_1.json`, `metrics_mobile_cockpit.json`).
+- **PRs entregues na Época 5:**
+  - **PR #95 (`84f4216`, `fix/epoch5-ui-zero-overlap-touch-gestures`):** coluna unificada `.hud-left-rail`, `OnboardingCard` `z-index: 42`, `MiniMap ×` externo ao card, wrap mobile na `ContextActionBar`, `>= 44×44px` em 100% dos controles táteis, `gestureMath.ts` (pinch/twist/tilt), cockpit mobile elevado + sync de velocímetro/marcha, recuo 1P externo, guardas contextuais e backfill inicial do `changelogData.ts`.
+  - **PR #96 (`5b89d1b`, `feat/epoch5-editorial-ui-menu-changelog`):** tokens editoriais obsidiana-espresso/âmbar, 3 fontes variáveis offline-first (`Fraunces`, `Plus Jakarta Sans`, `JetBrains Mono`), kit SVG `icons.tsx`, menu sem moldura sobre *Vila Aurora* golden-hour (`menuShowcase.ts`) e `APP_VERSION = '3.6.0'`.
+
+### 8.1 Resposta Obrigatória — Página da Steam
+
+> *"Se isso estivesse na página da Steam hoje, pareceria um jogo indie comercial ou um projeto amador?"*
+>
+> **Pela primeira vez desde a Época 1, as telas de UI/Modais (`e5a_m06_settings_modal.png`, `e5a_m06b_career_hub.png`, `e5a_d08e_inventory_or_shop.png`, `e5a_d08d_world_map_modal.png`, `e5a_d01b_changelog_modal.png`), o menu sem moldura (`e5a_d01_main_menu_empty_TRUE.png`, `e5a_m01_main_menu_empty.png`) e o carro sob tempestade noturna (`e5a_d14_night_storm_car_3p.png`) realmente parecem um jogo indie comercial de bom gosto!**
+>
+> **Ainda pediria reembolso na Steam hoje por causa do contraste entre essa UI e o mundo/física/cockpit abaixo dela:** `55% HP` continua sem amassado/risco externo (`d21`), picape bordô cruza eternamente a faixa de pedestre (`d14`, `d16a`, `d22`), tráfego bate de frente no para-choque estacionado (`d02b`, `m03`), save fantasma em `persistEngine()` (`d01`), `VirtualJoystick` cobrindo `"Abrir Porta"` no mobile `1ª P.` (`m05`), pulsos marrons desconectados das mangas no cockpit (`d19`, `m09`), vazamento verde no telhado de *Serra Verde* (`d04`) e blur gaussiano sobre todo o HUD durante trauma de batida (`m09b`).
+
+### 8.2 Tabela Comparativa E1 Base → E1 After → E2 After → E3 After → E4 After → E5 After
+
+| # | Dimensão | E1 Base | E1 After | E2 After | E3 After | E4 After | E5 After | Delta (E4→E5) | Evidência ao Vivo (`5b89d1b` / `v3.6.0`) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 1.8 | 5.6 | 5.9 | 5.9 | 6.1 | **6.1** | `0.0` | Mangas 1P azul-marinho e mãos nítidas (`m05`), retrato↔avatar OK. Pendentes: pulsos marrons flutuantes desconectados das mangas no cockpit (`d19`, `m09`), guarda-chuva horizontal (`d14`, `d16a`), olhos boneco (`m02`). |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 2.5 | 2.5 | 5.1 | 6.1 | 6.2 | **6.1** | `-0.1` | *Vila Aurora* e placas `MERCADO`/`CENTRO CÍVICO`/`Av. Aurora` ótimos (`d01_TRUE`, `d02`, `d21b`, `m09`). **Regressão capturada em `d04` (*Serra Verde*):** listras verdes atravessando telhado de ardósia + abrigo `ÔNIBUS` enterrado no beiral; pontas retas de asfalto, laje branca do posto (`d21b`), árvores facetadas. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 2.8 | 3.1 | 3.5 | 6.4 | 7.1 | **7.3** | `+0.2` | Faróis automáticos acesos na tempestade noturna, asfalto molhado nítido, lanternas rubi-carmesim, pausa `0.0%` (`d14`, `d16a` === `d16b`). Pendentes: neblina oliva-marrom no pôr do sol do menu (`d01_TRUE`, `m01`), mancha âmbar no para-brisa (`d19`), blur no HUD em batida (`m09b`). |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 3.0 | 3.1 | 3.4 | 3.5 | 6.1 | **6.5** | `+0.4` | **Mobile headliner reduzido pela metade:** `28.3% → 16.7%`, faixas escuras `27.1% → 13.5%`, sightline `19.2% → 32.9%` (`+71%`, `m09`); velocímetro/marcha `D 23` vs `20 km/h` (`d19`); bloqueio estrito da Iso no carro **`PASS`**. Pendentes: pulsos soltos (`d19`, `m09`), `m05` de frente para porta (`0.7m`), retrovisor estático, infotainment cortado (`m09`). |
+| 5 | **Física, Direção e Colisão de Veículos** | 4.2 | 4.2 | 4.9 | 5.0 | 5.1 | **5.1** | `0.0` | Colisão contra prédio, `Desgastado (55%)`, `Multas $105`, `1 ferimento`, `Sangramento` (`d19`, `d21`, `m09b`). Pendentes: zero dano externo visível em `55% HP` (`d21`), picape bordô na faixa (`d14`, `d16a`, `d22`), tráfego nose-to-nose no carro estacionado (`d02b`, `m03`), sedã branco parado na faixa (`d14`). |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 5.5 | 5.9 | 6.0 | 6.0 | 6.1 | **6.3** | `+0.2` | `"Entrar no Carro"` supera `"Porta-Malas"` (`d03`), zero cortinas ao ar livre em *Serra Verde* (`d04`), `CareerHubModal` (`m06b`), populações `260`/`420`/`300`, save/reload `3273B` (`d22`). **Novo `P1`:** `persistEngine()` sem guarda grava save fantasma em `beforeunload`/`visibilitychange`/`StrictMode` (`d01`). |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 3.8 | 3.9 | 4.0 | 3.8 | 3.6 | **7.4** | `+3.8` | **Salto transformador:** tokens obsidiana/âmbar, 3 `.woff2` HTTP `200`/`304`, SVGs (`0` emojis ao vivo), menu sem moldura, `v3.6.0`, `overlaps: []`, `smallTouchCount: 0`, `3/3` quality `44px`, `3/3` mode `44px`, `36/36` dev `>= 44px`, `5/5` pedais `>= 48px`. Deduções: **`m05` `VirtualJoystick` sobre `"Abrir Porta"`**, contraste em `d21b`/footer, blur em `m09b`, `"Você"` cortado (`d08d`), `8` emojis históricos no changelog `v3.0.0–v0.7.0`. |
+| 8 | **Áudio e Game Feel** | 3.0 | 3.0 | 3.0 | 3.4 | 3.6 | **3.8** | `+0.2` | *(`--mute-audio` — não auditado ao vivo.)* Melhor resposta tátil (`48–52px`, feedback âmbar, cluster/multas/trauma — penalizado pelo blur sobre HUD em `m09b`). |
+| 9 | **Performance e Estabilidade** | 4.5 | 5.0 | 5.6 | 4.7 | 4.5 | **5.4** | `+0.9` | **`0` console errors / warnings / pageerrors / failed requests**, `contextLost: false`, `.woff2` `200`/`304`, pausa `0.0%`, save/reload `PASS`. SwiftShader (`load 3.3–4.0`): Desktop Iso **`med 200.05ms` (`5.00 FPS`)**, Mobile Iso **`med 216.65ms` (`4.62 FPS`)**. Contexto duplo travou `task-36`; GPU real 60 FPS não comprovado. |
+| 10 | **Saúde Arquitetural e Cobertura** | 5.5 | 5.9 | 7.2 | 7.4 | 7.6 | **7.8** | `+0.2` | PR #95 (`gestureMath.ts`, `cameraController.ts`, guardas contextuais) + PR #96 (`fonts.css`, `menuShowcase.ts`, `icons.tsx`, `changelogData.ts` `v3.6.0`). Dívida: monolitos (`ThreeWorldRenderer.ts`, `styles.css`, `App.tsx`, `engine.ts`) e `persistEngine()` sem guarda. |
+
+**Média aritmética:** `61.8 / 10 = 6.18` → **`6.2 / 10.0`** *(E1 Base `3.7` → E1 After `4.2` → E2 After `4.9` → E3 After `5.2` → E4 After `5.6` → **E5 After `6.2`**; **Delta E4→E5: `+0.58`**).*
+
+### 8.3 Checklist PR #95, PR #96 & `v3.6.0` Verificado ao Vivo
+
+- **PR #96 — Menu sem moldura golden-hour + 3 fontes `.woff2` HTTP `200`/`304` + `0` emojis ao vivo:** **PASS** *(ressalva: neblina oliva-marrom no horizonte e `8` emojis históricos em `v3.0.0–v0.7.0`)*.
+- **PR #96 — Selo `v3.6.0` em `MainMenu`/`SettingsModal` e `ChangelogModal` (`51` entradas `3.6.0 → 0.1.0`):** **PASS**.
+- **PR #95/#96 — Sem `"Continuar Vida"` fantasma em `localStorage` vazio:** **PARCIAL (`P1`)** — carga única limpa (`d01_TRUE`, `m01`) OK, mas `persistEngine()` sem guarda em `beforeunload`/`visibilitychange`/`StrictMode` grava save fantasma (`d01`).
+- **PR #95 — `overlaps: []`, `smallTouchCount: 0`, `Multas $105` `44px`, `MiniMap ×` externo, `Trancar Porta` `229 <= 390`, `quality 3/3 = 44px`, `mode 3/3 = 44px`, `dev 36/36 >= 44px`, `pedals 5/5 >= 48px`:** **PASS**.
+- **PR #95 — Cockpit mobile headliner `28.3% → 16.7%`, faixas escuras `27.1% → 13.5%`, sightline `19.2% → 32.9%`:** **PASS** *(dívida: pulsos marrons desconectados em `d19`/`m09`)*.
+- **PR #95 — Mobile `1ª P.` externo:** **FAIL (`P1`)** — `VirtualJoystick` cobre `"Abrir Porta"` e mão esquerda; jogador ainda nasce diante da porta (`0.7m`).
+- **Core — Bloqueio estrito da isométrica no carro, pausa `INV-SIM-01` (`0.0%` diff, `d16a` === `d16b`), save/reload (`len=3273`):** **PASS**.
+- **Console / Warnings / Rede (`27` PNGs):** **PASS** — `0` `pageerrors`, `0` `console.error`, `0` `console.warning`, `0` `failed_requests`, `contextLost: false`.
+
+### 8.4 Top 8 Defeitos Remanescentes (Direcionando a Época 6)
+
+1. **`[P0]` Física, IA de tráfego & zero dano externo (`5.1 / 10`):** `55% HP` sem amassado/risco/queda de para-choque (`d21`), picape bordô na faixa/cruzamento (`d14`, `d16a`, `d22`), tráfego batendo de frente no carro estacionado (`d02b`, `m03`), sedã branco parado na faixa (`d14`).
+2. **`[P1]` Mobile `1ª P.` `VirtualJoystick` sobre `"Abrir Porta"` & spawn diante da porta (`m05`).**
+3. **`[P1]` Cockpit com pulsos marrons desconectados das mangas, mancha âmbar no para-brisa, trinca branca cartunesca, retrovisor estático & infotainment cortado (`d19`, `m09`).**
+4. **`[P1]` `persistEngine()` grava save fantasma em `beforeunload`/`visibilitychange`/`StrictMode` (`App.tsx`).**
+5. **`[P1]` *Serra Verde* telhado com listras verdes + abrigo `ÔNIBUS` enterrado no beiral (`d04`), laje branca do posto (`d21b`), neblina oliva-marrom no menu (`d01_TRUE`, `m01`), árvores facetadas & pontas retas de asfalto.**
+6. **`[P1]` Contraste de `"Entrar no Carro"` sobre teto branco (`d21b`), blur gaussiano sobre o HUD em trauma (`m09b`) e rodapé do menu com baixo contraste (`d01_TRUE`, `m01`).**
+7. **`[P2]` `8` emojis históricos no changelog (`v3.0.0–v0.7.0`), `"Você"` cortado no `WorldMap` (`d08d`), espaçamento `Novidades`/`v3.6.0` (`d01b`), fantasma `Iso V` atrás do onboarding (`d02c`/`m02b`).**
+8. **`[P2]` Guarda-chuva horizontal (`d14`, `d16a`), áudio não auditado (`--mute-audio`), 60 FPS em GPU real não comprovado e monolitos remanescentes.**
+
+---
+
+## 9. Época 6 — Em andamento (Física Veicular, Tráfego & Dano Visual)
+
+- **Foco principal da Época 6:** atacar o menor pilar técnico/jogável atual (**Física, Direção e Colisão de Veículos `5.1 / 10`**) e construir a base de telemetria veicular determinística que alimentará o áudio em camadas da Época 7.
+- **PR 6A (`feat/epoch6-physics-traffic-parking-telemetry`):** `packages/core` + `docs/INVARIANTS.md` + `docs/QUALITY_LOG.md` + `changelogData.ts` (`v3.7.0`) — sinal centrífugo correto de deriva, `yawSpinVelocity` desacoplado (spin-out persistente), impulso/pushout/rotação 2-corpos veículo×veículo com dano/destroços/pisca-alerta no tráfego, cápsulas casadas aos `VEHICLE_SPECS` 3D, colisão de autopilot contra props de guia, sync desgaste↔`damageZones`, cooldown em tempo real (`sliceRealDt`), `'car_crash'` em `DeathCause`, `carTilesDriven`, `enterCar()` com LoS, diferenciação dos 5 `VEHICLE_TIERS`, `getRoadIntersectionPoints()` compartilhado, proibição de estacionamento em rodovias/cruzamentos/faixas, bypass lateral de carro estacionado em `(6, 12)` sem ghosting frontal e telemetria opcional RPM/marchas/rodas/molhamento (`SAVE_SCHEMA_VERSION = 1`).
+- **PR 6B (planejado em `apps/web`):** deformação procedural por zona (`vehicleDamage3d.ts`), tampa traseira articulada (`trunkPivot`), arranhões/metal exposto, lentes quebradas visíveis de dia, sinal correto de rolagem/dano, pool contínuo de marcas de pneu (`skidMarks3d.ts`), estilhaços de vidro/metal em `particles3d.ts`, alinhamento das faixas de pedestres via `getRoadIntersectionPoints()` e shake direcional sem duplo disparo.

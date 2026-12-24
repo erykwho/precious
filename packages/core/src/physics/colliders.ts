@@ -1,3 +1,4 @@
+import type { VehicleTierId } from '../progression/upgrades.js';
 import type {
   CardinalFacing,
   FurnitureKind,
@@ -40,6 +41,7 @@ export interface VehicleObstacleCollider {
   heading: number;
   radius?: number;
   axleOffset?: number;
+  kind?: ParkedVehicleKind | VehicleTierId;
 }
 
 export interface PersonObstacleCollider {
@@ -249,21 +251,56 @@ function cardinalFacingToHeading(facing: CardinalFacing): number {
   }
 }
 
-function getParkedVehicleDimensions(kind: ParkedVehicleKind): {
+export interface VehicleCapsuleDimensions {
   axleOffset: number;
   radius: number;
-} {
-  switch (kind) {
+}
+
+/**
+ * Dual-circle capsule dimensions in tiles (1 tile = 2.0m) matched to 3D `VEHICLE_SPECS`
+ * so bumpers, hoods, trunks, and fenders never overhang colliders into poles or walls.
+ */
+export function getVehicleDimensions(
+  kindOrTier: ParkedVehicleKind | VehicleTierId | 'player_car' = 'compact_sedan',
+): VehicleCapsuleDimensions {
+  switch (kindOrTier) {
     case 'delivery_truck':
-      return { axleOffset: 0.4, radius: 0.4 };
+      // 5.76m x 2.18m
+      return { axleOffset: 0.895, radius: 0.545 };
     case 'van':
+      // 4.70m x 2.04m
+      return { axleOffset: 0.665, radius: 0.51 };
+    case 'utility_pickup':
+      // 4.86m x 2.02m
+      return { axleOffset: 0.71, radius: 0.505 };
     case 'pickup':
-      return { axleOffset: 0.36, radius: 0.38 };
-    case 'sedan':
+      // 4.82m x 2.00m
+      return { axleOffset: 0.705, radius: 0.5 };
+    case 'executive_sedan':
+      // 4.78m x 1.92m
+      return { axleOffset: 0.715, radius: 0.48 };
+    case 'sport_coupe':
+      // 4.46m x 1.94m
+      return { axleOffset: 0.63, radius: 0.485 };
     case 'taxi':
+      // 4.36m x 1.86m
+      return { axleOffset: 0.625, radius: 0.465 };
+    case 'sedan':
+      // 4.34m x 1.86m
+      return { axleOffset: 0.62, radius: 0.465 };
+    case 'city_hatch':
+      // 3.94m x 1.80m
+      return { axleOffset: 0.535, radius: 0.45 };
+    case 'compact_sedan':
+    case 'player_car':
     default:
-      return { axleOffset: 0.32, radius: 0.36 };
+      // 4.26m x 1.84m
+      return { axleOffset: 0.605, radius: 0.46 };
   }
+}
+
+function getParkedVehicleDimensions(kind: ParkedVehicleKind): VehicleCapsuleDimensions {
+  return getVehicleDimensions(kind);
 }
 
 /**
@@ -308,17 +345,28 @@ export function getStreetPropMaterial(kind: StreetPropKind): ObstacleMaterial {
 /**
  * Relative vehicle mass used in rigid-body impulse & momentum transfer resolution.
  */
-export function getVehicleMass(kind: ParkedVehicleKind | 'player_car'): number {
+export function getVehicleMass(
+  kind: ParkedVehicleKind | VehicleTierId | 'player_car',
+): number {
   switch (kind) {
     case 'delivery_truck':
       return 2.4;
     case 'van':
       return 1.5;
+    case 'utility_pickup':
+      return 1.45;
     case 'pickup':
       return 1.35;
+    case 'executive_sedan':
+      return 1.28;
+    case 'sport_coupe':
+      return 1.08;
     case 'taxi':
       return 1.05;
+    case 'city_hatch':
+      return 0.9;
     case 'sedan':
+    case 'compact_sedan':
     case 'player_car':
     default:
       return 1.0;

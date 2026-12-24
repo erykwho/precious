@@ -17,6 +17,7 @@ const VALID_DEATH_CAUSES: ReadonlySet<string> = new Set<DeathCause>([
   'old_age',
   'health_failure',
   'npc_attack',
+  'car_crash',
 ]);
 
 export type StorageWriteOperation = 'saveCurrentLife' | 'appendMemorial';

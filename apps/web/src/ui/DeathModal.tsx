@@ -12,6 +12,7 @@ const CAUSE_LABEL: Record<DeathCause, string> = {
   old_age: 'Velhice natural',
   health_failure: 'Falência de saúde',
   npc_attack: 'Assassinado por um desconhecido',
+  car_crash: 'Acidente grave de carro',
 };
 
 export function DeathModal({ summary, onStartNewLife }: DeathModalProps) {

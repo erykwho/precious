@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.6.0';
+export const APP_VERSION = '3.7.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.7.0',
+    date: '24/12/2026',
+    title: 'Física Veicular Realista, Colisões 2-Corpos, Tráfego Inteligente e Vagas Seguras',
+    highlights: [
+      'Física de direção corrigida: deriva centrífuga realista para fora da curva, spin-out persistente após impactos laterais, cápsulas de colisão ajustadas às dimensões reais de cada veículo e fim da travessia de postes/props pelo piloto automático.',
+      'Colisões realistas de 2 corpos entre veículos: empurrão físico e inércia rotacional completos em ambos os carros, propagação real de dano ao tráfego (pisca-alerta, veículos avariados e recuperação suave sem teleporte) e registro correto de batidas em marcha ré e acidentes fatais.',
+      'Tráfego mais fluido e estacionamento seguro: fim do bloqueio em frente à garagem inicial com desvio lateral de carros parados, checagem de faixa livre antes de conversões, fim do atravessamento frontal, proibição de vagas em rodovias e distância ampliada de cruzamentos, faixas de pedestres e portas.',
+      'Todos os 5 níveis de veículo agora têm física distinta (massa, aceleração, frenagem, aderência e resposta de direção), desgaste contínuo sincronizado às zonas de dano, progresso de quilometragem para marcos de viagem e nova telemetria de RPM, marchas (1ª–5ª/R), carga do motor, temperatura e derrapagem por roda.',
+    ],
+  },
   {
     version: '3.6.0',
     date: '24/12/2026',

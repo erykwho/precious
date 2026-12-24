@@ -30,7 +30,13 @@ export interface Needs {
 
 export type LifeStatus = 'alive' | 'dead';
 
-export type DeathCause = 'starvation' | 'exhaustion' | 'old_age' | 'health_failure' | 'npc_attack';
+export type DeathCause =
+  | 'starvation'
+  | 'exhaustion'
+  | 'old_age'
+  | 'health_failure'
+  | 'npc_attack'
+  | 'car_crash';
 
 export interface LifeSummary {
   seed: string;
@@ -147,6 +153,15 @@ export interface LocomotionState {
 export type VehicleSurface = 'road' | 'sidewalk' | 'grass' | 'park';
 export type VehicleControlMode = 'autopilot' | 'manual';
 
+export interface WheelTelemetry {
+  slipRatio: number;
+  slipAngle: number;
+  compression: number;
+  skidIntensity: number;
+  isLocked: boolean;
+  contactSurface: VehicleSurface;
+}
+
 export interface VehicleControlInput {
   /** Forward accelerator in [0, 1] */
   throttle: number;
@@ -245,6 +260,22 @@ export interface CarState {
   damageZones: CarDamageZones;
   /** Ephemeral runtime flag updated by stepVehiclePhysics from input.handbrake (Space or touch P) */
   handbrakeActive?: boolean;
+  /** Epoch 6+ optional drivetrain, tire & spin-out telemetry (SAVE_SCHEMA_VERSION = 1 intact) */
+  rpm?: number;
+  rpmNormalized?: number;
+  gearIndex?: number;
+  throttle?: number;
+  brake?: number;
+  engineLoad?: number;
+  shiftingTimer?: number;
+  engineTemp?: number;
+  tireHealth?: [number, number, number, number];
+  wheels?: [WheelTelemetry, WheelTelemetry, WheelTelemetry, WheelTelemetry];
+  skidIntensity?: number;
+  roadWetness?: number;
+  headlightDamaged?: [boolean, boolean];
+  taillightDamaged?: [boolean, boolean];
+  yawSpinVelocity?: number;
 }
 
 export interface BrokenPropRecord {
@@ -270,6 +301,13 @@ export interface CollisionFeedbackEvent {
   hitPedestrian?: boolean;
   hitTraffic?: boolean;
   ttl: number;
+  /** Epoch 6+ optional impact telemetry for VFX & layered Web Audio */
+  relVx?: number;
+  relVy?: number;
+  impulseMagnitude?: number;
+  isParkedVehicle?: boolean;
+  glassBroken?: boolean;
+  sparkCount?: number;
 }
 
 export interface VisibilitySnapshot {
@@ -356,6 +394,13 @@ export interface TrafficVehicleSnapshot {
   roll: number;
   headlightsOn: boolean;
   brakeLightsOn: boolean;
+  /** Epoch 6+ optional traffic damage, wreck & turn-signal telemetry */
+  health?: number;
+  damageZones?: CarDamageZones;
+  isCrashed?: boolean;
+  hazardLightsOn?: boolean;
+  turnSignal?: 'none' | 'left' | 'right';
+  skidIntensity?: number;
 }
 
 export interface GameSnapshot {

@@ -735,6 +735,7 @@ export class NpcManager {
     carVx: number,
     carVy: number,
     carSpeed: number,
+    world?: WorldMap,
   ): PlayerMeleeAttackOutcome | null {
     const absSpeed = Math.abs(carSpeed);
     if (absSpeed < 1.6) {
@@ -767,8 +768,16 @@ export class NpcManager {
     const damage = Math.min(100, Math.round(absSpeed * 14));
     hitNpc.health = Math.max(0, hitNpc.health - damage);
     const vLen = Math.hypot(carVx, carVy) || 1;
-    hitNpc.x += (carVx / vLen) * 0.65;
-    hitNpc.y += (carVy / vLen) * 0.65;
+    const targetX = hitNpc.x + (carVx / vLen) * 0.65;
+    const targetY = hitNpc.y + (carVy / vLen) * 0.65;
+    if (world) {
+      const col = resolvePersonWorldCollision(world, targetX, targetY, carVx, carVy);
+      hitNpc.x = col.x;
+      hitNpc.y = col.y;
+    } else {
+      hitNpc.x = targetX;
+      hitNpc.y = targetY;
+    }
     hitNpc.tileX = Math.floor(hitNpc.x);
     hitNpc.tileY = Math.floor(hitNpc.y);
     hitNpc.path = [];

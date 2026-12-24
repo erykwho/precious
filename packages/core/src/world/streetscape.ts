@@ -131,6 +131,8 @@ export interface StreetscapeInput {
   pois: ReadonlyArray<Poi>;
   rooms: Readonly<Record<string, RoomKind>>;
   cities: ReadonlyArray<CityRegion>;
+  roadIntersections?: ReadonlyArray<{ x: number; y: number }>;
+  highwayMask?: Uint8Array;
 }
 
 export interface StreetscapeResult {
@@ -1474,14 +1476,38 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 5c. Roadside curb parking (capped at 24, strictly preserving >= 2 inner road lanes)
+  // 5c. Roadside curb parking (urban streets only; bans highways, intersections < 8, crosswalks < 5, doors < 4)
   const roadsideGrid = new SpatialPointGrid(16);
+  const roadIntersections = input.roadIntersections ?? [];
+  const highwayMask = input.highwayMask;
   const isNearCrosswalk = (tx: number, ty: number): boolean => {
-    for (let dy = -3; dy <= 3; dy += 1) {
-      for (let dx = -3; dx <= 3; dx += 1) {
-        if (Math.abs(dx) + Math.abs(dy) <= 3 && crosswalkTiles.has(tileKey(tx + dx, ty + dy))) {
+    for (let dy = -5; dy <= 5; dy += 1) {
+      for (let dx = -5; dx <= 5; dx += 1) {
+        if (dx * dx + dy * dy < 25 && crosswalkTiles.has(tileKey(tx + dx, ty + dy))) {
           return true;
         }
+      }
+    }
+    return false;
+  };
+  const isNearIntersection = (tx: number, ty: number): boolean => {
+    for (let i = 0; i < roadIntersections.length; i += 1) {
+      const ip = roadIntersections[i]!;
+      const dx = tx - ip.x;
+      const dy = ty - ip.y;
+      if (dx * dx + dy * dy < 64) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const isNearDoor = (tx: number, ty: number): boolean => {
+    for (let i = 0; i < input.buildings.length; i += 1) {
+      const d = input.buildings[i]!.doorTile;
+      const dx = tx - d.tx;
+      const dy = ty - d.ty;
+      if (dx * dx + dy * dy < 16) {
+        return true;
       }
     }
     return false;
@@ -1495,7 +1521,16 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       if (getContainingCity(cities, tx, ty) === null) {
         continue;
       }
-      if (protectedTiles.has(tx, ty) || roadMarkedTiles.has(tx, ty) || isNearCrosswalk(tx, ty)) {
+      if (highwayMask && highwayMask[ty * WORLD_SIZE_TILES + tx] === 1) {
+        continue;
+      }
+      if (
+        protectedTiles.has(tx, ty) ||
+        roadMarkedTiles.has(tx, ty) ||
+        isNearIntersection(tx, ty) ||
+        isNearCrosswalk(tx, ty) ||
+        isNearDoor(tx, ty)
+      ) {
         continue;
       }
       if (!roadsideGrid.isFarEnough(tx, ty, 16)) {
