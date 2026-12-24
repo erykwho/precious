@@ -240,7 +240,15 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
     const fs = (await import(/* @vite-ignore */ fsModuleName)) as {
       readFileSync: (path: URL, enc: string) => string;
     };
-    const stylesCss = fs.readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+    const stylesUrl = new URL('../src/styles.css', import.meta.url);
+    const stylesEntry = fs.readFileSync(stylesUrl, 'utf8');
+    const importMatches = [...stylesEntry.matchAll(/^@import\s+['"](.+?)['"];/gm)];
+    const stylesCss =
+      importMatches.length > 0
+        ? importMatches
+            .map((m) => fs.readFileSync(new URL(m[1]!, stylesUrl), 'utf8'))
+            .join('\n')
+        : stylesEntry;
     // Only one consolidated .context-pill-primary definition
     const primaryMatches = stylesCss.match(/^\.context-pill-primary\s*\{/gm) ?? [];
     expect(primaryMatches.length).toBe(1);

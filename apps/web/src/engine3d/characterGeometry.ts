@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clamp01, smoothstep } from './mathUtils';
 import type {
   BodyBuild,
   FacialHairStyle,
@@ -87,14 +88,7 @@ export function mergeNormalizedGeometries(
   return merged;
 }
 
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0 || 1e-6));
-  return t * t * (3 - 2 * t);
-}
+// clamp01 and smoothstep imported from ./mathUtils
 
 /**
  * Shared cranial contour math used by the skull, all 8 hairstyles, eyebrows, eyelids,

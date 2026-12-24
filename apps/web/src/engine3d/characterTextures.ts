@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSeededRng as makeRng } from './mathUtils';
 
 export interface CharacterTextures {
   skinColorMul: THREE.CanvasTexture | null;
@@ -23,15 +24,7 @@ export interface CharacterTextures {
   dispose: () => void;
 }
 
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// makeRng imported from ./mathUtils
 
 function createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   if (typeof document === 'undefined') return null;

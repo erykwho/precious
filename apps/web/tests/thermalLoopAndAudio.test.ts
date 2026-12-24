@@ -393,7 +393,15 @@ describe('Epoch 9 PR 9B — Thermal rAF Scheduler, Audio Lifecycle & CSS Blurs',
     const fs = (await import(/* @vite-ignore */ fsModuleName)) as {
       readFileSync: (path: URL, enc: string) => string;
     };
-    const css = fs.readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+    const stylesUrl = new URL('../src/styles.css', import.meta.url);
+    const stylesEntry = fs.readFileSync(stylesUrl, 'utf8');
+    const importMatches = [...stylesEntry.matchAll(/^@import\s+['"](.+?)['"];/gm)];
+    const css =
+      importMatches.length > 0
+        ? importMatches
+            .map((m) => fs.readFileSync(new URL(m[1]!, stylesUrl), 'utf8'))
+            .join('\n')
+        : stylesEntry;
 
     const mobileIdx = css.indexOf('@media (max-width: 768px), (pointer: coarse)');
     expect(mobileIdx).toBeGreaterThan(0);

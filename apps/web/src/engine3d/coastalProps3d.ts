@@ -1,0 +1,909 @@
+import * as THREE from 'three';
+import {
+  LIGHTHOUSE_POS_X,
+  LIGHTHOUSE_POS_Z,
+  PORTO_SOL_PIER_CENTER_Z,
+  PORTO_SOL_PIER_DECK_Y,
+  PORTO_SOL_PIER_END_X,
+  PORTO_SOL_PIER_START_X,
+  PORTO_SOL_PIER_WIDTH,
+  PORTO_SOL_WATER_Y,
+  RIO_SERRA_MOUTH_Z,
+  coastLineX,
+} from './coastalMath';
+import { makeUmbrellaStripeTexture } from './coastalTextures3d';
+import { createLcgRng } from './mathUtils';
+
+export interface MooredBoatRig {
+  group: THREE.Group;
+  baseY: number;
+  baseYaw: number;
+  phaseOffset: number;
+  cabinLightMat?: THREE.MeshStandardMaterial;
+}
+
+export interface CoastalPropTracker {
+  trackGeo<T extends THREE.BufferGeometry>(g: T): T;
+  trackMat<T extends THREE.Material>(m: T): T;
+  trackInst(mesh: THREE.InstancedMesh): THREE.InstancedMesh;
+  trackTex(t: THREE.Texture): void;
+}
+
+export function buildWoodenPier(
+  parent: THREE.Group,
+  tracker: CoastalPropTracker,
+  lanternGlassMat: THREE.MeshStandardMaterial,
+  plankTex: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null,
+  signTex: THREE.CanvasTexture | null,
+): { pierSignMat: THREE.MeshStandardMaterial | null; pierLights: THREE.PointLight[] } {
+  const pierGroup = new THREE.Group();
+  pierGroup.name = 'PortoSolPier';
+  const cz = PORTO_SOL_PIER_CENTER_Z;
+  const deckY = PORTO_SOL_PIER_DECK_Y;
+  const w = PORTO_SOL_PIER_WIDTH;
+  const rampStart = PORTO_SOL_PIER_START_X;
+  const rampEnd = rampStart + 3.4;
+  const mainEnd = PORTO_SOL_PIER_END_X;
+  const tHeadStart = mainEnd - 8.2;
+  const tHeadW = 12.2;
+  let pierSignMat: THREE.MeshStandardMaterial | null = null;
+  const pierLights: THREE.PointLight[] = [];
+
+  const plankMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: plankTex ? 0xffffff : 0x9b7e5e,
+      map: plankTex?.map ?? null,
+      bumpMap: plankTex?.bumpMap ?? null,
+      bumpScale: 0.045,
+      roughness: 0.84,
+      metalness: 0.02,
+    }),
+  );
+  const pilingMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x524234,
+      roughness: 0.92,
+      metalness: 0.02,
+    }),
+  );
+  const beamMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x695440,
+      roughness: 0.88,
+    }),
+  );
+  const ropeMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc2ab82,
+      roughness: 0.96,
+    }),
+  );
+  const ironMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x262c34,
+      roughness: 0.45,
+      metalness: 0.72,
+    }),
+  );
+  const buoyRedMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc8372d, roughness: 0.52 }),
+  );
+  const buoyWhiteMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.58 }),
+  );
+
+  // Timber approach ramp bridging highway_north_aurora_porto end up to pier deck seamlessly
+  const rampLen = rampEnd - rampStart;
+  const rampAngle = Math.atan2(deckY - 0.04, rampLen);
+  const rampHyp = Math.hypot(rampLen, deckY - 0.04);
+  const rampGeo = tracker.trackGeo(new THREE.BoxGeometry(rampHyp, 0.16, w + 0.5));
+  const rampMesh = new THREE.Mesh(rampGeo, plankMat);
+  rampMesh.position.set(rampStart + rampLen * 0.5, (deckY + 0.04) * 0.5 - 0.04, cz);
+  rampMesh.rotation.z = rampAngle;
+  rampMesh.receiveShadow = true;
+  rampMesh.castShadow = true;
+  pierGroup.add(rampMesh);
+
+  // Main pier walkway deck
+  const mainLen = tHeadStart - rampEnd;
+  const mainGeo = tracker.trackGeo(new THREE.BoxGeometry(mainLen, 0.18, w));
+  if (plankTex) {
+    const u = mainGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < u.count; i += 1) {
+      u.setXY(i, u.getX(i) * (mainLen / 3.2), u.getY(i) * (w / 3.2));
+    }
+  }
+  const mainDeck = new THREE.Mesh(mainGeo, plankMat);
+  mainDeck.position.set(rampEnd + mainLen * 0.5, deckY - 0.09, cz);
+  mainDeck.receiveShadow = true;
+  mainDeck.castShadow = true;
+  pierGroup.add(mainDeck);
+
+  // Widened T-head fishing/harbor platform
+  const tLen = mainEnd - tHeadStart;
+  const tGeo = tracker.trackGeo(new THREE.BoxGeometry(tLen, 0.2, tHeadW));
+  const tDeck = new THREE.Mesh(tGeo, plankMat);
+  tDeck.position.set(tHeadStart + tLen * 0.5, deckY - 0.1, cz);
+  tDeck.receiveShadow = true;
+  tDeck.castShadow = true;
+  pierGroup.add(tDeck);
+
+  // Side edge stringers & curb rails
+  const curbGeo = tracker.trackGeo(new THREE.BoxGeometry(mainLen + 0.2, 0.14, 0.22));
+  for (const side of [-1, 1] as const) {
+    const curb = new THREE.Mesh(curbGeo, beamMat);
+    curb.position.set(rampEnd + mainLen * 0.5, deckY + 0.05, cz + side * (w * 0.5 - 0.14));
+    curb.receiveShadow = true;
+    pierGroup.add(curb);
+  }
+
+  // Barnacled timber pilings (InstancedMesh)
+  const pilingPositions: Array<{ x: number; z: number; h: number }> = [];
+  for (let x = rampEnd + 0.6; x <= tHeadStart; x += 4.6) {
+    pilingPositions.push({ x, z: cz - w * 0.46, h: 3.05 });
+    pilingPositions.push({ x, z: cz + w * 0.46, h: 3.05 });
+  }
+  for (let x = tHeadStart + 1.0; x <= mainEnd - 0.4; x += 3.4) {
+    pilingPositions.push({ x, z: cz - tHeadW * 0.47, h: 3.05 });
+    pilingPositions.push({ x, z: cz + tHeadW * 0.47, h: 3.05 });
+  }
+  // Outer end rail posts on T-head
+  pilingPositions.push({ x: mainEnd - 0.4, z: cz - 2.2, h: 3.05 });
+  pilingPositions.push({ x: mainEnd - 0.4, z: cz + 2.2, h: 3.05 });
+
+  const pilingGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.18, 0.21, 1.0, 9));
+  const pilingInst = tracker.trackInst(
+    new THREE.InstancedMesh(pilingGeo, pilingMat, pilingPositions.length),
+  );
+  pilingInst.castShadow = true;
+  pilingInst.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < pilingPositions.length; i += 1) {
+    const p = pilingPositions[i]!;
+    dummy.position.set(p.x, -1.85 + p.h * 0.5, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, p.h, 1);
+    dummy.updateMatrix();
+    pilingInst.setMatrixAt(i, dummy.matrix);
+  }
+  pilingInst.instanceMatrix.needsUpdate = true;
+  pierGroup.add(pilingInst);
+
+  // Timber cross-beams beneath deck
+  const crossGeo = tracker.trackGeo(new THREE.BoxGeometry(0.28, 0.26, w + 0.3));
+  const crossCount = Math.floor((tHeadStart - rampEnd) / 4.6) + 1;
+  const crossInst = tracker.trackInst(new THREE.InstancedMesh(crossGeo, beamMat, crossCount));
+  for (let i = 0; i < crossCount; i += 1) {
+    dummy.position.set(rampEnd + 0.6 + i * 4.6, deckY - 0.3, cz);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    crossInst.setMatrixAt(i, dummy.matrix);
+  }
+  crossInst.instanceMatrix.needsUpdate = true;
+  pierGroup.add(crossInst);
+
+  // Draped manila rope rails between adjacent side posts
+  const ropePts: Array<[THREE.Vector3, THREE.Vector3]> = [];
+  for (let x = rampEnd + 0.6; x + 4.6 <= tHeadStart + 0.2; x += 4.6) {
+    for (const side of [-1, 1] as const) {
+      const z = cz + side * w * 0.46;
+      ropePts.push([new THREE.Vector3(x, deckY + 0.66, z), new THREE.Vector3(x + 4.6, deckY + 0.66, z)]);
+    }
+  }
+  for (const [a, b] of ropePts) {
+    const mid = a.clone().lerp(b, 0.5);
+    mid.y -= 0.16;
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+    const rGeo = tracker.trackGeo(new THREE.TubeGeometry(curve, 8, 0.032, 6, false));
+    const rMesh = new THREE.Mesh(rGeo, ropeMat);
+    pierGroup.add(rMesh);
+  }
+
+  // Pier entrance arch sign ("PIER DE PORTO SOL")
+  const archX = rampEnd + 0.4;
+  const archPostGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 3.8, 8));
+  for (const side of [-1, 1] as const) {
+    const ap = new THREE.Mesh(archPostGeo, beamMat);
+    ap.position.set(archX, deckY + 1.9, cz + side * (w * 0.5 - 0.12));
+    ap.castShadow = true;
+    pierGroup.add(ap);
+  }
+  const headerGeo = tracker.trackGeo(new THREE.BoxGeometry(0.32, 1.0, w + 0.2));
+  const headerMat = signTex
+    ? tracker.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: signTex,
+          emissive: new THREE.Color(0xffe4b8),
+          emissiveMap: signTex,
+          emissiveIntensity: 0.08,
+          roughness: 0.55,
+        }),
+      )
+    : beamMat;
+  if (signTex) {
+    pierSignMat = headerMat;
+  }
+  const headerMesh = new THREE.Mesh(headerGeo, headerMat);
+  headerMesh.position.set(archX, deckY + 3.55, cz);
+  headerMesh.castShadow = true;
+  pierGroup.add(headerMesh);
+
+  // Warm arch beam downlight hoods highlighting the pier sign at night
+  const hoodGeo = tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.08, 0.34));
+  const hoodLensGeo = tracker.trackGeo(new THREE.PlaneGeometry(0.18, 0.26));
+  for (const side of [-1, 1] as const) {
+    const hz = cz + side * (w * 0.28);
+    const hood = new THREE.Mesh(hoodGeo, ironMat);
+    hood.position.set(archX - 0.22, deckY + 4.08, hz);
+    pierGroup.add(hood);
+    const lens = new THREE.Mesh(hoodLensGeo, lanternGlassMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(archX - 0.22, deckY + 4.038, hz);
+    pierGroup.add(lens);
+  }
+
+  // Warm amber nautical harbor lantern posts
+  const lanternPostGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.085, 2.35, 7));
+  const lanternCapGeo = tracker.trackGeo(new THREE.ConeGeometry(0.24, 0.18, 6));
+  const lanternBulbGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.12, 0.1, 0.24, 6));
+  const lanternXs = [rampEnd + 5.2, rampEnd + 14.4, rampEnd + 23.6, rampEnd + 32.8, mainEnd - 1.2];
+  for (let i = 0; i < lanternXs.length; i += 1) {
+    const lx = lanternXs[i]!;
+    const zOff = i === lanternXs.length - 1 ? tHeadW * 0.47 : w * 0.46;
+    for (const side of [-1, 1] as const) {
+      const lz = cz + side * zOff;
+      const post = new THREE.Mesh(lanternPostGeo, ironMat);
+      post.position.set(lx, deckY + 1.95, lz);
+      post.castShadow = true;
+      pierGroup.add(post);
+
+      const glass = new THREE.Mesh(lanternBulbGeo, lanternGlassMat);
+      glass.position.set(lx, deckY + 3.22, lz);
+      pierGroup.add(glass);
+
+      const cap = new THREE.Mesh(lanternCapGeo, ironMat);
+      cap.position.set(lx, deckY + 3.4, lz);
+      pierGroup.add(cap);
+    }
+  }
+
+  // Two soft non-shadow pooled PointLights casting warm amber sheen onto planks & boats at night
+  for (const px of [rampEnd + 12.0, mainEnd - 4.0]) {
+    const pl = new THREE.PointLight(0xffbd6b, 0, 24, 1.75);
+    pl.position.set(px, deckY + 3.1, cz);
+    pl.castShadow = false;
+    pl.visible = false;
+    pierGroup.add(pl);
+    pierLights.push(pl);
+  }
+
+  // 4 slatted pier benches
+  const benchSeatGeo = tracker.trackGeo(new THREE.BoxGeometry(1.7, 0.08, 0.52));
+  const benchBackGeo = tracker.trackGeo(new THREE.BoxGeometry(1.7, 0.42, 0.07));
+  const benchLegGeo = tracker.trackGeo(new THREE.BoxGeometry(0.08, 0.45, 0.48));
+  const benchCoords: Array<[number, number, number]> = [
+    [rampEnd + 10.0, cz - 2.35, 0],
+    [rampEnd + 22.0, cz + 2.35, Math.PI],
+    [tHeadStart + 4.1, cz - 4.6, 0],
+    [tHeadStart + 4.1, cz + 4.6, Math.PI],
+  ];
+  for (const [bx, bz, ry] of benchCoords) {
+    const bg = new THREE.Group();
+    bg.position.set(bx, deckY, bz);
+    bg.rotation.y = ry;
+    const seat = new THREE.Mesh(benchSeatGeo, plankMat);
+    seat.position.y = 0.45;
+    const back = new THREE.Mesh(benchBackGeo, plankMat);
+    back.position.set(0, 0.72, -0.22);
+    const legL = new THREE.Mesh(benchLegGeo, ironMat);
+    legL.position.set(-0.68, 0.22, 0);
+    const legR = new THREE.Mesh(benchLegGeo, ironMat);
+    legR.position.set(0.68, 0.22, 0);
+    bg.add(seat, back, legL, legR);
+    pierGroup.add(bg);
+  }
+
+  // Red-and-white lifebuoy rings mounted near pier mid & T-head
+  const buoyGeo = tracker.trackGeo(new THREE.TorusGeometry(0.32, 0.09, 8, 18));
+  const stripeGeo = tracker.trackGeo(new THREE.TorusGeometry(0.32, 0.094, 8, 5, 0.75));
+  for (const [bx, bz, ry] of [
+    [rampEnd + 18.8, cz - w * 0.49, 0],
+    [mainEnd - 0.6, cz + tHeadW * 0.47 - 0.24, Math.PI * 0.5],
+  ] as const) {
+    const ring = new THREE.Mesh(buoyGeo, buoyWhiteMat);
+    ring.position.set(bx, deckY + 0.92, bz);
+    ring.rotation.y = ry;
+    for (let k = 0; k < 4; k += 1) {
+      const arc = new THREE.Mesh(stripeGeo, buoyRedMat);
+      arc.rotation.z = k * Math.PI * 0.5;
+      ring.add(arc);
+    }
+    pierGroup.add(ring);
+  }
+
+  // Dock cleats & stacked wooden crates near T-head
+  const cleatGeo = tracker.trackGeo(new THREE.BoxGeometry(0.55, 0.14, 0.12));
+  for (const [cx, sz] of [
+    [600.0, -1],
+    [606.5, 1],
+    [618.0, -1],
+  ] as const) {
+    const cl = new THREE.Mesh(cleatGeo, ironMat);
+    cl.position.set(cx, deckY + 0.08, cz + sz * (w * 0.44));
+    pierGroup.add(cl);
+  }
+  const crateGeo = tracker.trackGeo(new THREE.BoxGeometry(0.85, 0.68, 0.85));
+  const crate1 = new THREE.Mesh(crateGeo, beamMat);
+  crate1.position.set(mainEnd - 2.6, deckY + 0.34, cz - 4.0);
+  crate1.rotation.y = 0.22;
+  crate1.castShadow = true;
+  const crate2 = new THREE.Mesh(crateGeo, plankMat);
+  crate2.scale.setScalar(0.75);
+  crate2.position.set(mainEnd - 1.75, deckY + 0.25, cz - 3.6);
+  crate2.rotation.y = -0.35;
+  pierGroup.add(crate1, crate2);
+
+  parent.add(pierGroup);
+  return { pierSignMat, pierLights };
+}
+
+export function buildFishingBoat(
+  parent: THREE.Group,
+  tracker: CoastalPropTracker,
+  lanternGlassMat: THREE.MeshStandardMaterial,
+  x: number,
+  z: number,
+  yaw: number,
+  phaseOffset: number,
+): MooredBoatRig {
+  const boat = new THREE.Group();
+  boat.position.set(x, PORTO_SOL_WATER_Y + 0.14, z);
+  boat.rotation.y = yaw;
+
+  const hullWhite = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xeee9dd, roughness: 0.56 }),
+  );
+  const navyTrim = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e4066, roughness: 0.52 }),
+  );
+  const woodMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x8b6240, roughness: 0.78 }),
+  );
+  const cabinLightMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7ea0ba,
+      emissive: 0xffc670,
+      emissiveIntensity: 0.06,
+      roughness: 0.2,
+      metalness: 0.35,
+    }),
+  );
+
+  // Flared boat hull prism
+  const hullShape = new THREE.Shape();
+  hullShape.moveTo(0, 3.6);
+  hullShape.quadraticCurveTo(1.45, 2.0, 1.32, -2.5);
+  hullShape.lineTo(1.05, -3.2);
+  hullShape.lineTo(-1.05, -3.2);
+  hullShape.lineTo(-1.32, -2.5);
+  hullShape.quadraticCurveTo(-1.45, 2.0, 0, 3.6);
+
+  const hullGeo = tracker.trackGeo(
+    new THREE.ExtrudeGeometry(hullShape, {
+      depth: 0.96,
+      bevelEnabled: true,
+      bevelThickness: 0.12,
+      bevelSize: 0.08,
+      bevelSegments: 2,
+    }),
+  );
+  hullGeo.rotateX(Math.PI / 2);
+  hullGeo.translate(0, 0.52, 0);
+  const hull = new THREE.Mesh(hullGeo, hullWhite);
+  hull.castShadow = true;
+  hull.receiveShadow = true;
+  boat.add(hull);
+
+  // Navy waterline gunwale stripe
+  const stripeGeo = tracker.trackGeo(
+    new THREE.ExtrudeGeometry(hullShape, { depth: 0.2, bevelEnabled: false }),
+  );
+  stripeGeo.rotateX(Math.PI / 2);
+  stripeGeo.scale(1.025, 1, 1.015);
+  stripeGeo.translate(0, 0.38, 0);
+  boat.add(new THREE.Mesh(stripeGeo, navyTrim));
+
+  // Wheelhouse cabin + roof overhang + glowing windows
+  const cabin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.55, 1.48, 2.0)), hullWhite);
+  cabin.position.set(0, 1.24, -0.35);
+  cabin.castShadow = true;
+  boat.add(cabin);
+
+  const roof = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.75, 0.12, 2.25)), navyTrim);
+  roof.position.set(0, 2.0, -0.32);
+  boat.add(roof);
+
+  const win = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.6, 0.44, 1.3)), cabinLightMat);
+  win.position.set(0, 1.48, -0.05);
+  boat.add(win);
+
+  // Wooden aft mast & cross-boom
+  const mast = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.05, 0.075, 3.8, 7)), woodMat);
+  mast.position.set(0, 2.45, -1.55);
+  boat.add(mast);
+  const lamp = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), lanternGlassMat);
+  lamp.position.set(0, 4.35, -1.55);
+  boat.add(lamp);
+
+  parent.add(boat);
+  return { group: boat, baseY: boat.position.y, baseYaw: yaw, phaseOffset, cabinLightMat };
+}
+
+export function buildSailboat(
+  parent: THREE.Group,
+  tracker: CoastalPropTracker,
+  x: number,
+  z: number,
+  yaw: number,
+  phaseOffset: number,
+): MooredBoatRig {
+  const boat = new THREE.Group();
+  boat.position.set(x, PORTO_SOL_WATER_Y + 0.1, z);
+  boat.rotation.y = yaw;
+
+  const hullTeal = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x266575, roughness: 0.48 }),
+  );
+  const deckCream = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf2ece0, roughness: 0.62 }),
+  );
+  const aluMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc8d2da, roughness: 0.32, metalness: 0.78 }),
+  );
+  const sailMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf7f1e3, roughness: 0.85, side: THREE.DoubleSide }),
+  );
+
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 3.4);
+  shape.quadraticCurveTo(1.22, 1.2, 1.0, -2.5);
+  shape.lineTo(0.68, -3.0);
+  shape.lineTo(-0.68, -3.0);
+  shape.lineTo(-1.0, -2.5);
+  shape.quadraticCurveTo(-1.22, 1.2, 0, 3.4);
+
+  const hullGeo = tracker.trackGeo(
+    new THREE.ExtrudeGeometry(shape, { depth: 0.76, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.06, bevelSegments: 2 }),
+  );
+  hullGeo.rotateX(Math.PI / 2);
+  hullGeo.translate(0, 0.42, 0);
+  const hull = new THREE.Mesh(hullGeo, hullTeal);
+  hull.castShadow = true;
+  boat.add(hull);
+
+  const deck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.38, 0.46, 2.2)), deckCream);
+  deck.position.set(0, 0.64, 0.2);
+  boat.add(deck);
+
+  // Tall sailboat mast, boom & furled cream mainsail
+  const mast = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.045, 0.065, 6.8, 7)), aluMat);
+  mast.position.set(0, 3.75, 0.3);
+  mast.castShadow = true;
+  boat.add(mast);
+
+  const boom = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.038, 0.042, 3.1, 6)), aluMat);
+  boom.rotation.x = Math.PI * 0.5;
+  boom.position.set(0, 1.55, -1.25);
+  boat.add(boom);
+
+  const sail = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 2.95, 7)), sailMat);
+  sail.rotation.x = Math.PI * 0.5;
+  sail.position.set(0, 1.68, -1.25);
+  boat.add(sail);
+
+  // Little pennant flag
+  const flag = new THREE.Mesh(
+    tracker.trackGeo(new THREE.BoxGeometry(0.02, 0.22, 0.55)),
+    tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xd96142, roughness: 0.7 })),
+  );
+  flag.position.set(0, 7.05, -0.25);
+  boat.add(flag);
+
+  parent.add(boat);
+  return { group: boat, baseY: boat.position.y, baseYaw: yaw, phaseOffset };
+}
+
+export function buildLighthouse(
+  parent: THREE.Group,
+  tracker: CoastalPropTracker,
+  lighthouseCoreMat: THREE.MeshStandardMaterial,
+  lighthouseWindowMat: THREE.MeshStandardMaterial,
+  beamMaterial: THREE.ShaderMaterial,
+  stripeTex: THREE.CanvasTexture | null,
+): THREE.Group {
+  const lh = new THREE.Group();
+  lh.name = 'PortoSolLighthouse';
+  lh.position.set(LIGHTHOUSE_POS_X, 0, LIGHTHOUSE_POS_Z);
+
+  const rockMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x62666b, roughness: 0.94 }),
+  );
+  const stoneMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xbcb5a8, roughness: 0.88 }),
+  );
+  const towerMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: stripeTex ? 0xffffff : 0xb2322b,
+      map: stripeTex,
+      roughness: 0.76,
+    }),
+  );
+  const ironMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x222932, roughness: 0.45, metalness: 0.72 }),
+  );
+  const copperMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x3b6e65, roughness: 0.55, metalness: 0.42 }),
+  );
+
+  // Sculpted watertight rocky headland promontory mound rising from sea floor (-1.8m) to +4.2m
+  // Displace purely by spatial coordinates so non-indexed Dodecahedron shared corners never rip apart!
+  const moundGeo = tracker.trackGeo(new THREE.DodecahedronGeometry(12.5, 1));
+  moundGeo.scale(1.25, 0.48, 1.38);
+  const mPos = moundGeo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < mPos.count; i += 1) {
+    const vx = mPos.getX(i);
+    const vy = mPos.getY(i);
+    const vz = mPos.getZ(i);
+    const n =
+      0.96 +
+      Math.sin(vx * 0.31 + vz * 0.27) * 0.065 +
+      Math.cos(vy * 0.55 - vx * 0.22 + vz * 0.19) * 0.045;
+    mPos.setXYZ(i, vx * n, Math.min(4.2, vy * (vy > 0 ? 0.92 : 1.0) * (0.97 + n * 0.04)), vz * n);
+  }
+  moundGeo.computeVertexNormals();
+  const mound = new THREE.Mesh(moundGeo, rockMat);
+  mound.name = 'PortoSolHeadlandMound';
+  mound.position.set(-2.0, 0.35, 0);
+  mound.receiveShadow = true;
+  mound.castShadow = true;
+  lh.add(mound);
+
+  // Concrete masonry plinth foundation
+  const baseY = 4.0;
+  const plinth = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(4.2, 4.7, 1.8, 16)), stoneMat);
+  plinth.position.y = baseY;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  lh.add(plinth);
+
+  // Tapered red-and-white striped tower
+  const towerH = 14.5;
+  const tower = new THREE.Mesh(
+    tracker.trackGeo(new THREE.CylinderGeometry(2.15, 3.35, towerH, 18)),
+    towerMat,
+  );
+  tower.position.y = baseY + 0.9 + towerH * 0.5;
+  tower.castShadow = true;
+  tower.receiveShadow = true;
+  lh.add(tower);
+
+  // Small glowing porthole windows on tower
+  const portGeo = tracker.trackGeo(new THREE.BoxGeometry(0.45, 0.72, 0.25));
+  for (const [py, ang] of [
+    [baseY + 4.5, 1.2],
+    [baseY + 8.5, -0.5],
+    [baseY + 12.0, 2.2],
+  ] as const) {
+    const win = new THREE.Mesh(portGeo, lighthouseWindowMat);
+    const r = 3.05 - ((py - baseY) / towerH) * 0.95;
+    win.position.set(Math.cos(ang) * r, py, Math.sin(ang) * r);
+    win.rotation.y = -ang + Math.PI * 0.5;
+    lh.add(win);
+  }
+
+  // Cantilevered gallery deck + perimeter railing
+  const topY = baseY + 0.9 + towerH;
+  const gallery = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(2.85, 2.35, 0.55, 16)), stoneMat);
+  gallery.position.y = topY + 0.25;
+  lh.add(gallery);
+  const rail = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(2.72, 0.06, 6, 20)), ironMat);
+  rail.rotation.x = Math.PI * 0.5;
+  rail.position.y = topY + 1.1;
+  lh.add(rail);
+
+  // Glazed lantern room + warm Fresnel optic core + copper cupola dome
+  const glassMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdbeeff,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.12,
+      metalness: 0.3,
+    }),
+  );
+  const room = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(1.75, 1.75, 2.35, 14)), glassMat);
+  room.position.y = topY + 1.65;
+  lh.add(room);
+
+  const core = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.68, 12, 10)), lighthouseCoreMat);
+  core.position.y = topY + 1.72;
+  lh.add(core);
+
+  const dome = new THREE.Mesh(
+    tracker.trackGeo(new THREE.SphereGeometry(1.9, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)),
+    copperMat,
+  );
+  dome.position.y = topY + 2.8;
+  lh.add(dome);
+  const spire = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.05, 0.14, 1.8, 6)), ironMat);
+  spire.position.y = topY + 5.1;
+  lh.add(spire);
+
+  // Twin rotating translucent amber light cones (hidden at clear noon, glowing softly at night/storm)
+  const beamPivot = new THREE.Group();
+  beamPivot.position.y = topY + 1.72;
+  const beamLen = 58.0;
+  const beamGeo = tracker.trackGeo(new THREE.ConeGeometry(8.5, beamLen, 16, 1, true));
+  for (const dir of [-1, 1] as const) {
+    const cone = new THREE.Mesh(beamGeo, beamMaterial);
+    cone.rotation.z = dir * Math.PI * 0.5;
+    cone.position.x = dir * (beamLen * 0.5 + 0.6);
+    cone.renderOrder = 6;
+    beamPivot.add(cone);
+  }
+  lh.add(beamPivot);
+
+  parent.add(lh);
+  return beamPivot;
+}
+
+export function buildHeadlandBouldersAndProps(
+  parent: THREE.Group,
+  tracker: CoastalPropTracker,
+): void {
+  const rng = createLcgRng(6029);
+  const dummy = new THREE.Object3D();
+
+  // 1. Watertight coastal granite boulders framing north/south headlands & estuary delta (InstancedMesh)
+  // Pure spatial displacement keeps every non-indexed Icosahedron corner stitched (zero wireframe cracking!)
+  const boulderMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6f7372, roughness: 0.93 }),
+  );
+  const boulderGeo = tracker.trackGeo(new THREE.IcosahedronGeometry(1.0, 1));
+  const bPos = boulderGeo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < bPos.count; i += 1) {
+    const vx = bPos.getX(i);
+    const vy = bPos.getY(i);
+    const vz = bPos.getZ(i);
+    const j =
+      0.92 +
+      Math.sin(vx * 3.1 + vy * 2.4 + vz * 2.7) * 0.11 +
+      Math.cos(vx * 4.7 - vz * 3.9) * 0.06;
+    const jy = 0.78 + Math.sin(vx * 2.1 - vz * 2.9 + vy * 3.3) * 0.08;
+    bPos.setXYZ(i, vx * j, vy * jy, vz * j);
+  }
+  boulderGeo.computeVertexNormals();
+
+  const boulderTransforms: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
+  // Northern headland cluster near lighthouse
+  for (let i = 0; i < 24; i += 1) {
+    const z = -98 + rng() * 98;
+    const x = coastLineX(z) - 2 + rng() * 34;
+    const sc = 1.4 + rng() * 3.8;
+    boulderTransforms.push({ x, y: -0.35 + rng() * 1.1, z, sx: sc * 1.15, sy: sc * 0.65, sz: sc, ry: rng() * Math.PI * 2 });
+  }
+  // Southern headland cluster
+  for (let i = 0; i < 22; i += 1) {
+    const z = 320 + rng() * 88;
+    const x = coastLineX(z) - 1 + rng() * 32;
+    const sc = 1.6 + rng() * 4.2;
+    boulderTransforms.push({ x, y: -0.35 + rng() * 1.2, z, sx: sc * 1.1, sy: sc * 0.7, sz: sc * 1.15, ry: rng() * Math.PI * 2 });
+  }
+  // Scattered shoreline cobbles along estuary spits
+  for (let i = 0; i < 8; i += 1) {
+    const z = RIO_SERRA_MOUTH_Z + (i % 2 === 0 ? -1 : 1) * (10 + rng() * 16);
+    const x = coastLineX(z) - 1.5 + rng() * 6;
+    const sc = 0.75 + rng() * 1.25;
+    boulderTransforms.push({ x, y: -0.1, z, sx: sc, sy: sc * 0.6, sz: sc, ry: rng() * Math.PI });
+  }
+
+  const boulderInst = tracker.trackInst(
+    new THREE.InstancedMesh(boulderGeo, boulderMat, boulderTransforms.length),
+  );
+  boulderInst.name = 'PortoSolCoastalBoulders';
+  boulderInst.castShadow = true;
+  boulderInst.receiveShadow = true;
+  for (let i = 0; i < boulderTransforms.length; i += 1) {
+    const b = boulderTransforms[i]!;
+    dummy.position.set(b.x, b.y, b.z);
+    dummy.rotation.set(0, b.ry, 0);
+    dummy.scale.set(b.sx, b.sy, b.sz);
+    dummy.updateMatrix();
+    boulderInst.setMatrixAt(i, dummy.matrix);
+  }
+  boulderInst.instanceMatrix.needsUpdate = true;
+  parent.add(boulderInst);
+
+  // 2. Bleached driftwood logs along high-tide berm
+  const driftwoodMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x9b8c79, roughness: 0.94 }),
+  );
+  const driftGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 2.5, 6));
+  driftGeo.rotateZ(Math.PI * 0.5);
+  const driftZs = [16, 54, 96, 152, 208, 258];
+  const driftInst = tracker.trackInst(new THREE.InstancedMesh(driftGeo, driftwoodMat, driftZs.length));
+  for (let i = 0; i < driftZs.length; i += 1) {
+    const z = driftZs[i]!;
+    dummy.position.set(coastLineX(z) - 3.6 + rng() * 1.6, 0.14, z);
+    dummy.rotation.set(0.03, rng() * Math.PI, 0.04);
+    const sc = 0.8 + rng() * 0.6;
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    driftInst.setMatrixAt(i, dummy.matrix);
+  }
+  driftInst.instanceMatrix.needsUpdate = true;
+  parent.add(driftInst);
+
+  // 3. Natural splayed multi-blade coastal dune grass clumps along upper dry berm
+  const grassMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const bladeCount = 9;
+  const segs = 3;
+  const verts: number[] = [];
+  const colors: number[] = [];
+  const rootColor = new THREE.Color(0x4b6836);
+  const tipColor = new THREE.Color(0x9fb86b);
+  const tmpC = new THREE.Color();
+  for (let b = 0; b < bladeCount; b += 1) {
+    const az = (b * Math.PI * 2) / bladeCount + (b % 2) * 0.25;
+    const cosA = Math.cos(az);
+    const sinA = Math.sin(az);
+    const perpX = -sinA;
+    const perpZ = cosA;
+    const h = 0.42 + (b % 3) * 0.14;
+    const lean = 0.26 + ((b * 5) % 4) * 0.09;
+    const baseOff = 0.04 + (b % 2) * 0.035;
+    const baseW = 0.055;
+    for (let s = 0; s < segs; s += 1) {
+      const t0 = s / segs;
+      const t1 = (s + 1) / segs;
+      const r0 = baseOff + t0 * t0 * lean;
+      const r1 = baseOff + t1 * t1 * lean;
+      const y0 = t0 * h * (1 - 0.16 * t0);
+      const y1 = t1 * h * (1 - 0.16 * t1);
+      const w0 = baseW * (1 - t0 * 0.85);
+      const w1 = baseW * (1 - t1 * 0.98);
+      const l0x = cosA * r0 + perpX * w0;
+      const l0z = sinA * r0 + perpZ * w0;
+      const rr0x = cosA * r0 - perpX * w0;
+      const rr0z = sinA * r0 - perpZ * w0;
+      const l1x = cosA * r1 + perpX * w1;
+      const l1z = sinA * r1 + perpZ * w1;
+      const rr1x = cosA * r1 - perpX * w1;
+      const rr1z = sinA * r1 - perpZ * w1;
+      verts.push(
+        l0x, y0, l0z,
+        rr0x, y0, rr0z,
+        l1x, y1, l1z,
+        rr0x, y0, rr0z,
+        rr1x, y1, rr1z,
+        l1x, y1, l1z,
+      );
+      const c0 = tmpC.copy(rootColor).lerp(tipColor, t0);
+      const rC0 = c0.r;
+      const gC0 = c0.g;
+      const bC0 = c0.b;
+      const c1 = tmpC.copy(rootColor).lerp(tipColor, t1);
+      const rC1 = c1.r;
+      const gC1 = c1.g;
+      const bC1 = c1.b;
+      colors.push(
+        rC0, gC0, bC0,
+        rC0, gC0, bC0,
+        rC1, gC1, bC1,
+        rC0, gC0, bC0,
+        rC1, gC1, bC1,
+        rC1, gC1, bC1,
+      );
+    }
+  }
+  const tuftGeo = tracker.trackGeo(new THREE.BufferGeometry());
+  tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  tuftGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  tuftGeo.computeVertexNormals();
+  const tuftZs: number[] = [];
+  for (let z = -30; z <= 330; z += 7.5) {
+    if (Math.abs(z - PORTO_SOL_PIER_CENTER_Z) < 9) continue;
+    if (Math.abs(z - RIO_SERRA_MOUTH_Z) < 14) continue;
+    tuftZs.push(z + rng() * 3.5);
+  }
+  const tuftInst = tracker.trackInst(new THREE.InstancedMesh(tuftGeo, grassMat, tuftZs.length));
+  for (let i = 0; i < tuftZs.length; i += 1) {
+    const z = tuftZs[i]!;
+    dummy.position.set(coastLineX(z) - 7.6 + rng() * 1.6, 0.08, z);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    const sc = 0.85 + rng() * 0.65;
+    dummy.scale.set(sc, sc * (0.85 + rng() * 0.45), sc);
+    dummy.updateMatrix();
+    tuftInst.setMatrixAt(i, dummy.matrix);
+  }
+  tuftInst.instanceMatrix.needsUpdate = true;
+  parent.add(tuftInst);
+
+  // 4. 4 Tasteful colorful beach umbrellas & lounge chairs on wide sand pockets
+  const poleMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xe3d8c4, roughness: 0.72 }),
+  );
+  const chairWoodMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xb79066, roughness: 0.8 }),
+  );
+  const umbrellaConfigs: ReadonlyArray<{ z: number; hexA: string; hexB: string; cushionHex: number }> = [
+    { z: 32, hexA: '#c95342', hexB: '#f4efe6', cushionHex: 0xdf9f88 },
+    { z: 49, hexA: '#2c6f8c', hexB: '#f4efe6', cushionHex: 0x89b7cb },
+    { z: 102, hexA: '#d49a45', hexB: '#f7f2e8', cushionHex: 0xe8c88c },
+    { z: 124, hexA: '#3f7e6c', hexB: '#f4efe6', cushionHex: 0x91bfb0 },
+  ];
+  const poleGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.036, 0.04, 2.15, 7));
+  const canopyGeo = tracker.trackGeo(new THREE.ConeGeometry(1.55, 0.48, 8, 1, true));
+  const chairFrameGeo = tracker.trackGeo(new THREE.BoxGeometry(1.65, 0.08, 0.68));
+  const chairBackGeo = tracker.trackGeo(new THREE.BoxGeometry(0.62, 0.08, 0.64));
+  const chairLegGeo = tracker.trackGeo(new THREE.BoxGeometry(0.08, 0.28, 0.62));
+
+  for (let i = 0; i < umbrellaConfigs.length; i += 1) {
+    const cfg = umbrellaConfigs[i]!;
+    const ux = coastLineX(cfg.z) - 4.4;
+    const set = new THREE.Group();
+    set.position.set(ux, 0.11, cfg.z);
+
+    const uTex = makeUmbrellaStripeTexture(cfg.hexA, cfg.hexB);
+    if (uTex) tracker.trackTex(uTex);
+    const canopyMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: uTex ? 0xffffff : cfg.cushionHex,
+        map: uTex,
+        roughness: 0.78,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.y = 1.0;
+    pole.rotation.z = 0.08;
+    pole.castShadow = true;
+    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+    canopy.position.set(-0.08, 2.02, 0);
+    canopy.rotation.z = 0.08;
+    canopy.castShadow = true;
+    set.add(pole, canopy);
+
+    const cushMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({ color: cfg.cushionHex, roughness: 0.85 }),
+    );
+    for (const dz of [-0.95, 0.95] as const) {
+      const ch = new THREE.Group();
+      ch.position.set(0.35, 0.24, dz);
+      ch.rotation.y = dz > 0 ? -0.18 : 0.14;
+      const base = new THREE.Mesh(chairFrameGeo, chairWoodMat);
+      const cushion = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.52, 0.05, 0.6)), cushMat);
+      cushion.position.y = 0.06;
+      const back = new THREE.Mesh(chairBackGeo, cushMat);
+      back.position.set(-0.78, 0.24, 0);
+      back.rotation.z = -0.68;
+      const leg1 = new THREE.Mesh(chairLegGeo, chairWoodMat);
+      leg1.position.set(-0.55, -0.12, 0);
+      const leg2 = new THREE.Mesh(chairLegGeo, chairWoodMat);
+      leg2.position.set(0.55, -0.12, 0);
+      ch.add(base, cushion, back, leg1, leg2);
+      set.add(ch);
+    }
+
+    parent.add(set);
+  }
+}

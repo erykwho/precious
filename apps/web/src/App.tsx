@@ -1,42 +1,28 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CHUNK_SIZE,
-  CareerTrackId,
   Chunk,
-  FoodItemId,
   GameEngine,
   GameSnapshot,
   GameSpeed,
-  HomeUpgradeId,
   LifeMilestoneState,
   LifeSummary,
-  TileKind,
-  VehicleControlInput,
-  VehicleTierId,
   deriveCarGearLabel,
 } from '@precious/core';
+import { shouldPlayPointerHover } from './audio/interactionAudio';
+import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
-import {
-  type PerfDebugInfo,
-  computeChunkStreamKey,
-  getFrameIntervalMs,
-  resolveTargetFps,
-  shouldSkipHiddenFrame,
-} from './engine3d/perfScheduler';
+import { type PerfDebugInfo } from './engine3d/perfScheduler';
 import type { CameraMode } from './engine3d/types';
-import {
-  ISO_DEFAULT_PITCH,
-  ISO_DEFAULT_YAW,
-  screenVectorToTileDirection,
-} from './engine3d/worldCoords';
+import { ISO_DEFAULT_PITCH, ISO_DEFAULT_YAW } from './engine3d/worldCoords';
 import { useDevQaHandlers } from './hooks/useDevQaHandlers';
+import { useGameActions } from './hooks/useGameActions';
+import { generateRandomSeed, useGameLoop } from './hooks/useGameLoop';
 import { useKeyboardControls } from './hooks/useKeyboardControls';
 import { useSaveLifecycle } from './hooks/useSaveLifecycle';
-import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
+import { MonotonicSaveQueue } from './storage/saveGuard';
 import {
-  AudioChannel,
   AudioVolumes,
   GraphicsQuality,
   TouchControlsMode,
@@ -46,40 +32,14 @@ import {
   loadOnboardingDismissed,
   loadTouchControlsMode,
   loadUiPref,
-  saveAudioVolume,
-  saveCameraModePrefs,
-  saveGraphicsQuality,
-  saveOnboardingDismissed,
-  saveTouchControlsMode,
-  saveUiPref,
 } from './storage/uiPrefsStorage';
-import {
-  ActivityTransitionOverlay,
-  ActivityTransitionView,
-} from './ui/ActivityTransitionOverlay';
+import type { ActivityTransitionView } from './ui/ActivityTransitionOverlay';
 import type { CareerHubTab } from './ui/CareerHubModal';
 import { ContextActionBar } from './ui/ContextActionBar';
-import { DeathModal } from './ui/DeathModal';
-import { DialogueModal } from './ui/DialogueModal';
 import { DrivingControls } from './ui/DrivingControls';
-import { EventModal } from './ui/EventModal';
-import { FoodShopModal } from './ui/FoodShopModal';
+import { GameplayModalLayer } from './ui/GameplayModalLayer';
 import { Hud } from './ui/Hud';
-import {
-  isBookItem,
-  playWorldInteractionSound,
-  shouldPlayPointerHover,
-} from './audio/interactionAudio';
-import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
-import {
-  AUTOSAVE_INTERVAL_SEC,
-  MonotonicSaveQueue,
-  scheduleIdleTask,
-  shouldApplyInitResult,
-} from './storage/saveGuard';
-import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
-import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { OnboardingCard } from './ui/OnboardingCard';
 import { VirtualJoystick } from './ui/VirtualJoystick';
 import { IconSwords, MilestoneIcon } from './ui/icons';
@@ -89,32 +49,6 @@ declare global {
     __preciousAudioDebug?: () => AudioEngineMetrics;
     __preciousPerfDebug?: (opts?: { breakdown?: boolean }) => PerfDebugInfo | null;
   }
-}
-
-const CareerHubModal = lazy(() =>
-  import('./ui/CareerHubModal').then((m) => ({ default: m.CareerHubModal })),
-);
-const ChangelogModal = lazy(() =>
-  import('./ui/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
-);
-const MemorialModal = lazy(() =>
-  import('./ui/MemorialModal').then((m) => ({ default: m.MemorialModal })),
-);
-const MilestonesModal = lazy(() =>
-  import('./ui/MilestonesModal').then((m) => ({ default: m.MilestonesModal })),
-);
-const RelationshipsModal = lazy(() =>
-  import('./ui/RelationshipsModal').then((m) => ({ default: m.RelationshipsModal })),
-);
-const SettingsModal = lazy(() =>
-  import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })),
-);
-const WorldMapModal = lazy(() =>
-  import('./ui/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
-);
-
-function generateRandomSeed(): string {
-  return `vida-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function App() {
@@ -279,9 +213,7 @@ export function App() {
       typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: fine)') : null;
     let lastHoveredBtn: Element | null = null;
     const onPointerOver = (e: PointerEvent) => {
-      if (!shouldPlayPointerHover(e.pointerType, Boolean(finePointerMq?.matches))) {
-        return;
-      }
+      if (!shouldPlayPointerHover(e.pointerType, Boolean(finePointerMq?.matches))) return;
       const target = e.target instanceof Element ? e.target.closest('button, [role="button"]') : null;
       if (!target || target === lastHoveredBtn) {
         if (!target) lastHoveredBtn = null;
@@ -360,47 +292,6 @@ export function App() {
     transitionTimersRef.current = [];
   }, []);
 
-  const handleToggleMinimap = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    setMinimapVisible((prev) => {
-      const next = !prev;
-      saveUiPref('minimapVisible', next);
-      return next;
-    });
-  }, []);
-
-  const handleToggleLogs = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    setShowLogs((prev) => {
-      const next = !prev;
-      saveUiPref('showLogs', next);
-      return next;
-    });
-  }, []);
-
-  const handleToggleSound = useCallback(() => {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      saveUiPref('soundEnabled', next);
-      soundEngineRef.current?.setEnabled(next);
-      if (next) {
-        soundEngineRef.current?.unlock();
-        soundEngineRef.current?.playUiClick();
-      }
-      return next;
-    });
-  }, []);
-
-  const handleChangeAudioVolume = useCallback((channel: AudioChannel, value: number) => {
-    const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
-    setAudioVolumes((prev) => {
-      const next: AudioVolumes = { ...prev, [channel]: clamped };
-      saveAudioVolume(channel, clamped);
-      soundEngineRef.current?.setVolumes(next);
-      return next;
-    });
-  }, []);
-
   const { enqueueSave, enqueueClear, cancelPendingIdleAutosave, persistEngine } = useSaveLifecycle({
     engineRef,
     menuOpenRef,
@@ -411,18 +302,7 @@ export function App() {
     setHasPersistedSave,
   });
 
-  const {
-    handleToggleDevMode,
-    handleDevAddMoney,
-    handleDevSetInfiniteFuel,
-    handleDevSetCarHealth,
-    handleDevSetVehicleTier,
-    handleDevSetTimeOfDay,
-    handleDevAdvanceHour,
-    handleDevSetWeather,
-    handleDevTeleport,
-    handleDevSetNeed,
-  } = useDevQaHandlers({
+  const devQaHandlers = useDevQaHandlers({
     engineRef,
     activeEventRef,
     recordedDeathSeedRef,
@@ -524,866 +404,89 @@ export function App() {
     soundEngineRef.current?.suspend();
   }, [persistEngine]);
 
-  const handleDismissOnboarding = useCallback(() => {
-    setOnboardingDismissed(true);
-    saveOnboardingDismissed(true);
-    soundEngineRef.current?.playUiClick();
-  }, []);
-
-  useEffect(() => {
-    const host = canvasHostRef.current;
-    if (!host) {
-      return;
-    }
-
-    let cancelled = false;
-    let rafId = 0;
-    let loopStarted = false;
-    let loopFn: ((now: number) => void) | null = null;
-    let lastRenderAt = 0;
-
-    const CAMERA_UI_THROTTLE_MS = 40;
-    let lastCameraUiEmit = 0;
-    let pendingCameraAngles: { yaw: number; pitch: number } | null = null;
-    let cameraUiTimerId: number | null = null;
-
-    const flushCameraAngles = () => {
-      cameraUiTimerId = null;
-      if (cancelled || !pendingCameraAngles) {
-        return;
-      }
-      const next = pendingCameraAngles;
-      pendingCameraAngles = null;
-      lastCameraUiEmit = performance.now();
-      setCameraAngles(next);
-    };
-
-    const renderer = new ThreeWorldRenderer(
-      {
-        onTapTile: (tx, ty) => {
-          const engine = engineRef.current;
-          if (!engine) {
-            return;
-          }
-          engine.setTargetTile(tx, ty);
-          publishSnapshot(engine.getSnapshot());
-        },
-        onSteerToTile: (tx, ty) => {
-          const engine = engineRef.current;
-          if (!engine) {
-            return;
-          }
-          if (engine.steerTowardTile(tx, ty)) {
-            publishSnapshot(engine.getSnapshot());
-          }
-        },
-        onTapNpc: (npcId) => {
-          const engine = engineRef.current;
-          if (!engine) {
-            return;
-          }
-          if (engine.interactWithNpc(npcId)) {
-            publishSnapshot(engine.getSnapshot());
-          }
-        },
-        onTapCar: () => {
-          const engine = engineRef.current;
-          if (!engine) {
-            return;
-          }
-          if (engine.enterCar()) {
-            soundEngineRef.current?.playCarDoor(true);
-            publishSnapshot(engine.getSnapshot());
-          }
-        },
-        onInteractTarget: () => {
-          const engine = engineRef.current;
-          if (!engine) {
-            return;
-          }
-          const snapNow = engine.getSnapshot();
-          const best = snapNow.nearbyInteractions.find((o) => !o.disabled);
-          if (best && engine.executeWorldInteraction(best.id)) {
-            const after = engine.getSnapshot();
-            if (soundEngineRef.current) {
-              playWorldInteractionSound(soundEngineRef.current, best.kind, {
-                prevMoney: snapNow.player.needs.money,
-                nextMoney: after.player.needs.money,
-                equippedWeaponId: after.player.equippedWeaponId,
-                enteringCar: after.car.inCar,
-              });
-            }
-            publishSnapshot(after);
-          }
-        },
-        onCameraModeChange: (mode, effectiveInCar) => {
-          if (cancelled) return;
-          setCameraMode(mode);
-          const stored = loadCameraModePrefs();
-          if (effectiveInCar && (mode === 'third_person' || mode === 'first_person')) {
-            saveCameraModePrefs({ ...stored, vehicleMode: mode });
-          } else if (!effectiveInCar) {
-            saveCameraModePrefs({ ...stored, footMode: mode });
-          }
-        },
-        onCameraChange: (yaw, pitch) => {
-          if (cancelled) {
-            return;
-          }
-          const now = performance.now();
-          const elapsed = now - lastCameraUiEmit;
-          if (elapsed >= CAMERA_UI_THROTTLE_MS) {
-            if (cameraUiTimerId !== null) {
-              window.clearTimeout(cameraUiTimerId);
-              cameraUiTimerId = null;
-            }
-            pendingCameraAngles = null;
-            lastCameraUiEmit = now;
-            setCameraAngles({ yaw, pitch });
-          } else {
-            pendingCameraAngles = { yaw, pitch };
-            if (cameraUiTimerId === null) {
-              cameraUiTimerId = window.setTimeout(
-                flushCameraAngles,
-                CAMERA_UI_THROTTLE_MS - elapsed,
-              );
-            }
-          }
-        },
-        onContextRestored: () => {
-          kickLoopRef.current?.();
-        },
-      },
-      initialCamPrefs,
-      graphicsQualityRef.current,
-    );
-    renderer.setMenuShowcaseMode(menuOpenRef.current);
-    rendererRef.current = renderer;
-
-    const init = async () => {
-      const initGen = lifeGenRef.current;
-      const [savedLife, savedMemorial] = await Promise.all([
-        storage.loadCurrentLife(),
-        storage.loadMemorial(),
-      ]);
-
-      if (cancelled) {
-        return;
-      }
-
-      setMemorial(savedMemorial);
-
-      // Abort state overwrites if startNewLife()/continueLife() already fired during hydration!
-      if (shouldApplyInitResult(initGen, lifeGenRef.current, cancelled)) {
-        const hasAliveSave = Boolean(savedLife && savedLife.status === 'alive');
-        hasPersistedSaveRef.current = hasAliveSave;
-        setHasPersistedSave(hasAliveSave);
-        const engine =
-          hasAliveSave && savedLife
-            ? GameEngine.deserialize(savedLife)
-            : new GameEngine({ seed: generateRandomSeed() });
-        engineRef.current = engine;
-        publishSnapshot(engine.getSnapshot());
-      }
-
-      await renderer.mount(host);
-      if (cancelled) {
-        rendererMountedRef.current = false;
-        renderer.destroy();
-        return;
-      }
-      rendererMountedRef.current = true;
-
-      if (pendingEnterGameplayRef.current === 'new_life') {
-        pendingEnterGameplayRef.current = 'none';
-        menuOpenRef.current = false;
-        setMenuOpen(false);
-        renderer.setMenuShowcaseMode(false);
-        renderer.setMapNavigationMode(false);
-        renderer.resetLifeVisuals();
-        renderer.recenterOnPlayer();
-        renderer.resetCameraView();
-      } else if (pendingEnterGameplayRef.current === 'continue') {
-        pendingEnterGameplayRef.current = 'none';
-        menuOpenRef.current = false;
-        setMenuOpen(false);
-        renderer.setMenuShowcaseMode(false);
-      }
-
-      let uiAccumulator = 0;
-      saveAccumulatorRef.current = 0;
-      lastRenderAt = 0;
-
-      const KEYBOARD_YAW_SPEED = (95 * Math.PI) / 180;
-      const KEYBOARD_PITCH_SPEED = (55 * Math.PI) / 180;
-
-      const loop = (now: number) => {
-        if (cancelled) {
-          return;
-        }
-        if (shouldSkipHiddenFrame(document.visibilityState)) {
-          rafId = 0;
-          targetFpsRef.current = 0;
-          renderer.setTargetFps(0);
-          soundEngineRef.current?.suspend();
-          return;
-        }
-
-        const currentEngine = engineRef.current;
-        const prevSnap = cachedSnapshotRef.current;
-        const isPausedNow = Boolean(
-          !menuOpenRef.current &&
-            (transitionInProgressRef.current ||
-              !prevSnap ||
-              prevSnap.speed === 0 ||
-              prevSnap.status === 'dead' ||
-              prevSnap.activeDialogue !== null ||
-              prevSnap.activeEvent !== null),
-        );
-        const targetFps = resolveTargetFps({
-          hidden: false,
-          menuOpen: menuOpenRef.current,
-          isMobile: isTouchLayoutRef.current,
-          isPaused: isPausedNow,
-          modalOpen: anyGameplayModalOpenRef.current,
-          timeSinceLastInputMs: now - lastInteractionAtRef.current,
-        });
-        targetFpsRef.current = targetFps;
-        renderer.setTargetFps(targetFps);
-
-        const minIntervalMs = getFrameIntervalMs(targetFps);
-        if (lastRenderAt > 0 && now - lastRenderAt < minIntervalMs - 1.5) {
-          rafId = requestAnimationFrame(loop);
-          return;
-        }
-
-        const dt = lastRenderAt > 0 ? Math.min((now - lastRenderAt) / 1000, 0.25) : 0.016;
-        lastRenderAt = now;
-
-        if (currentEngine) {
-          let didInputMove = false;
-          if (!anyModalOpenRef.current) {
-            const keys = pressedKeysRef.current;
-            const yawLeft = keys.has('KeyZ') || keys.has('Comma');
-            const yawRight = keys.has('KeyX') || keys.has('Period');
-            const pitchUp = keys.has('KeyR') || keys.has('PageUp');
-            const pitchDown = keys.has('KeyF') || keys.has('PageDown');
-            const yawDir = (yawRight ? 1 : 0) - (yawLeft ? 1 : 0);
-            const pitchDir = (pitchDown ? 1 : 0) - (pitchUp ? 1 : 0);
-            if (yawDir !== 0 || pitchDir !== 0) {
-              lastInteractionAtRef.current = now;
-              renderer.rotateCameraBy(
-                yawDir * KEYBOARD_YAW_SPEED * dt,
-                pitchDir * KEYBOARD_PITCH_SPEED * dt,
-              );
-            }
-
-            // Keep on-foot WASD/Arrow movement continuously screen-relative while camera rotates
-            const up = keys.has('KeyW') || keys.has('ArrowUp');
-            const down = keys.has('KeyS') || keys.has('ArrowDown');
-            const left = keys.has('KeyA') || keys.has('ArrowLeft');
-            const right = keys.has('KeyD') || keys.has('ArrowRight');
-            const sx = (right ? 1 : 0) - (left ? 1 : 0);
-            const sy = (down ? 1 : 0) - (up ? 1 : 0);
-            if (sx !== 0 || sy !== 0) {
-              lastInteractionAtRef.current = now;
-              if (currentEngine.isAlive() && !currentEngine.isInCar()) {
-                const dir = renderer.screenVectorToWorld(sx, sy);
-                const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-                currentEngine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
-                uiDirtyRef.current = true;
-                didInputMove = true;
-              }
-            }
-          }
-
-          const engineChanged = cachedSnapEngineRef.current !== currentEngine;
-          const canStepSim =
-            !menuOpenRef.current && !transitionInProgressRef.current;
-          const simActive =
-            canStepSim &&
-            (prevSnap === null ||
-              (prevSnap.status === 'alive' &&
-                prevSnap.speed !== 0 &&
-                prevSnap.activeDialogue === null &&
-                prevSnap.activeEvent === null));
-
-          const simT0 = performance.now();
-          if (canStepSim && (simActive || didInputMove)) {
-            currentEngine.step(dt);
-          }
-          const simStepMs = performance.now() - simT0;
-
-          const needsFreshSnapshot =
-            !cachedSnapshotRef.current ||
-            engineChanged ||
-            snapshotCacheDirtyRef.current ||
-            simActive ||
-            didInputMove;
-          const current = needsFreshSnapshot
-            ? currentEngine.getSnapshot()
-            : cachedSnapshotRef.current!;
-          if (needsFreshSnapshot) {
-            cachedSnapshotRef.current = current;
-            cachedSnapEngineRef.current = currentEngine;
-            snapshotCacheDirtyRef.current = false;
-          }
-
-          const chunksT0 = performance.now();
-          const chunkRadius = renderer.getRequiredChunkRadius();
-          const camCenter = renderer.getCameraTileCenter();
-          const nextChunksKey = computeChunkStreamKey(
-            chunkRadius,
-            camCenter.tx,
-            camCenter.ty,
-            current.seed,
-            CHUNK_SIZE,
-          );
-          let visibleChunks = cachedVisibleChunksRef.current;
-          if (!visibleChunks || engineChanged || cachedChunksKeyRef.current !== nextChunksKey) {
-            visibleChunks = currentEngine.getVisibleChunks(
-              chunkRadius,
-              camCenter.tx,
-              camCenter.ty,
-            );
-            cachedVisibleChunksRef.current = visibleChunks;
-            cachedChunksKeyRef.current = nextChunksKey;
-          }
-          const chunksQueryMs = performance.now() - chunksT0;
-          renderer.setSimPhaseTimings(simStepMs, chunksQueryMs);
-
-          renderer.render(current, visibleChunks, dt);
-          let surfaceTile: TileKind | null = null;
-          if (!menuOpenRef.current && !isPausedNow) {
-            const ptx = current.player.tileX;
-            const pty = current.player.tileY;
-            const pcx = Math.floor(ptx / CHUNK_SIZE);
-            const pcy = Math.floor(pty / CHUNK_SIZE);
-            for (let i = 0; i < visibleChunks.length; i += 1) {
-              const c = visibleChunks[i]!;
-              if (c.cx === pcx && c.cy === pcy) {
-                const lx = ptx - pcx * CHUNK_SIZE;
-                const ly = pty - pcy * CHUNK_SIZE;
-                surfaceTile = c.tiles[ly * CHUNK_SIZE + lx] ?? null;
-                break;
-              }
-            }
-          }
-          soundEngineRef.current?.sync(current, dt, surfaceTile, {
-            menuOpen: menuOpenRef.current,
-            transitionActive: transitionInProgressRef.current,
-            visibleChunks,
-            sceneContext: renderer.getAudioSceneContext(),
-          });
-
-          if (
-            !menuOpenRef.current &&
-            current.status === 'dead' &&
-            current.summary &&
-            recordedDeathSeedRef.current !== current.seed
-          ) {
-            recordedDeathSeedRef.current = current.seed;
-            hasPersistedSaveRef.current = false;
-            setHasPersistedSave(false);
-            publishSnapshot(current);
-            enqueueClear();
-            void storage.appendMemorial(current.summary).then(async () => {
-              const updated = await storage.loadMemorial();
-              if (!cancelled) {
-                setMemorial(updated);
-              }
-            });
-          } else if (needsFreshSnapshot || uiDirtyRef.current) {
-            const speedChanged = lastPublishedSpeedRef.current !== current.speed;
-            const eventTriggered = current.activeEvent !== null && !activeEventRef.current;
-            const carKmhNow = current.car.inCar
-              ? Math.round(Math.abs(current.car.speed) * 6.5)
-              : null;
-            const carGearNow = current.car.inCar ? deriveCarGearLabel(current.car) : null;
-            const carTelemetryChanged =
-              carKmhNow !== lastPublishedCarKmhRef.current ||
-              carGearNow !== lastPublishedCarGearRef.current;
-            uiAccumulator += dt;
-            if (eventTriggered || speedChanged || carTelemetryChanged) {
-              uiAccumulator = 0;
-              publishSnapshot(current);
-            } else if (uiAccumulator >= 0.15) {
-              uiAccumulator = 0;
-              if (current.speed !== 0 || uiDirtyRef.current) {
-                publishSnapshot(current);
-              }
-            }
-          }
-
-          if (!menuOpenRef.current && current.status === 'alive') {
-            saveAccumulatorRef.current += dt;
-            const drivingFast = current.car.inCar && Math.abs(current.car.speed) > 1.0;
-            if (saveAccumulatorRef.current >= AUTOSAVE_INTERVAL_SEC) {
-              if (drivingFast) {
-                // Defer periodic JSON.stringify autosave while actively driving; immediate saves stay on stop/hide/unload
-                saveAccumulatorRef.current = AUTOSAVE_INTERVAL_SEC;
-              } else {
-                saveAccumulatorRef.current = 0;
-                const targetEngine = currentEngine;
-                const scheduledGen = saveQueueRef.current.getGeneration();
-                cancelPendingIdleAutosave();
-                cancelIdleAutosaveRef.current = scheduleIdleTask(() => {
-                  cancelIdleAutosaveRef.current = null;
-                  if (
-                    cancelled ||
-                    menuOpenRef.current ||
-                    engineRef.current !== targetEngine ||
-                    !targetEngine.isAlive() ||
-                    saveQueueRef.current.getGeneration() !== scheduledGen
-                  ) {
-                    return;
-                  }
-                  enqueueSave(targetEngine, scheduledGen);
-                });
-              }
-            }
-          }
-        }
-
-        rafId = requestAnimationFrame(loop);
-      };
-
-      loopFn = loop;
-      loopStarted = true;
-      kickLoopRef.current = () => {
-        if (cancelled || !loopStarted || !loopFn) {
-          return;
-        }
-        lastRenderAt = 0;
-        lastInteractionAtRef.current =
-          typeof performance !== 'undefined' ? performance.now() : 0;
-        if (!shouldSkipHiddenFrame(document.visibilityState) && rafId === 0) {
-          rafId = requestAnimationFrame(loopFn);
-        }
-      };
-      if (!shouldSkipHiddenFrame(document.visibilityState)) {
-        rafId = requestAnimationFrame(loop);
-      } else {
-        targetFpsRef.current = 0;
-        renderer.setTargetFps(0);
-        soundEngineRef.current?.suspend();
-      }
-    };
-
-    void init();
-
-    const handleVisibility = () => {
-      if (shouldSkipHiddenFrame(document.visibilityState)) {
-        if (rafId !== 0) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-        targetFpsRef.current = 0;
-        renderer.setTargetFps(0);
-        soundEngineRef.current?.suspend();
-        persistEngine();
-      } else {
-        lastInteractionAtRef.current = performance.now();
-        lastRenderAt = 0;
-        renderer.handleVisibilityResume();
-        if (!menuOpenRef.current && soundEnabledRef.current) {
-          soundEngineRef.current?.resume();
-        }
-        if (loopStarted && loopFn && rafId === 0 && !cancelled) {
-          rafId = requestAnimationFrame(loopFn);
-        }
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('beforeunload', persistEngine);
-    window.addEventListener('pagehide', persistEngine);
-
-    return () => {
-      cancelled = true;
-      rendererMountedRef.current = false;
-      kickLoopRef.current = null;
-      loopStarted = false;
-      loopFn = null;
-      cancelPendingIdleAutosave();
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      if (cameraUiTimerId !== null) {
-        window.clearTimeout(cameraUiTimerId);
-        cameraUiTimerId = null;
-      }
-      pendingCameraAngles = null;
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('beforeunload', persistEngine);
-      window.removeEventListener('pagehide', persistEngine);
-      persistEngine();
-      renderer.destroy();
-      rendererRef.current = null;
-    };
-  }, [
-    cancelPendingIdleAutosave,
-    enqueueClear,
-    enqueueSave,
-    initialCamPrefs,
-    persistEngine,
-    publishSnapshot,
+  useGameLoop({
+    canvasHostRef,
+    engineRef,
+    rendererRef,
+    soundEngineRef,
+    soundEnabledRef,
     storage,
-  ]);
+    initialCamPrefs,
+    graphicsQualityRef,
+    lifeGenRef,
+    rendererMountedRef,
+    pendingEnterGameplayRef,
+    kickLoopRef,
+    cancelIdleAutosaveRef,
+    saveQueueRef,
+    saveAccumulatorRef,
+    hasPersistedSaveRef,
+    recordedDeathSeedRef,
+    pressedKeysRef,
+    anyModalOpenRef,
+    anyGameplayModalOpenRef,
+    menuOpenRef,
+    isTouchLayoutRef,
+    transitionInProgressRef,
+    activeEventRef,
+    uiDirtyRef,
+    lastPublishedSpeedRef,
+    lastPublishedCarKmhRef,
+    lastPublishedCarGearRef,
+    cachedSnapshotRef,
+    cachedSnapEngineRef,
+    cachedVisibleChunksRef,
+    cachedChunksKeyRef,
+    snapshotCacheDirtyRef,
+    lastInteractionAtRef,
+    targetFpsRef,
+    setMemorial,
+    setHasPersistedSave,
+    setMenuOpen,
+    setCameraMode,
+    setCameraAngles,
+    publishSnapshot,
+    cancelPendingIdleAutosave,
+    enqueueSave,
+    enqueueClear,
+    persistEngine,
+  });
 
-  const handleSetSpeed = useCallback(
-    (speed: GameSpeed) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      soundEngineRef.current?.playUiClick();
-      engine.setSpeed(speed);
-      publishSnapshot(engine.getSnapshot());
-    },
-    [publishSnapshot],
-  );
-
-  const handleCancelAction = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    soundEngineRef.current?.playUiClose();
-    engine.cancelAction();
-    publishSnapshot(engine.getSnapshot());
-  }, [publishSnapshot]);
-
-  const handleResolveEvent = useCallback(
-    (choiceId: string) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      soundEngineRef.current?.playUiConfirm();
-      engine.resolveEventChoice(choiceId);
-      const updated = engine.getSnapshot();
-      publishSnapshot(updated);
-
-      if (updated.status === 'alive') {
-        enqueueSave(engine);
-      } else {
-        hasPersistedSaveRef.current = false;
-        setHasPersistedSave(false);
-        enqueueClear();
-      }
-
-      if (
-        updated.status === 'dead' &&
-        updated.summary &&
-        recordedDeathSeedRef.current !== updated.seed
-      ) {
-        recordedDeathSeedRef.current = updated.seed;
-        void storage.appendMemorial(updated.summary).then(async () => {
-          const list = await storage.loadMemorial();
-          setMemorial(list);
-        });
-      }
-    },
-    [enqueueClear, enqueueSave, publishSnapshot, storage],
-  );
-
-  const handleForceUpdate = useCallback(() => {
-    setUpdatingApp(true);
-    persistEngine();
-    void forceAppUpdate();
-  }, [persistEngine]);
-
-  const handleConfirmNewLife = useCallback(() => {
-    setConfirmNewLifeOpen(false);
-    startNewLife();
-  }, [startNewLife]);
-
-  const handleConsumeItem = useCallback(
-    (itemId: FoodItemId) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      if (engine.consumeInventoryItem(itemId)) {
-        if (isBookItem(itemId)) {
-          soundEngineRef.current?.playPageTurn();
-        } else {
-          soundEngineRef.current?.playConsumeItem();
-        }
-      }
-      publishSnapshot(engine.getSnapshot());
-      persistEngine();
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleBuyFood = useCallback(
-    (itemId: FoodItemId) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      if (engine.buyFoodItem(itemId)) {
-        soundEngineRef.current?.playPurchase();
-      }
-      publishSnapshot(engine.getSnapshot());
-      persistEngine();
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleTakeFromFridge = useCallback(
-    (itemId: FoodItemId) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      if (engine.takeFromFridge(itemId)) {
-        soundEngineRef.current?.playUiConfirm();
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleCloseFoodMenu = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    soundEngineRef.current?.playUiClose();
-    engine.closeFoodMenu();
-    publishSnapshot(engine.getSnapshot());
-  }, [publishSnapshot]);
-
-  const handleToggleMapNavMode = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    setMapNavMode((prev) => {
-      const next = !prev;
-      rendererRef.current?.setMapNavigationMode(next);
-      return next;
-    });
-  }, []);
-
-  const handleRecenter = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    setMapNavMode(false);
-    rendererRef.current?.setMapNavigationMode(false);
-    rendererRef.current?.recenterOnPlayer();
-  }, []);
-
-  const handleRotateCameraBy = useCallback((deltaYaw: number, deltaPitch: number) => {
-    rendererRef.current?.rotateCameraBy(deltaYaw, deltaPitch);
-  }, []);
-
-  const handleSetCameraAngles = useCallback((yaw: number, pitch: number) => {
-    rendererRef.current?.setCameraAngles(yaw, pitch);
-  }, []);
-
-  const handleResetCameraView = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    rendererRef.current?.resetCameraView();
-  }, []);
-
-  const handleCycleCameraMode = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    rendererRef.current?.cycleCameraMode();
-  }, []);
-
-  const handleJoystickMove = useCallback((sx: number, sy: number, sprint: boolean) => {
-    const engine = engineRef.current;
-    if (!engine || !engine.isAlive() || engine.isInCar()) return;
-    if (sx === 0 && sy === 0) {
-      engine.setPlayerMoveVector(0, 0, false);
-      return;
-    }
-    const dir = rendererRef.current
-      ? rendererRef.current.screenVectorToWorld(sx, sy)
-      : screenVectorToTileDirection(sx, sy);
-    engine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
-    uiDirtyRef.current = true;
-  }, []);
-
-  const handleSelectDialogueOption = useCallback(
-    (optionId: string) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      soundEngineRef.current?.playUiClick();
-      engine.selectDialogueOption(optionId);
-      publishSnapshot(engine.getSnapshot());
-    },
-    [publishSnapshot],
-  );
-
-  const handleCloseDialogue = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    soundEngineRef.current?.playUiClose();
-    engine.closeDialogue();
-    publishSnapshot(engine.getSnapshot());
-  }, [publishSnapshot]);
-
-  const handleToggleCar = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine || activeEventRef.current) {
-      return;
-    }
-    const prevInCar = engine.getSnapshot().car.inCar;
-    if (engine.toggleCar()) {
-      const next = engine.getSnapshot();
-      if (next.car.inCar !== prevInCar) {
-        soundEngineRef.current?.playCarDoor(next.car.inCar);
-      }
-      publishSnapshot(next);
-      persistEngine();
-    }
-  }, [persistEngine, publishSnapshot]);
-
-  const handleToggleCarSeatbelt = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine || activeEventRef.current) {
-      return;
-    }
-    if (engine.toggleCarSeatbelt()) {
-      const next = engine.getSnapshot();
-      soundEngineRef.current?.playSeatbeltClick(next.car.seatbeltFastened);
-      publishSnapshot(next);
-      persistEngine();
-    }
-  }, [persistEngine, publishSnapshot]);
-
-  const handleExecuteInteraction = useCallback(
-    (interactionId: string) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      const before = engine.getSnapshot();
-      const option = before.nearbyInteractions.find((opt) => opt.id === interactionId);
-      if (engine.executeWorldInteraction(interactionId)) {
-        const after = engine.getSnapshot();
-        if (option && soundEngineRef.current) {
-          playWorldInteractionSound(soundEngineRef.current, option.kind, {
-            prevMoney: before.player.needs.money,
-            nextMoney: after.player.needs.money,
-            equippedWeaponId: after.player.equippedWeaponId,
-            enteringCar: after.car.inCar,
-          });
-        } else {
-          soundEngineRef.current?.playUiClick();
-        }
-        publishSnapshot(after);
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleTakeFromCarTrunk = useCallback(
-    (itemId: FoodItemId) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      if (engine.takeFromCarTrunk(itemId)) {
-        soundEngineRef.current?.playUiConfirm();
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleStoreInCarTrunk = useCallback(
-    (itemId: FoodItemId) => {
-      const engine = engineRef.current;
-      if (!engine) {
-        return;
-      }
-      if (engine.storeInCarTrunk(itemId)) {
-        soundEngineRef.current?.playUiConfirm();
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleCloseNotice = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    soundEngineRef.current?.playUiClose();
-    engine.closeNotice();
-    publishSnapshot(engine.getSnapshot());
-  }, [publishSnapshot]);
-
-  const handleVehicleControls = useCallback((input: Partial<VehicleControlInput>) => {
-    engineRef.current?.setVehicleControls(input);
-  }, []);
-
-  const handleToggleCarHeadlights = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    soundEngineRef.current?.playSwitchClick();
-    engine.toggleCarHeadlights();
-    publishSnapshot(engine.getSnapshot());
-    persistEngine();
-  }, [persistEngine, publishSnapshot]);
-
-  const handleHonkCarHorn = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return;
-    }
-    engine.honkCarHorn();
-    publishSnapshot(engine.getSnapshot());
-  }, [publishSnapshot]);
-
-  const handleOpenSettings = useCallback(() => {
-    if (!activeEventRef.current) {
-      soundEngineRef.current?.playUiOpen();
-      setSettingsOpen(true);
-    }
-  }, []);
-
-  const handleOpenInventory = useCallback(() => {
-    if (!activeEventRef.current) {
-      soundEngineRef.current?.playUiOpen();
-      setInventoryOpen(true);
-    }
-  }, []);
-
-  const handleOpenWorldMap = useCallback(() => {
-    if (!activeEventRef.current) {
-      soundEngineRef.current?.playPageTurn();
-      setWorldMapOpen(true);
-    }
-  }, []);
-
-  const handleOpenRelationships = useCallback(() => {
-    if (!activeEventRef.current) {
-      soundEngineRef.current?.playPageTurn();
-      setRelationshipsOpen(true);
-    }
-  }, []);
-
-  const handleOpenMilestones = useCallback(() => {
-    if (!activeEventRef.current) {
-      soundEngineRef.current?.playPageTurn();
-      setMilestoneToast(null);
-      setMilestonesOpen(true);
-    }
-  }, []);
+  const actions = useGameActions({
+    engineRef,
+    rendererRef,
+    soundEngineRef,
+    activeEventRef,
+    recordedDeathSeedRef,
+    hasPersistedSaveRef,
+    uiDirtyRef,
+    storage,
+    setMinimapVisible,
+    setShowLogs,
+    setSoundEnabled,
+    setAudioVolumes,
+    setTouchControlsMode,
+    setGraphicsQuality,
+    setOnboardingDismissed,
+    setMapNavMode,
+    setUpdatingApp,
+    setHasPersistedSave,
+    setMemorial,
+    setConfirmNewLifeOpen,
+    setSettingsOpen,
+    setInventoryOpen,
+    setWorldMapOpen,
+    setRelationshipsOpen,
+    setMilestonesOpen,
+    setMilestoneToast,
+    setCareerHubTab,
+    setCareerHubOpen,
+    publishSnapshot,
+    persistEngine,
+    enqueueSave,
+    enqueueClear,
+    startNewLife,
+  });
 
   const dismissActivityTransition = useCallback(() => {
     clearTransitionTimers();
@@ -1512,101 +615,6 @@ export function App() {
     storage,
   ]);
 
-  const handleChangeTouchControlsMode = useCallback((mode: TouchControlsMode) => {
-    soundEngineRef.current?.playUiClick();
-    setTouchControlsMode(mode);
-    saveTouchControlsMode(mode);
-  }, []);
-
-  const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
-    soundEngineRef.current?.playUiConfirm();
-    setGraphicsQuality(quality);
-    saveGraphicsQuality(quality);
-    rendererRef.current?.setGraphicsQuality(quality);
-  }, []);
-
-  const handleOpenCareerHub = useCallback((tab: CareerHubTab = 'career') => {
-    soundEngineRef.current?.playUiOpen();
-    setCareerHubTab(tab);
-    setCareerHubOpen(true);
-  }, []);
-
-  const handleSelectCareerTrack = useCallback(
-    (trackId: CareerTrackId) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.setCareerTrack(trackId)) {
-        soundEngineRef.current?.playUiClick();
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleAcceptDelivery = useCallback(
-    (contractId: string) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.acceptDeliveryContract(contractId)) {
-        soundEngineRef.current?.playUiConfirm();
-        publishSnapshot(engine.getSnapshot());
-      }
-    },
-    [publishSnapshot],
-  );
-
-  const handleCancelDelivery = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    if (engine.cancelDeliveryContract()) {
-      soundEngineRef.current?.playUiClose();
-      publishSnapshot(engine.getSnapshot());
-    }
-  }, [publishSnapshot]);
-
-  const handleBuyVehicleTier = useCallback(
-    (tierId: VehicleTierId) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.buyVehicleTier(tierId)) {
-        soundEngineRef.current?.playPurchase();
-        publishSnapshot(engine.getSnapshot());
-      }
-    },
-    [publishSnapshot],
-  );
-
-  const handleBuyHomeUpgrade = useCallback(
-    (upgradeId: HomeUpgradeId) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.buyHomeUpgrade(upgradeId)) {
-        soundEngineRef.current?.playPurchase();
-        publishSnapshot(engine.getSnapshot());
-      }
-    },
-    [publishSnapshot],
-  );
-
-  const handleToggleInsurance = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    if (engine.toggleCarInsurance()) {
-      soundEngineRef.current?.playUiClick();
-      publishSnapshot(engine.getSnapshot());
-    }
-  }, [publishSnapshot]);
-
-  const handlePayFines = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    if (engine.payTrafficFines()) {
-      soundEngineRef.current?.playPurchase();
-      publishSnapshot(engine.getSnapshot());
-    }
-  }, [publishSnapshot]);
-
   const anyGameplayModalOpen =
     settingsOpen ||
     careerHubOpen ||
@@ -1646,12 +654,8 @@ export function App() {
   // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
   useEffect(() => {
     const onEscapeKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.repeat) {
-        return;
-      }
-      if (snapshot?.status === 'dead' || snapshot?.activeEvent) {
-        return;
-      }
+      if (e.key !== 'Escape' || e.repeat) return;
+      if (snapshot?.status === 'dead' || snapshot?.activeEvent) return;
       if (confirmNewLifeOpen) {
         e.preventDefault();
         soundEngineRef.current?.playUiClose();
@@ -1708,17 +712,17 @@ export function App() {
       }
       if (snapshot?.activeNotice) {
         e.preventDefault();
-        handleCloseNotice();
+        actions.handleCloseNotice();
         return;
       }
       if (snapshot?.activeMenu) {
         e.preventDefault();
-        handleCloseFoodMenu();
+        actions.handleCloseFoodMenu();
         return;
       }
       if (snapshot?.activeDialogue) {
         e.preventDefault();
-        handleCloseDialogue();
+        actions.handleCloseDialogue();
         return;
       }
       if (activityTransition?.phase === 'summary') {
@@ -1747,34 +751,21 @@ export function App() {
     inventoryOpen,
     settingsOpen,
     activityTransition?.phase,
-    handleCloseNotice,
-    handleCloseFoodMenu,
-    handleCloseDialogue,
+    actions,
     dismissActivityTransition,
   ]);
-
-  const handleToggleCareerHub = useCallback(() => {
-    setCareerHubOpen((prev) => {
-      if (!prev) {
-        soundEngineRef.current?.playUiOpen();
-      } else {
-        soundEngineRef.current?.playUiClose();
-      }
-      return !prev;
-    });
-  }, []);
 
   useKeyboardControls({
     engineRef,
     rendererRef,
     pressedKeysRef,
     anyModalOpen,
-    onCycleCameraMode: handleCycleCameraMode,
-    onToggleCar: handleToggleCar,
-    onToggleHeadlights: handleToggleCarHeadlights,
-    onHonkHorn: handleHonkCarHorn,
-    onToggleSeatbelt: handleToggleCarSeatbelt,
-    onToggleCareerHub: handleToggleCareerHub,
+    onCycleCameraMode: actions.handleCycleCameraMode,
+    onToggleCar: actions.handleToggleCar,
+    onToggleHeadlights: actions.handleToggleCarHeadlights,
+    onHonkHorn: actions.handleHonkCarHorn,
+    onToggleSeatbelt: actions.handleToggleCarSeatbelt,
+    onToggleCareerHub: actions.handleToggleCareerHub,
   });
 
   return (
@@ -1802,7 +793,7 @@ export function App() {
         snapshot.status === 'alive' &&
         !snapshot.car.inCar &&
         showTouchOverlay &&
-        cameraMode !== 'isometric' && <VirtualJoystick onMove={handleJoystickMove} />}
+        cameraMode !== 'isometric' && <VirtualJoystick onMove={actions.handleJoystickMove} />}
 
       {!menuOpen && snapshot && (
         <Hud
@@ -1815,22 +806,22 @@ export function App() {
           cameraPitch={cameraAngles.pitch}
           storageWarning={storageWarning}
           onDismissStorageWarning={() => setStorageWarning(null)}
-          onToggleMinimap={handleToggleMinimap}
-          onSetSpeed={handleSetSpeed}
-          onCancelAction={handleCancelAction}
-          onToggleCar={handleToggleCar}
-          onToggleMapNavMode={handleToggleMapNavMode}
-          onCycleCameraMode={handleCycleCameraMode}
+          onToggleMinimap={actions.handleToggleMinimap}
+          onSetSpeed={actions.handleSetSpeed}
+          onCancelAction={actions.handleCancelAction}
+          onToggleCar={actions.handleToggleCar}
+          onToggleMapNavMode={actions.handleToggleMapNavMode}
+          onCycleCameraMode={actions.handleCycleCameraMode}
           onZoomIn={() => rendererRef.current?.zoomIn()}
           onZoomOut={() => rendererRef.current?.zoomOut()}
-          onRecenter={handleRecenter}
-          onRotateCameraBy={handleRotateCameraBy}
-          onSetCameraAngles={handleSetCameraAngles}
-          onResetCameraView={handleResetCameraView}
-          onOpenWorldMap={handleOpenWorldMap}
-          onOpenInventory={handleOpenInventory}
-          onOpenCareerHub={handleOpenCareerHub}
-          onOpenSettings={handleOpenSettings}
+          onRecenter={actions.handleRecenter}
+          onRotateCameraBy={actions.handleRotateCameraBy}
+          onSetCameraAngles={actions.handleSetCameraAngles}
+          onResetCameraView={actions.handleResetCameraView}
+          onOpenWorldMap={actions.handleOpenWorldMap}
+          onOpenInventory={actions.handleOpenInventory}
+          onOpenCareerHub={actions.handleOpenCareerHub}
+          onOpenSettings={actions.handleOpenSettings}
           hideCarTelemetry={snapshot.car.inCar && !showTouchOverlay}
           onboardingOpen={onboardingOpen}
           hideStatusChips={anyGameplayModalOpen}
@@ -1858,7 +849,7 @@ export function App() {
         />
       )}
 
-      {onboardingOpen && <OnboardingCard onDismiss={handleDismissOnboarding} />}
+      {onboardingOpen && <OnboardingCard onDismiss={actions.handleDismissOnboarding} />}
 
       {snapshot &&
         snapshot.status === 'alive' &&
@@ -1869,10 +860,10 @@ export function App() {
             car={snapshot.car}
             carFuel={snapshot.carFuel}
             carHealth={snapshot.carHealth}
-            onControlsChange={handleVehicleControls}
-            onToggleHeadlights={handleToggleCarHeadlights}
-            onHonkHorn={handleHonkCarHorn}
-            onToggleSeatbelt={handleToggleCarSeatbelt}
+            onControlsChange={actions.handleVehicleControls}
+            onToggleHeadlights={actions.handleToggleCarHeadlights}
+            onHonkHorn={actions.handleHonkCarHorn}
+            onToggleSeatbelt={actions.handleToggleCarSeatbelt}
             compactDesktop={!showTouchOverlay}
             cameraMode={cameraMode}
           />
@@ -1891,138 +882,11 @@ export function App() {
           return visibleInteractions.length > 0 ? (
             <ContextActionBar
               interactions={visibleInteractions}
-              onExecute={handleExecuteInteraction}
+              onExecute={actions.handleExecuteInteraction}
               drivingOffset={snapshot.car.inCar}
             />
           ) : null;
         })()}
-
-      <Suspense fallback={null}>
-        {careerHubOpen && snapshot && (
-          <CareerHubModal
-            snapshot={snapshot}
-            initialTab={careerHubTab}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setCareerHubOpen(false);
-            }}
-            onSelectCareerTrack={handleSelectCareerTrack}
-            onAcceptDelivery={handleAcceptDelivery}
-            onCancelDelivery={handleCancelDelivery}
-            onBuyVehicleTier={handleBuyVehicleTier}
-            onBuyHomeUpgrade={handleBuyHomeUpgrade}
-            onToggleInsurance={handleToggleInsurance}
-            onPayFines={handlePayFines}
-          />
-        )}
-      </Suspense>
-
-      <Suspense fallback={null}>
-        {settingsOpen && (
-          <SettingsModal
-            minimapVisible={minimapVisible}
-            showLogs={showLogs}
-            touchControlsMode={touchControlsMode}
-            graphicsQuality={graphicsQuality}
-            soundEnabled={soundEnabled}
-            audioVolumes={audioVolumes}
-            devMode={devMode}
-            devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
-            carHealth={snapshot?.carHealth ?? 100}
-            vehicleTierId={snapshot?.vehicleTierId ?? 'compact_sedan'}
-            clock={snapshot?.clock ?? null}
-            weather={snapshot?.weather ?? null}
-            needs={snapshot?.player.needs ?? null}
-            isAlive={snapshot?.status === 'alive'}
-            relationshipsCount={snapshot?.relationships.length ?? 0}
-            memorialCount={memorial.length}
-            milestonesUnlocked={snapshot?.milestones.filter((m) => m.unlocked).length ?? 0}
-            milestonesTotal={snapshot?.milestones.length ?? 0}
-            canInstallPwa={canInstall}
-            updatingApp={updatingApp}
-            onToggleMinimap={handleToggleMinimap}
-            onToggleLogs={handleToggleLogs}
-            onChangeTouchControlsMode={handleChangeTouchControlsMode}
-            onChangeGraphicsQuality={handleChangeGraphicsQuality}
-            onToggleSound={handleToggleSound}
-            onChangeAudioVolume={handleChangeAudioVolume}
-            onToggleDevMode={handleToggleDevMode}
-            onDevAddMoney={handleDevAddMoney}
-            onDevSetNeed={handleDevSetNeed}
-            onDevSetInfiniteFuel={handleDevSetInfiniteFuel}
-            onDevSetCarHealth={handleDevSetCarHealth}
-            onDevSetVehicleTier={handleDevSetVehicleTier}
-            onDevSetTimeOfDay={handleDevSetTimeOfDay}
-            onDevAdvanceHour={handleDevAdvanceHour}
-            onDevSetWeather={handleDevSetWeather}
-            onDevTeleport={handleDevTeleport}
-            onOpenWorldMap={handleOpenWorldMap}
-            onOpenRelationships={handleOpenRelationships}
-            onOpenMilestones={handleOpenMilestones}
-            onOpenMemorial={() => {
-              soundEngineRef.current?.playPageTurn();
-              setMemorialOpen(true);
-            }}
-            onOpenChangelog={() => {
-              soundEngineRef.current?.playPageTurn();
-              setChangelogOpen(true);
-            }}
-            onReturnToMenu={!menuOpen ? handleReturnToMenu : undefined}
-            onRequestNewLife={() => {
-              soundEngineRef.current?.playUiOpen();
-              setConfirmNewLifeOpen(true);
-            }}
-            onForceUpdate={handleForceUpdate}
-            onInstallPwa={() => void promptInstall()}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setSettingsOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
-      {!menuOpen && snapshot?.status === 'alive' && snapshot.activeEvent && (
-        <EventModal event={snapshot.activeEvent} onSelectChoice={handleResolveEvent} />
-      )}
-
-      {!menuOpen &&
-        snapshot?.status === 'alive' &&
-        !snapshot.activeEvent &&
-        snapshot.activeDialogue && (
-          <DialogueModal
-            dialogue={snapshot.activeDialogue}
-            onSelectOption={handleSelectDialogueOption}
-            onClose={handleCloseDialogue}
-          />
-        )}
-
-      {!menuOpen &&
-        snapshot?.status === 'alive' &&
-        !snapshot.activeEvent &&
-        !snapshot.activeDialogue &&
-        snapshot.activeMenu && (
-          <FoodShopModal
-            menu={snapshot.activeMenu}
-            inventory={snapshot.inventory}
-            fridgeStock={snapshot.fridgeStock}
-            carTrunkStock={snapshot.carTrunkStock}
-            onBuy={handleBuyFood}
-            onTakeFromFridge={handleTakeFromFridge}
-            onTakeFromCarTrunk={handleTakeFromCarTrunk}
-            onStoreInCarTrunk={handleStoreInCarTrunk}
-            onClose={handleCloseFoodMenu}
-          />
-        )}
-
-      {!menuOpen &&
-        snapshot?.status === 'alive' &&
-        !snapshot.activeEvent &&
-        !snapshot.activeDialogue &&
-        !snapshot.activeMenu &&
-        snapshot.activeNotice && (
-          <NoticeBoardModal notice={snapshot.activeNotice} onClose={handleCloseNotice} />
-        )}
 
       {snapshot &&
         snapshot.status === 'alive' &&
@@ -2034,60 +898,17 @@ export function App() {
             type="button"
             className="icon-btn melee-fab-btn"
             aria-label="Golpear com arma equipada"
-            onClick={() => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              if (engine.attackNearestNpc()) {
-                soundEngineRef.current?.playMeleeSwing(snapshot.player.equippedWeaponId);
-              }
-              publishSnapshot(engine.getSnapshot());
-            }}
+            onClick={() => actions.handleMeleeAttack(snapshot.player.equippedWeaponId!)}
           >
             <IconSwords size={22} />
           </button>
         )}
 
-      {inventoryOpen && snapshot?.status === 'alive' && (
-        <InventoryModal
-          inventory={snapshot.inventory}
-          equippedWeaponId={snapshot.player.equippedWeaponId}
-          onConsume={handleConsumeItem}
-          onClose={() => {
-            soundEngineRef.current?.playUiClose();
-            setInventoryOpen(false);
-          }}
-        />
-      )}
-
-      <Suspense fallback={null}>
-        {relationshipsOpen && snapshot && (
-          <RelationshipsModal
-            relationships={snapshot.relationships}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setRelationshipsOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
-      <Suspense fallback={null}>
-        {milestonesOpen && snapshot && (
-          <MilestonesModal
-            milestones={snapshot.milestones}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setMilestonesOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
       {!menuOpen && milestoneToast && (
         <button
           type="button"
           className="milestone-toast"
-          onClick={handleOpenMilestones}
+          onClick={actions.handleOpenMilestones}
           aria-label={`Marco alcançado: ${milestoneToast.title}. Abrir Marcos de Vida`}
         >
           <span className="milestone-toast-icon" aria-hidden="true">
@@ -2100,85 +921,88 @@ export function App() {
         </button>
       )}
 
-      {!menuOpen && snapshot?.status === 'dead' && snapshot.summary && (
-        <DeathModal summary={snapshot.summary} onStartNewLife={() => startNewLife()} />
-      )}
-
-      <Suspense fallback={null}>
-        {memorialOpen && (
-          <MemorialModal
-            entries={memorial}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setMemorialOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
-      <Suspense fallback={null}>
-        {changelogOpen && (
-          <ChangelogModal
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setChangelogOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
-      <Suspense fallback={null}>
-        {worldMapOpen && snapshot && (
-          <WorldMapModal
-            snapshot={snapshot}
-            onClose={() => {
-              soundEngineRef.current?.playUiClose();
-              setWorldMapOpen(false);
-            }}
-          />
-        )}
-      </Suspense>
-
-      {confirmNewLifeOpen && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirmar Nova Vida"
-          onClick={() => {
-            soundEngineRef.current?.playUiClose();
-            setConfirmNewLifeOpen(false);
-          }}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2>Iniciar Nova Vida?</h2>
-            <p className="modal-subtitle">
-              A vida atual será encerrada e um novo mundo será gerado com uma nova seed.
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => {
-                  soundEngineRef.current?.playUiClose();
-                  setConfirmNewLifeOpen(false);
-                }}
-              >
-                Cancelar
-              </button>
-              <button type="button" className="primary-btn" onClick={handleConfirmNewLife}>
-                Nova Vida
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {activityTransition && (
-        <ActivityTransitionOverlay
-          transition={activityTransition}
-          onDismiss={dismissActivityTransition}
-        />
-      )}
+      <GameplayModalLayer
+        menuOpen={menuOpen}
+        snapshot={snapshot}
+        memorial={memorial}
+        careerHubOpen={careerHubOpen}
+        careerHubTab={careerHubTab}
+        settingsOpen={settingsOpen}
+        inventoryOpen={inventoryOpen}
+        relationshipsOpen={relationshipsOpen}
+        milestonesOpen={milestonesOpen}
+        memorialOpen={memorialOpen}
+        changelogOpen={changelogOpen}
+        worldMapOpen={worldMapOpen}
+        confirmNewLifeOpen={confirmNewLifeOpen}
+        activityTransition={activityTransition}
+        minimapVisible={minimapVisible}
+        showLogs={showLogs}
+        touchControlsMode={touchControlsMode}
+        graphicsQuality={graphicsQuality}
+        soundEnabled={soundEnabled}
+        audioVolumes={audioVolumes}
+        devMode={devMode}
+        canInstallPwa={canInstall}
+        updatingApp={updatingApp}
+        onPlayUiClose={() => soundEngineRef.current?.playUiClose()}
+        onPlayUiOpen={() => soundEngineRef.current?.playUiOpen()}
+        onPlayPageTurn={() => soundEngineRef.current?.playPageTurn()}
+        onCloseCareerHub={() => setCareerHubOpen(false)}
+        onSelectCareerTrack={actions.handleSelectCareerTrack}
+        onAcceptDelivery={actions.handleAcceptDelivery}
+        onCancelDelivery={actions.handleCancelDelivery}
+        onBuyVehicleTier={actions.handleBuyVehicleTier}
+        onBuyHomeUpgrade={actions.handleBuyHomeUpgrade}
+        onToggleInsurance={actions.handleToggleInsurance}
+        onPayFines={actions.handlePayFines}
+        onToggleMinimap={actions.handleToggleMinimap}
+        onToggleLogs={actions.handleToggleLogs}
+        onChangeTouchControlsMode={actions.handleChangeTouchControlsMode}
+        onChangeGraphicsQuality={actions.handleChangeGraphicsQuality}
+        onToggleSound={actions.handleToggleSound}
+        onChangeAudioVolume={actions.handleChangeAudioVolume}
+        onToggleDevMode={devQaHandlers.handleToggleDevMode}
+        onDevAddMoney={devQaHandlers.handleDevAddMoney}
+        onDevSetNeed={devQaHandlers.handleDevSetNeed}
+        onDevSetInfiniteFuel={devQaHandlers.handleDevSetInfiniteFuel}
+        onDevSetCarHealth={devQaHandlers.handleDevSetCarHealth}
+        onDevSetVehicleTier={devQaHandlers.handleDevSetVehicleTier}
+        onDevSetTimeOfDay={devQaHandlers.handleDevSetTimeOfDay}
+        onDevAdvanceHour={devQaHandlers.handleDevAdvanceHour}
+        onDevSetWeather={devQaHandlers.handleDevSetWeather}
+        onDevTeleport={devQaHandlers.handleDevTeleport}
+        onOpenWorldMap={actions.handleOpenWorldMap}
+        onOpenRelationships={actions.handleOpenRelationships}
+        onOpenMilestones={actions.handleOpenMilestones}
+        onOpenMemorial={() => setMemorialOpen(true)}
+        onOpenChangelog={() => setChangelogOpen(true)}
+        onReturnToMenu={!menuOpen ? handleReturnToMenu : undefined}
+        onRequestNewLife={() => setConfirmNewLifeOpen(true)}
+        onForceUpdate={actions.handleForceUpdate}
+        onInstallPwa={() => void promptInstall()}
+        onCloseSettings={() => setSettingsOpen(false)}
+        onResolveEvent={actions.handleResolveEvent}
+        onSelectDialogueOption={actions.handleSelectDialogueOption}
+        onCloseDialogue={actions.handleCloseDialogue}
+        onBuyFood={actions.handleBuyFood}
+        onTakeFromFridge={actions.handleTakeFromFridge}
+        onTakeFromCarTrunk={actions.handleTakeFromCarTrunk}
+        onStoreInCarTrunk={actions.handleStoreInCarTrunk}
+        onCloseFoodMenu={actions.handleCloseFoodMenu}
+        onCloseNotice={actions.handleCloseNotice}
+        onConsumeItem={actions.handleConsumeItem}
+        onCloseInventory={() => setInventoryOpen(false)}
+        onCloseRelationships={() => setRelationshipsOpen(false)}
+        onCloseMilestones={() => setMilestonesOpen(false)}
+        onStartNewLife={() => startNewLife()}
+        onCloseMemorial={() => setMemorialOpen(false)}
+        onCloseChangelog={() => setChangelogOpen(false)}
+        onCloseWorldMap={() => setWorldMapOpen(false)}
+        onCancelConfirmNewLife={() => setConfirmNewLifeOpen(false)}
+        onConfirmNewLife={actions.handleConfirmNewLife}
+        onDismissActivityTransition={dismissActivityTransition}
+      />
     </div>
   );
 }

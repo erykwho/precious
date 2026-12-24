@@ -1,21 +1,10 @@
 import * as THREE from 'three';
-
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
+import { createCanvas2D, createLcgRng as makeRng, smoothstep01 as smoothstep } from './mathUtils';
 
 function hash2D(ix: number, iy: number, seed: number): number {
   let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-function smoothstep(t: number): number {
-  return t * t * (3 - 2 * t);
 }
 
 /**
@@ -72,6 +61,8 @@ function clampByte(n: number): number {
 }
 
 function makeCanvas(w: number, h = w): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const created = createCanvas2D(w, h);
+  if (created) return created;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;

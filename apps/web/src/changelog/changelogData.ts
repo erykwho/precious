@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.26.0';
+export const APP_VERSION = '3.27.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.27.0',
+    date: '24/12/2026',
+    title: 'Modularização do Cliente Web, Folhas CSS e Consolidação de Utilitários',
+    highlights: [
+      'Decomposição estrutural dos grandes módulos 3D e React sem alteração visual ou de comportamento: vehicleAssets3d.ts separado em vehicleSpecs3d.ts e vehicleGeometryBuilders3d.ts; ThreeWorldRenderer.ts em entitySync3d.ts, rendererInput3d.ts e rendererDiagnostics3d.ts; coastalOcean3d.ts em coastalMath.ts, coastalShaders.ts e coastalProps3d.ts; e App.tsx em hooks/useGameLoop.ts, hooks/useGameActions.ts e ui/GameplayModalLayer.tsx.',
+      'Folha de estilos dividida em 5 arquivos temáticos sob styles/ em ordem exata de cascata via @import, preservando integralmente as regras mobile sem desfoque (zero backdrop-filter blur) e todos os contrastes e áreas seguras.',
+      'Consolidação DRY de funções utilitárias em engine3d/mathUtils.ts (smoothstep, clamp01, geradores determinísticos e criação segura de canvas 2D) e remoção de coastXShader duplicado no fragment shader do oceano via varying vShoreDist.',
+      'Núcleo de simulação (@precious/core), determinismo, SAVE_SCHEMA_VERSION = 1 e contratos de testes preservados integralmente, sem ciclos de importação.',
+    ],
+  },
   {
     version: '3.26.0',
     date: '24/12/2026',
