@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.28.0';
+export const APP_VERSION = '3.29.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.29.0',
+    date: '24/12/2026',
+    title: 'Shaders Unificados, Sombras Reais em Todo o Mapa, Anatomia 1P e Polimento Editorial',
+    highlights: [
+      'Estabilidade de shaders e leitura noturna: remoção da bifurcação de shader de contorno (applyCharacterRimLight) em favor de preenchimento emissivo frio sutil sem mapas extras e elevação suave de envMap (setNightFill) nos materiais compartilhados de cabelo, tecido, calça e LOD2 (piso 0,15); além disso, revealSubtree no pré-aquecimento passa a ignorar nós Light ocultos (pierLights de coastalOcean), restaurando os regimes exatos 0/0 e 5/2 (133 shaders no menu/iso/interior com Δ=0 e 137 no cockpit em tempestade).',
+      'Sombras direcionais corrigidas em todo o mapa: corrigida a guarda de atualização inicial de posição do sol (que permanecia presa em (0, 1, 0) por comparação com NaN) e atualizada explicitamente a projeção da câmera de sombra, restaurando sombras reais acima de 36 m e preservando a categoria player_car no breakdown de cena.',
+      'Cabelo longo/bob e mãos em 1ª pessoa: removidas as cascas internas coplanares duplicadas dos cabelos long e bob (eliminando a placa traseira cinza e o z-fighting) e substituída a cunha chanfrada plana das palmas em 1ª pessoa por palma metacarpal arredondada com quatro nós dorsais sutis, preservando o polegar afinado e o relógio ajustado.',
+      'Restauração de postura e acabamento visual: ao carregar um save a pé, posturas residuais seated sem sofá, cadeira ou banco adjacente voltam para standing e logs antigos [DEV] são filtrados; teto e extremidades do caminhão de entrega mapeados na faixa branca limpa; vaso da entrada da casa afastado da abertura da porta; relógio do cockpit ajustado ao pulso oval; tagline do Menu Principal livre do abrigo de ônibus; e modal Carreira & Vida compactado para exibir os 3 contratos sem corte.',
+    ],
+  },
   {
     version: '3.28.0',
     date: '24/12/2026',

@@ -1223,6 +1223,16 @@ export function buildVehiclePrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     const cX = -0.92;
     const cY = 0.72 + cH * 0.5;
     const cargoBox = new THREE.BoxGeometry(cLen, cH, cW);
+    // Remap +X, -X, +Y (roof), -Y (bottom) faces (vertices 0..15) to the spotless white ribbed
+    // band v in [0.08, 0.48] (flipY=true puts navy/yellow stripe at [0.535, 0.64] and grime at
+    // [0.74, 1.0]), keeping side faces +Z/-Z (vertices 16..23) untouched.
+    const cargoUv = cargoBox.getAttribute('uv');
+    if (cargoUv) {
+      for (let vi = 0; vi < 16; vi += 1) {
+        cargoUv.setY(vi, 0.08 + cargoUv.getY(vi) * 0.4);
+      }
+      cargoUv.needsUpdate = true;
+    }
     cargoBox.translate(cX, cY, 0);
     proto.cargoBox = cargoBox;
 

@@ -208,7 +208,6 @@ function buildSkullPatchGeometry(options: {
   build: BodyBuild;
   offsetFn: (phi: number, theta: number, u: number, v: number) => number;
   maskFn?: (phi: number, theta: number, u: number, v: number) => boolean;
-  insideOut?: boolean;
   extraShiftFn?: (phi: number, theta: number, u: number, v: number, target: THREE.Vector3) => void;
 }): THREE.BufferGeometry {
   const {
@@ -221,7 +220,6 @@ function buildSkullPatchGeometry(options: {
     build,
     offsetFn,
     maskFn,
-    insideOut = false,
     extraShiftFn,
   } = options;
 
@@ -260,11 +258,7 @@ function buildSkullPatchGeometry(options: {
       // Right-handed outward winding for +X=cos(theta), +Z=sin(theta), +Y=cos(phi):
       // Tangent dTheta = (-sinT, 0, cosT), Tangent dPhi = (cosP*cosT, -sinP, cosP*sinT)
       // dTheta x dPhi points outward -> (a, b, c) and (b, d, c)
-      if (!insideOut) {
-        indices.push(a, b, c, b, d, c);
-      } else {
-        indices.push(a, c, b, b, c, d);
-      }
+      indices.push(a, b, c, b, d, c);
     }
   }
 
@@ -575,19 +569,8 @@ export function buildHairGeometry(
         target.x -= v * 0.01;
       },
     });
-    const bobInner = bobDrape.clone();
-    // Flip normals on inner shell so no backface holes from below
-    const idx = bobInner.getIndex();
-    if (idx) {
-      for (let i = 0; i < idx.count; i += 3) {
-        const tmp = idx.getX(i + 1);
-        idx.setX(i + 1, idx.getX(i + 2));
-        idx.setX(i + 2, tmp);
-      }
-      idx.needsUpdate = true;
-      bobInner.computeVertexNormals();
-    }
-    parts.push(bobDrape, bobInner);
+    // Single outward drape shell; getHairMat already uses DoubleSide (zero coplanar z-fighting)
+    parts.push(bobDrape);
     // Angled side-swept bangs
     const bangsPts = [
       skullSurfacePoint(Math.PI * 0.25, -0.55, 0.018, build),
@@ -676,8 +659,8 @@ export function buildHairGeometry(
     }),
   );
 
-  // Flowing curved spinal hair drape (two-sided shell, zero rectangular plank!)
-  const makeDrape = (inside: boolean) =>
+  // Flowing curved spinal hair drape (single outward shell; DoubleSide mat prevents backface holes)
+  parts.push(
     buildSkullPatchGeometry({
       phiMin: Math.PI * 0.36,
       phiMax: Math.PI * 0.96,
@@ -690,15 +673,14 @@ export function buildHairGeometry(
         const centerBulge = Math.sin(u * Math.PI) * 0.018;
         return 0.016 + centerBulge + v * 0.016;
       },
-      insideOut: inside,
       extraShiftFn: (_phi, _theta, u, v, target) => {
         const sway = Math.sin(u * Math.PI) * 0.018;
         target.y -= v * 0.19;
         target.x -= v * 0.052 + sway * 0.5;
         target.z *= 1.08 + v * 0.24;
       },
-    });
-  parts.push(makeDrape(false), makeDrape(true));
+    }),
+  );
 
   // Two soft front side-locks framing neck/jaw
   for (const side of [-1, 1]) {
@@ -1643,25 +1625,10 @@ export function buildFirstPersonForearmParts(side: -1 | 1): {
   wrist.translate(0, 0.006, 0.048);
   skinParts.push(wrist);
 
-  // Beveled rounded trapezoidal palm wedge (narrower at wrist, wider across knuckles)
-  const palmShape = new THREE.Shape([
-    new THREE.Vector2(side * -0.026, -0.056),
-    new THREE.Vector2(side * 0.026, -0.056),
-    new THREE.Vector2(side * 0.036, 0.002),
-    new THREE.Vector2(side * 0.031, 0.044),
-    new THREE.Vector2(side * -0.038, 0.042),
-    new THREE.Vector2(side * -0.036, 0.000),
-  ]);
-  const palm = new THREE.ExtrudeGeometry(palmShape, {
-    depth: 0.018,
-    bevelEnabled: true,
-    bevelThickness: 0.009,
-    bevelSize: 0.006,
-    bevelSegments: 2,
-    curveSegments: 4,
-  });
-  palm.rotateX(-Math.PI / 2);
-  palm.translate(0, 0.005, -0.028);
+  // Smoothly sculpted rounded metacarpal palm (replaces flat-topped beveled wedge)
+  const palm = new THREE.SphereGeometry(0.045, 16, 12);
+  palm.scale(0.92, 0.46, 1.10);
+  palm.translate(0, 0.012, -0.024);
   skinParts.push(palm);
 
   // Slim tapered thenar muscle pad blending thumb naturally into palm edge
@@ -1686,6 +1653,11 @@ export function buildFirstPersonForearmParts(side: -1 | 1): {
     { x: side * 0.026, len: 0.04, r: 0.0082, drop: 0.016 },
   ];
   for (const f of fingerOffsets) {
+    const knuckle = new THREE.SphereGeometry(f.r * 1.12, 8, 6);
+    knuckle.scale(1.0, 0.85, 0.95);
+    knuckle.translate(f.x, 0.017 - f.drop * 0.45, -0.068);
+    skinParts.push(knuckle);
+
     const fg = new THREE.CapsuleGeometry(f.r, f.len, 4, 8);
     fg.rotateX(Math.PI * 0.36); // Natural relaxed curl downward
     fg.translate(f.x, 0.016 - f.drop, -0.072 - f.len * 0.3);

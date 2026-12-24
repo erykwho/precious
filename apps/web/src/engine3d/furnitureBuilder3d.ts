@@ -160,7 +160,15 @@ export function buildFurnitureMesh3D(
   const g = new THREE.Group();
   const baseY = 0.17;
   const p = tileToWorld3D(prop.tx, prop.ty, baseY);
-  g.position.set(p.x, p.y, p.z);
+  // Nudge player_home foyer plant_pot slightly west inside tile (5, 8) so the front door swing clears it
+  const xOffset =
+    prop.kind === 'plant_pot' &&
+    prop.tx === 5 &&
+    prop.ty === 8 &&
+    prop.buildingId === 'player_home:4,4'
+      ? -0.42
+      : 0;
+  g.position.set(p.x + xOffset, p.y, p.z);
   const rotY =
     prop.facing === 'E'
       ? Math.PI / 2

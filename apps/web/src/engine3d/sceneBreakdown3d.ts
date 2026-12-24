@@ -130,6 +130,7 @@ export function computeSceneBreakdown(
     if (node.name === 'ChunkTrees') return 'trees';
     if (node.name === 'ChunkStreetscape') return 'streetscape';
     if (node.name === 'VehicleLOD0' || node.name === 'VehicleLOD1') {
+      if (inheritedCat === 'player_car') return inheritedCat;
       return node.parent?.userData?.modelId ? 'parked_or_traffic_car' : inheritedCat;
     }
     if (node.name === 'CharacterLOD1' || node.name === 'CharacterLOD2') return 'npcs';
@@ -223,6 +224,9 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   const revealSubtree = (root: THREE.Object3D | null | undefined) => {
     if (!root) return;
     root.traverse((child) => {
+      // Never toggle hidden pooled lights (e.g. coastalOcean pierLights) on during prewarm,
+      // otherwise Regime A compiles as 2/0 and Regime B as 7/2 instead of exact 0/0 and 5/2!
+      if ((child as THREE.Light).isLight) return;
       if (!child.visible) revealTemp(child);
     });
   };

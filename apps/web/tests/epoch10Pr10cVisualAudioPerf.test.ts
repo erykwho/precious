@@ -298,10 +298,26 @@ describe('Epoch 10 PR 10C — shadowDiag, coastal noise, truck clearance, audio 
     try {
       const darkShirt = charAssets.getFabricMat(0x07090d, 'shirt');
       const darkJacket = charAssets.getFabricMat(0x07090d, 'jacket');
+      const darkHair = charAssets.getHairMat(0x07090d, false);
+      const darkPants = charAssets.getPantsMat(0x07090d);
       expect(darkShirt.bumpScale).toBeCloseTo(0.018, 4);
       expect(darkJacket.bumpScale).toBeCloseTo(0.026, 4);
-      expect(darkShirt.customProgramCacheKey()).toBe('precious-rim-v1');
-      expect(darkJacket.customProgramCacheKey()).toBe('precious-rim-v1');
+      // Zero custom onBeforeCompile shader forks (PR 10D replaces precious-rim-v1 with stock emissive night fill)
+      for (const m of [darkShirt, darkJacket, darkHair, darkPants, charAssets.lod2BodyMat]) {
+        expect(m.customProgramCacheKey()).not.toBe('precious-rim-v1');
+        expect(m.emissive.getHex()).toBe(0x263244);
+        expect(m.emissiveMap).toBeNull();
+        expect(m.emissiveIntensity).toBe(0);
+      }
+      charAssets.setNightFill(1.0);
+      expect(darkShirt.emissiveIntensity).toBeGreaterThanOrEqual(0.11);
+      expect(darkShirt.emissiveIntensity).toBeLessThanOrEqual(0.16);
+      expect(darkHair.emissiveIntensity).toBeCloseTo(darkShirt.emissiveIntensity, 5);
+      expect(darkPants.envMapIntensity).toBeGreaterThan(1.0);
+      expect(charAssets.lod2BodyMat.emissiveIntensity).toBeCloseTo(darkShirt.emissiveIntensity, 5);
+      charAssets.setNightFill(0.0);
+      expect(darkShirt.emissiveIntensity).toBe(0);
+      expect(darkPants.envMapIntensity).toBe(1.0);
       const watch = charAssets.getWatchGeos();
       expect(watch.strapGeo.getAttribute('position').count).toBeGreaterThan(20);
       const hands = charAssets.getFpForearmParts(1);
@@ -327,11 +343,12 @@ describe('Epoch 10 PR 10C — shadowDiag, coastal noise, truck clearance, audio 
     dummyMat.dispose();
   });
 
-  it('ships v3.28.0 Pt-BR changelog entry with accents and zero emojis', () => {
-    expect(APP_VERSION).toBe('3.28.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.28.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const joined = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('retains v3.28.0 Pt-BR changelog entry with accents and zero emojis', () => {
+    expect(APP_VERSION).toBe(CHANGELOG_ENTRIES[0]?.version);
+    const v328 = CHANGELOG_ENTRIES.find((entry) => entry.version === '3.28.0');
+    expect(v328).toBeDefined();
+    expect(v328?.date).toBe('24/12/2026');
+    const joined = `${v328?.title ?? ''} ${(v328?.highlights ?? []).join(' ')}`;
     expect(joined).toContain('pré-aquecimento');
     expect(joined).toContain('caminhão');
     expect(joined).toContain('não harmônicas');

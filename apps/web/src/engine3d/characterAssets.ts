@@ -120,25 +120,6 @@ export function clampMinSrgbLuminance(hex: number, minLum = 0.14): number {
 }
 
 /**
- * Subtle sky-horizon Fresnel rim-light (~6 GLSL lines) keeping character silhouettes crisp at dusk/night.
- * Uses a single shared program cache key so all fabric & hair materials compile zero extra shader variants.
- */
-function applyCharacterRimLight(mat: THREE.MeshStandardMaterial): void {
-  mat.customProgramCacheKey = () => 'precious-rim-v1';
-  mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <dithering_fragment>',
-      `{
-        float rimNdv = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
-        float rim = pow(1.0 - rimNdv, 3.2) * 0.16;
-        gl_FragColor.rgb += mix(vec3(0.45, 0.56, 0.72), vec3(0.95, 0.88, 0.76), 0.25) * rim;
-      }
-      #include <dithering_fragment>`,
-    );
-  };
-}
-
-/**
  * Shared geometry, texture, and PBR material pool for all 3D characters, NPCs,
  * vehicle drivers, umbrellas, weapons, and 1P hands.
  *
@@ -153,10 +134,12 @@ export class CharacterAssetLibrary3D {
   private readonly geoCache = new Map<string, THREE.BufferGeometry>();
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly umbrellaCanopyMats: THREE.MeshStandardMaterial[] = [];
+  private readonly nightFillMats: THREE.MeshStandardMaterial[] = [];
 
   private readonly pairCache = new Map<string, Record<string, THREE.BufferGeometry>>();
   private readonly weaponCache = new Map<WeaponItemId, WeaponGeometryParts>();
   private umbrellaWet = false;
+  private nightFillFactor = 0;
   private disposed = false;
 
   // Shared static materials
@@ -265,10 +248,13 @@ export class CharacterAssetLibrary3D {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         vertexColors: true,
+        emissive: 0x263244,
+        emissiveIntensity: 0,
         roughness: 0.84,
         metalness: 0.02,
       }),
     );
+    this.nightFillMats.push(this.lod2BodyMat);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -330,13 +316,17 @@ export class CharacterAssetLibrary3D {
   }
 
   public getHairMat(hex: number, isBuzz = false): THREE.MeshStandardMaterial {
-    const q = quantizeHex(hex, 8);
+    const lifted = clampMinSrgbLuminance(hex, 0.15);
+    const q = quantizeHex(lifted, 8);
     const key = `${isBuzz ? 'buzz' : 'hair'}:${q}`;
     const hit = this.matCache.get(key);
     if (hit) return hit;
     const m = new THREE.MeshStandardMaterial({
       color: q,
       bumpScale: 0.008,
+      emissive: 0x263244,
+      emissiveIntensity: this.nightFillFactor * 0.14,
+      envMapIntensity: 1.0 + this.nightFillFactor * 0.18,
       transparent: isBuzz && Boolean(this.textures.buzzAlpha),
       opacity: isBuzz ? 0.88 : 1.0,
       roughness: 0.68,
@@ -346,8 +336,8 @@ export class CharacterAssetLibrary3D {
     if (this.textures.hairColorMul) m.map = this.textures.hairColorMul;
     if (this.textures.hairBump) m.bumpMap = this.textures.hairBump;
     if (isBuzz && this.textures.buzzAlpha) m.alphaMap = this.textures.buzzAlpha;
-    if (!isBuzz) applyCharacterRimLight(m);
     this.trackMat(m);
+    this.nightFillMats.push(m);
     this.matCache.set(key, m);
     return m;
   }
@@ -390,41 +380,47 @@ export class CharacterAssetLibrary3D {
   }
 
   public getFabricMat(hex: number, kind: 'shirt' | 'jacket' | 'accent'): THREE.MeshStandardMaterial {
-    const exact = clampMinSrgbLuminance(hex, 0.14);
+    const exact = clampMinSrgbLuminance(hex, 0.15);
     const key = `${kind}:${exact}`;
     const hit = this.matCache.get(key);
     if (hit) return hit;
     const m = new THREE.MeshStandardMaterial({
       color: exact,
       bumpScale: kind === 'jacket' ? 0.026 : 0.018,
+      emissive: 0x263244,
+      emissiveIntensity: this.nightFillFactor * 0.14,
+      envMapIntensity: 1.0 + this.nightFillFactor * 0.18,
       roughness: kind === 'jacket' ? 0.78 : 0.86,
       metalness: kind === 'jacket' ? 0.04 : 0.01,
     });
     if (this.textures.fabricColorMul) m.map = this.textures.fabricColorMul;
     if (this.textures.fabricBump) m.bumpMap = this.textures.fabricBump;
     if (this.textures.fabricRough) m.roughnessMap = this.textures.fabricRough;
-    applyCharacterRimLight(m);
     this.trackMat(m);
+    this.nightFillMats.push(m);
     this.matCache.set(key, m);
     return m;
   }
 
   public getPantsMat(hex: number): THREE.MeshStandardMaterial {
-    const exact = clampMinSrgbLuminance(hex, 0.14);
+    const exact = clampMinSrgbLuminance(hex, 0.15);
     const key = `pants:${exact}`;
     const hit = this.matCache.get(key);
     if (hit) return hit;
     const m = new THREE.MeshStandardMaterial({
       color: exact,
       bumpScale: 0.018,
+      emissive: 0x263244,
+      emissiveIntensity: this.nightFillFactor * 0.14,
+      envMapIntensity: 1.0 + this.nightFillFactor * 0.18,
       roughness: 0.88,
       metalness: 0.01,
     });
     if (this.textures.denimColorMul) m.map = this.textures.denimColorMul;
     if (this.textures.denimBump) m.bumpMap = this.textures.denimBump;
     if (this.textures.denimRough) m.roughnessMap = this.textures.denimRough;
-    applyCharacterRimLight(m);
     this.trackMat(m);
+    this.nightFillMats.push(m);
     this.matCache.set(key, m);
     return m;
   }
@@ -480,6 +476,23 @@ export class CharacterAssetLibrary3D {
     for (const m of this.umbrellaCanopyMats) {
       m.roughness = isWet ? 0.22 : 0.55;
       m.metalness = isWet ? 0.16 : 0.04;
+    }
+  }
+
+  /**
+   * Adjusts subtle cool sky-horizon emissive & envMap lift on pooled hair/fabric/pants/LOD2 materials
+   * at dusk, night, or storm with zero extra shader variants or allocations.
+   */
+  public setNightFill(factor: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(factor) ? factor : 0));
+    if (Math.abs(clamped - this.nightFillFactor) <= 0.005) return;
+    this.nightFillFactor = clamped;
+    const emissiveIntensity = clamped * 0.14;
+    const envLift = 1.0 + clamped * 0.18;
+    for (let i = 0; i < this.nightFillMats.length; i += 1) {
+      const m = this.nightFillMats[i]!;
+      m.emissiveIntensity = emissiveIntensity;
+      m.envMapIntensity = envLift;
     }
   }
 

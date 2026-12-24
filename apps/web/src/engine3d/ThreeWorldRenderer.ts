@@ -1006,6 +1006,13 @@ export class ThreeWorldRenderer {
     const skyMood = this.lighting.getSkyMood();
     this.postProcessing?.setMood(skyMood.bloomStrength);
     this.vehicleAssets?.setNightGlow(lightsOnFactor);
+    const charNightFill = Math.max(
+      skyMood.nightFactor,
+      skyMood.duskFactor * 0.85,
+      skyMood.dawnFactor * 0.7,
+      renderWeatherKind === 'storm' ? 0.92 : renderWeatherKind === 'rain' ? 0.55 : 0,
+    );
+    this.charAssets?.setNightFill(charNightFill);
     const headlightNightFactor = Math.max(
       skyMood.nightFactor,
       skyMood.duskFactor * 0.9,
