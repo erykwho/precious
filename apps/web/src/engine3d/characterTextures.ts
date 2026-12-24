@@ -348,14 +348,15 @@ export function createCharacterTextures(): CharacterTextures {
     ctx.fillStyle = scleraGrad;
     ctx.fillRect(0, 0, 128, 128);
 
-    const lidGrad = ctx.createLinearGradient(0, 0, 0, 56);
-    lidGrad.addColorStop(0, 'rgba(40,28,24,0.34)');
-    lidGrad.addColorStop(1, 'rgba(40,28,24,0)');
+    const lidGrad = ctx.createLinearGradient(0, 0, 0, 68);
+    lidGrad.addColorStop(0, 'rgba(36,24,20,0.50)');
+    lidGrad.addColorStop(0.55, 'rgba(36,24,20,0.22)');
+    lidGrad.addColorStop(1, 'rgba(36,24,20,0)');
     ctx.fillStyle = lidGrad;
-    ctx.fillRect(0, 0, 128, 56);
+    ctx.fillRect(0, 0, 128, 68);
 
     // Iris dark limbal ring
-    const irisR = 28;
+    const irisR = 36;
     ctx.beginPath();
     ctx.arc(64, 64, irisR, 0, Math.PI * 2);
     ctx.fillStyle = '#1d1c1a';

@@ -410,10 +410,10 @@ describe('Multi-DOF Human Locomotion & NPC Avoidance (INV-BIZ-12)', () => {
   it('turns smoothly without instant facing snaps on setTargetTile and steerTowardTile', () => {
     const engine = new GameEngine({ seed: 'loc-no-snap', enableRandomEvents: false });
     const startSnap = engine.getSnapshot().player;
-    const initialFacing = startSnap.facingAngle; // -PI/2 (NE)
+    const initialFacing = startSnap.facingAngle; // +PI/2 (SW / south toward street)
 
-    // Tap directly behind the player (+y = +PI/2)
-    engine.setTargetTile(startSnap.x, startSnap.y + 2.0);
+    // Tap directly behind the player (-y = -PI/2)
+    engine.setTargetTile(startSnap.x, startSnap.y - 2.0);
     const frame0 = engine.getSnapshot().player;
     expect(frame0.facingAngle).toBeCloseTo(initialFacing, 6);
 

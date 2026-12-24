@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CHUNK_SIZE,
   CityId,
+  GameEngine,
   GroundDecalKind,
   ParkedVehicleKind,
   StreetPropKind,
@@ -349,5 +350,50 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
         ).toBeGreaterThanOrEqual(4.0);
       }
     }
+  });
+
+  it('keeps zero parked vehicles on grass, clears building walls (including MERCADO), and spawns player at (6,9) facing south', () => {
+    const fixed = getFixedWorld();
+    const map = new WorldMap('pr8c-clearance-test');
+
+    for (const v of fixed.parkedVehicles) {
+      const tile = fixed.tiles[v.ty * WORLD_SIZE_TILES + v.tx];
+      expect(
+        tile,
+        `Parked vehicle ${v.id} at (${v.tx},${v.ty}) must not spawn on grass`,
+      ).not.toBe('grass');
+      expect(tile).not.toBe('forest');
+      expect(tile).not.toBe('park');
+
+      const halfW = v.kind === 'delivery_truck' ? 0.545 : v.kind === 'van' ? 0.52 : 0.48;
+      const halfL =
+        v.kind === 'delivery_truck' ? 1.44 : v.kind === 'pickup' ? 1.32 : v.kind === 'van' ? 1.2 : 1.07;
+      const rx = v.facing === 'E' || v.facing === 'W' ? halfL : halfW;
+      const ry = v.facing === 'E' || v.facing === 'W' ? halfW : halfL;
+
+      for (const b of fixed.buildings) {
+        const bx0 = b.minTx - 0.5;
+        const bx1 = b.maxTx + 0.5;
+        const by0 = b.minTy - 0.5;
+        const by1 = b.maxTy + 0.5;
+        const overlaps = v.tx + rx > bx0 && v.tx - rx < bx1 && v.ty + ry > by0 && v.ty - ry < by1;
+        expect(
+          overlaps,
+          `Parked vehicle ${v.id} (${v.kind}) at (${v.tx},${v.ty}) overlaps building ${b.id}`,
+        ).toBe(false);
+      }
+    }
+
+    // Former lawn sedan beside player_home (3,5) is cleared
+    expect(map.getParkedVehicleAt(3, 5)).toBeNull();
+
+    // Initial player spawn stays at (6,9) facing south (+PI/2) toward the street/yard
+    const engine = new GameEngine({ seed: 'pr8c-spawn', enableRandomEvents: false });
+    const player = engine.getSnapshot().player;
+    expect(player.tileX).toBe(6);
+    expect(player.tileY).toBe(9);
+    expect(player.facingAngle).toBeCloseTo(Math.PI / 2, 6);
+    expect(player.facingY).toBe(1);
+    expect(player.facingX).toBe(0);
   });
 });

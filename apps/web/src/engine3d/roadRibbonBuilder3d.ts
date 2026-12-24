@@ -128,6 +128,25 @@ class StripGeometryBuilder {
     this.indices.push(base, base + 1, base + 3, base, base + 3, base + 2);
   }
 
+  public addTri(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+    nx = 0,
+    ny = 1,
+    nz = 0,
+  ): void {
+    const base = this.positions.length / 3;
+    this.positions.push(...a, ...b, ...c);
+    this.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    this.uvs.push(...ua, ...ub, ...uc);
+    this.uv1s.push(...ua, ...ub, ...uc);
+    this.indices.push(base, base + 1, base + 2);
+  }
+
   public addRibbonRowPair(
     left0: [number, number, number],
     right0: [number, number, number],
@@ -292,26 +311,47 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
 
     if (resampled.length >= 2) {
       const first = resampled[0]!;
-      let extDist = 0;
-      while (extDist < 3.9) {
-        const probeX = first.x - first.tx * (extDist + 0.65);
-        const probeZ = first.z - first.tz * (extDist + 0.65);
-        if (isTileKindAt(probeX, probeZ) !== 'road') break;
-        extDist += 0.55;
-      }
-      if (extDist > 0.5) {
-        const startX = first.x - first.tx * extDist;
-        const startZ = first.z - first.tz * extDist;
-        resampled.unshift({
-          x: startX,
-          z: startZ,
-          tx: first.tx,
-          tz: first.tz,
-          rx: first.rx,
-          rz: first.rz,
-          arc: -extDist,
-        });
-        extendedStart = isTileKindAt(startX - first.tx * 1.1, startZ - first.tz * 1.1) === 'sidewalk';
+      if (spec.id === 'highway_north_aurora_porto') {
+        // Visually extend the west highway terminus off-map (-130m / x = -65 tiles) into horizon trees/hills
+        // with soft gravel shoulders and NO white cap or abrupt cutoff beside player_home.
+        const westStepM = 6.5;
+        const westTargetX = -130;
+        const westCount = Math.max(1, Math.ceil(Math.max(0, first.x - westTargetX) / westStepM));
+        for (let k = 1; k <= westCount; k += 1) {
+          const distM = k * westStepM;
+          resampled.unshift({
+            x: first.x - first.tx * distM,
+            z: first.z - first.tz * distM,
+            tx: first.tx,
+            tz: first.tz,
+            rx: first.rx,
+            rz: first.rz,
+            arc: -distM,
+          });
+        }
+        extendedStart = false;
+      } else {
+        let extDist = 0;
+        while (extDist < 3.9) {
+          const probeX = first.x - first.tx * (extDist + 0.65);
+          const probeZ = first.z - first.tz * (extDist + 0.65);
+          if (isTileKindAt(probeX, probeZ) !== 'road') break;
+          extDist += 0.55;
+        }
+        if (extDist > 0.5) {
+          const startX = first.x - first.tx * extDist;
+          const startZ = first.z - first.tz * extDist;
+          resampled.unshift({
+            x: startX,
+            z: startZ,
+            tx: first.tx,
+            tz: first.tz,
+            rx: first.rx,
+            rz: first.rz,
+            arc: -extDist,
+          });
+          extendedStart = isTileKindAt(startX - first.tx * 1.1, startZ - first.tz * 1.1) === 'sidewalk';
+        }
       }
 
       const last = resampled[resampled.length - 1]!;
@@ -421,11 +461,11 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   const grassVergeGeo = new StripGeometryBuilder();
   const bridgeDeckGeo = new StripGeometryBuilder();
   const bridgeBarrierGeo = new StripGeometryBuilder();
+  const culDeSacCurbGeo = new StripGeometryBuilder();
 
   const dashMatrices: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
-  const endCapMatrices: THREE.Matrix4[] = [];
   const railPostMatrices: THREE.Matrix4[] = [];
   const railBarMatrices: THREE.Matrix4[] = [];
   const pierMatrices: THREE.Matrix4[] = [];
@@ -680,56 +720,145 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         const my = (crownA + crownB) * 0.5 + 0.008;
 
         if (!a.nearIntersection && !b.nearIntersection) {
-          if (Math.floor(Math.max(0, a.arc + 100) / 4.2) % 2 === 0 && a.arc >= -1.8) {
+          if (Math.floor(Math.max(0, a.arc + 180) / 4.2) % 2 === 0 && (a.arc >= -1.8 || sp.id === 'highway_north_aurora_porto')) {
             dummy.position.set(mx, my, mz);
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, Math.min(1, segLen / 2.2));
             dummy.updateMatrix();
             dashMatrices.push(dummy.matrix.clone());
           }
-          // Solid white edge lines hugging the road edge without diving beneath sidewalk curbs
-          const mrx = (a.rx + b.rx) * 0.5;
-          const mrz = (a.rz + b.rz) * 0.5;
-          const baseEdgeOff = hw - 0.48;
-          for (const side of [-1, 1] as const) {
-            let edgeOff = baseEdgeOff;
-            let ex = mx + mrx * side * edgeOff;
-            let ez = mz + mrz * side * edgeOff;
-            while (edgeOff > hw - 1.35 && hasSidewalkNearPoint(ex, ez, 0.28)) {
-              edgeOff -= 0.08;
-              ex = mx + mrx * side * edgeOff;
-              ez = mz + mrz * side * edgeOff;
-            }
-            if (!hasSidewalkNearPoint(ex, ez, 0.22)) {
-              dummy.position.set(ex, (ya + yb) * 0.5 + 0.018, ez);
-              dummy.rotation.set(0, yaw, 0);
-              dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
-              dummy.updateMatrix();
-              edgeLineMatrices.push(dummy.matrix.clone());
+          // Fog edge lines ONLY on rural highways & bridges (granite curbs cleanly delineate urban streets —
+          // eliminates sawtooth 8cm stepping beside blocky corner sidewalk tiles!)
+          const isBridgeSeg = a.isBridge || b.isBridge;
+          if ((isHighway || isBridgeSeg) && !hasSidewalkNearPoint(mx, mz, hw + 2.2)) {
+            const mrx = (a.rx + b.rx) * 0.5;
+            const mrz = (a.rz + b.rz) * 0.5;
+            const edgeOff = hw - 0.48;
+            for (const side of [-1, 1] as const) {
+              const ex = mx + mrx * side * edgeOff;
+              const ez = mz + mrz * side * edgeOff;
+              if (!hasSidewalkNearPoint(ex, ez, 0.35)) {
+                dummy.position.set(ex, (ya + yb) * 0.5 + 0.018, ez);
+                dummy.rotation.set(0, yaw, 0);
+                dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
+                dummy.updateMatrix();
+                edgeLineMatrices.push(dummy.matrix.clone());
+              }
             }
           }
         }
       }
     }
 
-    // Crisp white terminal bar across urban dead-end stubs meeting a sidewalk
-    if (sp.extendedStart && nodes.length > 0) {
-      const n0 = nodes[0]!;
-      const yaw = Math.atan2(n0.tx, n0.tz);
-      dummy.position.set(n0.x + n0.tx * 0.42, getDeckY(n0) + 0.022, n0.z + n0.tz * 0.42);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      endCapMatrices.push(dummy.matrix.clone());
+    // Rounded cul-de-sac half-disc (asphalt fan + low granite curb arc + gravel feather) on urban dead-ends
+    // (west highway_north_aurora_porto extends off-map; east terminus joins Porto Sol pier boardwalk).
+    const emitCulDeSacCap = (node: RoadSampleNode, outSign: -1 | 1) => {
+      const cx = node.x;
+      const cz = node.z;
+      const deckY = getDeckY(node);
+      const crownY = deckY + (ASPHALT_CENTER_Y - ASPHALT_EDGE_Y);
+      const outX = node.tx * outSign;
+      const outZ = node.tz * outSign;
+      const segs = 12;
+      const curbInnerR = hw - 0.02;
+      const curbOuterR = hw + 0.24;
+      const featherOuterR = hw + 0.85;
+      const curbTopY = deckY + 0.11;
+
+      for (let s = 0; s < segs; s += 1) {
+        const a0 = -Math.PI * 0.5 + (s / segs) * Math.PI;
+        const a1 = -Math.PI * 0.5 + ((s + 1) / segs) * Math.PI;
+        const c0 = Math.cos(a0);
+        const s0 = Math.sin(a0);
+        const c1 = Math.cos(a1);
+        const s1 = Math.sin(a1);
+
+        const d0x = outX * c0 + node.rx * s0;
+        const d0z = outZ * c0 + node.rz * s0;
+        const d1x = outX * c1 + node.rx * s1;
+        const d1z = outZ * c1 + node.rz * s1;
+
+        const p0x = cx + d0x * hw;
+        const p0z = cz + d0z * hw;
+        const p1x = cx + d1x * hw;
+        const p1z = cz + d1z * hw;
+
+        asphaltGeo.addTri(
+          [cx, crownY, cz],
+          [p0x, deckY, p0z],
+          [p1x, deckY, p1z],
+          [0.5, 0.5],
+          [0.5 + d0x * 0.45, 0.5 + d0z * 0.45],
+          [0.5 + d1x * 0.45, 0.5 + d1z * 0.45],
+          0,
+          1,
+          0,
+        );
+
+        // Low granite curb arc (subtle rounded edge instead of glowing white bar)
+        const ci0x = cx + d0x * curbInnerR;
+        const ci0z = cz + d0z * curbInnerR;
+        const ci1x = cx + d1x * curbInnerR;
+        const ci1z = cz + d1z * curbInnerR;
+        const co0x = cx + d0x * curbOuterR;
+        const co0z = cz + d0z * curbOuterR;
+        const co1x = cx + d1x * curbOuterR;
+        const co1z = cz + d1z * curbOuterR;
+
+        culDeSacCurbGeo.addRibbonRowPair(
+          [ci0x, curbTopY, ci0z],
+          [co0x, curbTopY, co0z],
+          [ci1x, curbTopY, ci1z],
+          [co1x, curbTopY, co1z],
+          0,
+          0.25,
+          s / segs,
+          (s + 1) / segs,
+          [0, 1, 0],
+        );
+        // Inner vertical lip facing asphalt
+        culDeSacCurbGeo.addQuad(
+          [ci0x, deckY - 0.02, ci0z],
+          [ci1x, deckY - 0.02, ci1z],
+          [ci0x, curbTopY, ci0z],
+          [ci1x, curbTopY, ci1z],
+          [s / segs, 0],
+          [(s + 1) / segs, 0],
+          [s / segs, 0.2],
+          [(s + 1) / segs, 0.2],
+          -d0x,
+          0,
+          -d0z,
+        );
+
+        // Feathered gravel transition apron behind curb when not buried under sidewalk slab
+        const fo0x = cx + d0x * featherOuterR;
+        const fo0z = cz + d0z * featherOuterR;
+        const fo1x = cx + d1x * featherOuterR;
+        const fo1z = cz + d1z * featherOuterR;
+        if (!hasSidewalkNearPoint((co0x + fo0x) * 0.5, (co0z + fo0z) * 0.5, 0.45)) {
+          shoulderGeo.addRibbonRowPair(
+            [co0x, GRAVEL_SHOULDER_Y, co0z],
+            [fo0x, GRAVEL_SHOULDER_Y - 0.004, fo0z],
+            [co1x, GRAVEL_SHOULDER_Y, co1z],
+            [fo1x, GRAVEL_SHOULDER_Y - 0.004, fo1z],
+            0.55,
+            1.0,
+            s / segs,
+            (s + 1) / segs,
+            [0, 1, 0],
+            0.56,
+            1.0,
+          );
+        }
+      }
+    };
+
+    if (sp.extendedStart && sp.id !== 'highway_north_aurora_porto' && nodes.length > 0) {
+      emitCulDeSacCap(nodes[0]!, -1);
     }
     if (sp.extendedEnd && sp.id !== 'highway_north_aurora_porto' && nodes.length > 0) {
-      const nL = nodes[nodes.length - 1]!;
-      const yaw = Math.atan2(nL.tx, nL.tz);
-      dummy.position.set(nL.x - nL.tx * 0.42, getDeckY(nL) + 0.022, nL.z - nL.tz * 0.42);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      endCapMatrices.push(dummy.matrix.clone());
+      emitCulDeSacCap(nodes[nodes.length - 1]!, 1);
     }
 
     // Automatic zebra crosswalk bars right outside intersections on urban splines
@@ -820,6 +949,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   addBuiltMesh(grassVergeGeo, lib.grassVerge, true, false, 0);
   addBuiltMesh(shoulderGeo, lib.gravelShoulder, true, false, 1);
   addBuiltMesh(asphaltGeo, lib.roadRibbon, true);
+  addBuiltMesh(culDeSacCurbGeo, lib.curb, true, true);
   addBuiltMesh(bridgeDeckGeo, lib.bridgeDeck, true, true);
   addBuiltMesh(bridgeBarrierGeo, lib.stoneTrim, true, true);
   addBuiltMesh(riverBankGeo, lib.gravel, true);
@@ -856,10 +986,6 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   const zebraGeo = new THREE.PlaneGeometry(0.55, 2.4);
   zebraGeo.rotateX(-Math.PI / 2);
   addInstanced(zebraGeo, lib.roadLineWhite, crosswalkMatrices);
-
-  const endCapGeo = new THREE.PlaneGeometry(7.2, 0.24);
-  endCapGeo.rotateX(-Math.PI / 2);
-  addInstanced(endCapGeo, lib.roadLineWhite, endCapMatrices);
 
   const railBarGeo = new THREE.BoxGeometry(0.12, 0.1, 1.0);
   addInstanced(railBarGeo, lib.ironDark, railBarMatrices, true);

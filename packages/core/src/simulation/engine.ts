@@ -497,7 +497,7 @@ export class GameEngine {
     this.speed = 1;
     this.clock = createClock(0);
     this.weather = createInitialWeather(options.seed, this.clock.elapsedMinutes);
-    // Start on the sidewalk right in front of the player's house front door (6, 9), facing north
+    // Start on the sidewalk right in front of the player's house front door (6, 9), facing south toward the street
     const initialSpawn = this.world.isTileEscapable(6, 9)
       ? { tx: 6, ty: 9 }
       : this.world.findNearestSafeOutdoorTile(6, 9);
@@ -505,7 +505,7 @@ export class GameEngine {
       ? { tx: 6, ty: 12 }
       : this.world.findNearestSafeRoadTile(6, 12);
 
-    const initialLoc = createLocomotionState(-Math.PI / 2);
+    const initialLoc = createLocomotionState(Math.PI / 2);
     this.basePlayerAppearance = generatePlayerAppearance(options.seed);
     this.player = {
       x: initialSpawn.tx,
@@ -513,8 +513,8 @@ export class GameEngine {
       tileX: initialSpawn.tx,
       tileY: initialSpawn.ty,
       facingX: 0,
-      facingY: -1,
-      facingDir: 'NE',
+      facingY: 1,
+      facingDir: vectorToFacingDirection(0, 1),
       ...initialLoc,
       posture: 'standing',
       consciousness: 'awake',

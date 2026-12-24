@@ -476,3 +476,81 @@ export function buildDistantTreeLine3D(
   addFastSilhouettes(oakMats, fastOak, lib.foliageOpaque);
   return group;
 }
+
+export interface FoothillTreePlacement {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  isPine: boolean;
+  color: number;
+}
+
+/**
+ * Instanced pine & oak silhouette clusters seated directly onto displaced foothill slopes
+ * behind Vila Aurora & Serra Verde (caller skips Porto Sol's coastal bay arc).
+ */
+export function buildFoothillTreeClusters3D(
+  lib: WorldMaterialLibrary3D,
+  placements: ReadonlyArray<FoothillTreePlacement>,
+): THREE.Group {
+  const group = new THREE.Group();
+  if (placements.length === 0) return group;
+
+  const pines: FoothillTreePlacement[] = [];
+  const oaks: FoothillTreePlacement[] = [];
+  for (const p of placements) {
+    if (p.isPine) pines.push(p);
+    else oaks.push(p);
+  }
+
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  const fastPine = mergeGeos([
+    makeFlutedPineTier(1.5, 2.7, 2.2, 0.0, 0.48, 0.94),
+    makeFlutedPineTier(1.0, 2.5, 4.0, 0.7, 0.58, 1.04),
+  ]);
+  const fastOak = mergeGeos([
+    makeJitteredLeafCluster(1.8, 0.82, 0, 3.1, 0, 8113, 0.54, 1.04),
+  ]);
+  const fastTrunk = mergeGeos([makeLimb(0.18, 0.3, 2.1, 0, 0, 0, 0, 0)]);
+
+  const tInst = new THREE.InstancedMesh(fastTrunk, lib.barkOak, placements.length);
+  tInst.castShadow = false;
+  tInst.receiveShadow = false;
+  for (let i = 0; i < placements.length; i += 1) {
+    const t = placements[i]!;
+    dummy.position.set(t.x, t.y - 0.6, t.z);
+    dummy.rotation.set(0, t.yaw, 0);
+    dummy.scale.set(t.scale, t.scale, t.scale);
+    dummy.updateMatrix();
+    tInst.setMatrixAt(i, dummy.matrix);
+  }
+  tInst.instanceMatrix.needsUpdate = true;
+  group.add(tInst);
+
+  const addCanopy = (items: FoothillTreePlacement[], geo: THREE.BufferGeometry) => {
+    if (items.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, lib.foliageOpaque, items.length);
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    for (let i = 0; i < items.length; i += 1) {
+      const t = items[i]!;
+      dummy.position.set(t.x, t.y - 0.6, t.z);
+      dummy.rotation.set(0, t.yaw, 0);
+      dummy.scale.set(t.scale, t.scale, t.scale);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      col.setHex(t.color);
+      inst.setColorAt(i, col);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    group.add(inst);
+  };
+
+  addCanopy(pines, fastPine);
+  addCanopy(oaks, fastOak);
+  return group;
+}

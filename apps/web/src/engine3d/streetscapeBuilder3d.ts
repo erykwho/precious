@@ -67,7 +67,7 @@ let sharedStreetSpillGeo: THREE.PlaneGeometry | null = null;
 let sharedStreetSpillTex: THREE.Texture | null = null;
 function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture } {
   if (!sharedStreetSpillGeo) {
-    sharedStreetSpillGeo = new THREE.PlaneGeometry(7.2, 7.2);
+    sharedStreetSpillGeo = new THREE.PlaneGeometry(5.6, 5.6);
     sharedStreetSpillGeo.rotateX(-Math.PI / 2);
     sharedStreetSpillGeo.userData.shared = true;
   }
@@ -78,10 +78,10 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
       c.height = 128;
       const ctx = c.getContext('2d')!;
       const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-      g.addColorStop(0, 'rgba(255,212,128,0.92)');
-      g.addColorStop(0.38, 'rgba(255,184,88,0.46)');
-      g.addColorStop(0.75, 'rgba(255,156,64,0.12)');
-      g.addColorStop(1, 'rgba(255,156,64,0)');
+      g.addColorStop(0, 'rgba(255,210,138,0.55)');
+      g.addColorStop(0.38, 'rgba(255,196,118,0.26)');
+      g.addColorStop(0.75, 'rgba(255,172,92,0.08)');
+      g.addColorStop(1, 'rgba(255,172,92,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 128, 128);
       const t = new THREE.CanvasTexture(c);
@@ -89,7 +89,7 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
       t.userData.shared = true;
       sharedStreetSpillTex = t;
     } else {
-      const dt = new THREE.DataTexture(new Uint8Array([255, 208, 120, 180]), 1, 1);
+      const dt = new THREE.DataTexture(new Uint8Array([255, 210, 138, 120]), 1, 1);
       dt.needsUpdate = true;
       dt.userData.shared = true;
       sharedStreetSpillTex = dt;
@@ -158,8 +158,15 @@ export function buildChunkStreetscape3D(
   const floraBuckets = new Map<FloraSpecies, FloraInstanceTransform[]>();
 
   const brickFenceMats: THREE.Matrix4[] = [];
+  const brickWallCoords = new Set<string>();
+  const brickWallItems: Array<{ tx: number; ty: number; yaw: number; matrix: THREE.Matrix4 }> = [];
   const ironFenceMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
+  for (const p of chunk.streetProps) {
+    if (p.kind === 'brick_wall') {
+      brickWallCoords.add(`${p.tx},${p.ty}`);
+    }
+  }
 
   for (const prop of chunk.streetProps) {
     const col = getStreetPropCollider(prop);
@@ -186,11 +193,14 @@ export function buildChunkStreetscape3D(
     }
 
     if (prop.kind === 'brick_wall') {
+      const yaw = facingToYaw(prop.facing);
       dummy.position.set(pos.x, 0.14, pos.z);
-      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      brickFenceMats.push(dummy.matrix.clone());
+      const mat = dummy.matrix.clone();
+      brickFenceMats.push(mat);
+      brickWallItems.push({ tx: prop.tx, ty: prop.ty, yaw, matrix: mat });
       continue;
     }
     if (prop.kind === 'iron_fence') {
@@ -214,24 +224,38 @@ export function buildChunkStreetscape3D(
   // Emit all chunk flora via shared GPU-wind InstancedMeshes
   appendInstancedFlora(group, floraBuckets, lib);
 
-  // Emit batched instanced brick walls & iron fences
+  // Emit batched instanced brick walls & iron fences (with matching end piers on open terminations)
   if (brickFenceMats.length > 0) {
     const baseWall = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 1.02, 0.24), lib.brickBase, brickFenceMats.length);
     const coping = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 1.0, 0.1, 0.32), lib.stoneTrim, brickFenceMats.length);
-    const pier = new THREE.InstancedMesh(pBox(0.32, 1.18, 0.34), lib.brickBase, brickFenceMats.length);
+    const pierTransforms: THREE.Matrix4[] = [];
     const m = new THREE.Matrix4();
     const offWall = new THREE.Matrix4().makeTranslation(0, 0.51, 0);
     const offCoping = new THREE.Matrix4().makeTranslation(0, 1.06, 0);
-    const offPier = new THREE.Matrix4().makeTranslation(-TILE_WORLD_SIZE * 0.44, 0.59, 0);
+    const offPierLeft = new THREE.Matrix4().makeTranslation(-TILE_WORLD_SIZE * 0.44, 0.59, 0);
+    const offPierRight = new THREE.Matrix4().makeTranslation(TILE_WORLD_SIZE * 0.44, 0.59, 0);
     for (let i = 0; i < brickFenceMats.length; i += 1) {
-      baseWall.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offWall));
-      coping.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offCoping));
-      pier.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offPier));
+      const bm = brickFenceMats[i]!;
+      baseWall.setMatrixAt(i, m.copy(bm).multiply(offWall));
+      coping.setMatrixAt(i, m.copy(bm).multiply(offCoping));
+      pierTransforms.push(bm.clone().multiply(offPierLeft));
+      const item = brickWallItems[i]!;
+      const stepX = Math.round(Math.cos(item.yaw));
+      const stepY = Math.round(-Math.sin(item.yaw));
+      if (!brickWallCoords.has(`${item.tx + stepX},${item.ty + stepY}`)) {
+        pierTransforms.push(bm.clone().multiply(offPierRight));
+      }
+    }
+    const pier = new THREE.InstancedMesh(pBox(0.32, 1.18, 0.34), lib.brickBase, pierTransforms.length);
+    for (let i = 0; i < pierTransforms.length; i += 1) {
+      pier.setMatrixAt(i, pierTransforms[i]!);
     }
     baseWall.castShadow = true;
     baseWall.receiveShadow = true;
     baseWall.instanceMatrix.needsUpdate = true;
     coping.instanceMatrix.needsUpdate = true;
+    pier.castShadow = true;
+    pier.receiveShadow = true;
     pier.instanceMatrix.needsUpdate = true;
     group.add(baseWall, coping, pier);
   }
@@ -266,6 +290,64 @@ export function buildChunkStreetscape3D(
   return { group, streetLights, trafficLights, emissiveSigns, waterJets, propMeshMap };
 }
 
+function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group {
+  const geyser = new THREE.Group();
+  geyser.position.set(x, y, z);
+  geyser.name = 'BrokenHydrantGeyser';
+
+  // Inner pressurized vertical water core column (visible both day and night!)
+  const columnMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f4ff,
+    emissive: 0x7dd3fc,
+    emissiveIntensity: 0.45,
+    transparent: true,
+    opacity: 0.72,
+    roughness: 0.14,
+    metalness: 0.05,
+    depthWrite: false,
+  });
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.22, 3.2, 10), columnMat);
+  column.position.y = 1.6;
+  column.renderOrder = 3;
+  geyser.add(column);
+
+  // Outer foaming bell/plume cone inverted over the column peak
+  const plumeMat = new THREE.MeshStandardMaterial({
+    color: 0xf0f9ff,
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0.35,
+    transparent: true,
+    opacity: 0.56,
+    roughness: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const plume = new THREE.Mesh(new THREE.ConeGeometry(0.68, 2.4, 12, 1, true), plumeMat);
+  plume.rotation.x = Math.PI;
+  plume.position.y = 2.15;
+  plume.renderOrder = 3;
+  geyser.add(plume);
+
+  // Ground splash puddle ring pulsing across sidewalk/asphalt
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xdbeafe,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 1.38, 20), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+  ring.renderOrder = 2;
+  geyser.add(ring);
+
+  geyser.userData = { column, plume, ring };
+  return geyser;
+}
+
 export function syncBrokenProps3D(
   streetscapes: BuiltChunkStreetscape[],
   brokenProps: ReadonlyArray<BrokenPropRecord>,
@@ -275,28 +357,68 @@ export function syncBrokenProps3D(
 ): void {
   if (brokenProps.length === 0) return;
   for (const bp of brokenProps) {
+    let owner: BuiltChunkStreetscape | undefined;
     for (const s of streetscapes) {
       const mesh = s.propMeshMap.get(bp.id);
-      if (mesh && !mesh.userData.knockedDown) {
-        mesh.userData.knockedDown = true;
-        mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
-        mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
-        mesh.position.y = 0.22;
+      if (mesh) {
+        owner = s;
+        if (!mesh.userData.knockedDown) {
+          mesh.userData.knockedDown = true;
+          mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+          mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+          mesh.position.y = 0.22;
+        }
       }
     }
-    if (!paused && bp.kind === 'fire_hydrant') {
-      const p = tileToWorld3D(bp.tx, bp.ty, 0.45);
-      lighting.spawnParticle(
-        p.x + Math.sin(simTime * 19) * 0.12,
-        p.y,
-        p.z + Math.cos(simTime * 23) * 0.12,
-        Math.sin(simTime * 31) * 1.1,
-        4.6 + Math.abs(Math.sin(simTime * 13)) * 1.8,
-        Math.cos(simTime * 27) * 1.1,
-        0.9,
-        0.68,
-        'spray',
-      );
+    if (bp.kind === 'fire_hydrant') {
+      const p = tileToWorld3D(bp.tx, bp.ty, 0.15);
+      // Dedicated animated geyser fountain (frozen cleanly when paused === true — INV-SIM-01)
+      if (owner) {
+        let geysers = owner.group.userData.hydrantGeysers as Map<string, THREE.Group> | undefined;
+        if (!geysers) {
+          geysers = new Map<string, THREE.Group>();
+          owner.group.userData.hydrantGeysers = geysers;
+        }
+        let geyser = geysers.get(bp.id);
+        if (!geyser) {
+          geyser = createHydrantGeyserGroup(p.x, p.y, p.z);
+          geysers.set(bp.id, geyser);
+          owner.group.add(geyser);
+        }
+        if (!paused) {
+          const { column, plume, ring } = geyser.userData as {
+            column: THREE.Mesh;
+            plume: THREE.Mesh;
+            ring: THREE.Mesh;
+          };
+          const pulse = 1.0 + Math.sin(simTime * 11.0) * 0.14;
+          const puff = 1.0 + Math.cos(simTime * 8.5) * 0.16;
+          column.scale.set(0.92 + Math.sin(simTime * 14.0) * 0.12, pulse, 0.92 + Math.cos(simTime * 13.0) * 0.12);
+          plume.scale.set(puff, 0.94 + Math.sin(simTime * 9.5) * 0.12, puff);
+          plume.rotation.y = simTime * 1.4;
+          const ringScale = 0.9 + ((simTime * 1.8) % 1) * 0.36;
+          ring.scale.set(ringScale, ringScale, 1);
+          (ring.material as THREE.MeshBasicMaterial).opacity = 0.56 - ((simTime * 1.8) % 1) * 0.24;
+        }
+      }
+      if (!paused) {
+        // Emit 3–4 larger arcing falling water droplets every frame so spray reads unmistakably
+        for (let k = 0; k < 4; k += 1) {
+          const ang = simTime * 9.0 + (k * Math.PI * 2) / 4;
+          lighting.spawnParticle(
+            p.x + Math.sin(ang) * 0.14,
+            p.y + 0.55 + (k % 2) * 0.5,
+            p.z + Math.cos(ang) * 0.14,
+            Math.sin(ang * 1.3) * 1.55,
+            4.8 + Math.abs(Math.sin(simTime * 13 + k)) * 2.2,
+            Math.cos(ang * 1.1) * 1.55,
+            1.4,
+            0.78,
+            'spray',
+            { colorHex: 0xe0f2fe, opacity: 0.62 },
+          );
+        }
+      }
     }
   }
 }
@@ -348,11 +470,11 @@ function buildPropMesh(
       g.add(cap);
       addM(g, pCyl(0.025, 0.035, 0.1, 6), lib.ironDark, reach, capY + 0.1, 0);
 
-      // Soft warm amber radial ground spill decal under every streetlamp (beyond the 6 PointLight pool!)
+      // Soft warm amber radial ground spill decal under every streetlamp (balanced against PointLight pool)
       const spillAssets = getStreetSpillAssets();
       const spillMat = new THREE.MeshBasicMaterial({
         map: spillAssets.tex,
-        color: 0xffc870,
+        color: 0xffd28a,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -474,6 +596,9 @@ function buildPropMesh(
     }
 
     case 'bus_stop': {
+      // Shift shelter 0.18m back from curb (-X local) so passing/parked cars & chase cams never clip the glass edge
+      g.position.x -= Math.cos(yaw) * 0.18;
+      g.position.z += Math.sin(yaw) * 0.18;
       // Concrete curb pad
       addM(g, pBox(1.18, 0.06, 1.98), lib.stoneTrim, 0, 0.03, 0);
       // 4 REAL steel posts (2 rear + 2 front canopy supports — zero floating roof!)
@@ -830,7 +955,7 @@ export function updateStreetscapeAtmosphere(
     for (const sl of b.streetLights) {
       sl.bulbMat.emissiveIntensity = 0.10 + f * 1.48; // -> 1.58 crisp warm-amber glow
       if (sl.spillMat) {
-        sl.spillMat.opacity = f * 0.34;
+        sl.spillMat.opacity = f * 0.16;
         const m = sl.spillMat.userData.mesh as THREE.Mesh | undefined;
         if (m) m.visible = f > 0.02;
       }

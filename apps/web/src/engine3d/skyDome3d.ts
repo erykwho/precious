@@ -54,7 +54,7 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
     sunIntensity: 0.56,
     hemiSky: 0x3b4f78,
     hemiGround: 0x141b28,
-    hemiIntensity: 0.34,
+    hemiIntensity: 0.44,
     ambientIntensity: 0.18,
     cloudLit: 0x35486e,
     cloudShadow: 0x0c1324,
@@ -69,7 +69,7 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
     sunIntensity: 0.54,
     hemiSky: 0x3d4d75,
     hemiGround: 0x151c29,
-    hemiIntensity: 0.33,
+    hemiIntensity: 0.44,
     ambientIntensity: 0.18,
     cloudLit: 0x3e4c70,
     cloudShadow: 0x0f1628,
@@ -153,17 +153,17 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
   },
   {
     hour: 17.5,
-    zenith: 0x2c528c,
-    horizon: 0xf09b54,
-    sunLight: 0xffb86c,
-    sunIntensity: 1.66,
-    hemiSky: 0xffd7ad,
-    hemiGround: 0x5a4734,
-    hemiIntensity: 0.44,
-    ambientIntensity: 0.14,
-    cloudLit: 0xffc684,
-    cloudShadow: 0x5a4c61,
-    mie: 0xff9f45,
+    zenith: 0x365e9c,
+    horizon: 0xf6bc88,
+    sunLight: 0xffc98a,
+    sunIntensity: 1.68,
+    hemiSky: 0xffe0bc,
+    hemiGround: 0x746350,
+    hemiIntensity: 0.48,
+    ambientIntensity: 0.15,
+    cloudLit: 0xffd2a0,
+    cloudShadow: 0x675a72,
+    mie: 0xffb36c,
     mieStrength: 0.85,
   },
   {
@@ -204,7 +204,7 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
     sunIntensity: 0.56,
     hemiSky: 0x3b4f78,
     hemiGround: 0x141b28,
-    hemiIntensity: 0.34,
+    hemiIntensity: 0.44,
     ambientIntensity: 0.18,
     cloudLit: 0x35486e,
     cloudShadow: 0x0c1324,
@@ -219,7 +219,7 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
     sunIntensity: 0.56,
     hemiSky: 0x3b4f78,
     hemiGround: 0x141b28,
-    hemiIntensity: 0.34,
+    hemiIntensity: 0.44,
     ambientIntensity: 0.18,
     cloudLit: 0x35486e,
     cloudShadow: 0x0c1324,
@@ -389,12 +389,17 @@ export function evaluateSkyMood(
   } else {
     out.cloudCover = 0.28;
     out.weatherDim = 1.0;
-    out.fogDensity = 0.002 + out.nightFactor * 0.0028 + out.goldenFactor * 0.0008;
+    out.fogDensity = 0.002 + out.nightFactor * 0.0028 + out.goldenFactor * 0.0016;
   }
 
   out.sunLightIntensity *= out.weatherDim;
   // Keep linear sky radiance restrained (< 0.78) so clear daytime sky NEVER triggers bloom washout!
   out.fogColor.copy(out.horizonColor);
+  if (out.goldenFactor > 0.01 && weatherKind === 'clear') {
+    // Gently shift golden-hour atmospheric haze toward soft peach-lavender (avoids green-brown olive wash)
+    _tmpC.setHex(0xe8c4b8);
+    out.fogColor.lerp(_tmpC, out.goldenFactor * 0.26);
+  }
 
   const flash = Math.max(0, Math.min(1, lightningFlash));
   if (flash > 0.001) {

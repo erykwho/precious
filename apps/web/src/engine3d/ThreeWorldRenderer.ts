@@ -13,7 +13,12 @@ import {
   getVehicleTierDef,
 } from '@precious/core';
 import { type AudioSceneContext } from '../audio/types';
-import { BuiltBuilding3D, buildChunkBuildings3D, updateBuildingsState } from './buildingBuilder';
+import {
+  BuiltBuilding3D,
+  buildChunkBuildings3D,
+  isUnderExteriorCanopy,
+  updateBuildingsState,
+} from './buildingBuilder';
 import {
   CameraController,
   cameraForwardRightToTileVector,
@@ -1155,6 +1160,7 @@ export class ThreeWorldRenderer {
     this.playerRig.root.visible = !snapshot.car.inCar;
     if (!snapshot.car.inCar) {
       const elev = this.getGroundElevation(snapshot.player.x, snapshot.player.y, playerPosture);
+      const pWorld = tileToWorld3D(snapshot.player.x, snapshot.player.y, 0);
       updateCharacterRig3D(this.playerRig, {
         x: snapshot.player.x,
         y: snapshot.player.y,
@@ -1169,7 +1175,11 @@ export class ThreeWorldRenderer {
         lateralLean: snapshot.player.lateralLean,
         posture: playerPosture,
         limpFactor: snapshot.player.limpFactor,
-        hasUmbrella: isRaining && snapshot.player.currentBuildingId === null && !isFpFoot,
+        hasUmbrella:
+          isRaining &&
+          snapshot.player.currentBuildingId === null &&
+          !isFpFoot &&
+          !isUnderExteriorCanopy(pWorld.x, pWorld.z),
         equippedWeaponId: snapshot.player.equippedWeaponId,
         attackSwingTimer: snapshot.player.attackSwingTimer,
         simTime: this.simTime,
@@ -1458,7 +1468,7 @@ export class ThreeWorldRenderer {
         bodyLean: npc.bodyLean,
         lateralLean: npc.lateralLean,
         posture: npcPosture,
-        hasUmbrella: isRaining && npc.activity !== 'talking',
+        hasUmbrella: isRaining && npc.activity !== 'talking' && !isUnderExteriorCanopy(npcWorld.x, npcWorld.z),
         socialCue: npc.socialCue,
         simTime: this.simTime,
       });

@@ -594,7 +594,7 @@ export function createWorldMaterialLibrary3D(
   const baseBridgeColor = bridge.color.clone();
   const baseBridgeDeckColor = bridgeDeck.color.clone();
   const baseCurbColor = curb.color.clone();
-  const wetRoadTint = new THREE.Color(0x8e9cae);
+  const wetRoadTint = new THREE.Color(0xc2ccd8);
   const wetSidewalkTint = new THREE.Color(0xbdc8d4);
   const whiteColor = new THREE.Color(0xffffff);
   let currentWetness = 0;
@@ -608,8 +608,8 @@ export function createWorldMaterialLibrary3D(
     const w = Math.max(0, Math.min(1, rawW));
     currentWetness = w;
 
-    const roadRough = 1.0 - w * 0.76; // 1.0 (dry) -> 0.24 (soaked)
-    const roadNorm = 0.28 - w * 0.16; // 0.28 (dry) -> 0.12 (wet sheen)
+    const roadRough = 1.0 - w * 0.72; // 1.0 (dry) -> 0.28 (soaked)
+    const roadNorm = 0.28 - w * 0.10; // 0.28 (dry) -> 0.18 (preserves wet tarmac grain!)
     const roadEnv = 0.55 + w * 0.95; // 0.55 -> 1.50
     for (const m of [road, roadRibbon]) {
       m.roughness = roadRough;
@@ -618,12 +618,12 @@ export function createWorldMaterialLibrary3D(
       m.envMapIntensity = roadEnv;
     }
     bridge.roughness = roadRough;
-    bridge.normalScale.set(0.3 - w * 0.16, 0.3 - w * 0.16);
+    bridge.normalScale.set(0.3 - w * 0.12, 0.3 - w * 0.12);
     bridge.color.copy(baseBridgeColor).lerp(wetRoadTint, w * 0.7);
     bridge.envMapIntensity = roadEnv;
 
     bridgeDeck.roughness = roadRough;
-    bridgeDeck.normalScale.set(0.3 - w * 0.16, 0.3 - w * 0.16);
+    bridgeDeck.normalScale.set(0.3 - w * 0.12, 0.3 - w * 0.12);
     bridgeDeck.color.copy(baseBridgeDeckColor).lerp(wetRoadTint, w * 0.7);
     bridgeDeck.envMapIntensity = roadEnv;
 

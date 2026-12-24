@@ -374,7 +374,7 @@ export function createCharacterRig3D(
 
   // Sculpted J-handle 8-panel scalloped umbrella gripped inside right hand palm
   const umbrella = new THREE.Group();
-  umbrella.position.set(0.016, -0.044, -0.004);
+  umbrella.position.set(0.008, -0.02, -0.012);
   const umbGeos = assets.getUmbrellaGeos();
   const umbCanopy = new THREE.Mesh(umbGeos.canopy, assets.getUmbrellaCanopyMat(appearance.umbrellaHex));
   umbCanopy.castShadow = true;
@@ -649,9 +649,9 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     rig.leftShoulder.rotation.set(0.18, 0, -0.35);
     rig.leftElbow.rotation.set(0, 0, 0.65);
   } else if (showUmbrella) {
-  // Comfortable raised grip in front-right of shoulder; umbrella counter-rotated strictly UP!
-    rig.rightShoulder.rotation.set(-0.16, 0, 0.68);
-    rig.rightElbow.rotation.set(0, 0, 1.0);
+    // Tucked natural hold beside torso with snug upward forearm bend; umbrella counter-rotated overhead!
+    rig.rightShoulder.rotation.set(-0.08, 0, 0.28);
+    rig.rightElbow.rotation.set(0.06, 0, 1.48);
     rig.rightWrist.rotation.set(0, 0, 0);
     if (cue === 'wave') {
       // Wave cheerfully with free left arm while keeping umbrella steady in right hand!
@@ -727,8 +727,8 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
 
     const windSwayX = Math.sin(pose.simTime * 2.4 + rig.phaseSeed * 9) * 0.02;
     const windSwayZ = Math.cos(pose.simTime * 1.8 + rig.phaseSeed * 7) * 0.018;
-    // Slight forward (-0.06 around Z -> tilts +Y forward +X) & centered leftward (-0.08 around X -> tilts +Y toward -Z head center)
-    _eUmbTilt.set(-0.08 + windSwayZ, 0, -0.06 + windSwayX, 'XYZ');
+    // Balanced canopy centered cleanly overhead
+    _eUmbTilt.set(-0.04 + windSwayZ, 0, -0.03 + windSwayX, 'XYZ');
     _qTilt.setFromEuler(_eUmbTilt);
 
     rig.umbrella.quaternion.copy(_qParent).invert().multiply(_qTilt);

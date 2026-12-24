@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   MAX_SKID_JUMP_DIST_M,
+  SEGMENT_MAX_AGE_S,
   SkidMarkRibbonPool,
   getSkidRibbonGroundY,
   getSkidSurfaceFromTile,
@@ -75,8 +76,11 @@ describe('engine3d — Epoch 6 PR 6B SkidMarkRibbonPool & Particles3D shardMesh'
       expect(pool.getCursor()).toBeGreaterThanOrEqual(0);
       expect(pool.getCursor()).toBeLessThan(pool.maxSegments);
 
-      // Aging unpaused clears segments cleanly
-      pool.update(40.0, false);
+      // Extended persistence: still active past 60s, expires cleanly after 90s max age
+      expect(SEGMENT_MAX_AGE_S).toBeGreaterThanOrEqual(90.0);
+      pool.update(60.0, false);
+      expect(pool.getActiveSegmentCount()).toBeGreaterThan(0);
+      pool.update(35.0, false);
       expect(pool.getActiveSegmentCount()).toBe(0);
     } finally {
       pool.dispose();

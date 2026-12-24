@@ -264,6 +264,7 @@ describe('M3: Enterable Commercial/Civic Interiors & Dense Furnishing', () => {
       const saved = base.serialize();
       saved.tileX = tx;
       saved.tileY = ty;
+      saved.playerFacingAngle = -Math.PI / 2;
       return GameEngine.deserialize(saved, { enableRandomEvents: false });
     };
 

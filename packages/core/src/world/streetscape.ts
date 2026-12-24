@@ -1481,16 +1481,16 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     color: number;
   }> = [
     // Mercado da Esquina (lot_mercado_esquina: 20..22, 5..8)
-    { kind: 'delivery_truck', tx: 20, ty: 5, facing: 'S', color: 0xe6eaee },
-    { kind: 'sedan', tx: 22, ty: 5, facing: 'S', color: 0x2f527a },
+    { kind: 'delivery_truck', tx: 21, ty: 5, facing: 'S', color: 0xe6eaee },
+    { kind: 'sedan', tx: 22, ty: 8, facing: 'S', color: 0x2f527a },
     // Seu Trabalho (lot_work: 237..240, 27..30)
-    { kind: 'sedan', tx: 237, ty: 27, facing: 'S', color: 0x8c2d38 },
-    { kind: 'taxi', tx: 238, ty: 27, facing: 'S', color: 0xe2b72f },
+    { kind: 'sedan', tx: 238, ty: 27, facing: 'S', color: 0x8c2d38 },
+    { kind: 'taxi', tx: 239, ty: 27, facing: 'S', color: 0xe2b72f },
     { kind: 'pickup', tx: 240, ty: 27, facing: 'S', color: 0x2f6b48 },
-    // Mercado do Porto (lot_mercado_porto: 228..231, 44..46)
-    { kind: 'van', tx: 228, ty: 46, facing: 'N', color: 0xb8c0c8 },
-    { kind: 'sedan', tx: 230, ty: 46, facing: 'N', color: 0x3a404a },
-    { kind: 'delivery_truck', tx: 231, ty: 46, facing: 'N', color: 0xd8cfb8 },
+    // Mercado do Porto (lot_mercado_porto: 228..231, 43..46)
+    { kind: 'van', tx: 228, ty: 44, facing: 'N', color: 0xb8c0c8 },
+    { kind: 'sedan', tx: 230, ty: 43, facing: 'N', color: 0x3a404a },
+    { kind: 'delivery_truck', tx: 229, ty: 46, facing: 'N', color: 0xd8cfb8 },
     // Empório da Serra (lot_emporio_serra: 162..165, 240..243)
     { kind: 'pickup', tx: 162, ty: 243, facing: 'N', color: 0x8c2d38 },
     { kind: 'van', tx: 164, ty: 243, facing: 'N', color: 0x2f527a },
@@ -1501,11 +1501,16 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     tryAddVehicle(v.kind, v.tx, v.ty, v.facing, v.color);
   }
 
-  // 5b. Residential driveways (~35% deterministic, capped at 28 across 3 larger cities)
+  // 5b. Residential paved driveways (~35% deterministic, capped at 28 across 3 larger cities;
+  // skip unpaved grass/forest/park tiles so zero parked vehicles sit on lawns like player_home (3,5))
   let drivewayVehicles = 0;
   for (const cand of drivewayCandidates) {
     if (drivewayVehicles >= 28) {
       break;
+    }
+    const baseTile = getTile(tiles, cand.tx, cand.ty);
+    if (baseTile !== 'sidewalk' && baseTile !== 'road') {
+      continue;
     }
     const h = hashCoords(0x4d2a9, cand.tx, cand.ty);
     if (h % 100 >= 35) {
