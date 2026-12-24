@@ -295,56 +295,170 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
   geyser.position.set(x, y, z);
   geyser.name = 'BrokenHydrantGeyser';
 
-  // Inner pressurized vertical water core column (visible both day and night!)
+  // Tapered organic pressurized vertical core jet (LatheGeometry, NOT a primitive cylinder/cone funnel!)
+  const corePts: THREE.Vector2[] = [
+    new THREE.Vector2(0.055, 0.0),
+    new THREE.Vector2(0.088, 0.45),
+    new THREE.Vector2(0.072, 1.15),
+    new THREE.Vector2(0.095, 1.95),
+    new THREE.Vector2(0.145, 2.55),
+    new THREE.Vector2(0.04, 2.85),
+  ];
   const columnMat = new THREE.MeshStandardMaterial({
-    color: 0xe0f4ff,
-    emissive: 0x7dd3fc,
-    emissiveIntensity: 0.45,
+    color: 0xe6f6ff,
+    emissive: 0x93d5fd,
+    emissiveIntensity: 0.34,
     transparent: true,
-    opacity: 0.72,
-    roughness: 0.14,
-    metalness: 0.05,
+    opacity: 0.68,
+    roughness: 0.16,
+    metalness: 0.04,
     depthWrite: false,
   });
-  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.22, 3.2, 10), columnMat);
-  column.position.y = 1.6;
+  const column = new THREE.Mesh(new THREE.LatheGeometry(corePts, 10), columnMat);
   column.renderOrder = 3;
   geyser.add(column);
 
-  // Outer foaming bell/plume cone inverted over the column peak
-  const plumeMat = new THREE.MeshStandardMaterial({
+  // Outer irregular arcing foaming spray jets + billowing peak mist puffs (NO inverted cone!)
+  const plume = new THREE.Group();
+  plume.name = 'HydrantSprayPlume';
+  const jetCount = 6;
+  const jetMeshes: THREE.Mesh[] = [];
+  const jetMat = new THREE.MeshStandardMaterial({
     color: 0xf0f9ff,
     emissive: 0xbae6fd,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.25,
     transparent: true,
     opacity: 0.56,
-    roughness: 0.28,
-    side: THREE.DoubleSide,
+    roughness: 0.24,
+    metalness: 0.02,
     depthWrite: false,
   });
-  const plume = new THREE.Mesh(new THREE.ConeGeometry(0.68, 2.4, 12, 1, true), plumeMat);
-  plume.rotation.x = Math.PI;
-  plume.position.y = 2.15;
-  plume.renderOrder = 3;
+  for (let i = 0; i < jetCount; i += 1) {
+    const az = (i * Math.PI * 2) / jetCount + (i % 2) * 0.24;
+    const spread = 0.72 + (i % 3) * 0.26;
+    const apexY = 2.45 + ((i * 3) % 4) * 0.22;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(az) * 0.05, 0.25, Math.sin(az) * 0.05),
+      new THREE.Vector3(Math.cos(az) * (spread * 0.22), apexY * 0.78, Math.sin(az) * (spread * 0.22)),
+      new THREE.Vector3(Math.cos(az) * (spread * 0.58), apexY, Math.sin(az) * (spread * 0.58)),
+      new THREE.Vector3(Math.cos(az) * (spread * 0.92), apexY * 0.62, Math.sin(az) * (spread * 0.92)),
+      new THREE.Vector3(Math.cos(az) * (spread * 1.18), 0.12, Math.sin(az) * (spread * 1.18)),
+    ]);
+    const tubeGeo = new THREE.TubeGeometry(curve, 12, 0.042 + (i % 2) * 0.012, 6, false);
+    const jet = new THREE.Mesh(tubeGeo, jetMat.clone());
+    jet.renderOrder = 3;
+    plume.add(jet);
+    jetMeshes.push(jet);
+  }
+
+  // Soft billowing foam puffs near peak & impact crown
+  const puffGeo = new THREE.IcosahedronGeometry(0.18, 1);
+  const puffMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fcff,
+    emissive: 0xdbeafe,
+    emissiveIntensity: 0.22,
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.65,
+    depthWrite: false,
+  });
+  const puffOffsets: ReadonlyArray<[number, number, number, number]> = [
+    [0.0, 2.68, 0.0, 1.35],
+    [0.24, 2.45, 0.14, 1.0],
+    [-0.22, 2.52, -0.18, 1.08],
+    [0.12, 2.28, -0.26, 0.9],
+    [-0.18, 2.15, 0.24, 0.85],
+    [0.0, 0.34, 0.0, 1.25],
+  ];
+  const puffs: THREE.Mesh[] = [];
+  for (const [px, py, pz, sc] of puffOffsets) {
+    const puff = new THREE.Mesh(puffGeo, puffMat);
+    puff.position.set(px, py, pz);
+    puff.scale.set(sc * 1.1, sc * 0.82, sc);
+    puff.renderOrder = 4;
+    plume.add(puff);
+    puffs.push(puff);
+  }
   geyser.add(plume);
 
-  // Ground splash puddle ring pulsing across sidewalk/asphalt
+  // Dense parabolic water droplet bursts visible even on a single static/paused frame!
+  const dropCount = 24;
+  const dropGeo = new THREE.SphereGeometry(0.052, 6, 5);
+  const dropMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  const droplets: THREE.Mesh[] = [];
+  const dropletMeta: Array<{ az: number; speed: number; vy: number; phase: number; scale: number }> = [];
+  for (let i = 0; i < dropCount; i += 1) {
+    const az = (i * 2.39996) % (Math.PI * 2); // golden-angle radial scatter
+    const speed = 0.65 + ((i * 7) % 11) * 0.11;
+    const vy = 4.6 + ((i * 5) % 9) * 0.32;
+    const phase = (i / dropCount);
+    const scale = 0.72 + ((i * 3) % 5) * 0.18;
+    const m = new THREE.Mesh(dropGeo, dropMat);
+    m.renderOrder = 4;
+    const t = phase * 0.92;
+    m.position.set(
+      Math.cos(az) * speed * t,
+      Math.max(0.08, 0.35 + vy * t - 4.9 * t * t),
+      Math.sin(az) * speed * t,
+    );
+    m.scale.set(scale * 0.8, scale * 1.35, scale * 0.8);
+    geyser.add(m);
+    droplets.push(m);
+    dropletMeta.push({ az, speed, vy, phase, scale });
+  }
+
+  // Dual soft concentric splash puddle ripples (replacing flat opaque circular disc!)
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xdbeafe,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.48,
     side: THREE.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -3,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 1.38, 20), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
   ring.renderOrder = 2;
   geyser.add(ring);
 
-  geyser.userData = { column, plume, ring };
+  const rippleOuterMat = new THREE.MeshBasicMaterial({
+    color: 0xbfdbfe,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const rippleOuter = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.08, 28), rippleOuterMat);
+  rippleOuter.rotation.x = -Math.PI / 2;
+  rippleOuter.position.y = 0.036;
+  rippleOuter.renderOrder = 2;
+  geyser.add(rippleOuter);
+
+  const splashFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xf0f9ff,
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const splashCore = new THREE.Mesh(new THREE.CircleGeometry(0.36, 18), splashFoamMat);
+  splashCore.rotation.x = -Math.PI / 2;
+  splashCore.position.y = 0.038;
+  splashCore.renderOrder = 2;
+  geyser.add(splashCore);
+
+  geyser.userData = { column, plume, ring, rippleOuter, jetMeshes, puffs, droplets, dropletMeta };
   return geyser;
 }
 
@@ -386,19 +500,57 @@ export function syncBrokenProps3D(
           owner.group.add(geyser);
         }
         if (!paused) {
-          const { column, plume, ring } = geyser.userData as {
-            column: THREE.Mesh;
-            plume: THREE.Mesh;
-            ring: THREE.Mesh;
-          };
+          const { column, plume, ring, rippleOuter, jetMeshes, puffs, droplets, dropletMeta } =
+            geyser.userData as {
+              column: THREE.Mesh;
+              plume: THREE.Group;
+              ring: THREE.Mesh;
+              rippleOuter: THREE.Mesh;
+              jetMeshes: THREE.Mesh[];
+              puffs: THREE.Mesh[];
+              droplets: THREE.Mesh[];
+              dropletMeta: Array<{ az: number; speed: number; vy: number; phase: number; scale: number }>;
+            };
           const pulse = 1.0 + Math.sin(simTime * 11.0) * 0.14;
-          const puff = 1.0 + Math.cos(simTime * 8.5) * 0.16;
-          column.scale.set(0.92 + Math.sin(simTime * 14.0) * 0.12, pulse, 0.92 + Math.cos(simTime * 13.0) * 0.12);
-          plume.scale.set(puff, 0.94 + Math.sin(simTime * 9.5) * 0.12, puff);
-          plume.rotation.y = simTime * 1.4;
-          const ringScale = 0.9 + ((simTime * 1.8) % 1) * 0.36;
+          const puff = 1.0 + Math.cos(simTime * 8.5) * 0.12;
+          column.scale.set(
+            0.92 + Math.sin(simTime * 14.0) * 0.12,
+            pulse,
+            0.92 + Math.cos(simTime * 13.0) * 0.12,
+          );
+          plume.scale.set(puff, 0.94 + Math.sin(simTime * 9.5) * 0.1, puff);
+          plume.rotation.y = simTime * 1.1;
+
+          for (let i = 0; i < jetMeshes.length; i += 1) {
+            const jm = jetMeshes[i]!;
+            const jPulse = 0.88 + Math.sin(simTime * 10.5 + i * 1.7) * 0.18;
+            jm.scale.set(jPulse, 0.9 + Math.cos(simTime * 9.0 + i * 1.3) * 0.12, jPulse);
+            (jm.material as THREE.MeshStandardMaterial).opacity =
+              0.42 + Math.sin(simTime * 12.0 + i * 2.1) * 0.16;
+          }
+          for (let i = 0; i < puffs.length; i += 1) {
+            const pm = puffs[i]!;
+            const sc = 0.86 + Math.sin(simTime * 7.5 + i * 1.4) * 0.22;
+            pm.scale.set(sc * 1.12, sc * 0.82, sc);
+          }
+          for (let i = 0; i < droplets.length; i += 1) {
+            const dm = droplets[i]!;
+            const meta = dropletMeta[i]!;
+            const t = ((simTime * 1.45 + meta.phase) % 1) * 0.96;
+            const dX = Math.cos(meta.az) * meta.speed * t;
+            const dZ = Math.sin(meta.az) * meta.speed * t;
+            const dY = Math.max(0.08, 0.35 + meta.vy * t - 4.9 * t * t);
+            dm.position.set(dX, dY, dZ);
+          }
+
+          const phaseA = (simTime * 1.35) % 1;
+          const phaseB = (simTime * 1.35 + 0.5) % 1;
+          const ringScale = 0.72 + phaseA * 1.25;
           ring.scale.set(ringScale, ringScale, 1);
-          (ring.material as THREE.MeshBasicMaterial).opacity = 0.56 - ((simTime * 1.8) % 1) * 0.24;
+          (ring.material as THREE.MeshBasicMaterial).opacity = (1 - phaseA) * 0.54;
+          const outerScale = 0.65 + phaseB * 1.15;
+          rippleOuter.scale.set(outerScale, outerScale, 1);
+          (rippleOuter.material as THREE.MeshBasicMaterial).opacity = (1 - phaseB) * 0.38;
         }
       }
       if (!paused) {

@@ -15,7 +15,12 @@ import {
   type DynamicVehicleCollider,
   resolveVehicleWorldCollision,
 } from '../physics/collision.js';
-import { getVehicleDimensions, getVehicleMass } from '../physics/colliders.js';
+import {
+  cardinalFacingToHeading,
+  getParkedVehicleCollider,
+  getVehicleDimensions,
+  getVehicleMass,
+} from '../physics/colliders.js';
 import {
   VEHICLE_MAX_STEER_RAD,
   VEHICLE_WHEELBASE,
@@ -36,6 +41,7 @@ import {
 import { getTrafficLightPhase } from '../world/streetscape.js';
 import {
   CityId,
+  ParkedVehicle,
   ParkedVehicleKind,
   StreetProp,
   WORLD_SIZE_TILES,
@@ -436,6 +442,7 @@ export class TrafficManager {
   private readonly dynamicCollidersScratch: DynamicVehicleCollider[] = [];
   private readonly proxyCarScratch: CarState = createDefaultCarState(0, 0, 0, true, 'road');
   private trafficLights: ReadonlyArray<StreetProp> | null = null;
+  private parkedVehicles: ReadonlyArray<ParkedVehicle> | null = null;
   private spawnCounter = 0;
   private spawnCooldownSec = 0;
 
@@ -467,7 +474,7 @@ export class TrafficManager {
     const dimsB = getVehicleDimensions(kindB);
     return Math.max(
       TRAFFIC_MIN_GAP_CAR,
-      dimsA.axleOffset + dimsA.radius + dimsB.axleOffset + dimsB.radius + 1.15,
+      dimsA.axleOffset + dimsA.radius + dimsB.axleOffset + dimsB.radius + 1.25,
     );
   }
 
@@ -483,21 +490,29 @@ export class TrafficManager {
     rx: number,
     ry: number,
     world: WorldMap,
+    obsKind: ParkedVehicleKind = 'sedan',
+    parkedList: ReadonlyArray<ParkedVehicle> = [],
   ): number | null {
-    // Prefer shifting AWAY from the obstacle's lateral side relative to our lane center.
-    // Remember v already sits at +TRAFFIC_LANE_OFFSET on the right side of the road centerline.
+    const selfDims = getVehicleDimensions(v.kind);
+    const obsDims = getVehicleDimensions(obsKind);
+    const minObsLatClearance = Math.max(1.25, selfDims.radius + obsDims.radius + 0.35);
+
+    // Prefer shifting AWAY from the obstacle's lateral side relative to the UNSHIFTED spline lane center,
+    // NOT relative to v's already-bypassed position (prevents feedback oscillation mid-pass!).
+    const laneShift = v.bypassOffset;
+    const obsLaneLat = obsLatSigned + laneShift;
     const candidates: ReadonlyArray<number> =
-      obsLatSigned < -0.15 ? [0.95, -1.65] : [-1.65, 0.95];
+      obsLaneLat < -0.15 ? [0.95, -1.65] : [-1.65, 0.95];
 
     for (const candidate of candidates) {
-      if (Math.abs(candidate - obsLatSigned) < 1.15) {
+      if (Math.abs(candidate - obsLaneLat) < minObsLatClearance) {
         continue;
       }
       // Verify drivable road tile beside the obstacle and midway along the approach
-      const besideX = obsX + rx * (candidate - obsLatSigned);
-      const besideY = obsY + ry * (candidate - obsLatSigned);
-      const midX = v.x + fx * Math.max(0.5, forward * 0.5) + rx * candidate;
-      const midY = v.y + fy * Math.max(0.5, forward * 0.5) + ry * candidate;
+      const besideX = obsX + rx * (candidate - obsLaneLat);
+      const besideY = obsY + ry * (candidate - obsLaneLat);
+      const midX = (v.x - rx * laneShift) + fx * Math.max(0.5, forward * 0.5) + rx * candidate;
+      const midY = (v.y - ry * laneShift) + fy * Math.max(0.5, forward * 0.5) + ry * candidate;
       if (
         !isDrivableRoadTile(world.getTile(Math.round(besideX), Math.round(besideY))) ||
         !isDrivableRoadTile(world.getTile(Math.round(midX), Math.round(midY)))
@@ -508,13 +523,37 @@ export class TrafficManager {
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === selfIndex) continue;
         const other = this.vehicles[j]!;
-        const odx = other.x - v.x;
-        const ody = other.y - v.y;
+        const oDims = getVehicleDimensions(other.kind);
+        const odx = other.x - (v.x - rx * laneShift);
+        const ody = other.y - (v.y - ry * laneShift);
         const oFwd = odx * fx + ody * fy;
         const oLat = odx * rx + ody * ry;
-        if (oFwd > -4.0 && oFwd < Math.max(0, forward) + 8.5 && Math.abs(oLat - candidate) < 1.45) {
+        const minOLat = Math.max(1.45, selfDims.radius + oDims.radius + 0.35);
+        if (oFwd > -4.0 && oFwd < Math.max(0, forward) + 8.5 && Math.abs(oLat - candidate) < minOLat) {
           blocked = true;
           break;
+        }
+      }
+      if (!blocked) {
+        for (let p = 0; p < parkedList.length; p += 1) {
+          const pv = parkedList[p]!;
+          const pdx = pv.tx - (v.x - rx * laneShift);
+          const pdy = pv.ty - (v.y - ry * laneShift);
+          if (Math.abs(pdx) > 16 || Math.abs(pdy) > 16) continue;
+          const pFwd = pdx * fx + pdy * fy;
+          if (pFwd <= -2.5 || pFwd >= Math.max(0, forward) + 5.5) continue;
+          const pDims = getVehicleDimensions(pv.kind);
+          const pHeading = cardinalFacingToHeading(pv.facing);
+          const sinDiff = Math.abs(-Math.sin(pHeading) * fx + Math.cos(pHeading) * fy);
+          const pvHalfLat = pDims.axleOffset * sinDiff + pDims.radius;
+          const pLat = pdx * rx + pdy * ry;
+          const minPLat = selfDims.radius + pvHalfLat + 0.25;
+          if (Math.abs(pLat - candidate) < minPLat) {
+            // Skip checking against the exact obstacle we are trying to bypass
+            if (Math.hypot(pv.tx - obsX, pv.ty - obsY) < 0.25) continue;
+            blocked = true;
+            break;
+          }
         }
       }
       if (!blocked) {
@@ -610,6 +649,63 @@ export class TrafficManager {
     }
   }
 
+  private separateParkedVehicles(parkedList: ReadonlyArray<ParkedVehicle>): void {
+    if (parkedList.length === 0 || this.vehicles.length === 0) return;
+    for (let i = 0; i < this.vehicles.length; i += 1) {
+      const v = this.vehicles[i]!;
+      const dimsV = getVehicleDimensions(v.kind);
+      const vCos = Math.cos(v.heading);
+      const vSin = Math.sin(v.heading);
+      for (let p = 0; p < parkedList.length; p += 1) {
+        const pv = parkedList[p]!;
+        if (Math.abs(v.x - pv.tx) > 4.2 || Math.abs(v.y - pv.ty) > 4.2) {
+          continue;
+        }
+        const cap = getParkedVehicleCollider(pv);
+        const minDist = dimsV.radius + cap.radius + 0.04;
+        const minDistSq = minDist * minDist;
+        const vCircles = [
+          { cx: v.x + vCos * dimsV.axleOffset, cy: v.y + vSin * dimsV.axleOffset },
+          { cx: v.x - vCos * dimsV.axleOffset, cy: v.y - vSin * dimsV.axleOffset },
+        ];
+        const pCircles = [
+          { cx: cap.ax, cy: cap.ay },
+          { cx: cap.bx, cy: cap.by },
+        ];
+        for (const vc of vCircles) {
+          for (const pc of pCircles) {
+            const dx = vc.cx - pc.cx;
+            const dy = vc.cy - pc.cy;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < minDistSq) {
+              let nx = 1;
+              let ny = 0;
+              let pen = minDist;
+              if (dSq > 1e-8) {
+                const dist = Math.sqrt(dSq);
+                nx = dx / dist;
+                ny = dy / dist;
+                pen = minDist - dist;
+              } else {
+                const cDx = v.x - pv.tx;
+                const cDy = v.y - pv.ty;
+                const cLen = Math.hypot(cDx, cDy);
+                if (cLen > 1e-6) {
+                  nx = cDx / cLen;
+                  ny = cDy / cLen;
+                }
+              }
+              v.x = clamp(v.x + nx * pen, 1, WORLD_SIZE_TILES - 2);
+              v.y = clamp(v.y + ny * pen, 1, WORLD_SIZE_TILES - 2);
+              v.speed *= 0.25;
+              v.brakeLightsOn = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
   private ensureTrafficLights(world: WorldMap): ReadonlyArray<StreetProp> {
     if (this.trafficLights) {
       return this.trafficLights;
@@ -617,6 +713,14 @@ export class TrafficManager {
     const fixed = world.getFixedWorldData();
     this.trafficLights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
     return this.trafficLights;
+  }
+
+  private ensureParkedVehicles(world: WorldMap): ReadonlyArray<ParkedVehicle> {
+    if (this.parkedVehicles) {
+      return this.parkedVehicles;
+    }
+    this.parkedVehicles = world.getFixedWorldData().parkedVehicles;
+    return this.parkedVehicles;
   }
 
   /**
@@ -660,6 +764,7 @@ export class TrafficManager {
     }
     const network = getRoadLaneNetwork();
     const lights = this.ensureTrafficLights(world);
+    const parkedList = this.ensureParkedVehicles(world);
     const isNight = ctx.hour >= 19.5 || ctx.hour < 6.0;
     const headlightsOn =
       isNight || ctx.weather.kind === 'rain' || ctx.weather.kind === 'storm';
@@ -839,12 +944,14 @@ export class TrafficManager {
       let desiredBypassOffset = 0;
 
       // 3a. Other traffic cars ahead (size-aware standoff + safe bypass around wrecks/stalled cars)
-      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR + 2.5;
+      const selfDims = getVehicleDimensions(v.kind);
+      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR + 3.0;
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === i) {
           continue;
         }
         const other = this.vehicles[j]!;
+        const otherDims = getVehicleDimensions(other.kind);
         const dx = other.x - v.x;
         const dy = other.y - v.y;
         const forward = dx * fx + dy * fy;
@@ -852,7 +959,8 @@ export class TrafficManager {
           continue;
         }
         const lateralSigned = dx * rx + dy * ry;
-        if (Math.abs(lateralSigned) > 1.35) {
+        const latLimit = Math.max(1.35, selfDims.radius + otherDims.radius + 0.35);
+        if (Math.abs(lateralSigned) > latLimit) {
           continue;
         }
         const standoff = this.computeStandoffGap(v.kind, other.kind);
@@ -871,6 +979,8 @@ export class TrafficManager {
             rx,
             ry,
             world,
+            other.kind,
+            parkedList,
           );
           if (bypass !== null) {
             desiredBypassOffset = bypass;
@@ -926,6 +1036,8 @@ export class TrafficManager {
             rx,
             ry,
             world,
+            'sedan',
+            parkedList,
           );
           if (bypass !== null) {
             desiredBypassOffset = bypass;
@@ -964,6 +1076,77 @@ export class TrafficManager {
             );
             if (playerCarFwdSpeed < yieldToAheadSpeed) {
               yieldToAheadSpeed = playerCarFwdSpeed;
+            }
+          }
+        }
+      }
+
+      // 3b-bis. Curb-parked vehicles (size-aware lateral/longitudinal clearance — zero box-truck bumper clipping!)
+      {
+        const parkedScanBox = scanDist + 8.5;
+        for (let pIdx = 0; pIdx < parkedList.length; pIdx += 1) {
+          const pv = parkedList[pIdx]!;
+          const dx = pv.tx - v.x;
+          const dy = pv.ty - v.y;
+          if (Math.abs(dx) > parkedScanBox || Math.abs(dy) > parkedScanBox) {
+            continue;
+          }
+          const pvDims = getVehicleDimensions(pv.kind);
+          const pvHeading = cardinalFacingToHeading(pv.facing);
+          const cosDiff = Math.abs(Math.cos(pvHeading) * fx + Math.sin(pvHeading) * fy);
+          const sinDiff = Math.abs(-Math.sin(pvHeading) * fx + Math.cos(pvHeading) * fy);
+          const pvHalfFwd = pvDims.axleOffset * cosDiff + pvDims.radius;
+          const pvHalfLat = pvDims.axleOffset * sinDiff + pvDims.radius;
+          const pvStandoff = Math.max(
+            TRAFFIC_MIN_GAP_CAR,
+            selfDims.axleOffset + selfDims.radius + pvHalfFwd + 0.9,
+          );
+          const pvLatThreshold = selfDims.radius + pvHalfLat + 0.32;
+
+          const forward = dx * fx + dy * fy;
+          if (forward <= -(selfDims.axleOffset + pvHalfFwd) || forward > scanDist + pvStandoff + 5.5) {
+            continue;
+          }
+          const lateralSigned = dx * rx + dy * ry;
+          if (Math.abs(lateralSigned) > pvLatThreshold) {
+            continue;
+          }
+
+          const bypass = this.findClearBypassOffset(
+            i,
+            v,
+            pv.tx,
+            pv.ty,
+            lateralSigned,
+            forward,
+            fx,
+            fy,
+            rx,
+            ry,
+            world,
+            pv.kind,
+            parkedList,
+          );
+          if (bypass !== null) {
+            desiredBypassOffset = bypass;
+            targetSpeed = Math.min(targetSpeed, 3.6);
+            if (Math.abs(v.bypassOffset - bypass) > 0.45 && forward > 0.05 && forward < pvStandoff + 0.85) {
+              const gap = forward - pvStandoff;
+              if (gap <= 0) {
+                mustStopDist = 0;
+              } else if (gap < mustStopDist) {
+                mustStopDist = gap;
+                yieldToAheadSpeed = Math.min(yieldToAheadSpeed, 0.7);
+              }
+            }
+          } else if (forward > 0.05 && forward <= scanDist + pvStandoff) {
+            const gap = forward - pvStandoff;
+            if (gap <= 0) {
+              mustStopDist = 0;
+              emergencyBrake = true;
+            } else {
+              if (gap < mustStopDist) mustStopDist = gap;
+              yieldToAheadSpeed = 0;
             }
           }
         }
@@ -1085,11 +1268,17 @@ export class TrafficManager {
       const prevS = v.s;
       v.s += v.direction * v.speed * dt;
 
-      // Smoothly update lateral bypass offset around parked player car
-      const bypassAlpha = 1 - Math.exp(-3.6 * dt);
-      v.bypassOffset += (desiredBypassOffset - v.bypassOffset) * bypassAlpha;
-      if (Math.abs(v.bypassOffset) < 0.01 && desiredBypassOffset === 0) {
+      // Smoothly update lateral bypass offset around stopped/parked obstacles (deferred during 0.25s junction turn blends)
+      if (v.turnBlendTimer > 0) {
         v.bypassOffset = 0;
+      } else {
+        const bypassAlpha = 1 - Math.exp(-3.6 * dt);
+        const maxBypassStep = 1.65 * dt;
+        const rawDelta = (desiredBypassOffset - v.bypassOffset) * bypassAlpha;
+        v.bypassOffset += clamp(rawDelta, -maxBypassStep, maxBypassStep);
+        if (Math.abs(v.bypassOffset) < 0.01 && desiredBypassOffset === 0) {
+          v.bypassOffset = 0;
+        }
       }
 
       // Check upcoming junction turn signal (8 tiles ahead)
@@ -1336,6 +1525,7 @@ export class TrafficManager {
 
     // Physical dual-circle separation pass guarantees zero overlapping/ghosting traffic cars
     this.separateTrafficVehicles();
+    this.separateParkedVehicles(parkedList);
   }
 
   private trySpawnVehicle(

@@ -1466,12 +1466,80 @@ export class CoastalOcean3D {
     driftInst.instanceMatrix.needsUpdate = true;
     this.group.add(driftInst);
 
-    // 3. Dune grass tufts along upper dry berm
+    // 3. Natural splayed multi-blade coastal dune grass clumps along upper dry berm
     const grassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x769454, roughness: 0.9, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      }),
     );
-    const tuftGeo = this.trackGeo(new THREE.ConeGeometry(0.32, 0.58, 5, 1, true));
-    tuftGeo.scale(1, 1, 0.45);
+    const bladeCount = 9;
+    const segs = 3;
+    const verts: number[] = [];
+    const colors: number[] = [];
+    const rootColor = new THREE.Color(0x4b6836);
+    const tipColor = new THREE.Color(0x9fb86b);
+    const tmpC = new THREE.Color();
+    for (let b = 0; b < bladeCount; b += 1) {
+      const az = (b * Math.PI * 2) / bladeCount + (b % 2) * 0.25;
+      const cosA = Math.cos(az);
+      const sinA = Math.sin(az);
+      const perpX = -sinA;
+      const perpZ = cosA;
+      const h = 0.42 + (b % 3) * 0.14;
+      const lean = 0.26 + ((b * 5) % 4) * 0.09;
+      const baseOff = 0.04 + (b % 2) * 0.035;
+      const baseW = 0.055;
+      for (let s = 0; s < segs; s += 1) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const r0 = baseOff + t0 * t0 * lean;
+        const r1 = baseOff + t1 * t1 * lean;
+        const y0 = t0 * h * (1 - 0.16 * t0);
+        const y1 = t1 * h * (1 - 0.16 * t1);
+        const w0 = baseW * (1 - t0 * 0.85);
+        const w1 = baseW * (1 - t1 * 0.98);
+        const l0x = cosA * r0 + perpX * w0;
+        const l0z = sinA * r0 + perpZ * w0;
+        const rr0x = cosA * r0 - perpX * w0;
+        const rr0z = sinA * r0 - perpZ * w0;
+        const l1x = cosA * r1 + perpX * w1;
+        const l1z = sinA * r1 + perpZ * w1;
+        const rr1x = cosA * r1 - perpX * w1;
+        const rr1z = sinA * r1 - perpZ * w1;
+        verts.push(
+          l0x, y0, l0z,
+          rr0x, y0, rr0z,
+          l1x, y1, l1z,
+          rr0x, y0, rr0z,
+          rr1x, y1, rr1z,
+          l1x, y1, l1z,
+        );
+        const c0 = tmpC.copy(rootColor).lerp(tipColor, t0);
+        const rC0 = c0.r;
+        const gC0 = c0.g;
+        const bC0 = c0.b;
+        const c1 = tmpC.copy(rootColor).lerp(tipColor, t1);
+        const rC1 = c1.r;
+        const gC1 = c1.g;
+        const bC1 = c1.b;
+        colors.push(
+          rC0, gC0, bC0,
+          rC0, gC0, bC0,
+          rC1, gC1, bC1,
+          rC0, gC0, bC0,
+          rC1, gC1, bC1,
+          rC1, gC1, bC1,
+        );
+      }
+    }
+    const tuftGeo = this.trackGeo(new THREE.BufferGeometry());
+    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    tuftGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    tuftGeo.computeVertexNormals();
     const tuftZs: number[] = [];
     for (let z = -30; z <= 330; z += 7.5) {
       if (Math.abs(z - PORTO_SOL_PIER_CENTER_Z) < 9) continue;
@@ -1481,10 +1549,10 @@ export class CoastalOcean3D {
     const tuftInst = this.trackInst(new THREE.InstancedMesh(tuftGeo, grassMat, tuftZs.length));
     for (let i = 0; i < tuftZs.length; i += 1) {
       const z = tuftZs[i]!;
-      dummy.position.set(coastLineX(z) - 7.6 + rng() * 1.6, 0.34, z);
-      dummy.rotation.set(0, rng() * Math.PI, 0);
-      const sc = 0.75 + rng() * 0.7;
-      dummy.scale.set(sc, sc * (0.8 + rng() * 0.5), sc);
+      dummy.position.set(coastLineX(z) - 7.6 + rng() * 1.6, 0.08, z);
+      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      const sc = 0.85 + rng() * 0.65;
+      dummy.scale.set(sc, sc * (0.85 + rng() * 0.45), sc);
       dummy.updateMatrix();
       tuftInst.setMatrixAt(i, dummy.matrix);
     }

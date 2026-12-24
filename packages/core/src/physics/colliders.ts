@@ -238,7 +238,7 @@ export function getFurnitureKindCollider(
   }
 }
 
-function cardinalFacingToHeading(facing: CardinalFacing): number {
+export function cardinalFacingToHeading(facing: CardinalFacing): number {
   switch (facing) {
     case 'E':
       return 0;

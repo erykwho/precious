@@ -301,7 +301,8 @@ export function CareerHubModal({
                         </span>
                       </div>
                       <div className="muted-sm">
-                        {c.cargoLabel} · Destino: {c.toName} ({c.distanceTiles} tiles)
+                        {c.cargoLabel} · {c.fromName} ({c.fromCityName}) → {c.toName} ({c.toCityName},{' '}
+                        {c.distanceTiles} tiles)
                       </div>
                       {!isActive && (
                         <button

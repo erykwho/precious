@@ -189,13 +189,13 @@ export const WIPER_PIVOTS_Z = [-0.58, 0.06] as const;
 
 /**
  * Throttled rear-view mirror RT cadence by graphics quality:
- * - high: every 2 frames
- * - medium: every 4 frames
+ * - high: every 3 frames
+ * - medium: every 5 frames
  * - low: 0 (RT disabled, uses enhanced dynamic sky/horizon/road canvas fallback)
  */
 export function resolveMirrorUpdateInterval(quality: CockpitMirrorQuality): number {
-  if (quality === 'high') return 2;
-  if (quality === 'medium') return 4;
+  if (quality === 'high') return 3;
+  if (quality === 'medium') return 5;
   return 0;
 }
 
@@ -1189,9 +1189,10 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const seatMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x2d3644, roughness: 0.84, metalness: 0.03 }),
   );
-  // Subtle non-shadow interior bounce light synced to SkyMood + night cluster glow
-  const interiorBounceLight = new THREE.PointLight(0xa8c4e4, 0.0, 2.8, 1.8);
-  interiorBounceLight.position.set(0.12, 1.12, -0.14);
+  // Subtle non-shadow overhead dome bounce light synced to SkyMood + night cluster glow
+  // Positioned high/rear of the steering wheel so it NEVER blows out the driver's thumbs!
+  const interiorBounceLight = new THREE.PointLight(0xa8c4e4, 0.0, 3.6, 1.0);
+  interiorBounceLight.position.set(-0.04, 1.50, -0.08);
   interiorBounceLight.castShadow = false;
   cabinGroup.add(interiorBounceLight);
   const markerMat = trackMat(
@@ -1202,10 +1203,15 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }),
   );
   const handSkinMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xdca37c, roughness: 0.72, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({
+      color: 0xcf9670,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.26,
+    }),
   );
   const handSleeveMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.84, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.3 }),
   );
   // Preserves PR 4A satin clearcoat tuning to avoid night streetlamp glare hotspots on hood
   const hoodMat = trackMat(
@@ -1311,39 +1317,81 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }
   }
 
-  // --- Contiguous recessed instrument binnacle seated FLUSH on y = 0.94m (ZERO floating bar!) ---
+  // --- Sculpted rounded/chamfered instrument binnacle arch seated FLUSH on y = 0.94m ---
   const b = COCKPIT_METRICS.binnacle;
   const bLenX = b.maxX - b.minX;
   const bCenterX = (b.minX + b.maxX) * 0.5;
   const bCenterZ = (b.minZ + b.maxZ) * 0.5;
   const bWidthZ = b.maxZ - b.minZ;
-  const cheekH = b.maxY - b.floorY - 0.016;
-  const cheekCenterY = b.floorY + cheekH * 0.5;
+  const bHalfZ = bWidthZ * 0.5;
+  const bHeightY = b.maxY - b.floorY;
+  const browCornerR = 0.052;
+  const wallT = 0.024;
 
-  const bCheekL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX, cheekH, 0.026)), cowlMat);
-  bCheekL.position.set(bCenterX, cheekCenterY, b.minZ + 0.013);
-  cabinGroup.add(bCheekL);
+  // Rounded arched outer hood shell with chamfered bevel edges (eliminates boxy rectangle!)
+  const archShape = new THREE.Shape();
+  archShape.moveTo(-bHalfZ, 0);
+  archShape.lineTo(-bHalfZ, bHeightY - browCornerR);
+  archShape.quadraticCurveTo(-bHalfZ, bHeightY, -bHalfZ + browCornerR * 1.4, bHeightY);
+  archShape.quadraticCurveTo(0, bHeightY + 0.012, bHalfZ - browCornerR * 1.4, bHeightY);
+  archShape.quadraticCurveTo(bHalfZ, bHeightY, bHalfZ, bHeightY - browCornerR);
+  archShape.lineTo(bHalfZ, 0);
+  archShape.lineTo(bHalfZ - wallT, 0);
+  archShape.lineTo(bHalfZ - wallT, bHeightY - browCornerR - 0.008);
+  archShape.quadraticCurveTo(bHalfZ - wallT, bHeightY - wallT, bHalfZ - browCornerR * 1.4, bHeightY - wallT);
+  archShape.quadraticCurveTo(0, bHeightY - wallT + 0.008, -bHalfZ + browCornerR * 1.4, bHeightY - wallT);
+  archShape.quadraticCurveTo(-bHalfZ + wallT, bHeightY - wallT, -bHalfZ + wallT, bHeightY - browCornerR - 0.008);
+  archShape.lineTo(-bHalfZ + wallT, 0);
+  archShape.closePath();
 
-  const bCheekR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX, cheekH, 0.026)), cowlMat);
-  bCheekR.position.set(bCenterX, cheekCenterY, b.maxZ - 0.013);
-  cabinGroup.add(bCheekR);
+  const binnacleArchGeo = trackGeo(
+    new THREE.ExtrudeGeometry(archShape, {
+      depth: bLenX,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.008,
+      bevelSegments: 3,
+      curveSegments: 10,
+    }),
+  );
+  // Extrude runs along +Z; rotate so width spans Z and depth spans +X (minX -> maxX)
+  binnacleArchGeo.rotateY(Math.PI * 0.5);
+  const binnacleArch = new THREE.Mesh(binnacleArchGeo, cowlMat);
+  binnacleArch.name = 'SculptedBinnacleHood';
+  binnacleArch.position.set(b.minX, b.floorY, bCenterZ);
+  cabinGroup.add(binnacleArch);
 
-  const bBackShroud = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, cheekH, bWidthZ)), cowlMat);
-  bBackShroud.position.set(b.maxX - 0.016, cheekCenterY, bCenterZ);
+  const bBackShroud = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.028, bHeightY - 0.026, bWidthZ - 0.036)),
+    cowlMat,
+  );
+  bBackShroud.position.set(b.maxX - 0.014, b.floorY + (bHeightY - 0.026) * 0.5, bCenterZ);
   cabinGroup.add(bBackShroud);
 
-  const bFloorLip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX + 0.012, 0.024, bWidthZ)), cowlMat);
-  bFloorLip.position.set(bCenterX - 0.005, b.floorY + 0.012, bCenterZ);
+  const bFloorLip = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ - 0.024)),
+    cowlMat,
+  );
+  bFloorLip.position.set(bCenterX - 0.004, b.floorY + 0.011, bCenterZ);
   cabinGroup.add(bFloorLip);
 
-  const bEyebrow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ + 0.008)), cowlMat);
-  bEyebrow.position.set(bCenterX, b.maxY - 0.011, bCenterZ);
-  cabinGroup.add(bEyebrow);
+  // Matte graphite inner bevel trim ring framing the gauge recess
+  const bevelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x3b4658, roughness: 0.62, metalness: 0.24 }),
+  );
+  const browBevel = new THREE.Mesh(
+    trackGeo(new THREE.CapsuleGeometry(0.006, bWidthZ - browCornerR * 2.4, 4, 8)),
+    bevelMat,
+  );
+  browBevel.rotation.x = Math.PI * 0.5;
+  browBevel.position.set(b.minX - 0.006, b.maxY - 0.012, bCenterZ);
+  cabinGroup.add(browBevel);
+
   const bEyebrowStitch = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.01, 0.005, bWidthZ - 0.02)),
+    trackGeo(new THREE.BoxGeometry(0.008, 0.004, bWidthZ - browCornerR * 2.2)),
     stitchMat,
   );
-  bEyebrowStitch.position.set(b.minX + 0.002, b.maxY - 0.004, bCenterZ);
+  bEyebrowStitch.position.set(b.minX + 0.004, b.maxY + 0.006, bCenterZ);
   cabinGroup.add(bEyebrowStitch);
 
   // --- Live 512x208 Gauge Cluster (0.26% aspect stretch, non-bloom linear RGB) ---
@@ -1525,19 +1573,19 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     handAnchor.position.set(0.006, hy, hz);
     handAnchor.rotation.x = -side * gripAngle * 0.35;
 
-    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 12, 10)), handSkinMat);
-    palm.scale.set(0.95, 0.84, 0.65);
+    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.029, 12, 10)), handSkinMat);
+    palm.scale.set(0.92, 0.80, 0.62);
     palm.position.set(-0.014, 0, side * 0.004);
     handAnchor.add(palm);
 
-    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.014, 0.034, 5, 8)), handSkinMat);
+    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.0125, 0.030, 5, 8)), handSkinMat);
     fingers.rotation.z = Math.PI * 0.5;
-    fingers.position.set(0.018, 0.004, side * -0.004);
+    fingers.position.set(0.016, 0.002, side * -0.004);
     handAnchor.add(fingers);
 
-    const thumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.009, 0.024, 4, 6)), handSkinMat);
-    thumb.rotation.x = side * 0.65;
-    thumb.position.set(-0.008, 0.014, side * -0.024);
+    const thumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.008, 0.020, 4, 6)), handSkinMat);
+    thumb.rotation.x = side * 0.72;
+    thumb.position.set(-0.009, 0.011, side * -0.022);
     handAnchor.add(thumb);
 
     steeringWheel.add(handAnchor);
@@ -1580,9 +1628,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }
     return { shoulderPos, wristMesh, cuffMesh, sleeveMesh, watchGroup, gapM: 0, sleeveLenM: 0 };
   };
-  // Anchored inside lower torso edge so sleeves stay continuous across both 1280×720 and 390×844!
-  const leftArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.58), true);
-  const rightArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.10), false);
+  // Ergonomic tucked elbow/shoulder anchors keep sleeves continuous without cutting across mobile pedals
+  const leftArm = makeDynamicArm(new THREE.Vector3(-0.26, 0.65, -0.62), true);
+  const rightArm = makeDynamicArm(new THREE.Vector3(-0.26, 0.65, -0.04), false);
 
   const _armWristPos = new THREE.Vector3();
   const _armDir = new THREE.Vector3();
@@ -1943,13 +1991,13 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       const lightsOn = Math.max(0, Math.min(1, opts?.lightsOnFactor ?? 0));
       const skyHorizonHex = opts?.skyHorizonHex ?? 0xbfdbfe;
 
-      // Subtle non-shadow interior bounce light synced to SkyMood + night cluster glow
+      // Subtle non-shadow dome bounce light synced to SkyMood + night cluster glow
       if (lightsOn > 0.25) {
-        interiorBounceLight.color.setHex(0x8fb8e6);
-        interiorBounceLight.intensity = 0.58 + lightsOn * 0.58;
+        interiorBounceLight.color.setHex(0x88b2e0);
+        interiorBounceLight.intensity = 0.26 + lightsOn * 0.24;
       } else {
         interiorBounceLight.color.setHex(skyHorizonHex).lerp(new THREE.Color(0xdce8f8), 0.55);
-        interiorBounceLight.intensity = 0.42;
+        interiorBounceLight.intensity = 0.22;
       }
 
       // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
@@ -1958,9 +2006,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       syncDynamicArm(leftArm, wristLocalTargets.left);
       syncDynamicArm(rightArm, wristLocalTargets.right);
 
-      // Sync driver hands skin, sleeve & harmonized cuff collar color with active player appearance
+      // Sync driver hands skin (slightly softened to prevent bright highlight blowout), sleeve & cuff color
       if (opts?.appearance) {
-        handSkinMat.color.setHex(opts.appearance.skinHex);
+        handSkinMat.color.setHex(opts.appearance.skinHex).multiplyScalar(0.88);
         const sleeveHex =
           opts.appearance.jacketHex !== opts.appearance.shirtHex
             ? opts.appearance.jacketHex
