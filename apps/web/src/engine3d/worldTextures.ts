@@ -1456,37 +1456,55 @@ export function makeWindshieldCrackTexture(): THREE.CanvasTexture {
   const cx = 330;
   const cy = 220;
   const rng = makeRng(808);
-  ctx.strokeStyle = 'rgba(235,245,255,0.82)';
-  ctx.lineWidth = 2.1;
-  const rays = 14;
+  const rays = 12;
   for (let r = 0; r < rays; r += 1) {
     const angle = (r / rays) * Math.PI * 2 + (rng() - 0.5) * 0.25;
-    const len = 80 + rng() * 190;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    let px = cx;
-    let py = cy;
+    const len = 70 + rng() * 170;
+    const pts: Array<[number, number]> = [[cx, cy]];
     const segs = 5;
     for (let s = 1; s <= segs; s += 1) {
       const d = (len * s) / segs;
-      const j = (rng() - 0.5) * 18;
-      px = cx + Math.cos(angle) * d + Math.cos(angle + Math.PI / 2) * j;
-      py = cy + Math.sin(angle) * d + Math.sin(angle + Math.PI / 2) * j;
-      ctx.lineTo(px, py);
+      const j = (rng() - 0.5) * 16;
+      pts.push([
+        cx + Math.cos(angle) * d + Math.cos(angle + Math.PI / 2) * j,
+        cy + Math.sin(angle) * d + Math.sin(angle + Math.PI / 2) * j,
+      ]);
     }
+    // Subtle dark refraction core
+    ctx.strokeStyle = 'rgba(15,23,42,0.34)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (let s = 1; s < pts.length; s += 1) ctx.lineTo(pts[s]![0], pts[s]![1]);
+    ctx.stroke();
+
+    // Gentle frosted specular rim (never stark pure white)
+    ctx.strokeStyle = 'rgba(200,218,236,0.44)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (let s = 1; s < pts.length; s += 1) ctx.lineTo(pts[s]![0], pts[s]![1]);
     ctx.stroke();
   }
-  ctx.lineWidth = 1.4;
-  for (const rad of [24, 52, 92, 136]) {
-    ctx.beginPath();
+  for (const rad of [22, 48, 86, 128]) {
+    const ringPts: Array<[number, number]> = [];
     for (let a = 0; a <= 12; a += 1) {
       const ang = (a / 12) * Math.PI * 2;
-      const rr = rad + (rng() - 0.5) * 12;
-      const x = cx + Math.cos(ang) * rr;
-      const y = cy + Math.sin(ang) * rr;
-      if (a === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const rr = rad + (rng() - 0.5) * 11;
+      ringPts.push([cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr]);
     }
+    ctx.strokeStyle = 'rgba(15,23,42,0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(ringPts[0]![0], ringPts[0]![1]);
+    for (let i = 1; i < ringPts.length; i += 1) ctx.lineTo(ringPts[i]![0], ringPts[i]![1]);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(200,218,236,0.36)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(ringPts[0]![0], ringPts[0]![1]);
+    for (let i = 1; i < ringPts.length; i += 1) ctx.lineTo(ringPts[i]![0], ringPts[i]![1]);
     ctx.stroke();
   }
   return configureTexture(canvas, true, 2, false);

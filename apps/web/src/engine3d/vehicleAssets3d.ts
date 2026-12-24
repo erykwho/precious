@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ParkedVehicleKind, VehicleTierId } from '@precious/core';
 import { heightToNormalCanvas, makeWindshieldCrackTexture } from './worldTextures';
+import { makeBrokenLensTexture, makeScuffScratchTexture } from './vehicleDamage3d';
 
 export type VehicleModelId = VehicleTierId | ParkedVehicleKind;
 
@@ -656,6 +657,9 @@ export interface VehiclePrototypeGeos {
   lowerShell: THREE.BufferGeometry;
   hoodGeo: THREE.BufferGeometry;
   hoodPivotPos: THREE.Vector3;
+  trunkGeo: THREE.BufferGeometry | null;
+  trunkPivotPos: THREE.Vector3 | null;
+  trunkIsTailgate: boolean;
   roofPillars: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
   chrome: THREE.BufferGeometry;
@@ -672,12 +676,20 @@ export interface VehiclePrototypeGeos {
   headlightLeft: THREE.BufferGeometry;
   headlightRight: THREE.BufferGeometry;
   turnSignalFront: THREE.BufferGeometry;
+  turnSignalFrontLeft: THREE.BufferGeometry;
+  turnSignalFrontRight: THREE.BufferGeometry;
+  turnSignalRearLeft: THREE.BufferGeometry;
+  turnSignalRearRight: THREE.BufferGeometry;
   taillightLeft: THREE.BufferGeometry;
   taillightRight: THREE.BufferGeometry;
   reverseLeft: THREE.BufferGeometry;
   reverseRight: THREE.BufferGeometry;
   scuffLeft: THREE.BufferGeometry;
   scuffRight: THREE.BufferGeometry;
+  scuffFront: THREE.BufferGeometry;
+  scuffRear: THREE.BufferGeometry;
+  scuffHood: THREE.BufferGeometry;
+  scuffRoof: THREE.BufferGeometry;
   cargoBox?: THREE.BufferGeometry;
   cargoTrim?: THREE.BufferGeometry;
   cargoShutter?: THREE.BufferGeometry;
@@ -830,19 +842,22 @@ function buildLowerShellGeometry(spec: VehicleSpec): {
     }
   }
 
-  // Sculpted hinged hood panel pivoted at the cowl (pops upward on front/engine damage!)
+  // Sculpted subdivided hinged hood panel pivoted at the cowl (pops upward & bends smoothly on front/engine damage!)
   const hoodPivotPos = new THREE.Vector3(spec.windshieldBotX - 0.02, spec.beltY + 0.004, 0);
   const hoodLen = Math.max(0.32, frontX - hoodPivotPos.x - 0.04);
   const hoodDropY = spec.noseY - hoodPivotPos.y + 0.005;
-  const hPts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, -0.025),
-    new THREE.Vector2(hoodLen, hoodDropY - 0.025),
-    new THREE.Vector2(hoodLen, hoodDropY + 0.018),
-    new THREE.Vector2(hoodLen * 0.52, hoodDropY * 0.45 + 0.048), // power-dome crown
-    new THREE.Vector2(0.0, 0.018),
-  ];
   const hoodW = spec.width * (isVan ? 0.72 : 0.76);
-  const hoodGeo = buildExtrudedProfile(hPts, hoodW, 0.032, 0.016, 2);
+  const hoodGeo = new THREE.BoxGeometry(hoodLen, 0.055, hoodW, 5, 1, 4);
+  const hPos = hoodGeo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < hPos.count; i += 1) {
+    const u = (hPos.getX(i) + hoodLen * 0.5) / hoodLen; // 0 = cowl, 1 = nose
+    const v = Math.abs(hPos.getZ(i)) / (hoodW * 0.5);
+    const slopeY = hoodDropY * u + Math.sin(u * Math.PI) * 0.042;
+    const crownZ = (1 - v * v) * 0.018;
+    hPos.setX(i, u * hoodLen);
+    hPos.setY(i, hPos.getY(i) + slopeY + crownZ);
+  }
+  hoodGeo.computeVertexNormals();
 
   return { lowerShell: mergeNormalized(shellParts), hoodGeo, hoodPivotPos };
 }
@@ -1511,36 +1526,72 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
   const { glassSideRear, windshieldGlass, windshieldCrackPlane } = buildGlassGeometries(spec);
   const { tireGeo, rimGeo, brakeDiscGeo, brakeCaliperGeo } = buildWheelGeometries(spec);
 
-  // Contoured chamfered front & rear bumpers (separate for damage sag/tilt!)
-  const fbPts = [
-    new THREE.Vector2(-0.18, -0.09),
-    new THREE.Vector2(0.06, -0.095),
-    new THREE.Vector2(0.105, -0.03),
-    new THREE.Vector2(0.105, 0.055),
-    new THREE.Vector2(0.05, 0.095),
-    new THREE.Vector2(-0.18, 0.09),
-  ];
-  const frontBumper = buildExtrudedProfile(fbPts, spec.width + 0.035, 0.045, 0.025, 3);
+  // Contoured subdivided front & rear bumpers (separate for damage crumple, sag/tilt & detach!)
+  const bumpW = spec.width + 0.05;
+  const frontBumper = new THREE.BoxGeometry(0.28, 0.21, bumpW, 2, 2, 6);
+  {
+    const bp = frontBumper.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i += 1) {
+      const zNorm = Math.abs(bp.getZ(i)) / (bumpW * 0.5);
+      const wrapBack = zNorm * zNorm * 0.085;
+      const yNorm = Math.abs(bp.getY(i)) / 0.105;
+      bp.setX(i, bp.getX(i) - wrapBack - yNorm * 0.018);
+    }
+    frontBumper.computeVertexNormals();
+  }
 
-  const rbPts = [
-    new THREE.Vector2(-0.105, -0.03),
-    new THREE.Vector2(-0.06, -0.095),
-    new THREE.Vector2(0.18, -0.09),
-    new THREE.Vector2(0.18, 0.09),
-    new THREE.Vector2(-0.05, 0.095),
-    new THREE.Vector2(-0.105, 0.055),
-  ];
-  const rearBumper = buildExtrudedProfile(rbPts, spec.width + 0.035, 0.045, 0.025, 3);
+  const rearBumper = new THREE.BoxGeometry(0.28, 0.21, bumpW, 2, 2, 6);
+  {
+    const bp = rearBumper.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i += 1) {
+      const zNorm = Math.abs(bp.getZ(i)) / (bumpW * 0.5);
+      const wrapFwd = zNorm * zNorm * 0.085;
+      const yNorm = Math.abs(bp.getY(i)) / 0.105;
+      bp.setX(i, bp.getX(i) + wrapFwd + yNorm * 0.018);
+    }
+    rearBumper.computeVertexNormals();
+  }
 
-  // Plates (front & rear) seated proud of rounded bumper face
+  // Hinged rear trunk lid (or pickup tailgate) pivoted so rear collisions pop it visibly ajar!
+  let trunkGeo: THREE.BufferGeometry | null = null;
+  let trunkPivotPos: THREE.Vector3 | null = null;
+  let trunkIsTailgate = false;
+  if (spec.bodyStyle === 'pickup') {
+    trunkIsTailgate = true;
+    const tgH = Math.max(0.38, spec.beltY - spec.rideHeight - 0.26);
+    trunkPivotPos = new THREE.Vector3(-halfL + 0.08, spec.rideHeight + 0.30, 0);
+    trunkGeo = new THREE.BoxGeometry(0.09, tgH, spec.width - 0.30, 1, 3, 5);
+    trunkGeo.translate(0, tgH * 0.5, 0);
+  } else if (!isTruck && !isVan) {
+    const trunkLen = Math.max(0.42, spec.rearGlassBotX - (-halfL + 0.08));
+    const trunkW = spec.width * 0.78;
+    const deckH = spec.bodyStyle === 'hatch' ? 0.05 : 0.06;
+    if (spec.bodyStyle === 'hatch') {
+      trunkPivotPos = new THREE.Vector3(spec.rearGlassTopX + 0.04, spec.roofY - 0.06, 0);
+      trunkGeo = new THREE.BoxGeometry(0.36, 0.06, trunkW, 3, 1, 4);
+      trunkGeo.translate(-0.18, -0.02, 0);
+    } else {
+      trunkPivotPos = new THREE.Vector3(spec.rearGlassBotX + 0.02, spec.beltY + 0.008, 0);
+      trunkGeo = new THREE.BoxGeometry(trunkLen, deckH, trunkW, 4, 1, 4);
+      const tp = trunkGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < tp.count; i += 1) {
+        const u = Math.max(0, Math.min(1, (-tp.getX(i) + trunkLen * 0.5) / trunkLen));
+        tp.setX(i, -u * trunkLen);
+        tp.setY(i, tp.getY(i) - u * 0.065 + Math.sin(u * Math.PI) * 0.018);
+      }
+      trunkGeo.computeVertexNormals();
+    }
+  }
+
+  // Plates (front & rear) — centered on bumper face (attached to bumper pivots in vehicleBuilder3d!)
   const plateFront = new THREE.PlaneGeometry(0.48, 0.17);
   plateFront.rotateY(Math.PI / 2);
-  plateFront.translate(halfL + 0.138, spec.rideHeight + 0.145, 0);
+  plateFront.translate(0.148, 0.005, 0);
   const plateRear = new THREE.PlaneGeometry(0.48, 0.17);
   plateRear.rotateY(-Math.PI / 2);
-  plateRear.translate(-halfL - 0.138, isTruck ? 0.56 : spec.rideHeight + 0.155, 0);
+  plateRear.translate(-0.148, 0.005, 0);
 
-  // Molded headlight housings + turn signal amber corners
+  // Molded headlight housings + split L/R turn signal amber corners (front & rear!)
   const hlY = spec.noseY - 0.12;
   const hlZ = halfW - 0.28;
   const hlPts = [
@@ -1554,13 +1605,13 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
   const headlightRight = buildExtrudedProfile(hlPts, 0.34, 0.022, 0.018, 2);
   headlightRight.translate(halfL - 0.005, hlY, hlZ);
 
-  const tsL = buildExtrudedProfile(hlPts, 0.10, 0.016, 0.012, 1);
-  tsL.translate(halfL - 0.02, hlY, -hlZ - 0.21);
-  const tsR = tsL.clone();
-  tsR.translate(0, 0, (hlZ + 0.21) * 2);
-  const turnSignalFront = mergeNormalized([tsL, tsR]);
+  const turnSignalFrontLeft = buildExtrudedProfile(hlPts, 0.11, 0.018, 0.014, 1);
+  turnSignalFrontLeft.translate(halfL - 0.018, hlY, -hlZ - 0.21);
+  const turnSignalFrontRight = buildExtrudedProfile(hlPts, 0.11, 0.018, 0.014, 1);
+  turnSignalFrontRight.translate(halfL - 0.018, hlY, hlZ + 0.21);
+  const turnSignalFront = mergeNormalized([turnSignalFrontLeft, turnSignalFrontRight], false);
 
-  // Sculpted chamfered wrap-around taillight clusters + integrated reverse lamps
+  // Sculpted chamfered wrap-around taillight clusters + integrated reverse lamps + rear amber blinkers
   const tlY = isTruck ? 0.62 : isVan ? spec.beltY - 0.12 : spec.beltY - 0.19;
   const tlZ = halfW - 0.27;
   const tlPts = [
@@ -1574,19 +1625,42 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
   const taillightRight = buildExtrudedProfile(tlPts, 0.38, 0.024, 0.018, 2);
   taillightRight.translate(-halfL + 0.002, tlY, tlZ);
 
+  const turnSignalRearLeft = new THREE.BoxGeometry(0.09, 0.068, 0.13);
+  turnSignalRearLeft.translate(-halfL - 0.006, tlY - 0.065, -tlZ - 0.14);
+  const turnSignalRearRight = new THREE.BoxGeometry(0.09, 0.068, 0.13);
+  turnSignalRearRight.translate(-halfL - 0.006, tlY - 0.065, tlZ + 0.14);
+
   const reverseLeft = new THREE.BoxGeometry(0.08, 0.052, 0.14);
   reverseLeft.translate(-halfL - 0.004, tlY - 0.08, -tlZ + 0.08);
   const reverseRight = new THREE.BoxGeometry(0.08, 0.052, 0.14);
   reverseRight.translate(-halfL - 0.004, tlY - 0.08, tlZ - 0.08);
 
-  // Lateral door scuff overlay planes (fade in on left/right impact damage!)
+  // Scuff / bare-metal scratch decal planes covering ALL exterior sides (rear is crucial for 3P chase cam!)
   const scuffLen = Math.min(2.1, spec.len * 0.48);
-  const scuffH = 0.44;
+  const scuffH = 0.48;
   const scuffLeft = new THREE.PlaneGeometry(scuffLen, scuffH);
   scuffLeft.rotateY(Math.PI);
-  scuffLeft.translate(0, spec.beltY - 0.30, -(halfW + 0.012));
+  scuffLeft.translate(0, spec.beltY - 0.30, -(halfW + 0.018));
   const scuffRight = new THREE.PlaneGeometry(scuffLen, scuffH);
-  scuffRight.translate(0, spec.beltY - 0.30, halfW + 0.012);
+  scuffRight.translate(0, spec.beltY - 0.30, halfW + 0.018);
+
+  const scuffFront = new THREE.PlaneGeometry(spec.width * 0.86, 0.42);
+  scuffFront.rotateY(Math.PI / 2);
+  scuffFront.translate(halfL + 0.024, spec.noseY - 0.24, 0);
+
+  const scuffRear = new THREE.PlaneGeometry(spec.width * 0.88, 0.46);
+  scuffRear.rotateY(-Math.PI / 2);
+  scuffRear.translate(-halfL - 0.028, spec.beltY - 0.25, 0);
+
+  const scuffHoodLen = Math.max(0.55, halfL - spec.windshieldBotX - 0.15);
+  const scuffHood = new THREE.PlaneGeometry(scuffHoodLen, spec.width * 0.68);
+  scuffHood.rotateX(-Math.PI / 2);
+  scuffHood.rotateZ((spec.noseY - spec.beltY) / Math.max(0.5, scuffHoodLen));
+  scuffHood.translate(spec.windshieldBotX + scuffHoodLen * 0.5, (spec.noseY + spec.beltY) * 0.5 + 0.048, 0);
+
+  const scuffRoof = new THREE.PlaneGeometry(Math.max(0.7, spec.windshieldTopX - spec.rearGlassTopX) * 0.8, (halfW - spec.tumblehome) * 1.45);
+  scuffRoof.rotateX(-Math.PI / 2);
+  scuffRoof.translate((spec.windshieldTopX + spec.rearGlassTopX) * 0.5, spec.roofY + 0.042, 0);
 
   // Wheel centers grounded so tire bottom is strictly at y = 0.000
   const trackZ = halfW - spec.tireWidth * 0.50;
@@ -1601,6 +1675,9 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     lowerShell,
     hoodGeo,
     hoodPivotPos,
+    trunkGeo,
+    trunkPivotPos,
+    trunkIsTailgate,
     roofPillars,
     trim,
     chrome,
@@ -1617,12 +1694,20 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     headlightLeft,
     headlightRight,
     turnSignalFront,
+    turnSignalFrontLeft,
+    turnSignalFrontRight,
+    turnSignalRearLeft,
+    turnSignalRearRight,
     taillightLeft,
     taillightRight,
     reverseLeft,
     reverseRight,
     scuffLeft,
     scuffRight,
+    scuffFront,
+    scuffRear,
+    scuffHood,
+    scuffRoof,
     tireGeo,
     rimGeo,
     brakeDiscGeo,
@@ -1750,6 +1835,8 @@ export class VehicleAssetLibrary3D {
   public readonly taxiSignFaceMat: THREE.MeshStandardMaterial;
   public readonly taxiCheckerMat: THREE.MeshStandardMaterial;
   public readonly crackTex: THREE.CanvasTexture | null;
+  public readonly scuffTex: THREE.CanvasTexture | null;
+  public readonly brokenLensTex: THREE.CanvasTexture | null;
   public readonly taillightLensTex: THREE.CanvasTexture | null;
   public readonly headlightBeamGeo: THREE.BufferGeometry;
   public readonly headlightBeamMat: THREE.ShaderMaterial;
@@ -1914,6 +2001,18 @@ export class VehicleAssetLibrary3D {
     if (this.crackTex) {
       tagShared(this.crackTex);
       this.sharedTexs.push(this.crackTex);
+    }
+
+    this.scuffTex = makeScuffScratchTexture();
+    if (this.scuffTex) {
+      tagShared(this.scuffTex);
+      this.sharedTexs.push(this.scuffTex);
+    }
+
+    this.brokenLensTex = makeBrokenLensTexture();
+    if (this.brokenLensTex) {
+      tagShared(this.brokenLensTex);
+      this.sharedTexs.push(this.brokenLensTex);
     }
 
     // Shared ribbed ruby-red taillight lens map (horizontal Fresnel flutes + smoked crimson depth)

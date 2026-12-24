@@ -3,6 +3,7 @@ import {
   FIXED_RIVER_SPLINES,
   FIXED_ROAD_SPLINES,
   getFixedWorld,
+  getRoadIntersectionPoints,
   sampleRoadSpline,
 } from '@precious/core';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
@@ -382,36 +383,11 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     });
   }
 
-  // Detect spline intersections (for skipping centerlines inside box & placing crosswalks/stop lines)
-  const intersectionPoints: Array<{ x: number; z: number }> = [];
-  for (let i = 0; i < allSplines.length; i += 1) {
-    for (let j = i + 1; j < allSplines.length; j += 1) {
-      const a = allSplines[i]!;
-      const b = allSplines[j]!;
-      let minDist = 1e9;
-      let hitNodeA: RoadSampleNode | null = null;
-      let hitNodeB: RoadSampleNode | null = null;
-      for (let ai = 0; ai < a.nodes.length; ai += 2) {
-        const na = a.nodes[ai]!;
-        for (let bi = 0; bi < b.nodes.length; bi += 2) {
-          const nb = b.nodes[bi]!;
-          const d = Math.hypot(na.x - nb.x, na.z - nb.z);
-          if (d < 5.5 && d < minDist) {
-            minDist = d;
-            hitNodeA = na;
-            hitNodeB = nb;
-          }
-        }
-      }
-      if (hitNodeA && hitNodeB) {
-        const ix = (hitNodeA.x + hitNodeB.x) * 0.5;
-        const iz = (hitNodeA.z + hitNodeB.z) * 0.5;
-        if (!intersectionPoints.some((p) => Math.hypot(p.x - ix, p.z - iz) < 9.0)) {
-          intersectionPoints.push({ x: ix, z: iz });
-        }
-      }
-    }
-  }
+  // Shared single-source-of-truth spline intersections from @precious/core (matching parking exclusions!)
+  const intersectionPoints = getRoadIntersectionPoints().map((ip) => ({
+    x: ip.x * TILE_WORLD_SIZE,
+    z: ip.y * TILE_WORLD_SIZE,
+  }));
 
   for (const sp of allSplines) {
     for (const n of sp.nodes) {

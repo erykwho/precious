@@ -484,4 +484,41 @@ describe('engine3d — cameraController & strict in-car lock', () => {
     expect(pickupPose.position.y - sedanPose.position.y).toBeCloseTo(0.28, 3);
     expect(coupePose.position.y - sedanPose.position.y).toBeCloseTo(-0.1, 3);
   });
+
+  it('applies directional impulse shake, roll kick, seatbelt damping, bounded hitstop, and INV-SIM-01 pause freeze', () => {
+    const player = makeTestPlayer({ x: 10, y: 12 });
+    const car = createDefaultCarState(10, 12, 0, true, 'road');
+
+    const ctrlBeltOff = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+    const ctrlBeltOn = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+
+    const basePose = ctrlBeltOff.update({ player, car, dt: 0.016, simTime: 1, isSpeedPaused: false });
+    ctrlBeltOn.update({ player, car, dt: 0.016, simTime: 1, isSpeedPaused: false });
+
+    // Lateral right-side T-bone impulse (dirX=0, dirZ=1)
+    ctrlBeltOff.triggerShake(1.0, 0.34, 0, 1, { isInCarCockpit: true, seatbeltFastened: false });
+    ctrlBeltOn.triggerShake(1.0, 0.34, 0, 1, { isInCarCockpit: true, seatbeltFastened: true });
+
+    // Paused frame must freeze shake & hitstop completely (INV-SIM-01!)
+    ctrlBeltOff.triggerHitStop(0.2); // capped <= 0.058s
+    expect(ctrlBeltOff.consumeHitStop(0.016, true)).toBeCloseTo(0.016, 5); // untouched when paused
+    const pausedPose = ctrlBeltOff.update({ player, car, dt: 0.016, simTime: 1, isSpeedPaused: true });
+    expect(pausedPose.position.x).toBeCloseTo(basePose.position.x, 5);
+    expect(pausedPose.position.y).toBeCloseTo(basePose.position.y, 5);
+    expect(pausedPose.position.z).toBeCloseTo(basePose.position.z, 5);
+    expect(pausedPose.rollOffset ?? 0).toBe(0);
+
+    // Unpaused frame kicks camera along impact normal + rollOffset; seatbelt damps roll & jolt!
+    expect(ctrlBeltOff.consumeHitStop(0.016, false)).toBeLessThan(0.016);
+    const hitOff = ctrlBeltOff.update({ player, car, dt: 0.02, simTime: 1.02, isSpeedPaused: false });
+    const hitOn = ctrlBeltOn.update({ player, car, dt: 0.02, simTime: 1.02, isSpeedPaused: false });
+
+    expect(Math.abs(hitOff.position.z - basePose.position.z)).toBeGreaterThan(0.05);
+    expect(Math.abs(hitOff.rollOffset ?? 0)).toBeGreaterThan(0.01);
+    expect(Math.abs(hitOn.rollOffset ?? 0)).toBeLessThan(Math.abs(hitOff.rollOffset ?? 0));
+
+    // Advance past capped hitstop (0.058s): must return full unscaled dt
+    expect(ctrlBeltOff.consumeHitStop(0.06, false)).toBeLessThan(0.06);
+    expect(ctrlBeltOff.consumeHitStop(0.016, false)).toBeCloseTo(0.016, 5);
+  });
 });

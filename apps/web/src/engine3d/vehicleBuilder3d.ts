@@ -11,6 +11,13 @@ import {
   VehicleModelId,
   createVehicleAssetLibrary3D,
 } from './vehicleAssets3d';
+import {
+  DamageableMeshRefs,
+  VehicleDamageDentState,
+  applyVehicleVertexDents,
+  createVehicleDamageDentState,
+  disposeClonedDamageGeos,
+} from './vehicleDamage3d';
 import { coreHeadingToYaw3D, tileToWorld3D } from './worldCoords';
 
 export interface VehicleRig3D {
@@ -19,23 +26,42 @@ export interface VehicleRig3D {
   modelId: VehicleModelId;
   wheels: THREE.Group[]; // [FL, FR, RL, RR] spin pivots
   frontSteerPivots: THREE.Group[]; // [FL, FR] steer pivots
+  wheelSteerPivots: THREE.Group[]; // [FL, FR, RL, RR] root wheel pivots (for flat-tire camber)
+  tireMeshes: THREE.Mesh[]; // [FL, FR, RL, RR] tire meshes (for flat-tire squash)
   headlightMats: THREE.MeshStandardMaterial[];
   taillightMats: THREE.MeshStandardMaterial[];
   reverseMats: THREE.MeshStandardMaterial[];
+  turnSignalLeftMat: THREE.MeshStandardMaterial;
+  turnSignalRightMat: THREE.MeshStandardMaterial;
   driverGroup: THREE.Group;
   driverAppearanceKey: string;
   roofMesh: THREE.Object3D;
   chassisMesh: THREE.Object3D;
   hoodPivot: THREE.Group;
+  trunkPivot: THREE.Group | null;
+  trunkIsTailgate: boolean;
   frontBumperPivot: THREE.Group;
   rearBumperPivot: THREE.Group;
+  plateFrontMesh: THREE.Mesh;
+  plateRearMesh: THREE.Mesh;
   leftMirrorPivot: THREE.Group;
   rightMirrorPivot: THREE.Group;
   bodyPaintMat: THREE.MeshStandardMaterial;
   frontBumperMat: THREE.MeshStandardMaterial;
   rearBumperMat: THREE.MeshStandardMaterial;
-  scuffLeftMat: THREE.MeshBasicMaterial;
-  scuffRightMat: THREE.MeshBasicMaterial;
+  scuffLeftMat: THREE.MeshStandardMaterial;
+  scuffRightMat: THREE.MeshStandardMaterial;
+  scuffFrontMat: THREE.MeshStandardMaterial;
+  scuffRearMat: THREE.MeshStandardMaterial;
+  scuffHoodMat: THREE.MeshStandardMaterial;
+  scuffRoofMat: THREE.MeshStandardMaterial;
+  scuffLeftMesh: THREE.Mesh;
+  scuffRightMesh: THREE.Mesh;
+  scuffFrontMesh: THREE.Mesh;
+  scuffRearMesh: THREE.Mesh;
+  scuffHoodMesh: THREE.Mesh;
+  scuffRoofMesh: THREE.Mesh;
+  crackMesh: THREE.Mesh;
   windshieldCrackMat: THREE.MeshBasicMaterial;
   headlightBeamGroup: THREE.Group;
   headlightBeamLeft: THREE.Mesh;
@@ -45,6 +71,8 @@ export interface VehicleRig3D {
   beamRightMat: THREE.ShaderMaterial;
   beamPoolMat: THREE.ShaderMaterial;
   hoodWorldAnchor: THREE.Vector3;
+  damageRefs: DamageableMeshRefs;
+  damageDentState: VehicleDamageDentState;
   ownedVehicleAssets?: VehicleAssetLibrary3D;
 }
 
@@ -56,6 +84,7 @@ export interface CreateVehicleRigOptions {
  * Builds a commercial sculpted 3D vehicle aligned along local +X forward, +Y up, +Z right.
  * All 4 rubber tires rest strictly flush at local y = 0.000.
  * Shared GPU buffers/textures come from `sharedAssets` (tagged `userData.shared = true`).
+ * Undamaged pooled instances keep 100% shared geometries; dents clone lazily on first hit.
  */
 export function createVehicleRig3D(
   modelId: VehicleModelId,
@@ -107,7 +136,7 @@ export function createVehicleRig3D(
   lowerShell.receiveShadow = true;
   body.add(lowerShell);
 
-  // Hinged hood panel pivoted at the cowl (pops upward on front/engine collision damage!)
+  // Hinged hood panel pivoted at the cowl (pops upward & buckles on front/engine collision!)
   const hoodPivot = new THREE.Group();
   hoodPivot.position.copy(proto.hoodPivotPos);
   const hoodMesh = new THREE.Mesh(proto.hoodGeo, bodyPaintMat);
@@ -115,6 +144,19 @@ export function createVehicleRig3D(
   hoodMesh.receiveShadow = true;
   hoodPivot.add(hoodMesh);
   body.add(hoodPivot);
+
+  // Hinged rear trunk lid / pickup tailgate (pops ajar & crumples on rear impact!)
+  let trunkPivot: THREE.Group | null = null;
+  let trunkMesh: THREE.Mesh | null = null;
+  if (proto.trunkGeo && proto.trunkPivotPos) {
+    trunkPivot = new THREE.Group();
+    trunkPivot.position.copy(proto.trunkPivotPos);
+    trunkMesh = new THREE.Mesh(proto.trunkGeo, bodyPaintMat);
+    trunkMesh.castShadow = true;
+    trunkMesh.receiveShadow = true;
+    trunkPivot.add(trunkMesh);
+    body.add(trunkPivot);
+  }
 
   // Tapered cabin roof cap + angled A/B/C pillars + glass + interior
   const roofGroup = new THREE.Group();
@@ -128,9 +170,9 @@ export function createVehicleRig3D(
   const windshield = new THREE.Mesh(proto.windshieldGlass, assets.glassMat);
   roofGroup.add(windshield);
 
-  // Exterior windshield crack overlay (visible when damageZones.windshield drops)
+  // Exterior windshield crack overlay (soft etched/translucent glass fractures)
   const windshieldCrackMat = new THREE.MeshBasicMaterial({
-    color: 0xe2e8f0,
+    color: 0xcbd5e1,
     map: assets.crackTex,
     transparent: true,
     opacity: 0.0,
@@ -180,27 +222,26 @@ export function createVehicleRig3D(
   // Bright metallic chrome trim (grille surround, emblem, exhaust tip(s), step bars, roll bar)
   body.add(new THREE.Mesh(proto.chrome, assets.chromeMat));
 
-  // Front & rear license plates (Mercosul-inspired shared CanvasTexture pool)
+  // Front & rear bumpers on separate pivots for collision crumple, asymmetric sag, drag & detach (<12% HP)
   const plateMat = assets.getPlateMat(
     options?.plateSeed ?? ((colorHex & 0xff) + Math.round(spec.len * 13)),
   );
-  const fPlate = new THREE.Mesh(proto.plateFront, plateMat);
-  const rPlate = new THREE.Mesh(proto.plateRear, plateMat);
-  body.add(fPlate, rPlate);
-
-  // Contoured front & rear bumpers on separate pivots for realistic collision sag/tilt
   const frontBumperPivot = new THREE.Group();
   frontBumperPivot.position.set(spec.len * 0.5, spec.rideHeight + 0.14, 0);
   const fBumperMesh = new THREE.Mesh(proto.frontBumper, frontBumperMat);
   fBumperMesh.castShadow = true;
-  frontBumperPivot.add(fBumperMesh);
+  fBumperMesh.receiveShadow = true;
+  const plateFrontMesh = new THREE.Mesh(proto.plateFront, plateMat);
+  frontBumperPivot.add(fBumperMesh, plateFrontMesh);
   body.add(frontBumperPivot);
 
   const rearBumperPivot = new THREE.Group();
   rearBumperPivot.position.set(-spec.len * 0.5, spec.bodyStyle === 'truck' ? 0.56 : spec.rideHeight + 0.15, 0);
   const rBumperMesh = new THREE.Mesh(proto.rearBumper, rearBumperMat);
   rBumperMesh.castShadow = true;
-  rearBumperPivot.add(rBumperMesh);
+  rBumperMesh.receiveShadow = true;
+  const plateRearMesh = new THREE.Mesh(proto.plateRear, plateMat);
+  rearBumperPivot.add(rBumperMesh, plateRearMesh);
   body.add(rearBumperPivot);
 
   // Wing side mirrors on door-edge pivots (droop on severe left/right impact!)
@@ -217,7 +258,7 @@ export function createVehicleRig3D(
   rightMirrorPivot.add(new THREE.Mesh(proto.rightMirror, assets.trimMat));
   body.add(rightMirrorPivot);
 
-  // Headlight, taillight, and reverse lamp clusters (per-side materials enable single-lamp damage!)
+  // Headlight, taillight, reverse & split L/R blinker clusters (per-side materials enable shattered cavities!)
   const hlLeftMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
     emissive: 0xffe8b0,
@@ -232,7 +273,6 @@ export function createVehicleRig3D(
     roughness: 0.14,
     metalness: 0.18,
   });
-  // Deep ruby crimson with g/b near 0 avoids ACES Filmic salmon/coral-pink hue shift!
   const tlLeftMat = new THREE.MeshStandardMaterial({
     color: 0x3b0509,
     map: assets.taillightLensTex ?? null,
@@ -263,41 +303,74 @@ export function createVehicleRig3D(
     emissiveIntensity: 0.0,
     roughness: 0.18,
   });
+  const turnSignalLeftMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.12,
+    roughness: 0.24,
+  });
+  const turnSignalRightMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.12,
+    roughness: 0.24,
+  });
 
   body.add(
     new THREE.Mesh(proto.headlightLeft, hlLeftMat),
     new THREE.Mesh(proto.headlightRight, hlRightMat),
-    new THREE.Mesh(proto.turnSignalFront, assets.turnSignalMat),
+    new THREE.Mesh(proto.turnSignalFrontLeft, turnSignalLeftMat),
+    new THREE.Mesh(proto.turnSignalFrontRight, turnSignalRightMat),
+    new THREE.Mesh(proto.turnSignalRearLeft, turnSignalLeftMat),
+    new THREE.Mesh(proto.turnSignalRearRight, turnSignalRightMat),
     new THREE.Mesh(proto.taillightLeft, tlLeftMat),
     new THREE.Mesh(proto.taillightRight, tlRightMat),
     new THREE.Mesh(proto.reverseLeft, revLeftMat),
     new THREE.Mesh(proto.reverseRight, revRightMat),
   );
 
-  // Subtle dark scuff/dent overlay decals on left & right doors (fade in on lateral collision!)
-  const scuffLeftMat = new THREE.MeshBasicMaterial({
-    color: 0x181412,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    side: THREE.DoubleSide,
-  });
-  const scuffRightMat = new THREE.MeshBasicMaterial({
-    color: 0x181412,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    side: THREE.DoubleSide,
-  });
+  // PBR scuff / bare-metal scratch / paint-chip decals across ALL zones
+  const makeScuffMat = () =>
+    new THREE.MeshStandardMaterial({
+      color: assets.scuffTex ? 0xffffff : 0x181412,
+      map: assets.scuffTex ?? null,
+      roughness: 0.62,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0,
+      alphaTest: 0.02,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      side: THREE.DoubleSide,
+    });
+  const scuffLeftMat = makeScuffMat();
+  const scuffRightMat = makeScuffMat();
+  const scuffFrontMat = makeScuffMat();
+  const scuffRearMat = makeScuffMat();
+  const scuffHoodMat = makeScuffMat();
+  const scuffRoofMat = makeScuffMat();
+
   const scuffLeftMesh = new THREE.Mesh(proto.scuffLeft, scuffLeftMat);
   const scuffRightMesh = new THREE.Mesh(proto.scuffRight, scuffRightMat);
+  const scuffFrontMesh = new THREE.Mesh(proto.scuffFront, scuffFrontMat);
+  const scuffRearMesh = new THREE.Mesh(proto.scuffRear, scuffRearMat);
+  const scuffHoodMesh = new THREE.Mesh(proto.scuffHood, scuffHoodMat);
+  const scuffRoofMesh = new THREE.Mesh(proto.scuffRoof, scuffRoofMat);
   scuffLeftMesh.visible = false;
   scuffRightMesh.visible = false;
-  body.add(scuffLeftMesh, scuffRightMesh);
+  scuffFrontMesh.visible = false;
+  scuffRearMesh.visible = false;
+  scuffHoodMesh.visible = false;
+  scuffRoofMesh.visible = false;
+  body.add(
+    scuffLeftMesh,
+    scuffRightMesh,
+    scuffFrontMesh,
+    scuffRearMesh,
+    scuffHoodMesh,
+    scuffRoofMesh,
+  );
 
   // Seated sculpted driver slot positioned precisely against the bucket seat + steering wheel
   const driverGroup = new THREE.Group();
@@ -309,6 +382,8 @@ export function createVehicleRig3D(
   const caliperMat = assets.getCaliperMat(spec.caliperHex);
   const spinPivots: THREE.Group[] = [];
   const frontSteerPivots: THREE.Group[] = [];
+  const wheelSteerPivots: THREE.Group[] = [];
+  const tireMeshes: THREE.Mesh[] = [];
 
   for (const wp of proto.wheelPositions) {
     const steerPivot = new THREE.Group();
@@ -336,6 +411,8 @@ export function createVehicleRig3D(
     root.add(steerPivot);
 
     spinPivots.push(spin);
+    wheelSteerPivots.push(steerPivot);
+    tireMeshes.push(tire);
     if (wp.isFront) {
       frontSteerPivots.push(steerPivot);
     }
@@ -374,22 +451,39 @@ export function createVehicleRig3D(
   headlightBeamGroup.add(headlightBeamLeft, headlightBeamRight, headlightPoolMesh);
   root.add(headlightBeamGroup);
 
+  const damageRefs: DamageableMeshRefs = {
+    lowerShellMesh: lowerShell,
+    hoodMesh,
+    trunkMesh,
+    frontBumperMesh: fBumperMesh,
+    rearBumperMesh: rBumperMesh,
+  };
+  const damageDentState = createVehicleDamageDentState(damageRefs);
+
   return {
     root,
     body,
     modelId,
     wheels: spinPivots,
     frontSteerPivots,
+    wheelSteerPivots,
+    tireMeshes,
     headlightMats: [hlLeftMat, hlRightMat],
     taillightMats: [tlLeftMat, tlRightMat],
     reverseMats: [revLeftMat, revRightMat],
+    turnSignalLeftMat,
+    turnSignalRightMat,
     driverGroup,
     driverAppearanceKey: '',
     roofMesh: roofGroup,
     chassisMesh: lowerShell,
     hoodPivot,
+    trunkPivot,
+    trunkIsTailgate: proto.trunkIsTailgate,
     frontBumperPivot,
     rearBumperPivot,
+    plateFrontMesh,
+    plateRearMesh,
     leftMirrorPivot,
     rightMirrorPivot,
     bodyPaintMat,
@@ -397,6 +491,17 @@ export function createVehicleRig3D(
     rearBumperMat,
     scuffLeftMat,
     scuffRightMat,
+    scuffFrontMat,
+    scuffRearMat,
+    scuffHoodMat,
+    scuffRoofMat,
+    scuffLeftMesh,
+    scuffRightMesh,
+    scuffFrontMesh,
+    scuffRearMesh,
+    scuffHoodMesh,
+    scuffRoofMesh,
+    crackMesh,
     windshieldCrackMat,
     headlightBeamGroup,
     headlightBeamLeft,
@@ -406,15 +511,18 @@ export function createVehicleRig3D(
     beamRightMat,
     beamPoolMat,
     hoodWorldAnchor: new THREE.Vector3(),
+    damageRefs,
+    damageDentState,
     ownedVehicleAssets,
   };
 }
 
 /**
- * Safely disposes per-instance vehicle resources (materials & optional owned driver/vehicle pool)
+ * Safely disposes per-instance vehicle resources (materials, lazily-cloned damage geos & optional owned pools)
  * without touching shared pool buffers or textures marked `userData.shared = true`.
  */
 export function disposeVehicleRig3D(rig: VehicleRig3D): void {
+  disposeClonedDamageGeos(rig.damageDentState, rig.damageRefs);
   while (rig.driverGroup.children.length > 0) {
     const child = rig.driverGroup.children[0]!;
     if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
@@ -428,8 +536,14 @@ export function disposeVehicleRig3D(rig: VehicleRig3D): void {
   for (const m of rig.headlightMats) m.dispose();
   for (const m of rig.taillightMats) m.dispose();
   for (const m of rig.reverseMats) m.dispose();
+  rig.turnSignalLeftMat.dispose();
+  rig.turnSignalRightMat.dispose();
   rig.scuffLeftMat.dispose();
   rig.scuffRightMat.dispose();
+  rig.scuffFrontMat.dispose();
+  rig.scuffRearMat.dispose();
+  rig.scuffHoodMat.dispose();
+  rig.scuffRoofMat.dispose();
   rig.windshieldCrackMat.dispose();
   rig.beamLeftMat.dispose();
   rig.beamRightMat.dispose();
@@ -466,6 +580,23 @@ export function setVehicleDriverAppearance(
 
 const _tmpBaseColor = new THREE.Color();
 const _tmpScuffColor = new THREE.Color(0x161412);
+const _tmpFullZones: CarDamageZones = {
+  front: 100,
+  rear: 100,
+  left: 100,
+  right: 100,
+  engine: 100,
+  windshield: 100,
+};
+
+/**
+ * Computes suspension body roll + permanent damage lean (fixed outward sign!).
+ * Turning right (`+roll`) leans the roof outward toward left (`-Z` → negative `rotation.x`).
+ */
+export function computeVehicleBodyRollRad(roll: number, leftHp: number, rightHp: number): number {
+  const dmgTilt = Math.max(-0.042, Math.min(0.042, ((rightHp - leftHp) / 100) * 0.052));
+  return -roll * 0.065 - dmgTilt;
+}
 
 export function updateVehicleRig3D(
   rig: VehicleRig3D,
@@ -487,6 +618,14 @@ export function updateVehicleRig3D(
     carHealth?: number;
     frontHealth?: number;
     damageZones?: Partial<CarDamageZones>;
+    tireHealth?: [number, number, number, number];
+    headlightDamaged?: [boolean, boolean];
+    taillightDamaged?: [boolean, boolean];
+    hazardLightsOn?: boolean;
+    turnSignal?: 'none' | 'left' | 'right';
+    isCrashed?: boolean;
+    simTime?: number;
+    sharedAssets?: VehicleAssetLibrary3D | null;
   },
 ): void {
   const spec = VEHICLE_SPECS[rig.modelId];
@@ -503,10 +642,43 @@ export function updateVehicleRig3D(
   const engineHp = zones?.engine ?? overallHp;
   const windshieldHp = zones?.windshield ?? overallHp;
 
-  // Suspension pitch/roll + slight permanent tilt when left/right chassis severely damaged
-  const dmgTilt = Math.max(-0.032, Math.min(0.032, ((rightHp - leftHp) / 100) * 0.04));
-  rig.body.rotation.z = params.pitch * 0.04;
-  rig.body.rotation.x = params.roll * 0.055 + dmgTilt;
+  _tmpFullZones.front = frontHp;
+  _tmpFullZones.rear = rearHp;
+  _tmpFullZones.left = leftHp;
+  _tmpFullZones.right = rightHp;
+  _tmpFullZones.engine = engineHp;
+  _tmpFullZones.windshield = windshieldHp;
+
+  // Lazy quantized vertex denting (0 cloning / 0 CPU churn on undamaged cars!)
+  applyVehicleVertexDents(rig.damageDentState, rig.damageRefs, spec, _tmpFullZones);
+
+  // Flat-tire squat & camber tilt driven by PR 6A tireHealth[4] ([FL, FR, RL, RR])
+  let bodySquatY = 0;
+  let tireRollBias = 0;
+  let tirePitchBias = 0;
+  const tires = params.tireHealth;
+  for (let i = 0; i < rig.wheelSteerPivots.length; i += 1) {
+    const wp = rig.wheelSteerPivots[i]!;
+    const tireMesh = rig.tireMeshes[i];
+    const isLeft = i === 0 || i === 2;
+    const isFront = i === 0 || i === 1;
+    const tHp = tires ? tires[i] ?? 100 : 100;
+    const deflate = tHp < 35 ? Math.min(1, (35 - tHp) / 35) : 0;
+    wp.rotation.x = deflate > 0 ? (isLeft ? 1 : -1) * deflate * 0.14 : 0;
+    if (tireMesh) {
+      tireMesh.scale.y = 1 - deflate * 0.18;
+    }
+    if (deflate > 0) {
+      bodySquatY += deflate * 0.022;
+      tireRollBias += (isLeft ? -1 : 1) * deflate * 0.018;
+      tirePitchBias += (isFront ? -1 : 1) * deflate * 0.012;
+    }
+  }
+
+  // Fixed outward body roll & damage lean sign (-roll lean outward, damaged side sags down!)
+  rig.body.position.y = -Math.min(0.068, bodySquatY);
+  rig.body.rotation.z = params.pitch * 0.04 + tirePitchBias;
+  rig.body.rotation.x = computeVehicleBodyRollRad(params.roll, leftHp, rightHp) + tireRollBias;
 
   // Steering & wheel spin
   for (const pivot of rig.frontSteerPivots) {
@@ -516,106 +688,169 @@ export function updateVehicleRig3D(
     spin.rotation.z = -params.wheelSpinPhase;
   }
 
-  // Headlight emissives + realistic single-side crack/flicker on frontal impact
-  const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
-  const rightFlicker =
-    params.headlightsOn && frontHp < 55
-      ? Math.sin(nowMs * 0.024) * Math.sin(nowMs * 0.007) > 0.35
-        ? 0.18
-        : 1.0
-      : 1.0;
-  const hlLeftMult = frontHp < 32 ? 0.12 : frontHp < 65 ? 0.72 : 1.0;
+  // Deterministic simTime-based blink phase (freezes strictly when paused!)
+  const blinkTime = params.simTime ?? 0;
+  const blinkOn = Math.floor(blinkTime * 2.4) % 2 === 0;
+  const flickerWave = Math.sin(blinkTime * 24.0) * Math.sin(blinkTime * 7.3) > 0.35;
+
+  // Headlight damage state (explicit PR 6A flags or fallback threshold < 55%)
+  const hlLeftBroken = params.headlightDamaged ? params.headlightDamaged[0] : frontHp < 32;
+  const hlRightBroken = params.headlightDamaged ? params.headlightDamaged[1] : frontHp < 55;
+  const brokenTex = params.sharedAssets?.brokenLensTex ?? rig.ownedVehicleAssets?.brokenLensTex ?? null;
+  const intactTaillightTex =
+    params.sharedAssets?.taillightLensTex ?? rig.ownedVehicleAssets?.taillightLensTex ?? null;
+
+  const hlLeftMult = hlLeftBroken ? 0.12 : frontHp < 65 ? 0.72 : 1.0;
+  const hlRightMult = hlRightBroken ? (params.headlightsOn && flickerWave ? 0.16 : 0.35) : 1.0;
+
   if (rig.headlightMats[0]) {
-    rig.headlightMats[0].emissiveIntensity = params.headlightsOn ? 2.05 * hlLeftMult : 0.12;
-    rig.headlightMats[0].color.setHex(frontHp < 32 ? 0x3b3d42 : 0xf8fafc);
+    const m = rig.headlightMats[0];
+    m.emissiveIntensity = params.headlightsOn ? 2.05 * hlLeftMult : hlLeftBroken ? 0.0 : 0.12;
+    m.color.setHex(hlLeftBroken ? 0x262426 : 0xf8fafc);
+    if (brokenTex) {
+      m.map = hlLeftBroken ? brokenTex : null;
+      m.needsUpdate = false;
+    }
   }
   if (rig.headlightMats[1]) {
-    rig.headlightMats[1].emissiveIntensity = params.headlightsOn ? 2.05 * rightFlicker : 0.12;
-    rig.headlightMats[1].color.setHex(frontHp < 55 ? 0x9ca3af : 0xf8fafc);
+    const m = rig.headlightMats[1];
+    const rightLitMult = frontHp < 55 ? (flickerWave ? 0.18 : 1.0) : hlRightMult;
+    m.emissiveIntensity = params.headlightsOn ? 2.05 * rightLitMult : hlRightBroken ? 0.0 : 0.12;
+    m.color.setHex(hlRightBroken ? 0x4b484a : frontHp < 55 ? 0x9ca3af : 0xf8fafc);
+    if (brokenTex) {
+      m.map = hlRightBroken ? brokenTex : null;
+    }
   }
 
-  // Sync volumetric headlight cones & twin-lobe road spill quad (visible on BOTH player & traffic cars!)
+  // Sync volumetric headlight cones & twin-lobe road spill quad
   const beamNight = params.headlightNightFactor ?? (params.headlightsOn ? 1.0 : 0);
   const showBeams = params.headlightsOn && !params.hideRoofForCockpit && beamNight > 0.02;
   rig.headlightBeamGroup.visible = showBeams;
   if (showBeams) {
     rig.headlightBeamGroup.rotation.z = rig.body.rotation.z;
     rig.headlightBeamGroup.rotation.x = rig.body.rotation.x;
-    const beamBase = 0.06 + beamNight * 0.30; // 0.06 faint overcast -> 0.36 night/storm
+    const beamBase = 0.06 + beamNight * 0.30;
+    const rightBeamMult = frontHp < 55 && flickerWave ? 0.18 : hlRightMult;
     rig.beamLeftMat.uniforms.uIntensity!.value = beamBase * hlLeftMult;
-    rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightFlicker;
+    rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightBeamMult;
     rig.headlightBeamLeft.visible = hlLeftMult > 0.2;
-    rig.headlightBeamRight.visible = rightFlicker > 0.2;
-    const poolStrength = (0.10 + beamNight * 0.42) * Math.max(hlLeftMult, rightFlicker);
+    rig.headlightBeamRight.visible = rightBeamMult > 0.2;
+    const poolStrength = (0.10 + beamNight * 0.42) * Math.max(hlLeftMult, rightBeamMult);
     rig.beamPoolMat.uniforms.uIntensity!.value = poolStrength;
   }
 
-  // Taillight clusters (pure crimson stays deep ruby-red under ACES tone mapping; left cracks on rear hit!)
+  // Taillight clusters — unmistakable smoked dark broken socket even at bright noon!
   const tlBase = params.brakeLightsOn ? 2.15 : params.headlightsOn ? 1.45 : 0.06;
-  if (rig.taillightMats[0]) {
-    rig.taillightMats[0].emissiveIntensity = rearHp < 38 ? tlBase * 0.25 : tlBase;
-  }
-  if (rig.taillightMats[1]) {
-    rig.taillightMats[1].emissiveIntensity = tlBase;
-  }
+  const tlLeftBroken = params.taillightDamaged ? params.taillightDamaged[0] : rearHp < 38;
+  const tlRightBroken = params.taillightDamaged ? params.taillightDamaged[1] : rearHp < 28;
+  const applyTaillight = (m: THREE.MeshStandardMaterial | undefined, broken: boolean) => {
+    if (!m) return;
+    if (broken) {
+      m.color.setHex(0x1b1517);
+      m.emissiveIntensity = params.brakeLightsOn || params.headlightsOn ? tlBase * 0.18 : 0.0;
+      if (brokenTex) {
+        m.map = brokenTex;
+        m.emissiveMap = null;
+      }
+    } else {
+      m.color.setHex(0x3b0509);
+      m.emissiveIntensity = tlBase;
+      if (intactTaillightTex) {
+        m.map = intactTaillightTex;
+        m.emissiveMap = intactTaillightTex;
+      }
+    }
+  };
+  applyTaillight(rig.taillightMats[0], tlLeftBroken);
+  applyTaillight(rig.taillightMats[1], tlRightBroken);
+
+  // Hazard lights & turn signal amber blinkers (both front & rear!)
+  const hazard = Boolean(params.hazardLightsOn || (params.isCrashed && overallHp <= 30));
+  const leftBlink = (hazard || params.turnSignal === 'left') && blinkOn;
+  const rightBlink = (hazard || params.turnSignal === 'right') && blinkOn;
+  rig.turnSignalLeftMat.emissiveIntensity = leftBlink ? 2.4 : 0.08;
+  rig.turnSignalLeftMat.color.setHex(leftBlink ? 0xfbbf24 : 0x78350f);
+  rig.turnSignalRightMat.emissiveIntensity = rightBlink ? 2.4 : 0.08;
+  rig.turnSignalRightMat.color.setHex(rightBlink ? 0xfbbf24 : 0x78350f);
+
   for (const m of rig.reverseMats) {
     m.emissiveIntensity = params.reverseLightsOn ? 2.2 : 0.0;
   }
 
   // Directional exterior damage hooks (zero allocations!)
-  // 1) Hood pops ajar when front or engine integrity drops below 60%
-  const hoodDmg = Math.max(0, 1 - Math.min(frontHp, engineHp) / 60);
-  rig.hoodPivot.rotation.z = hoodDmg > 0 ? Math.min(0.22, hoodDmg * 0.20) : 0;
+  // 1) Hood pops dramatically ajar (< 65%) with subtle twist
+  const hoodDmg = Math.max(0, 1 - Math.min(frontHp, engineHp) / 65);
+  rig.hoodPivot.rotation.z = hoodDmg > 0 ? Math.min(0.38, hoodDmg * 0.36) : 0;
+  rig.hoodPivot.rotation.y = hoodDmg > 0.25 ? Math.min(0.07, (hoodDmg - 0.25) * 0.09) : 0;
 
-  // 2) Front & rear bumpers sag/tilt + scuff darken from their base color (zero per-frame allocations)
+  // 2) Trunk lid pops visibly ajar (or pickup tailgate drops open!) below 68% rear HP!
+  if (rig.trunkPivot) {
+    const trunkDmg = Math.max(0, 1 - rearHp / 68);
+    if (rig.trunkIsTailgate) {
+      rig.trunkPivot.rotation.z = trunkDmg > 0 ? Math.min(0.55, trunkDmg * 0.52) : 0;
+    } else {
+      // Extending toward -X: negative Z rotation lifts rear lip UPWARD (+Y)!
+      rig.trunkPivot.rotation.z = trunkDmg > 0 ? -Math.min(0.32, trunkDmg * 0.30) : 0;
+      rig.trunkPivot.rotation.y = trunkDmg > 0.25 ? -Math.min(0.06, (trunkDmg - 0.25) * 0.08) : 0;
+    }
+  }
+
+  // 3) Front & rear bumpers asymmetric sag/drag + complete detach below 12% HP!
   _tmpBaseColor.setHex((rig.frontBumperMat.userData.baseColorHex as number | undefined) ?? 0x22262d);
   const fDmg = Math.max(0, Math.min(1, 1 - frontHp / 100));
-  rig.frontBumperPivot.rotation.x = fDmg > 0.3 ? (fDmg - 0.3) * 0.14 : 0;
-  rig.frontBumperPivot.position.y =
-    spec.rideHeight + 0.14 - (fDmg > 0.3 ? (fDmg - 0.3) * 0.08 : 0);
-  if (fDmg > 0.3) {
-    rig.frontBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.75, (fDmg - 0.3) * 1.1));
-  } else {
-    rig.frontBumperMat.color.copy(_tmpBaseColor);
+  const fDetached = frontHp < 12;
+  rig.frontBumperPivot.visible = !fDetached;
+  if (!fDetached) {
+    const sag = fDmg > 0.2 ? fDmg - 0.2 : 0;
+    rig.frontBumperPivot.rotation.x = sag > 0 ? sag * 0.22 : 0;
+    rig.frontBumperPivot.rotation.y = fDmg > 0.65 ? (fDmg - 0.65) * 0.24 : 0;
+    rig.frontBumperPivot.position.y = spec.rideHeight + 0.14 - sag * 0.14;
+    rig.frontBumperPivot.position.x = spec.len * 0.5 + sag * 0.06;
+    rig.frontBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    rig.plateFrontMesh.rotation.x = frontHp < 65 ? Math.min(0.26, ((65 - frontHp) / 65) * 0.26) : 0;
   }
 
   _tmpBaseColor.setHex((rig.rearBumperMat.userData.baseColorHex as number | undefined) ?? 0x22262d);
   const rDmg = Math.max(0, Math.min(1, 1 - rearHp / 100));
+  const rDetached = rearHp < 12;
   const baseRearY = spec.bodyStyle === 'truck' ? 0.56 : spec.rideHeight + 0.15;
-  rig.rearBumperPivot.rotation.x = rDmg > 0.3 ? -(rDmg - 0.3) * 0.12 : 0;
-  rig.rearBumperPivot.position.y = baseRearY - (rDmg > 0.3 ? (rDmg - 0.3) * 0.07 : 0);
-  if (rDmg > 0.3) {
-    rig.rearBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.75, (rDmg - 0.3) * 1.1));
-  } else {
-    rig.rearBumperMat.color.copy(_tmpBaseColor);
+  rig.rearBumperPivot.visible = !rDetached;
+  if (!rDetached) {
+    const sag = rDmg > 0.2 ? rDmg - 0.2 : 0;
+    rig.rearBumperPivot.rotation.x = sag > 0 ? -sag * 0.22 : 0;
+    rig.rearBumperPivot.rotation.y = rDmg > 0.65 ? -(rDmg - 0.65) * 0.22 : 0;
+    rig.rearBumperPivot.position.y = baseRearY - sag * 0.14;
+    rig.rearBumperPivot.position.x = -spec.len * 0.5 - sag * 0.06;
+    rig.rearBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.78, sag * 1.15));
+    rig.plateRearMesh.rotation.x = rearHp < 65 ? -Math.min(0.26, ((65 - rearHp) / 65) * 0.26) : 0;
   }
 
-  // 3) Side door scuffs & drooping wing mirrors
+  // 4) PBR scuff/scratch/exposed-metal overlays on ALL sides (visible starting < 80% HP!)
+  const applyScuff = (mat: THREE.MeshStandardMaterial, mesh: THREE.Mesh, dmg: number) => {
+    const op = dmg > 0.20 ? Math.min(0.92, (dmg - 0.20) * 1.25) : 0;
+    mat.opacity = op;
+    mesh.visible = op > 0.02;
+  };
   const lDmg = Math.max(0, Math.min(1, 1 - leftHp / 100));
-  rig.scuffLeftMat.opacity = lDmg > 0.25 ? Math.min(0.68, (lDmg - 0.25) * 0.9) : 0;
-  rig.scuffLeftMat.visible = rig.scuffLeftMat.opacity > 0.01;
-  rig.leftMirrorPivot.rotation.x = lDmg > 0.45 ? -(lDmg - 0.45) * 0.72 : 0;
-  const leftScuffObj = rig.body.children.find(
-    (c) => c instanceof THREE.Mesh && c.material === rig.scuffLeftMat,
-  );
-  if (leftScuffObj) leftScuffObj.visible = rig.scuffLeftMat.visible;
-
   const rtDmg = Math.max(0, Math.min(1, 1 - rightHp / 100));
-  rig.scuffRightMat.opacity = rtDmg > 0.25 ? Math.min(0.68, (rtDmg - 0.25) * 0.9) : 0;
-  rig.scuffRightMat.visible = rig.scuffRightMat.opacity > 0.01;
-  rig.rightMirrorPivot.rotation.x = rtDmg > 0.45 ? (rtDmg - 0.45) * 0.72 : 0;
-  const rightScuffObj = rig.body.children.find(
-    (c) => c instanceof THREE.Mesh && c.material === rig.scuffRightMat,
-  );
-  if (rightScuffObj) rightScuffObj.visible = rig.scuffRightMat.visible;
+  const hoodScuffDmg = Math.max(fDmg, Math.max(0, Math.min(1, 1 - engineHp / 100)) * 0.85);
+  const roofScuffDmg = Math.max(0, Math.min(1, 1 - overallHp / 100)) * 0.65;
 
-  // 4) Exterior windshield spiderweb crack overlay
+  applyScuff(rig.scuffLeftMat, rig.scuffLeftMesh, lDmg);
+  applyScuff(rig.scuffRightMat, rig.scuffRightMesh, rtDmg);
+  applyScuff(rig.scuffFrontMat, rig.scuffFrontMesh, fDmg);
+  applyScuff(rig.scuffRearMat, rig.scuffRearMesh, rDmg);
+  applyScuff(rig.scuffHoodMat, rig.scuffHoodMesh, hoodScuffDmg);
+  applyScuff(rig.scuffRoofMat, rig.scuffRoofMesh, roofScuffDmg);
+
+  // Drooping wing mirrors
+  rig.leftMirrorPivot.rotation.x = lDmg > 0.4 ? -(lDmg - 0.4) * 0.82 : 0;
+  rig.rightMirrorPivot.rotation.x = rtDmg > 0.4 ? (rtDmg - 0.4) * 0.82 : 0;
+
+  // 5) Exterior windshield spiderweb crack overlay
   const wsDmg = Math.max(0, Math.min(1, 1 - windshieldHp / 100));
-  rig.windshieldCrackMat.opacity = wsDmg > 0.18 ? Math.min(0.92, (wsDmg - 0.15) * 1.15) : 0;
-  const crackObj = rig.roofMesh.children.find(
-    (c) => c instanceof THREE.Mesh && c.material === rig.windshieldCrackMat,
-  );
-  if (crackObj) crackObj.visible = rig.windshieldCrackMat.opacity > 0.01;
+  rig.windshieldCrackMat.opacity = wsDmg > 0.18 ? Math.min(0.86, (wsDmg - 0.15) * 1.05) : 0;
+  rig.crackMesh.visible = rig.windshieldCrackMat.opacity > 0.01;
 
   // Hide exterior shell cleanly during 1P Cockpit camera so zero exterior triangles clip camera
   rig.body.visible = !params.hideRoofForCockpit;
@@ -646,4 +881,5 @@ export {
   computeCockpitSeatDeltaY,
   computeWindshieldCrackState,
   createCarCockpitRig3D,
+  formatCockpitGearLabel,
 } from './cockpitRig3d';
