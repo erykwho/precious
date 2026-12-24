@@ -1081,6 +1081,7 @@ export interface CockpitUpdateOptions {
   cityName?: string;
   clockText?: string;
   hasTrafficBehind?: boolean;
+  isPortrait?: boolean;
 }
 
 /**
@@ -1750,6 +1751,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
+  const _portraitRightShoulder = new THREE.Vector3(-0.24, 0.66, 0.22);
+  const _activeShoulder = new THREE.Vector3();
   const _forearmDir = new THREE.Vector3();
   const _elbowToWristDir = new THREE.Vector3();
   const _upperDir = new THREE.Vector3();
@@ -1764,12 +1767,20 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const syncDynamicArm = (
     arm: ReturnType<typeof makeDynamicArm>,
     localWristOnWheel: THREE.Vector3,
+    isPortrait = false,
   ) => {
+    const portraitRight = isPortrait && arm.sideSign === 1;
+    _activeShoulder.copy(portraitRight ? _portraitRightShoulder : arm.shoulderPos);
     _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
-    // Bent elbow joint sits low/midway between wrist and shoulder, tucked left behind wheel column away from v/P pedals
-    _armElbowPos.lerpVectors(_armWristPos, arm.shoulderPos, 0.54);
-    _armElbowPos.y -= 0.045;
-    _armElbowPos.z += arm.sideSign === -1 ? -0.028 : -0.020;
+    if (portraitRight) {
+      // Route portrait right sleeve outboard-right so it clears P/v/^/>/hazard/lamp/horn with 0px overlap
+      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.5);
+      _armElbowPos.z += 0.14;
+    } else {
+      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.54);
+      _armElbowPos.y -= 0.045;
+      _armElbowPos.z += arm.sideSign === -1 ? -0.028 : -0.02;
+    }
 
     _forearmDir.subVectors(_armElbowPos, _armWristPos);
     const forearmTotalLen = Math.max(0.08, _forearmDir.length());
@@ -1793,15 +1804,17 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
     const sleeveStart = wristSegLen * 0.92 - 0.008;
     const forearmLen = Math.max(0.06, forearmTotalLen - sleeveStart);
+    const rScale = portraitRight ? 0.034 / 0.041 : 1;
     arm.forearmMesh.position
       .copy(_armWristPos)
       .addScaledVector(_forearmDir, sleeveStart + forearmLen * 0.5);
     arm.forearmMesh.quaternion.copy(_armQuat);
-    arm.forearmMesh.scale.set(1, forearmLen, 1);
+    arm.forearmMesh.scale.set(rScale, forearmLen, rScale);
 
     arm.elbowCapMesh.position.copy(_armElbowPos);
+    arm.elbowCapMesh.scale.setScalar(rScale);
 
-    _upperDir.subVectors(arm.shoulderPos, _armElbowPos);
+    _upperDir.subVectors(_activeShoulder, _armElbowPos);
     const upperLen = Math.max(0.06, _upperDir.length());
     _upperDir.divideScalar(upperLen);
     _shoulderToElbowDir.copy(_upperDir).negate();
@@ -2195,8 +2208,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
       steeringWheel.rotation.x = car.steeringAngle * 4.4;
       steeringWheel.updateMatrix();
-      syncDynamicArm(leftArm, wristLocalTargets.left);
-      syncDynamicArm(rightArm, wristLocalTargets.right);
+      const isPortrait = Boolean(opts?.isPortrait);
+      syncDynamicArm(leftArm, wristLocalTargets.left, isPortrait);
+      syncDynamicArm(rightArm, wristLocalTargets.right, isPortrait);
 
       // Sync driver hands skin (slightly softened to prevent bright highlight blowout), sleeve & cuff color
       if (opts?.appearance) {

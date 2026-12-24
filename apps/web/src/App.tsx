@@ -87,7 +87,7 @@ import { IconSwords, MilestoneIcon } from './ui/icons';
 declare global {
   interface Window {
     __preciousAudioDebug?: () => AudioEngineMetrics;
-    __preciousPerfDebug?: () => PerfDebugInfo | null;
+    __preciousPerfDebug?: (opts?: { breakdown?: boolean }) => PerfDebugInfo | null;
   }
 }
 
@@ -243,8 +243,8 @@ export function App() {
     audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
     const readDebugMetrics = (): AudioEngineMetrics => audio.getAudioDebugMetrics();
-    const readPerfMetrics = (): PerfDebugInfo | null => {
-      const info = rendererRef.current?.getPerfDebugInfo();
+    const readPerfMetrics = (opts?: { breakdown?: boolean }): PerfDebugInfo | null => {
+      const info = rendererRef.current?.getPerfDebugInfo(opts);
       if (!info) return null;
       return { ...info, targetFps: targetFpsRef.current };
     };

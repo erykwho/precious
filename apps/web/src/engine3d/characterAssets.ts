@@ -7,7 +7,11 @@ import type {
   HairStyle,
 } from '@precious/core';
 import {
+  BUILD_HEAD_SCALE,
+  BUILD_WIDTH_SCALE,
   CharacterLod,
+  RIG_DIMS,
+  SHOULDER_OFFSET_Z,
   WeaponGeometryParts,
   buildBareWristGeometry,
   buildBeltGeometry,
@@ -36,6 +40,7 @@ import {
   buildUpperArmGeometry,
   buildWeaponGeometryParts,
   buildShinGeometry,
+  mergeNormalizedGeometries,
 } from './characterGeometry';
 import { CharacterTextures, createCharacterTextures } from './characterTextures';
 
@@ -129,6 +134,7 @@ export class CharacterAssetLibrary3D {
   public readonly watchDialMat: THREE.MeshStandardMaterial;
   public readonly watchStrapMat: THREE.MeshStandardMaterial;
   public readonly shadowDiscMat: THREE.MeshBasicMaterial;
+  public readonly lod2BodyMat: THREE.MeshStandardMaterial;
 
   constructor() {
     this.textures = createCharacterTextures();
@@ -214,6 +220,14 @@ export class CharacterAssetLibrary3D {
     }
     this.shadowDiscMat = tagSharedMat(new THREE.MeshBasicMaterial(shadowParams));
     this.materials.push(this.shadowDiscMat);
+    this.lod2BodyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.84,
+        metalness: 0.02,
+      }),
+    );
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -682,6 +696,99 @@ export class CharacterAssetLibrary3D {
 
   public getDriverTorsoGeo(build: BodyBuild): THREE.BufferGeometry {
     return this.getOrBuildGeo(`driverTorso:${build}`, () => buildDriverTorsoGeometry(build));
+  }
+
+  public getLod2SkinGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`lod2Skin:${build}`, () => {
+      const [sx, sy, sz] = BUILD_HEAD_SCALE[build];
+      const shZ = SHOULDER_OFFSET_Z[build];
+      const head = new THREE.SphereGeometry(0.115, 8, 6);
+      head.scale(0.92 * sx, 1.05 * sy, 0.78 * sz);
+      head.translate(0.008, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.headOffsetY, 0);
+      const neck = new THREE.CylinderGeometry(0.052, 0.06, 0.14, 6);
+      neck.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + 0.5, 0);
+      const handL = new THREE.SphereGeometry(0.044, 5, 4);
+      handL.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - RIG_DIMS.upperArmLen - RIG_DIMS.forearmLen - 0.02, -shZ - 0.015);
+      const handR = new THREE.SphereGeometry(0.044, 5, 4);
+      handR.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - RIG_DIMS.upperArmLen - RIG_DIMS.forearmLen - 0.02, shZ + 0.015);
+      return mergeNormalizedGeometries([head, neck, handL, handR]);
+    });
+  }
+
+  public getLod2ClothingGeo(build: BodyBuild, hasJacket: boolean): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`lod2Cloth:${build}:${hasJacket ? 'j' : 's'}`, () => {
+      const ws = BUILD_WIDTH_SCALE[build];
+      const shZ = SHOULDER_OFFSET_Z[build];
+      const hipZ = RIG_DIMS.hipOffsetZBase * (hasJacket ? 1.02 : 1.0);
+      const tagPart = (geo: THREE.BufferGeometry, slot: number): THREE.BufferGeometry => {
+        const g = geo.index ? geo.toNonIndexed() : geo.clone();
+        if (!g.getAttribute('normal')) g.computeVertexNormals();
+        const cnt = g.getAttribute('position').count;
+        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+        const slotArr = new Float32Array(cnt);
+        slotArr.fill(slot);
+        g.setAttribute('lodSlot', new THREE.BufferAttribute(slotArr, 1));
+        geo.dispose();
+        return g;
+      };
+      // slot 0 = upper garment (jacket or shirt), 1 = pants, 2 = shoes
+      const torso = new THREE.CylinderGeometry(0.165 * ws, 0.135 * ws, 0.48, 8);
+      torso.scale(0.68, 1, 1.06);
+      torso.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + 0.22, 0);
+      const armL = new THREE.CylinderGeometry(0.052, 0.04, 0.51, 6);
+      armL.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - 0.26, -shZ - 0.01);
+      const armR = new THREE.CylinderGeometry(0.052, 0.04, 0.51, 6);
+      armR.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - 0.26, shZ + 0.01);
+      const pelvis = new THREE.CylinderGeometry(0.135 * ws, 0.125 * ws, 0.18, 7);
+      pelvis.scale(0.7, 1, 1.04);
+      pelvis.translate(0, RIG_DIMS.pelvisY - 0.02, 0);
+      const legL = new THREE.CylinderGeometry(0.072, 0.048, 0.78, 6);
+      legL.translate(0, 0.48, -hipZ);
+      const legR = new THREE.CylinderGeometry(0.072, 0.048, 0.78, 6);
+      legR.translate(0, 0.48, hipZ);
+      const shoeL = new THREE.BoxGeometry(0.21, 0.09, 0.095);
+      shoeL.translate(0.035, 0.045, -hipZ);
+      const shoeR = new THREE.BoxGeometry(0.21, 0.09, 0.095);
+      shoeR.translate(0.035, 0.045, hipZ);
+      const parts = [
+        tagPart(torso, 0),
+        tagPart(armL, 0),
+        tagPart(armR, 0),
+        tagPart(pelvis, 1),
+        tagPart(legL, 1),
+        tagPart(legR, 1),
+        tagPart(shoeL, 2),
+        tagPart(shoeR, 2),
+      ];
+      let totalVerts = 0;
+      for (const p of parts) totalVerts += p.getAttribute('position').count;
+      const pos = new Float32Array(totalVerts * 3);
+      const nrm = new Float32Array(totalVerts * 3);
+      const uv = new Float32Array(totalVerts * 2);
+      const col = new Float32Array(totalVerts * 3);
+      const slots = new Float32Array(totalVerts);
+      let off = 0;
+      for (const p of parts) {
+        const pa = p.getAttribute('position') as THREE.BufferAttribute;
+        const na = p.getAttribute('normal') as THREE.BufferAttribute;
+        const ua = p.getAttribute('uv') as THREE.BufferAttribute;
+        const sa = p.getAttribute('lodSlot') as THREE.BufferAttribute;
+        pos.set(pa.array as Float32Array, off * 3);
+        nrm.set(na.array as Float32Array, off * 3);
+        uv.set(ua.array as Float32Array, off * 2);
+        slots.set(sa.array as Float32Array, off);
+        off += pa.count;
+        p.dispose();
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      out.userData.lodSlots = slots;
+      out.computeBoundingSphere();
+      return out;
+    });
   }
 
   public isDisposed(): boolean {

@@ -5,18 +5,29 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.23.0';
+export const APP_VERSION = '3.24.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.24.0',
+    date: '24/12/2026',
+    title: 'Loteamento por Cor de Vértice, Dois Regimes de Luz, Proxies LOD Leves e Acabamento de Cenas',
+    highlights: [
+      'Menos draw calls e triângulos sem perda visual: mobiliário urbano rígido e portas trancadas de vizinhos foram agrupados por chunk, acabamentos foscos usam cor de vértice compartilhada, tetos internos ficam ocultos fora da visão interna em 1ª/3ª pessoa, flores de janela, sebes e copas receberam geometria enxuta, NPCs distantes e do retrovisor usam proxy LOD2 leve (3 chamadas) e veículos estacionados/distantes usam proxy LOD1 esculpido de baixo polígono.',
+      'Fim da lentidão diurna e dos travamentos de shader: dois regimes pré-compilados desligam completamente luzes dinâmicas durante o dia limpo (0/0) e limitam o conjunto noturno/chuva a 4+1 (2+1 no mobile) com 2 faróis; shaders de terreno e vento usam uniforms unificados e o pré-aquecimento agora compila nos alvos reais do EffectComposer (dia e noite) e do retrovisor.',
+      'Telemetria exata por passe: shadowMap.render mede shadowCalls e shadowTris diretamente sem mascaramento, e window.__preciousPerfDebug({ breakdown: true }) detalha as 15 maiores categorias de draw calls e programCount sob demanda.',
+      'Acabamento visual final: o santantônio da Picape Utilitária e os vidros foram suavizados para metal acetinado (sem estouro de bloom ao sol), a manga direita do cockpit retrato contorna para longe dos pedais mobile, veículos estacionados exigem meio-fio reto contínuo (sem encostar em esquinas chanfradas), meios-fios côncavos/convexos formam encaixes chanfrados limpos de 1,0 m sem bolsões triangulares, e o Menu Principal ajusta o enquadramento mobile e a margem inferior desktop.',
+    ],
+  },
   {
     version: '3.23.0',
     date: '24/12/2026',
     title: 'Loteamento por Chunk, Sombras Calibradas, Zero Travamentos de Shader e Acabamento Visual',
     highlights: [
-      'Menos draw calls e sombras muito mais leves sem perda visual: paredes, rodapes, molduras e janelas nao-cutaway de predios entraveis agora sao mesclados em lote unico por chunk (portas internas ficam ocultas em casas fechadas), postes/hidrantes/lixeiras/caixas de correio/placas/pontos de onibus/caixas eletronicos/maquinas/bombas e estrutura de semaforos usam instancing na GPU (preservando quebra e geiser de hidrantes), coretos/fontes/lagos sao mesclados por material e sombras de NPCs/veiculos passam a focar apenas na silhueta principal (alcance 32 m).',
-      'Fim dos travamentos de shader e da tela borrada pos-colisao: luzes de rua, interiores e farois mantem contagem constante com intensidade zero quando desligadas (sem recompilacao de shader ao anoitecer ou chover), efeitos ocultos sao pre-compilados na abertura, o filtro blur CSS foi removido do canvas (preservando a vinheta de impacto nitida) e a telemetria separa chamadas e triangulos por passe (main/shadow/mirror) alem de registrar maxFrameInfo do pior quadro.',
-      'Menu Principal, ceu e cromo calibrados: enquadramento desktop e mobile mantem postes e telhados vizinhos fora da frente da camera; o ceu do por do sol ganhou banda Rayleigh de 3 paradas (azul vivo para dourado quente sem faixa acinzentada); e o cromado dos veiculos foi ajustado para metalico acetinado abaixo do limiar de bloom.',
-      'Transito, meios-fios concavos, cockpit mobile, cabelo e NPCs: curvas e spawn de trafego validam os 4 cantos OBB do veiculo; esquinas concavas entre duas calcadas receberam chanfro de granito; o braco direito do cockpit retraiu atras da coluna longe dos pedais mobile com leve otimizacao dos chanfros das maos; o cabelo cacheado ganhou volume escultural continuo; e NPCs passam a contornar portas de carros estacionados.',
+      'Menos draw calls e sombras muito mais leves sem perda visual: paredes, rodapés, molduras e janelas não-cutaway de prédios entráveis agora são mesclados em lote único por chunk (portas internas ficam ocultas em casas fechadas), postes/hidrantes/lixeiras/caixas de correio/placas/pontos de ônibus/caixas eletrônicos/máquinas/bombas e estrutura de semáforos usam instancing na GPU (preservando quebra e gêiser de hidrantes), coretos/fontes/lagos são mesclados por material e sombras de NPCs/veículos passam a focar apenas na silhueta principal (alcance 32 m).',
+      'Fim dos travamentos de shader e da tela borrada pós-colisão: luzes de rua, interiores e faróis mantêm contagem constante com intensidade zero quando desligadas (sem recompilação de shader ao anoitecer ou chover), efeitos ocultos são pré-compilados na abertura, o filtro blur CSS foi removido do canvas (preservando a vinheta de impacto nítida) e a telemetria separa chamadas e triângulos por passe (main/shadow/mirror) além de registrar maxFrameInfo do pior quadro.',
+      'Menu Principal, céu e cromo calibrados: enquadramento desktop e mobile mantém postes e telhados vizinhos fora da frente da câmera; o céu do pôr do sol ganhou banda Rayleigh de 3 paradas (azul vivo para dourado quente sem faixa acinzentada); e o cromado dos veículos foi ajustado para metálico acetinado abaixo do limiar de bloom.',
+      'Trânsito, meios-fios côncavos, cockpit mobile, cabelo e NPCs: curvas e spawn de tráfego validam os 4 cantos OBB do veículo; esquinas côncavas entre duas calçadas receberam chanfro de granito; o braço direito do cockpit retraiu atrás da coluna longe dos pedais mobile com leve otimização dos chanfros das mãos; o cabelo cacheado ganhou volume escultural contínuo; e NPCs passam a contornar portas de carros estacionados.',
     ],
   },
   {

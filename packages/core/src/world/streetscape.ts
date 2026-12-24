@@ -1584,7 +1584,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         continue;
       }
 
-      // Find which cardinal side has a sidewalk curb, and verify >= 2 clear road tiles opposite
+      // Find which cardinal side has a straight sidewalk curb with longitudinal continuity
+      // (prevents parked vehicles like 4.86m pickups from intersecting chamfered diagonal corners)
       let parkFacing: CardinalFacing | null = null;
       for (const dir of CARDINALS) {
         if (getTile(tiles, tx + dir.dx, ty + dir.dy) !== 'sidewalk') {
@@ -1592,7 +1593,22 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         }
         const opp1 = getTile(tiles, tx - dir.dx, ty - dir.dy);
         const opp2 = getTile(tiles, tx - dir.dx * 2, ty - dir.dy * 2);
-        if (opp1 === 'road' && opp2 === 'road') {
+        if (opp1 !== 'road' || opp2 !== 'road') {
+          continue;
+        }
+        // Longitudinal axis is perpendicular to curb normal (dir)
+        const ax = dir.dy !== 0 ? 1 : 0;
+        const ay = dir.dx !== 0 ? 1 : 0;
+        const hasStraightCurb =
+          getTile(tiles, tx - ax, ty - ay) === 'road' &&
+          getTile(tiles, tx + ax, ty + ay) === 'road' &&
+          getTile(tiles, tx - ax * 2, ty - ay * 2) === 'road' &&
+          getTile(tiles, tx + ax * 2, ty + ay * 2) === 'road' &&
+          getTile(tiles, tx + dir.dx - ax, ty + dir.dy - ay) === 'sidewalk' &&
+          getTile(tiles, tx + dir.dx + ax, ty + dir.dy + ay) === 'sidewalk' &&
+          getTile(tiles, tx + dir.dx - ax * 2, ty + dir.dy - ay * 2) === 'sidewalk' &&
+          getTile(tiles, tx + dir.dx + ax * 2, ty + dir.dy + ay * 2) === 'sidewalk';
+        if (hasStraightCurb) {
           parkFacing = dir.dy !== 0 ? (dir.dy < 0 ? 'E' : 'W') : dir.dx < 0 ? 'S' : 'N';
           break;
         }

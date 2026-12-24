@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { CharacterRig3D } from './characterBuilder3d';
+import { setCharacterRigLod } from './characterBuilder3d';
+import type { CharacterLod } from './characterGeometry';
 import type { CachedChunk3D } from './chunkStreamPool3d';
 import { MIRROR_CAM_FAR_M } from './perfScheduler';
 import type { CarCockpitRig3D } from './cockpitRig3d';
@@ -15,6 +18,7 @@ export interface RearMirrorPassState {
   readonly worldLook: THREE.Vector3;
   readonly savedChunkVis: Map<string, boolean>;
   readonly savedVehicleState: Array<{ rig: VehicleRig3D; lod: 0 | 1; visible: boolean }>;
+  readonly savedNpcState: Array<{ rig: CharacterRig3D; lod: CharacterLod; visible: boolean }>;
   readonly tmpSphere: THREE.Sphere;
 }
 
@@ -30,6 +34,7 @@ export function createRearMirrorPassState(): RearMirrorPassState {
     worldLook: new THREE.Vector3(),
     savedChunkVis: new Map<string, boolean>(),
     savedVehicleState: [],
+    savedNpcState: [],
     tmpSphere: new THREE.Sphere(new THREE.Vector3(), 3.8),
   };
 }
@@ -42,6 +47,7 @@ export function disposeRearMirrorTarget(state: RearMirrorPassState): void {
   state.cam = null;
   state.savedChunkVis.clear();
   state.savedVehicleState.length = 0;
+  state.savedNpcState.length = 0;
 }
 
 export function ensureRearMirrorTarget(
@@ -77,6 +83,7 @@ export interface ExecuteRearMirrorParams {
   carCockpitRig: CarCockpitRig3D;
   chunkCache: ReadonlyMap<string, CachedChunk3D>;
   trafficRigs: ReadonlyMap<string, { rig: VehicleRig3D }>;
+  npcRigs?: ReadonlyMap<string, CharacterRig3D>;
 }
 
 const MIRROR_FAR_SQ = MIRROR_CAM_FAR_M * MIRROR_CAM_FAR_M;
@@ -87,13 +94,14 @@ const MIRROR_FAR_SQ = MIRROR_CAM_FAR_M * MIRROR_CAM_FAR_M;
  * - Dedicated rear-frustum chunk visibility culling (restored immediately after)
  * - Layer 0 only (skips rain/particles/puddles/interiors/micro-spills)
  * - Temporary LOD1 swap on visible traffic & parked vehicles (<= 70m)
+ * - Temporary LOD2 proxy swap on visible NPCs (<= 70m)
  * Returns exact mirror draw-call delta recorded from `renderer.info.render.calls`.
  */
 export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
   updated: boolean;
   mirrorCalls: number;
 } {
-  const { state, renderer, scene, playerCarRig, carCockpitRig, chunkCache, trafficRigs } = params;
+  const { state, renderer, scene, playerCarRig, carCockpitRig, chunkCache, trafficRigs, npcRigs } = params;
   if (!state.rt || !state.cam) {
     return { updated: false, mirrorCalls: 0 };
   }
@@ -121,6 +129,7 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
 
   state.savedChunkVis.clear();
   state.savedVehicleState.length = 0;
+  state.savedNpcState.length = 0;
 
   let callsBefore = renderer.info.render.calls;
   try {
@@ -144,6 +153,7 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
           const dz = pv.root.position.z - camZ;
           const dSq = dx * dx + dz * dz;
           state.tmpSphere.center.set(pv.root.position.x, 1.0, pv.root.position.z);
+          state.tmpSphere.radius = 3.8;
           const showInMirror = dSq <= MIRROR_FAR_SQ && state.frustum.intersectsSphere(state.tmpSphere);
           if (pv.root.visible !== showInMirror || (showInMirror && pv.lod !== 1)) {
             state.savedVehicleState.push({ rig: pv, lod: pv.lod, visible: pv.root.visible });
@@ -162,12 +172,32 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
       const dz = rig.root.position.z - camZ;
       const dSq = dx * dx + dz * dz;
       state.tmpSphere.center.set(rig.root.position.x, 1.0, rig.root.position.z);
+      state.tmpSphere.radius = 3.8;
       const showInMirror = dSq <= MIRROR_FAR_SQ && state.frustum.intersectsSphere(state.tmpSphere);
       if (rig.root.visible !== showInMirror || (showInMirror && rig.lod !== 1)) {
         state.savedVehicleState.push({ rig, lod: rig.lod, visible: rig.root.visible });
         rig.root.visible = showInMirror;
         if (showInMirror && rig.lod !== 1) {
           setVehicleRigLod(rig, 1);
+        }
+      }
+    }
+
+    if (npcRigs) {
+      for (const npcRig of npcRigs.values()) {
+        if (!npcRig.root.visible) continue;
+        const dx = npcRig.root.position.x - camX;
+        const dz = npcRig.root.position.z - camZ;
+        const dSq = dx * dx + dz * dz;
+        state.tmpSphere.center.set(npcRig.root.position.x, 0.9, npcRig.root.position.z);
+        state.tmpSphere.radius = 1.4;
+        const showInMirror = dSq <= MIRROR_FAR_SQ && state.frustum.intersectsSphere(state.tmpSphere);
+        if (npcRig.root.visible !== showInMirror || (showInMirror && npcRig.lod !== 2)) {
+          state.savedNpcState.push({ rig: npcRig, lod: npcRig.lod, visible: npcRig.root.visible });
+          npcRig.root.visible = showInMirror;
+          if (showInMirror && npcRig.lod !== 2) {
+            setCharacterRigLod(npcRig, 2);
+          }
         }
       }
     }
@@ -183,6 +213,14 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
     carCockpitRig.setLiveMirrorTexture(null);
     return { updated: false, mirrorCalls: Math.max(0, renderer.info.render.calls - callsBefore) };
   } finally {
+    for (let i = 0; i < state.savedNpcState.length; i += 1) {
+      const s = state.savedNpcState[i]!;
+      s.rig.root.visible = s.visible;
+      if (s.rig.lod !== s.lod) {
+        setCharacterRigLod(s.rig, s.lod);
+      }
+    }
+    state.savedNpcState.length = 0;
     for (let i = 0; i < state.savedVehicleState.length; i += 1) {
       const s = state.savedVehicleState[i]!;
       s.rig.root.visible = s.visible;

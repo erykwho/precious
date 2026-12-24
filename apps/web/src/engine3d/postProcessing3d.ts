@@ -277,6 +277,10 @@ export class PostProcessing3D {
     return !this.fallbackActive && this.useComposer && this.bloomEnabled && this.composer !== null;
   }
 
+  public getComposerTarget(): THREE.WebGLRenderTarget | null {
+    return this.isUsingComposer() ? this.composerTarget : null;
+  }
+
   public getBloomStrength(): number {
     if (!this.bloomEnabled || !this.useComposer) return 0;
     return this.bloomPass?.strength ?? this.baseBloomStrength * this.bloomStrengthScale;

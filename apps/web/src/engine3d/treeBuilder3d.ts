@@ -96,8 +96,9 @@ function makeJitteredLeafCluster(
   seed: number,
   aoBottom: number,
   aoTop: number,
+  detail = 0,
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(rad, 1);
+  const geo = new THREE.IcosahedronGeometry(rad, detail);
   const rng = makeRng(seed);
   const pos = geo.getAttribute('position') as THREE.BufferAttribute;
   // Quantize vertex hash so shared corners stay stitched cleanly
@@ -136,8 +137,8 @@ function makeFlutedPineTier(
   aoBottom: number,
   aoTop: number,
 ): THREE.BufferGeometry {
-  const radial = 10;
-  const geo = new THREE.ConeGeometry(radius, height, radial, 2, false);
+  const radial = 7;
+  const geo = new THREE.ConeGeometry(radius, height, radial, 1, false);
   const pos = geo.getAttribute('position') as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i += 1) {
@@ -174,7 +175,7 @@ function makeLimb(
   rotX: number,
   rotZ: number,
 ): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBot, len, 7);
+  const g = new THREE.CylinderGeometry(rTop, rBot, len, 6);
   g.translate(0, len * 0.5, 0);
   g.rotateX(rotX);
   g.rotateZ(rotZ);

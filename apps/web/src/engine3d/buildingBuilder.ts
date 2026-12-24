@@ -137,6 +137,7 @@ export function buildChunkBuildings3D(
 
   // Chunk-scoped static exterior batcher merges ALL non-cutaway walls/trims/frames & locked roofs across the chunk!
   const chunkStaticBatcher = new MaterialGeometryBatcher();
+  chunkStaticBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
   const chunkWindowBatcher = new MaterialGeometryBatcher();
   const chunkWindowGlassByKey = new Map<string, THREE.MeshStandardMaterial>();
   const chunkWindowNightMeta: WindowNightMeta[] = [];
@@ -169,8 +170,12 @@ export function buildChunkBuildings3D(
     const rootBatcher = canEnterBuilding ? new MaterialGeometryBatcher() : chunkStaticBatcher;
     if (canEnterBuilding) {
       rootBatcher.setNonCutawayTarget(chunkStaticBatcher);
+      rootBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
     }
     const roofBatcher = canEnterBuilding ? new MaterialGeometryBatcher() : chunkStaticBatcher;
+    if (canEnterBuilding) {
+      roofBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
+    }
 
     const cutawayWalls: THREE.Object3D[] = [];
     const fullWalls: THREE.Object3D[] = [];
@@ -201,7 +206,7 @@ export function buildChunkBuildings3D(
           : 0x694225;
     const doorMat = lib.getColorMaterial(doorHex, 0.56, 0.05);
     const doorPanelMat = lib.getColorMaterial(doorHex, 0.64, 0.04);
-    const brassMat = lib.getColorMaterial(0xdca848, 0.25, 0.88);
+    const brassMat = lib.getColorMaterial(0xc89a3d, 0.42, 0.30);
     const shutterMat = lib.getColorMaterial(
       city === 'serra_verde' ? 0x3d4d3a : city === 'porto_sol' ? 0x3b5875 : 0x2f5f4f,
       0.74,
@@ -718,18 +723,56 @@ export function buildChunkBuildings3D(
         const hDir = flipHingeRight ? -1 : 1;
         const swingSign = flipHingeRight ? -1 : 1;
 
+        const isStaticLockedDoor =
+          edge === 'door_locked' && !isInterior && fp.kind !== 'player_home';
+        const pivotX = ex + (isNorth ? -hDir * doorW * 0.5 : 0);
+        const pivotZ = ez + (isNorth ? 0 : hDir * doorW * 0.5);
+
+        // Static locked neighbor doors never swing or unlock: batch directly into chunk/root static mesh!
+        if (isStaticLockedDoor) {
+          composeBoxMatrix(matParent, pivotX, FLOOR_Y, pivotZ, 0, baseRotY, 0);
+          const lockedBatcher = isExteriorSouthOrEast ? rootBatcher : chunkStaticBatcher;
+          addLocalBoxToParent(lockedBatcher, matParent, doorW - 0.02, doorH - 0.02, 0.075, hDir * doorW * 0.5, doorH * 0.5, 0, doorMat, isExteriorSouthOrEast, true, false);
+          if (fp.style?.doorStyle === 'glass' || !isRes) {
+            addLocalBoxToParent(lockedBatcher, matParent, doorW * 0.62, doorH * 0.52, 0.088, hDir * doorW * 0.5, 1.38, 0, lib.glassArchitectural, isExteriorSouthOrEast, false, false);
+          } else {
+            for (const py of [0.58, 1.48]) {
+              for (const px of [doorW * 0.3, doorW * 0.7]) {
+                addLocalBoxToParent(lockedBatcher, matParent, 0.32, 0.56, 0.095, hDir * px, py, 0, doorPanelMat, isExteriorSouthOrEast, false, false);
+              }
+            }
+          }
+          for (const hy of [0.42, 1.12, 1.82]) {
+            const hingeGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6);
+            composeBoxMatrix(matLocal, hDir * 0.02, hy, 0.045);
+            matCombined.multiplyMatrices(matParent, matLocal);
+            lockedBatcher.appendGeometry({
+              geometry: hingeGeo,
+              material: brassMat,
+              matrix: matCombined,
+              cutaway: isExteriorSouthOrEast,
+              castShadow: false,
+              receiveShadow: false,
+              disposeSource: true,
+            });
+          }
+          for (const sSide of [-1, 1]) {
+            addLocalBoxToParent(lockedBatcher, matParent, 0.05, 0.16, 0.016, hDir * (doorW - 0.13), 1.0, sSide * 0.048, brassMat, isExteriorSouthOrEast, false, false);
+            addLocalBoxToParent(lockedBatcher, matParent, 0.11, 0.024, 0.03, hDir * (doorW - 0.17), 1.02, sSide * 0.072, brassMat, isExteriorSouthOrEast, false, false);
+          }
+          addLocalBoxToParent(lockedBatcher, matParent, 0.12, 0.16, 0.04, hDir * (doorW - 0.13), 1.18, 0.068, lib.getColorMaterial(0xb91c1c, 0.42), isExteriorSouthOrEast, false, false);
+          return;
+        }
+
         // Three.js rotation.y = +PI/2 maps local +X -> world -Z, so west door hinges sit at ez + hDir * halfW
         // (fixing interior west doors protruding -1.08m north through exterior north walls/windows!).
         const pivot = new THREE.Group();
-        pivot.position.set(
-          ex + (isNorth ? -hDir * doorW * 0.5 : 0),
-          FLOOR_Y,
-          ez + (isNorth ? 0 : hDir * doorW * 0.5),
-        );
+        pivot.position.set(pivotX, FLOOR_Y, pivotZ);
         pivot.rotation.y = baseRotY;
 
-        // Batch static door leaf/panels/hinges/handles into 2-3 meshes per door (instead of 14!)
+        // Batch door leaf/panels/hinges/handles into 1 vertex-colored mesh per swinging door (2 for glass doors)
         const doorBatcher = new MaterialGeometryBatcher();
+        doorBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
         composeBoxMatrix(matLocal, hDir * doorW * 0.5, doorH * 0.5, 0);
         doorBatcher.appendBoxFaces({
           w: doorW - 0.02,
@@ -881,6 +924,10 @@ export function buildChunkBuildings3D(
     setObjectLayerRecursive(interiorGroup, DETAIL_RENDER_LAYER);
     root.add(interiorGroup);
 
+    const ceilingGroup = new THREE.Group();
+    ceilingGroup.visible = false;
+    ceilingGroup.layers.set(DETAIL_RENDER_LAYER);
+
     const ceilMat = new THREE.MeshStandardMaterial({
       color: 0xf6f2ea,
       map: lib.drywall.map,
@@ -895,18 +942,11 @@ export function buildChunkBuildings3D(
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(centerWorldX, ceilingY, centerWorldZ);
     ceiling.receiveShadow = false;
-    roofGroup.add(ceiling);
+    ceilingGroup.add(ceiling);
 
-    composeBoxMatrix(matLocal, centerWorldX, ceilingY - 0.02, centerWorldZ);
-    roofBatcher.appendGeometry({
-      geometry: new THREE.CylinderGeometry(0.26, 0.28, 0.04, 16),
-      material: lib.brushedMetal,
-      matrix: matLocal,
-      cutaway: false,
-      castShadow: false,
-      receiveShadow: false,
-      disposeSource: true,
-    });
+    const fixtureBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.04, 16), lib.brushedMetal);
+    fixtureBezel.position.set(centerWorldX, ceilingY - 0.02, centerWorldZ);
+    ceilingGroup.add(fixtureBezel);
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff8dc,
@@ -917,7 +957,9 @@ export function buildChunkBuildings3D(
     interiorBulbs.push(bulbMat);
     const diffuser = new THREE.Mesh(getSharedCeilingDiffuserGeo(), bulbMat);
     diffuser.position.set(centerWorldX, ceilingY - 0.04, centerWorldZ);
-    roofGroup.add(diffuser);
+    ceilingGroup.add(diffuser);
+    setObjectLayerRecursive(ceilingGroup, DETAIL_RENDER_LAYER);
+    roofGroup.add(ceilingGroup);
 
     // Replace permanent per-building PointLights with pooled anchors fed into LightingAtmosphere3D!
     let interiorLightAnchor: InteriorLightAnchor | null = null;
@@ -1012,6 +1054,7 @@ export function buildChunkBuildings3D(
       footprint: fp,
       root,
       roofGroup,
+      ceilingGroup,
       interiorGroup,
       cutawayWalls,
       fullWalls,

@@ -80,7 +80,6 @@ import {
 } from './chunkStreamPool3d';
 import {
   DETAIL_RENDER_LAYER,
-  KeyedPassMetricsTracker,
   MaxFrameDebugInfo,
   PARKED_CAR_SHADOW_DIST_SQ,
   PerfDebugInfo,
@@ -88,6 +87,7 @@ import {
   PerfRingBuffer,
   RIG_CULL_DIST_SQ,
   RollingRateCounter,
+  SceneBreakdownEntry,
   numericHashStep,
   resolveVehicleLod,
   setObjectLayerRecursive,
@@ -135,8 +135,8 @@ import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMat
 
 const MAX_SEEN_COLLISION_IDS = 128;
 const MAX_APPEARANCE_CACHE_SIZE = 256;
-const NPC_LOD1_ENTER_M = 18.0;
-const NPC_LOD2_ENTER_M = 28.0;
+const NPC_LOD1_ENTER_M = 16.0;
+const NPC_LOD2_ENTER_M = 22.0;
 
 // CachedChunk3D, disposeSingleMaterial, disposeGroup, and cardinalToHeading live in chunkStreamPool3d.ts.
 
@@ -265,7 +265,8 @@ export class ThreeWorldRenderer {
   private lastCamSig = '';
   private resizeDirty = true;
   private warmupDone = false;
-  private readonly passMetrics = new KeyedPassMetricsTracker(48);
+  private frameShadowCalls = 0;
+  private frameShadowTris = 0;
   private lastMainCalls = 0;
   private lastMirrorCalls = 0;
   private lastShadowCalls = 0;
@@ -352,6 +353,17 @@ export class ThreeWorldRenderer {
     renderer.info.autoReset = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
+    // Wrap shadowMap.render once for exact synchronous shadow pass call/tri attribution
+    if (typeof renderer.shadowMap?.render === 'function') {
+      const rawShadowRender = renderer.shadowMap.render.bind(renderer.shadowMap);
+      renderer.shadowMap.render = (...args: Parameters<typeof rawShadowRender>) => {
+        const c0 = renderer.info.render.calls;
+        const t0 = renderer.info.render.triangles;
+        rawShadowRender(...args);
+        this.frameShadowCalls += Math.max(0, renderer.info.render.calls - c0);
+        this.frameShadowTris += Math.max(0, renderer.info.render.triangles - t0);
+      };
+    }
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -812,7 +824,96 @@ export class ThreeWorldRenderer {
     this.lastFrameTimestampMs = -1;
   }
 
-  public getPerfDebugInfo(): PerfDebugInfo {
+  private computeSceneBreakdown(): SceneBreakdownEntry[] {
+    if (!this.scene) return [];
+    const buckets = new Map<
+      string,
+      { calls: number; tris: number; instMeshes: number; mats: Set<THREE.Material> }
+    >();
+    const bump = (category: string, obj: THREE.Object3D, mesh: THREE.Mesh) => {
+      void obj;
+      const geo = mesh.geometry;
+      const triPerInst = geo.index
+        ? geo.index.count / 3
+        : (geo.getAttribute('position')?.count ?? 0) / 3;
+      const count = mesh instanceof THREE.InstancedMesh ? mesh.count : 1;
+      let entry = buckets.get(category);
+      if (!entry) {
+        entry = { calls: 0, tris: 0, instMeshes: 0, mats: new Set() };
+        buckets.set(category, entry);
+      }
+      entry.calls += 1;
+      entry.tris += Math.round(triPerInst * count);
+      if (mesh instanceof THREE.InstancedMesh) entry.instMeshes += 1;
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) entry.mats.add(m);
+      } else if (mesh.material) {
+        entry.mats.add(mesh.material);
+      }
+    };
+
+    const categorize = (obj: THREE.Object3D): string => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (cur === this.carCockpitRig?.root) return 'cockpit';
+        if (cur === this.playerCarRig?.root) return 'player_car';
+        if (cur === this.horizonGroup) return 'horizon';
+        if (cur === this.roadSystem?.group) return 'roads';
+        if (cur === this.coastalOcean?.group) return 'ocean';
+        if (cur === this.lighting?.wetWeather.group || cur === this.lighting?.particles.group || cur === this.skidPool?.mesh) {
+          return 'particles_weather_skid';
+        }
+        if (cur.name === 'ChunkStaticBuildings') return 'building_static';
+        if (cur.name === 'VehicleLOD0' || cur.name === 'VehicleLOD1') {
+          return cur.parent?.userData?.modelId ? 'parked_or_traffic_car' : 'other';
+        }
+        if (cur.name === 'CharacterLOD1' || cur.name === 'CharacterLOD2') return 'npcs';
+        cur = cur.parent;
+      }
+      return 'world_other';
+    };
+
+    const walk = (node: THREE.Object3D, inheritedCat?: string) => {
+      if (!node.visible) return;
+      let cat = inheritedCat;
+      if (!cat) {
+        if (node === this.carCockpitRig?.root) cat = 'cockpit';
+        else if (node === this.playerCarRig?.root) cat = 'player_car';
+        else if (node === this.horizonGroup) cat = 'horizon';
+        else if (node === this.roadSystem?.group) cat = 'roads';
+        else if (node === this.coastalOcean?.group) cat = 'ocean';
+        else if (node === this.lighting?.wetWeather.group || node === this.lighting?.particles.group) {
+          cat = 'particles_weather_skid';
+        } else if (node.name === 'ChunkStaticBuildings') cat = 'building_static';
+        else if (node.name === 'CharacterLOD1' || node.name === 'CharacterLOD2') cat = 'npcs';
+        else if (node.userData?.propKind) cat = 'streetscape_props';
+      }
+      if (node instanceof THREE.Mesh) {
+        const resolved = cat ?? categorize(node);
+        bump(resolved, node, node);
+      }
+      for (let i = 0; i < node.children.length; i += 1) {
+        walk(node.children[i]!, cat);
+      }
+    };
+    walk(this.scene);
+    if (this.viewmodelScene) {
+      walk(this.viewmodelScene, 'viewmodel_hands');
+    }
+
+    return Array.from(buckets.entries())
+      .map(([category, v]) => ({
+        category,
+        calls: v.calls,
+        tris: v.tris,
+        instMeshes: v.instMeshes,
+        uniqueMats: v.mats.size,
+      }))
+      .sort((a, b) => b.calls - a.calls)
+      .slice(0, 15);
+  }
+
+  public getPerfDebugInfo(opts?: { breakdown?: boolean }): PerfDebugInfo {
     const info = this.renderer?.info;
     const mode = !this.mounted
       ? 'unmounted'
@@ -822,7 +923,7 @@ export class ThreeWorldRenderer {
           ? 'direct-aces-low'
           : 'direct-aces-no-bloom';
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    return {
+    const out: PerfDebugInfo = {
       calls: info?.render.calls ?? 0,
       mainCalls: this.lastMainCalls,
       mirrorCalls: this.lastMirrorCalls,
@@ -834,6 +935,7 @@ export class ThreeWorldRenderer {
       shadowUpdated: this.lastShadowUpdated,
       geometries: info?.memory.geometries ?? 0,
       textures: info?.memory.textures ?? 0,
+      programCount: info?.programs?.length ?? 0,
       shadowUpdatesPerSec: this.shadowRate.getRatePerSec(nowMs),
       renderPassesPerFrame: this.lastRenderPassesPerFrame,
       mirrorUpdatesPerSec: this.mirrorRate.getRatePerSec(nowMs),
@@ -852,6 +954,10 @@ export class ThreeWorldRenderer {
       frameMs: this.frameMsRing.getStats(),
       rendererMode: mode,
     };
+    if (opts?.breakdown === true) {
+      out.breakdown = this.computeSceneBreakdown();
+    }
+    return out;
   }
 
   private ensureMirrorTarget(): boolean {
@@ -1706,6 +1812,7 @@ export class ThreeWorldRenderer {
             cityName,
             clockText,
             hasTrafficBehind,
+            isPortrait: (this.camera.aspect || 1) < 0.85,
           },
         );
       }
@@ -2261,7 +2368,7 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Pre-compile scene shaders once after initial chunks/rigs hydrate, temporarily showing hidden effect meshes
+    // Target-matched dual-regime shader prewarm (Day 0/0 + Night N/2 inside ACTUAL composer target + mirror target)
     if (!this.warmupDone && typeof this.renderer.compile === 'function') {
       const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
       const revealTemp = (obj: THREE.Object3D | null | undefined) => {
@@ -2269,7 +2376,70 @@ export class ThreeWorldRenderer {
         savedVis.push({ obj, vis: obj.visible });
         obj.visible = true;
       };
+      const prewarmGroup = new THREE.Group();
+      const dummyTriGeo = new THREE.BufferGeometry();
+      dummyTriGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute([0, -100, 0, 0.01, -100, 0, 0, -99.99, 0], 3),
+      );
+      dummyTriGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+      dummyTriGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+      dummyTriGeo.setAttribute('uv1', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+      dummyTriGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+      const addPrewarmMat = (mat: THREE.Material | null | undefined, instanced = false) => {
+        if (!mat) return;
+        if (instanced) {
+          const im = new THREE.InstancedMesh(dummyTriGeo, mat, 1);
+          im.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
+          im.frustumCulled = false;
+          prewarmGroup.add(im);
+        } else {
+          const m = new THREE.Mesh(dummyTriGeo, mat);
+          m.frustumCulled = false;
+          prewarmGroup.add(m);
+        }
+      };
+      const prevRT = this.renderer.getRenderTarget();
+      let restoreDayNight: (() => void) | null = null;
       try {
+        if (this.matLib) {
+          addPrewarmMat(this.matLib.untexturedVertexColor);
+          addPrewarmMat(this.matLib.grass);
+          addPrewarmMat(this.matLib.gravelShoulder);
+          addPrewarmMat(this.matLib.water);
+          addPrewarmMat(this.matLib.foliageOpaque, true);
+          addPrewarmMat(this.matLib.foliageBlossom, true);
+          addPrewarmMat(this.matLib.barkOak, true);
+          addPrewarmMat(this.matLib.barkBirch, true);
+          addPrewarmMat(this.matLib.streetLightBulb);
+          addPrewarmMat(this.matLib.streetLightSpill, true);
+          addPrewarmMat(this.matLib.busStopGlass);
+          addPrewarmMat(this.matLib.glassArchitectural);
+          addPrewarmMat(this.matLib.brushedMetal);
+          addPrewarmMat(this.matLib.ironDark);
+          addPrewarmMat(this.matLib.darkTrim);
+          addPrewarmMat(this.matLib.stoneTrim);
+          addPrewarmMat(this.matLib.woodTrim);
+          addPrewarmMat(this.matLib.drywall);
+          addPrewarmMat(this.matLib.getTrafficSignMaterial(true), true);
+          addPrewarmMat(this.matLib.getBusStopSignMaterial());
+          addPrewarmMat(this.matLib.getAtmScreenMaterial());
+          addPrewarmMat(this.matLib.getVendingFrontMaterial());
+          addPrewarmMat(this.matLib.getFuelPumpScreenMaterial());
+        }
+        if (this.vehicleAssets) {
+          addPrewarmMat(this.vehicleAssets.glassMat);
+          addPrewarmMat(this.vehicleAssets.chromeMat);
+          addPrewarmMat(this.vehicleAssets.lod1DarkMat);
+          addPrewarmMat(this.vehicleAssets.lod1LightsMat);
+          addPrewarmMat(this.vehicleAssets.tireMat);
+          addPrewarmMat(this.vehicleAssets.cargoMat);
+        }
+        if (this.charAssets) {
+          addPrewarmMat(this.charAssets.lod2BodyMat);
+        }
+        this.scene.add(prewarmGroup);
+
         if (this.playerCarRig) {
           revealTemp(this.playerCarRig.scuffLeftMesh);
           revealTemp(this.playerCarRig.scuffRightMesh);
@@ -2287,6 +2457,9 @@ export class ThreeWorldRenderer {
           this.lighting.wetWeather.group.traverse((child) => {
             if (!child.visible) revealTemp(child);
           });
+          this.lighting.particles.group.traverse((child) => {
+            if (!child.visible) revealTemp(child);
+          });
         }
         for (const s of this.allStreetscapesScratch) {
           for (const m of s.streetLightSpillMeshes) revealTemp(m);
@@ -2294,11 +2467,36 @@ export class ThreeWorldRenderer {
         for (const b of this.allBuildingsScratch) {
           for (const m of b.sconceSpillMeshes) revealTemp(m);
           revealTemp(b.interiorLightSpillMesh);
+          revealTemp(b.interiorGroup);
         }
+
+        const composerTarget = this.postProcessing?.getComposerTarget() ?? null;
+        this.renderer.setRenderTarget(composerTarget);
+
+        // Compile Regime A: Daytime clear (0 Point / 0 Spot)
+        restoreDayNight = this.lighting?.setPrewarmLightingRegime(false) ?? null;
         this.renderer.compile(this.scene, this.camera);
+        restoreDayNight?.();
+        restoreDayNight = null;
+
+        // Compile Regime B: Night/Rain/Storm/LitInterior/Headlights (N Point / 2 Spot)
+        restoreDayNight = this.lighting?.setPrewarmLightingRegime(true) ?? null;
+        this.renderer.compile(this.scene, this.camera);
+        restoreDayNight?.();
+        restoreDayNight = null;
+
+        // Prewarm rear-view mirror target shader set if medium/high
+        if (this.graphicsQuality !== 'low' && this.ensureMirrorTarget() && this.mirrorState.rt && this.mirrorState.cam) {
+          this.renderer.setRenderTarget(this.mirrorState.rt);
+          this.renderer.compile(this.scene, this.mirrorState.cam);
+        }
       } catch {
         // Ignore headless/stub renderer compile failures
       } finally {
+        restoreDayNight?.();
+        this.renderer.setRenderTarget(prevRT);
+        this.scene.remove(prewarmGroup);
+        dummyTriGeo.dispose();
         for (let i = savedVis.length - 1; i >= 0; i -= 1) {
           const entry = savedVis[i]!;
           entry.obj.visible = entry.vis;
@@ -2342,6 +2540,7 @@ export class ThreeWorldRenderer {
           carCockpitRig: this.carCockpitRig,
           chunkCache: this.chunkCache,
           trafficRigs: this.trafficRigs,
+          npcRigs: this.npcRigs,
         });
         mirrorUpdated = res.updated;
         mirrorCalls = res.mirrorCalls;
@@ -2372,6 +2571,8 @@ export class ThreeWorldRenderer {
     const mainT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const beforeMainCalls = this.renderer.info.render.calls;
     const beforeMainTris = this.renderer.info.render.triangles;
+    this.frameShadowCalls = 0;
+    this.frameShadowTris = 0;
     if (this.postProcessing) {
       this.postProcessing.render(hasFpHands);
     } else if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
@@ -2388,12 +2589,12 @@ export class ThreeWorldRenderer {
     this.phaseTimings.mainRenderMs = Number(mainRenderMs.toFixed(2));
     const mainAndShadowCalls = Math.max(0, this.renderer.info.render.calls - beforeMainCalls);
     const mainAndShadowTris = Math.max(0, this.renderer.info.render.triangles - beforeMainTris);
-    const passKey = KeyedPassMetricsTracker.buildKey(effectiveMode, visibleChunks, this.camera.rotation.y);
-    const passRes = this.passMetrics.record(passKey, shadowUpdated, mainAndShadowCalls, mainAndShadowTris);
-    this.lastMainCalls = passRes.mainCalls;
-    this.lastShadowCalls = passRes.shadowCalls;
-    this.lastMainTris = passRes.mainTris;
-    this.lastShadowTris = passRes.shadowTris;
+    const shadowCalls = this.frameShadowCalls;
+    const shadowTris = this.frameShadowTris;
+    this.lastMainCalls = Math.max(0, mainAndShadowCalls - shadowCalls);
+    this.lastShadowCalls = shadowCalls;
+    this.lastMainTris = Math.max(0, mainAndShadowTris - shadowTris);
+    this.lastShadowTris = shadowTris;
     this.lastShadowUpdated = shadowUpdated;
     this.prevFrameTexCount = prevTex;
     this.prevFrameGeomCount = prevGeom;
@@ -2497,7 +2698,8 @@ export class ThreeWorldRenderer {
     this.camera = null;
     this.npcAppearanceCache.clear();
     this.frameMsRing.clear();
-    this.passMetrics.clear();
+    this.frameShadowCalls = 0;
+    this.frameShadowTris = 0;
     this.maxFrameInfo = null;
     this.prevFrameRecorded = false;
     this.shadowRate.clear();

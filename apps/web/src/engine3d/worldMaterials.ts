@@ -95,6 +95,18 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   getPosScreenTexture: () => THREE.CanvasTexture;
   getRugTexture: (baseHex?: number, accentHex?: number) => THREE.CanvasTexture;
 
+  // Shared vertex-color batching material for solid untextured matte trims/props
+  untexturedVertexColor: THREE.MeshStandardMaterial;
+  // Shared dynamic streetscape materials (eliminates per-chunk duplicate allocations)
+  streetLightBulb: THREE.MeshStandardMaterial;
+  streetLightSpill: THREE.MeshBasicMaterial;
+  busStopGlass: THREE.MeshStandardMaterial;
+  getTrafficSignMaterial: (isStop: boolean) => THREE.MeshStandardMaterial;
+  getBusStopSignMaterial: () => THREE.MeshStandardMaterial;
+  getAtmScreenMaterial: () => THREE.MeshStandardMaterial;
+  getVendingFrontMaterial: () => THREE.MeshStandardMaterial;
+  getFuelPumpScreenMaterial: () => THREE.MeshStandardMaterial;
+
   // GPU wind sway time uniform (frozen when paused)
   windTimeUniform: { value: number };
   setWindTime: (simTime: number) => void;
@@ -106,8 +118,11 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
 const MAX_SIGN_CACHE = 96;
 
 function attachMacroGroundVariation(mat: THREE.MeshStandardMaterial, strength = 0.095): void {
-  mat.customProgramCacheKey = () => `precious-macro-ground-v1-${strength.toFixed(3)}`;
+  const macroStrengthUniform = { value: strength };
+  mat.userData.macroStrengthUniform = macroStrengthUniform;
+  mat.customProgramCacheKey = () => 'precious-macro-ground-v2';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMacroStrength = macroStrengthUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -127,6 +142,7 @@ vPreciousWorldPos = (modelMatrix * preciousWp).xyz;`,
       .replace(
         '#include <common>',
         `#include <common>
+uniform float uMacroStrength;
 varying vec3 vPreciousWorldPos;
 float preciousMacroWave(vec2 p) {
   float a = sin(p.x * 0.043 + p.y * 0.029) * cos(p.x * 0.021 - p.y * 0.051);
@@ -138,7 +154,7 @@ float preciousMacroWave(vec2 p) {
         '#include <map_fragment>',
         `#include <map_fragment>
 float pMacro = preciousMacroWave(vPreciousWorldPos.xz);
-float pShift = 1.0 + pMacro * ${strength.toFixed(4)};
+float pShift = 1.0 + pMacro * uMacroStrength;
 diffuseColor.rgb *= vec3(pShift * (1.0 + pMacro * 0.02), pShift, pShift * (1.0 - pMacro * 0.015));`,
       );
   };
@@ -149,14 +165,18 @@ function attachFoliageWindSway(
   windTimeUniform: { value: number },
   swayAmp = 0.11,
 ): void {
-  mat.customProgramCacheKey = () => `precious-wind-sway-v1-${swayAmp.toFixed(3)}`;
+  const swayAmpUniform = { value: swayAmp };
+  mat.userData.swayAmpUniform = swayAmpUniform;
+  mat.customProgramCacheKey = () => 'precious-wind-sway-v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windTimeUniform;
+    shader.uniforms.uSwayAmp = swayAmpUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-uniform float uWindTime;`,
+uniform float uWindTime;
+uniform float uSwayAmp;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -168,8 +188,8 @@ vec4 instOrigin = vec4(0.0, 0.0, 0.0, 1.0);
 vec4 wOrigin = modelMatrix * instOrigin;
 float swayWeight = clamp((transformed.y - 0.15) * 0.35, 0.0, 1.35);
 float wPhase = uWindTime * 1.35 + wOrigin.x * 0.21 + wOrigin.z * 0.17;
-transformed.x += sin(wPhase) * swayWeight * ${swayAmp.toFixed(4)};
-transformed.z += cos(wPhase * 0.78 + 0.9) * swayWeight * ${(swayAmp * 0.72).toFixed(4)};`,
+transformed.x += sin(wPhase) * swayWeight * uSwayAmp;
+transformed.z += cos(wPhase * 0.78 + 0.9) * swayWeight * (uSwayAmp * 0.72);`,
       );
   };
 }
@@ -208,6 +228,7 @@ function makeStandardFromSet(
   }
   const mat = new THREE.MeshStandardMaterial(params);
   mat.userData.shared = true;
+  mat.userData.noVertexColorBatch = true;
   return mat;
 }
 
@@ -587,6 +608,85 @@ export function createWorldMaterialLibrary3D(
     return mat;
   };
 
+  const untexturedVertexColor = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.05,
+    }),
+  );
+  untexturedVertexColor.envMapIntensity = 0.42;
+
+  const streetLightBulb = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfde2a8,
+      emissive: 0xffaa44,
+      emissiveIntensity: 0.1,
+      roughness: 0.32,
+    }),
+  );
+
+  const makeSharedStreetSpillTex = (): THREE.Texture => {
+    if (!hasDom) {
+      const dt = new THREE.DataTexture(new Uint8Array([255, 210, 138, 120]), 1, 1);
+      dt.needsUpdate = true;
+      dt.userData.shared = true;
+      textures.push(dt);
+      return dt;
+    }
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g.addColorStop(0, 'rgba(255,210,138,0.55)');
+    g.addColorStop(0.38, 'rgba(255,196,118,0.26)');
+    g.addColorStop(0.75, 'rgba(255,172,92,0.08)');
+    g.addColorStop(1, 'rgba(255,172,92,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    return trackTex(new THREE.CanvasTexture(c));
+  };
+  const sharedSpillTex = makeSharedStreetSpillTex();
+  if (sharedSpillTex instanceof THREE.CanvasTexture) {
+    sharedSpillTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const streetLightSpill = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: sharedSpillTex,
+      color: 0xffd28a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    }),
+  );
+
+  const busStopGlass = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc2e2f8,
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.08,
+      metalness: 0.2,
+    }),
+  );
+
+  const sharedStreetMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const getCachedStreetMat = (
+    key: string,
+    factory: () => THREE.MeshStandardMaterial,
+  ): THREE.MeshStandardMaterial => {
+    const existing = sharedStreetMatCache.get(key);
+    if (existing) return existing;
+    const mat = trackMat(factory());
+    sharedStreetMatCache.set(key, mat);
+    return mat;
+  };
+
   // Calibrate IBL fill so matte ground stays rich while metal/glass/wet surfaces gleam
   for (const m of [grass, grassVerge, park, forest, gravel, gravelShoulder, barkOak, barkBirch, foliageOpaque, foliageBlossom, drywall, woodTrim, cedarTimber, stoneTrim, terracottaPot, concreteDark, alpineStoneBase, brickBase, floorCarpet, floorConcrete, floorWood, floorParquet]) {
     m.envMapIntensity = 0.36;
@@ -750,6 +850,63 @@ export function createWorldMaterialLibrary3D(
     getPosScreenTexture: () => getSignTexture('pos_screen', () => makePosScreenTexture()),
     getRugTexture: (baseHex = 0x8c3b32, accentHex = 0xe7d2a8) =>
       getSignTexture(`rug:${baseHex}:${accentHex}`, () => makeRugTexture(baseHex, accentHex)),
+    untexturedVertexColor,
+    streetLightBulb,
+    streetLightSpill,
+    busStopGlass,
+    getTrafficSignMaterial: (isStop: boolean) =>
+      getCachedStreetMat(`traffic:${isStop ? 'stop' : 'warn'}`, () =>
+        new THREE.MeshStandardMaterial({
+          map: getSignTexture(`traffic:${isStop ? 'stop' : 'warn'}`, () => makeTrafficSignTexture(isStop)),
+          transparent: true,
+          alphaTest: 0.25,
+          roughness: 0.35,
+        }),
+      ),
+    getBusStopSignMaterial: () =>
+      getCachedStreetMat('bus_stop', () => {
+        const busTex = getSignTexture('bus_stop', () => makeBusStopSignTexture());
+        return new THREE.MeshStandardMaterial({
+          map: busTex,
+          emissive: 0xffffff,
+          emissiveMap: busTex,
+          emissiveIntensity: 0.12,
+          roughness: 0.35,
+        });
+      }),
+    getAtmScreenMaterial: () =>
+      getCachedStreetMat('atm_screen', () => {
+        const scrTex = getSignTexture('atm_screen', () => makeAtmScreenTexture());
+        return new THREE.MeshStandardMaterial({
+          map: scrTex,
+          emissive: 0xffffff,
+          emissiveMap: scrTex,
+          emissiveIntensity: 0.14,
+          roughness: 0.18,
+        });
+      }),
+    getVendingFrontMaterial: () =>
+      getCachedStreetMat('vending_front', () => {
+        const vfTex = getSignTexture('vending_front', () => makeVendingFrontTexture());
+        return new THREE.MeshStandardMaterial({
+          map: vfTex,
+          emissive: 0xffffff,
+          emissiveMap: vfTex,
+          emissiveIntensity: 0.14,
+          roughness: 0.16,
+        });
+      }),
+    getFuelPumpScreenMaterial: () =>
+      getCachedStreetMat('fuel_pump', () => {
+        const scrTex = getSignTexture('fuel_pump', () => makeFuelPumpScreenTexture());
+        return new THREE.MeshStandardMaterial({
+          map: scrTex,
+          emissive: 0xffffff,
+          emissiveMap: scrTex,
+          emissiveIntensity: 0.14,
+          roughness: 0.2,
+        });
+      }),
     dispose() {
       const disposed = new Set<THREE.Texture>();
       const killTex = (t: THREE.Texture | undefined) => {

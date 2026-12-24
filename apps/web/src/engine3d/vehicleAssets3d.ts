@@ -1768,22 +1768,25 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     proto.taxiChecker = mergeNormalized([sL, sR]);
   }
 
-  // Build cached LOD1 merged-geometry proxy (5-6 draw calls preserving exact silhouette, colors & rims)
-  const cloneAt = (
-    src: THREE.BufferGeometry,
-    tx = 0,
-    ty = 0,
-    tz = 0,
-    rotY = 0,
+  // Build genuine low-poly LOD1 proxy (~650-850 tris vs ~8,400 LOD0 tris, 5-6 draw calls)
+  const makeBoxAt = (
+    w: number,
+    h: number,
+    d: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    rotZ = 0,
   ): THREE.BufferGeometry => {
-    const g = src.index ? src.toNonIndexed() : src.clone();
-    if (!g.getAttribute('normal')) g.computeVertexNormals();
-    if (!g.getAttribute('uv')) {
-      const cnt = g.getAttribute('position').count;
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-    }
-    if (rotY !== 0) g.rotateY(rotY);
-    if (tx !== 0 || ty !== 0 || tz !== 0) g.translate(tx, ty, tz);
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rotZ !== 0) g.rotateZ(rotZ);
+    g.translate(tx, ty, tz);
+    return g;
+  };
+  const makeExtrudedLow = (pts: THREE.Vector2[], depth: number): THREE.BufferGeometry => {
+    const sh = new THREE.Shape(pts);
+    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 1 });
+    g.translate(0, 0, -depth * 0.5);
     return g;
   };
   const mergeColoredLights = (
@@ -1847,56 +1850,100 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
   const rBumpY = isTruck ? 0.56 : spec.rideHeight + 0.15;
   const mirrorX = spec.windshieldBotX - (isTruck ? 0.14 : 0.24);
   const mirrorY = isTruck ? spec.beltY + 0.04 : spec.beltY - 0.035;
-  const mirrorZ = halfW - 0.04;
+  const mirrorZ = halfW - 0.02;
 
-  const bodyParts: THREE.BufferGeometry[] = [
-    cloneAt(lowerShell),
-    cloneAt(hoodGeo, hoodPivotPos.x, hoodPivotPos.y, hoodPivotPos.z),
-    cloneAt(roofPillars),
+  // Low-poly extruded side profile preserving authentic sedan / hatch / pickup / van / truck silhouette
+  const lowerPts: THREE.Vector2[] = [
+    new THREE.Vector2(-halfL + 0.04, spec.rideHeight),
+    new THREE.Vector2(halfL - 0.04, spec.rideHeight),
+    new THREE.Vector2(halfL, spec.rideHeight + 0.18),
+    new THREE.Vector2(halfL - 0.06, spec.noseY),
+    new THREE.Vector2(spec.windshieldBotX, spec.beltY),
+    new THREE.Vector2(-halfL + 0.06, spec.beltY),
+    new THREE.Vector2(-halfL, spec.beltY - 0.12),
   ];
-  if (trunkGeo && trunkPivotPos) {
-    bodyParts.push(cloneAt(trunkGeo, trunkPivotPos.x, trunkPivotPos.y, trunkPivotPos.z));
-  }
+  const bodyParts: THREE.BufferGeometry[] = [
+    makeExtrudedLow(lowerPts, spec.width - 0.04),
+  ];
+  const cabPts: THREE.Vector2[] = [
+    new THREE.Vector2(spec.rearGlassBotX, spec.beltY - 0.02),
+    new THREE.Vector2(spec.windshieldBotX, spec.beltY - 0.02),
+    new THREE.Vector2(spec.windshieldTopX, spec.roofY),
+    new THREE.Vector2(spec.rearGlassTopX, spec.roofY),
+  ];
+  const cabWidth = spec.width - spec.tumblehome * 2.1;
+  bodyParts.push(makeExtrudedLow(cabPts, cabWidth));
+
+  // Low-poly glass wrap strip slightly recessed outside greenhouse cabin edges
+  const glassParts: THREE.BufferGeometry[] = [
+    makeExtrudedLow(
+      [
+        new THREE.Vector2(spec.rearGlassBotX + 0.05, spec.beltY + 0.03),
+        new THREE.Vector2(spec.windshieldBotX - 0.05, spec.beltY + 0.03),
+        new THREE.Vector2(spec.windshieldTopX - 0.04, spec.roofY - 0.06),
+        new THREE.Vector2(spec.rearGlassTopX + 0.04, spec.roofY - 0.06),
+      ],
+      cabWidth + 0.03,
+    ),
+  ];
+
+  // Low-poly dark chassis, bumpers, mirrors, and 10-sided tires
   const darkParts: THREE.BufferGeometry[] = [
-    cloneAt(interior),
-    cloneAt(trim),
-    cloneAt(leftMirror, mirrorX, mirrorY, -mirrorZ),
-    cloneAt(rightMirror, mirrorX, mirrorY, mirrorZ),
+    makeBoxAt(spec.len - 0.28, 0.14, spec.width - 0.36, 0, spec.rideHeight + 0.02, 0),
+    makeBoxAt(0.14, 0.1, 0.18, mirrorX, mirrorY, -mirrorZ),
+    makeBoxAt(0.14, 0.1, 0.18, mirrorX, mirrorY, mirrorZ),
   ];
   if (isPassenger) {
-    bodyParts.push(cloneAt(frontBumper, halfL, fBumpY, 0));
-    bodyParts.push(cloneAt(rearBumper, -halfL, rBumpY, 0));
+    bodyParts.push(makeBoxAt(0.18, 0.24, spec.width - 0.08, halfL - 0.02, fBumpY, 0));
+    bodyParts.push(makeBoxAt(0.18, 0.24, spec.width - 0.08, -halfL + 0.02, rBumpY, 0));
   } else {
-    darkParts.push(cloneAt(frontBumper, halfL, fBumpY, 0));
-    darkParts.push(cloneAt(rearBumper, -halfL, rBumpY, 0));
+    darkParts.push(makeBoxAt(0.2, 0.26, spec.width - 0.06, halfL - 0.02, fBumpY, 0));
+    darkParts.push(makeBoxAt(0.2, 0.26, spec.width - 0.06, -halfL + 0.02, rBumpY, 0));
   }
-  const chromeParts: THREE.BufferGeometry[] = [cloneAt(chrome)];
+  const chromeParts: THREE.BufferGeometry[] = [
+    makeBoxAt(0.06, 0.22, spec.width * 0.44, halfL - 0.01, spec.rideHeight + 0.34, 0),
+  ];
+  if (spec.hasRollBar) {
+    chromeParts.push(makeBoxAt(0.08, 0.08, spec.width - 0.4, -0.56, spec.roofY - 0.06, 0));
+    for (const s of [-1, 1]) {
+      chromeParts.push(makeBoxAt(0.08, spec.roofY - spec.beltY + 0.04, 0.08, -0.56, (spec.roofY + spec.beltY) * 0.5 - 0.04, s * (halfW - 0.22)));
+    }
+  }
+
+  const lowTireGeo = new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, spec.tireWidth, 10);
+  lowTireGeo.rotateX(Math.PI / 2);
+  const lowRimGeo = new THREE.CylinderGeometry(spec.wheelRadius * 0.58, spec.wheelRadius * 0.58, spec.tireWidth + 0.02, 8);
+  lowRimGeo.rotateX(Math.PI / 2);
   for (const wp of wheelPositions) {
-    darkParts.push(cloneAt(tireGeo, wp.x, wp.y, wp.z));
-    chromeParts.push(cloneAt(rimGeo, wp.x, wp.y, wp.z, wp.isLeft ? Math.PI : 0));
-    chromeParts.push(cloneAt(brakeDiscGeo, wp.x, wp.y, wp.z));
+    const t = lowTireGeo.clone();
+    t.translate(wp.x, wp.y, wp.z);
+    darkParts.push(t);
+    const r = lowRimGeo.clone();
+    r.translate(wp.x, wp.y, wp.z);
+    chromeParts.push(r);
   }
-  if (proto.cargoTrim) chromeParts.push(cloneAt(proto.cargoTrim));
-  if (proto.cargoShutter) chromeParts.push(cloneAt(proto.cargoShutter));
+  lowTireGeo.dispose();
+  lowRimGeo.dispose();
+
+  if (spec.bodyStyle === 'pickup') {
+    darkParts.push(makeBoxAt(1.88, 0.06, spec.width - 0.32, -1.3, spec.beltY - 0.06, 0));
+  }
 
   const lightParts: Array<{ geo: THREE.BufferGeometry; hex: number }> = [
-    { geo: headlightLeft, hex: 0xf1f5f9 },
-    { geo: headlightRight, hex: 0xf1f5f9 },
-    { geo: taillightLeft, hex: 0x8a0c12 },
-    { geo: taillightRight, hex: 0x8a0c12 },
-    { geo: turnSignalFrontLeft, hex: 0xd97706 },
-    { geo: turnSignalFrontRight, hex: 0xd97706 },
-    { geo: turnSignalRearLeft, hex: 0xd97706 },
-    { geo: turnSignalRearRight, hex: 0xd97706 },
-    { geo: reverseLeft, hex: 0xd1d5db },
-    { geo: reverseRight, hex: 0xd1d5db },
+    { geo: makeBoxAt(0.08, 0.14, 0.36, halfL - 0.02, spec.noseY - 0.12, -(halfW - 0.3)), hex: 0xf1f5f9 },
+    { geo: makeBoxAt(0.08, 0.14, 0.36, halfL - 0.02, spec.noseY - 0.12, halfW - 0.3), hex: 0xf1f5f9 },
+    { geo: makeBoxAt(0.08, 0.16, 0.38, -halfL + 0.02, spec.beltY - 0.18, -(halfW - 0.28)), hex: 0x8a0c12 },
+    { geo: makeBoxAt(0.08, 0.16, 0.38, -halfL + 0.02, spec.beltY - 0.18, halfW - 0.28), hex: 0x8a0c12 },
   ];
-  if (proto.taxiSignBox) {
-    lightParts.push({ geo: proto.taxiSignBox, hex: 0xfbbf24 });
+  if (spec.hasTaxiSign) {
+    lightParts.push({ geo: makeBoxAt(0.24, 0.14, 0.42, -0.35, spec.roofY + 0.07, 0), hex: 0xfbbf24 });
   }
-  if (proto.cargoReflectors) {
-    lightParts.push({ geo: proto.cargoReflectors, hex: 0xf59e0b });
-  }
+  const lowLightsMerged = mergeColoredLights(lightParts);
+  for (const lp of lightParts) lp.geo.dispose();
+
+  const cargoLow = isTruck
+    ? makeBoxAt(3.38, 1.98, spec.width - 0.06, -1.04, 1.72, 0)
+    : undefined;
 
   proto.lod1.bodyPaint.dispose();
   proto.lod1.glass.dispose();
@@ -1905,11 +1952,11 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
   proto.lod1.lights.dispose();
   proto.lod1 = {
     bodyPaint: mergeNormalized(bodyParts),
-    glass: mergeNormalized([cloneAt(glassSideRear), cloneAt(windshieldGlass)]),
+    glass: mergeNormalized(glassParts),
     dark: mergeNormalized(darkParts),
     chrome: mergeNormalized(chromeParts),
-    lights: mergeColoredLights(lightParts),
-    ...(proto.cargoBox ? { cargo: proto.cargoBox } : {}),
+    lights: lowLightsMerged,
+    ...(cargoLow ? { cargo: cargoLow } : {}),
   };
 
   // Tag every geometry in prototype (including LOD1 merged buffers) as shared
@@ -1993,10 +2040,10 @@ export class VehicleAssetLibrary3D {
 
     this.chromeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xcbd5e1,
-        roughness: 0.34,
-        metalness: 0.72,
-        envMapIntensity: 0.58,
+        color: 0x94a3b8,
+        roughness: 0.56,
+        metalness: 0.58,
+        envMapIntensity: 0.42,
       }),
     );
 
@@ -2017,11 +2064,11 @@ export class VehicleAssetLibrary3D {
         emissiveIntensity: 0.02,
         roughness: 0.28,
         metalness: 0.14,
-        clearcoat: 0.35,
-        clearcoatRoughness: 0.38,
+        clearcoat: 0.20,
+        clearcoatRoughness: 0.52,
         envMapIntensity: 0.58,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.36,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
