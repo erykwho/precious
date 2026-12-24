@@ -63,6 +63,7 @@ import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { OnboardingCard } from './ui/OnboardingCard';
 import { VirtualJoystick } from './ui/VirtualJoystick';
+import { IconSwords, MilestoneIcon } from './ui/icons';
 
 const CareerHubModal = lazy(() =>
   import('./ui/CareerHubModal').then((m) => ({ default: m.CareerHubModal })),
@@ -606,6 +607,7 @@ export function App() {
       initialCamPrefs,
       graphicsQualityRef.current,
     );
+    renderer.setMenuShowcaseMode(menuOpenRef.current);
     rendererRef.current = renderer;
 
     const init = async () => {
@@ -1323,6 +1325,10 @@ export function App() {
   anyModalOpenRef.current = anyModalOpen;
   menuOpenRef.current = menuOpen;
 
+  useEffect(() => {
+    rendererRef.current?.setMenuShowcaseMode(menuOpen);
+  }, [menuOpen]);
+
   // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
   useEffect(() => {
     const onEscapeKey = (e: KeyboardEvent) => {
@@ -1692,7 +1698,7 @@ export function App() {
               setSnapshot(engine.getSnapshot());
             }}
           >
-            ⚔️
+            <IconSwords size={22} />
           </button>
         )}
 
@@ -1731,7 +1737,7 @@ export function App() {
           aria-label={`Marco alcançado: ${milestoneToast.title}. Abrir Marcos de Vida`}
         >
           <span className="milestone-toast-icon" aria-hidden="true">
-            {milestoneToast.icon}
+            <MilestoneIcon id={milestoneToast.id} size={18} />
           </span>
           <span className="milestone-toast-text">
             <span className="milestone-toast-label">Marco Alcançado</span>

@@ -1,6 +1,18 @@
 import { type CarState, type VehicleControlInput, deriveCarGearLabel } from '@precious/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CameraMode } from '../engine3d/types';
+import {
+  IconAlertTriangle,
+  IconArrowDown,
+  IconArrowLeft,
+  IconArrowRight,
+  IconArrowUp,
+  IconFuel,
+  IconHeadlight,
+  IconHorn,
+  IconSeatbelt,
+  IconWrench,
+} from './icons';
 
 export interface DrivingControlsProps {
   car: CarState;
@@ -135,7 +147,8 @@ export function DrivingControls({
           onClick={() => onToggleSeatbelt?.()}
           title="Cinto de segurança (B)"
         >
-          {car.seatbeltFastened ? '🔒 Cinto [B]' : '⚠ Cinto [B]'}
+          {car.seatbeltFastened ? <IconSeatbelt size={14} /> : <IconAlertTriangle size={14} />}
+          <span>Cinto [B]</span>
         </button>
         <button
           type="button"
@@ -143,7 +156,8 @@ export function DrivingControls({
           onClick={onToggleHeadlights}
           title="Faróis (L)"
         >
-          💡 [L]
+          <IconHeadlight size={14} />
+          <span>[L]</span>
         </button>
         <button
           type="button"
@@ -151,11 +165,18 @@ export function DrivingControls({
           onClick={onHonkHorn}
           title="Buzina (H)"
         >
-          📣 [H]
+          <IconHorn size={14} />
+          <span>[H]</span>
         </button>
         <div className="dt-sep" />
-        <span className={`dt-stat ${fuelPct <= 20 ? 'warn' : ''}`}>⛽ {fuelPct}%</span>
-        <span className={`dt-stat ${hpPct <= 35 ? 'warn' : ''}`}>🔧 {hpPct}%</span>
+        <span className={`dt-stat ${fuelPct <= 20 ? 'warn' : ''}`}>
+          <IconFuel size={14} />
+          <span>{fuelPct}%</span>
+        </span>
+        <span className={`dt-stat ${hpPct <= 35 ? 'warn' : ''}`}>
+          <IconWrench size={14} />
+          <span>{hpPct}%</span>
+        </span>
       </div>
     );
   }
@@ -177,7 +198,7 @@ export function DrivingControls({
           onPointerCancel={handlePointerEnd}
           onLostPointerCapture={handlePointerEnd}
         >
-          ◀
+          <IconArrowLeft size={22} />
         </button>
         <button
           type="button"
@@ -188,7 +209,7 @@ export function DrivingControls({
           onPointerCancel={handlePointerEnd}
           onLostPointerCapture={handlePointerEnd}
         >
-          ▶
+          <IconArrowRight size={22} />
         </button>
       </div>
 
@@ -225,7 +246,11 @@ export function DrivingControls({
                 }
               }}
             >
-              {car.seatbeltFastened ? '🔒' : '⚠'}
+              {car.seatbeltFastened ? (
+                <IconSeatbelt size={19} />
+              ) : (
+                <IconAlertTriangle size={19} />
+              )}
             </button>
           )}
           <button
@@ -246,7 +271,7 @@ export function DrivingControls({
               }
             }}
           >
-            💡
+            <IconHeadlight size={19} />
           </button>
           <button
             type="button"
@@ -265,7 +290,7 @@ export function DrivingControls({
               }
             }}
           >
-            📣
+            <IconHorn size={19} />
           </button>
         </div>
         <div className="driving-pedal-row">
@@ -291,7 +316,7 @@ export function DrivingControls({
             onPointerCancel={handlePointerEnd}
             onLostPointerCapture={handlePointerEnd}
           >
-            ▼
+            <IconArrowDown size={22} />
           </button>
           <button
             type="button"
@@ -304,7 +329,7 @@ export function DrivingControls({
             onPointerCancel={handlePointerEnd}
             onLostPointerCapture={handlePointerEnd}
           >
-            ▲
+            <IconArrowUp size={24} />
           </button>
         </div>
       </div>

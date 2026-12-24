@@ -14,6 +14,39 @@ import { CharacterPortrait } from './CharacterPortrait';
 import { MiniMap } from './MiniMap';
 import type { PortraitMood } from './portraitRenderer';
 import type { CameraMode } from '../engine3d/types';
+import {
+  IconAlertTriangle,
+  IconBackpack,
+  IconBandage,
+  IconBolt,
+  IconBriefcase,
+  IconCamera1P,
+  IconCamera3P,
+  IconCameraIso,
+  IconCar,
+  IconCloud,
+  IconCrosshair,
+  IconDroplet,
+  IconFastForward,
+  IconFuel,
+  IconHeadlight,
+  IconHeart,
+  IconMap,
+  IconMinus,
+  IconPackage,
+  IconPause,
+  IconPlus,
+  IconRain,
+  IconSettings,
+  IconSiren,
+  IconStorm,
+  IconSun,
+  IconThermometer,
+  IconUtensils,
+  IconWrench,
+  IconX,
+} from './icons';
+import type { ReactNode } from 'react';
 
 interface HudProps {
   snapshot: GameSnapshot;
@@ -89,17 +122,17 @@ const ACTION_LABEL_MAP: Record<string, string> = {
   fridge: 'Lanchando · ',
 };
 
-const WEATHER_BADGE_MAP: Record<WeatherKind, { icon: string; label: string }> = {
-  clear: { icon: '☀', label: 'Ensolarado' },
-  overcast: { icon: '☁', label: 'Nublado' },
-  rain: { icon: '🌧', label: 'Chuva' },
-  storm: { icon: '⛈', label: 'Tempestade' },
+const WEATHER_BADGE_MAP: Record<WeatherKind, { icon: ReactNode; label: string }> = {
+  clear: { icon: <IconSun size={14} />, label: 'Ensolarado' },
+  overcast: { icon: <IconCloud size={14} />, label: 'Nublado' },
+  rain: { icon: <IconRain size={14} />, label: 'Chuva' },
+  storm: { icon: <IconStorm size={14} />, label: 'Tempestade' },
 };
 
 interface StatusMoodleSpec {
   id: 'health' | 'energy' | 'hunger';
   label: string;
-  icon: string;
+  icon: ReactNode;
   value: number;
 }
 
@@ -201,9 +234,9 @@ export function Hud({
     : undefined;
 
   const allStatuses: StatusMoodleSpec[] = [
-    { id: 'health', label: 'Saúde', icon: '♥', value: player.needs.health },
-    { id: 'energy', label: 'Energia', icon: '⚡', value: player.needs.energy },
-    { id: 'hunger', label: 'Fome', icon: '🍽', value: player.needs.hunger },
+    { id: 'health', label: 'Saúde', icon: <IconHeart size={13} />, value: player.needs.health },
+    { id: 'energy', label: 'Energia', icon: <IconBolt size={13} />, value: player.needs.energy },
+    { id: 'hunger', label: 'Fome', icon: <IconUtensils size={13} />, value: player.needs.hunger },
   ];
 
   // Show only statuses in attention (<= 50%) or critical (<= 25%) state
@@ -323,7 +356,7 @@ export function Hud({
                 onClick={() => onSetSpeed(spd)}
                 aria-label={spd === 0 ? 'Pausar' : `Velocidade ${spd}x`}
               >
-                {spd === 0 ? '⏸' : `${spd}x`}
+                {spd === 0 ? <IconPause size={14} /> : `${spd}x`}
               </button>
             ))}
           </div>
@@ -340,7 +373,7 @@ export function Hud({
               onClick={() => onSetSpeed(0)}
               aria-label="Pausar"
             >
-              ⏸
+              <IconPause size={14} />
             </button>
             <button
               type="button"
@@ -379,7 +412,7 @@ export function Hud({
             aria-label="Abrir configurações"
             title="Configurações"
           >
-            ⚙
+            <IconSettings size={18} />
           </button>
         </div>
       </header>
@@ -408,8 +441,14 @@ export function Hud({
                 : 'Alternar câmera (Iso / 3ª P. / 1ª P.) — tecla V'
             }
           >
-            <span aria-hidden="true">
-              {cameraMode === 'isometric' ? '◈' : cameraMode === 'third_person' ? '🎥' : '👁'}
+            <span className="ui-icon-slot" aria-hidden="true">
+              {cameraMode === 'isometric' ? (
+                <IconCameraIso size={15} />
+              ) : cameraMode === 'third_person' ? (
+                <IconCamera3P size={15} />
+              ) : (
+                <IconCamera1P size={15} />
+              )}
             </span>
             <span>
               {cameraMode === 'isometric'
@@ -453,7 +492,8 @@ export function Hud({
                     onClick={() => onOpenCareerHub?.('upgrades')}
                     title="Abrir Central para quitar multas"
                   >
-                    🚨 Multas ${snapshot.unpaidFines}
+                    <IconSiren size={14} />
+                    <span>Multas ${snapshot.unpaidFines}</span>
                   </button>
                 )}
                 {snapshot.activeDelivery && (
@@ -463,7 +503,10 @@ export function Hud({
                     onClick={() => onOpenCareerHub?.('deliveries')}
                     title={`Entrega até ${snapshot.activeDelivery.toName}`}
                   >
-                    📦 {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
+                    <IconPackage size={14} />
+                    <span>
+                      {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
+                    </span>
                   </button>
                 )}
               </div>
@@ -473,14 +516,35 @@ export function Hud({
               <div className="status-chips-stack" role="status" aria-live="polite">
                 {player.injuries.length > 0 && (
                   <div className="status-chip status-chip-injury">
-                    {player.injuries.some((i) => i.kind === 'bleeding' && !i.treated)
-                      ? '🩸 Sangramento'
-                      : `🩹 ${player.injuries.length} ${player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}`}
+                    {player.injuries.some((i) => i.kind === 'bleeding' && !i.treated) ? (
+                      <>
+                        <IconAlertTriangle size={13} />
+                        <span>Sangramento</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconBandage size={13} />
+                        <span>
+                          {player.injuries.length}{' '}
+                          {player.injuries.length === 1 ? 'ferimento' : 'ferimentos'}
+                        </span>
+                      </>
+                    )}
                   </div>
                 )}
                 {(player.hasCold || player.wetness >= 65) && (
                   <div className="status-chip status-chip-weather">
-                    {player.hasCold ? '🤧 Resfriado' : '🌧️ Encharcado'}
+                    {player.hasCold ? (
+                      <>
+                        <IconThermometer size={13} />
+                        <span>Resfriado</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconDroplet size={13} />
+                        <span>Encharcado</span>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -532,7 +596,7 @@ export function Hud({
                 onClick={onDismissStorageWarning}
                 aria-label="Dispensar aviso de armazenamento"
               >
-                ✕
+                <IconX size={15} />
               </button>
             )}
           </div>
@@ -540,12 +604,19 @@ export function Hud({
 
         {player.activeAction && (
           <div className="action-banner">
-            <span>
-              {player.activeAction.kind === 'work'
-                ? snapshot.workTimeAccelerated
-                  ? '⏩ 20x · Trabalhando · '
-                  : 'Trabalhando · '
-                : (ACTION_LABEL_MAP[player.activeAction.kind] ?? 'Em ação · ')}
+            <span className="ui-inline-row">
+              {player.activeAction.kind === 'work' ? (
+                snapshot.workTimeAccelerated ? (
+                  <>
+                    <IconFastForward size={13} />
+                    <span>20x · Trabalhando · </span>
+                  </>
+                ) : (
+                  'Trabalhando · '
+                )
+              ) : (
+                (ACTION_LABEL_MAP[player.activeAction.kind] ?? 'Em ação · ')
+              )}
               <strong>{player.activeAction.poiName}</strong>
             </span>
             <button type="button" className="cancel-action-btn" onClick={onCancelAction}>
@@ -569,9 +640,18 @@ export function Hud({
                 : `Combustível ${fuelPct}%, saúde do carro ${carHealthPct}% (${carQualityLabel})`
             }
           >
-            ⛽ <strong>{snapshot.devInfiniteFuel ? '∞' : `${fuelPct}%`}</strong> · 🔧{' '}
-            <strong>{carHealthPct}%</strong> ({carQualityLabel})
-            {car.headlightsOn ? ' · 💡' : ''}
+            <IconFuel size={13} />
+            <strong>{snapshot.devInfiniteFuel ? '∞' : `${fuelPct}%`}</strong>
+            <span className="clock-sep">·</span>
+            <IconWrench size={13} />
+            <strong>{carHealthPct}%</strong>
+            <span className="fuel-pill-quality">({carQualityLabel})</span>
+            {car.headlightsOn && (
+              <>
+                <span className="clock-sep">·</span>
+                <IconHeadlight size={13} className="fuel-pill-lights" />
+              </>
+            )}
           </div>
         )}
 
@@ -582,7 +662,8 @@ export function Hud({
             onClick={onRecenter}
             aria-label="Sair do modo de navegação pelo mapa e voltar ao personagem"
           >
-            🗺 Modo Mapa · Voltar
+            <IconMap size={15} />
+            <span>Modo Mapa · Voltar</span>
           </button>
         )}
 
@@ -603,7 +684,7 @@ export function Hud({
               title="Aumentar zoom"
               onClick={onZoomIn}
             >
-              +
+              <IconPlus size={19} />
             </button>
             <button
               type="button"
@@ -612,7 +693,7 @@ export function Hud({
               title="Diminuir zoom"
               onClick={onZoomOut}
             >
-              −
+              <IconMinus size={19} />
             </button>
             <button
               type="button"
@@ -621,7 +702,7 @@ export function Hud({
               title="Centralizar no personagem"
               onClick={onRecenter}
             >
-              ◎
+              <IconCrosshair size={19} />
             </button>
           </>
         )}
@@ -633,7 +714,7 @@ export function Hud({
           aria-label={car.inCar ? 'Sair do carro' : 'Entrar no carro'}
           title={car.inCar ? 'Sair do carro' : 'Carro'}
         >
-          🚗
+          <IconCar size={19} />
         </button>
         {onOpenCareerHub && (
           <button
@@ -644,8 +725,8 @@ export function Hud({
             aria-label="Abrir carreira, entregas e melhorias"
             title="Carreira & Vida (J)"
           >
-            💼
-            {snapshot.activeDelivery && <span className="dock-badge">•</span>}
+            <IconBriefcase size={18} />
+            {snapshot.activeDelivery && <span className="dock-badge" aria-hidden="true" />}
           </button>
         )}
         <button
@@ -656,7 +737,7 @@ export function Hud({
           aria-label="Abrir inventário"
           title="Inventário"
         >
-          🎒
+          <IconBackpack size={18} />
           {snapshot.inventory.totalItems > 0 && (
             <span className="dock-badge">{snapshot.inventory.totalItems}</span>
           )}
@@ -673,7 +754,7 @@ export function Hud({
           title={mapNavMode ? 'Voltar a mover o personagem' : 'Navegar pelo mapa'}
           onClick={onToggleMapNavMode}
         >
-          🗺
+          <IconMap size={18} />
         </button>
       </div>
     </>

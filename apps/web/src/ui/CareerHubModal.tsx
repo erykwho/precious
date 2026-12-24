@@ -10,6 +10,18 @@ import {
   xpForLevel,
 } from '@precious/core';
 import { useState } from 'react';
+import {
+  HomeUpgradeIcon,
+  IconBriefcase,
+  IconHome,
+  IconPackage,
+  IconShield,
+  IconSiren,
+  IconTarget,
+  IconX,
+  ObjectiveIcon,
+  SkillIcon,
+} from './icons';
 
 export type CareerHubTab = 'career' | 'deliveries' | 'upgrades';
 
@@ -53,7 +65,10 @@ export function CareerHubModal({
       <div className="modal-card career-hub-card">
         <div className="modal-header">
           <div>
-            <h2>💼 Carreira & Vida</h2>
+            <h2 className="ui-heading-inline">
+              <IconBriefcase size={19} />
+              <span>Carreira &amp; Vida</span>
+            </h2>
             <p className="modal-subtitle">
               {snapshot.careerRank.label} · ${snapshot.careerSalary}/turno · Saldo ${money}
             </p>
@@ -64,7 +79,7 @@ export function CareerHubModal({
             onClick={onClose}
             aria-label="Fechar central de carreira"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
@@ -76,7 +91,8 @@ export function CareerHubModal({
             className={`career-hub-tab ${tab === 'career' ? 'active' : ''}`}
             onClick={() => setTab('career')}
           >
-            🎯 Carreira
+            <IconTarget size={15} />
+            <span>Carreira</span>
           </button>
           <button
             type="button"
@@ -85,7 +101,8 @@ export function CareerHubModal({
             className={`career-hub-tab ${tab === 'deliveries' ? 'active' : ''}`}
             onClick={() => setTab('deliveries')}
           >
-            📦 Entregas{snapshot.activeDelivery ? '•' : ''}
+            <IconPackage size={15} />
+            <span>Entregas{snapshot.activeDelivery ? ' •' : ''}</span>
           </button>
           <button
             type="button"
@@ -94,7 +111,8 @@ export function CareerHubModal({
             className={`career-hub-tab ${tab === 'upgrades' ? 'active' : ''}`}
             onClick={() => setTab('upgrades')}
           >
-            🏠 Garagem
+            <IconHome size={15} />
+            <span>Garagem</span>
           </button>
         </div>
 
@@ -126,8 +144,9 @@ export function CareerHubModal({
                         className={`career-item ${obj.completed ? 'completed' : ''}`}
                       >
                         <div className="career-item-head">
-                          <span>
-                            {obj.completed ? '✅' : obj.icon} {obj.title}
+                          <span className="ui-inline-row">
+                            <ObjectiveIcon id={obj.id} completed={obj.completed} size={15} />
+                            <span>{obj.title}</span>
                           </span>
                           <span className="career-reward">+${obj.rewardMoney}</span>
                         </div>
@@ -158,8 +177,9 @@ export function CareerHubModal({
                     return (
                       <div key={meta.id} className="career-item">
                         <div className="career-item-head">
-                          <span>
-                            {meta.icon} {meta.label}
+                          <span className="ui-inline-row">
+                            <SkillIcon id={meta.id} size={15} />
+                            <span>{meta.label}</span>
                           </span>
                           <span className="career-level-pill">Nv. {sk.level}</span>
                         </div>
@@ -180,7 +200,10 @@ export function CareerHubModal({
               {snapshot.activeDelivery ? (
                 <div className="career-item active-delivery-card">
                   <div className="career-item-head">
-                    <strong>📦 Entrega Ativa: {snapshot.activeDelivery.toName}</strong>
+                    <strong className="ui-inline-row">
+                      <IconPackage size={15} />
+                      <span>Entrega Ativa: {snapshot.activeDelivery.toName}</span>
+                    </strong>
                     <span className="career-reward">+${snapshot.activeDelivery.payout}</span>
                   </div>
                   <p className="muted-sm">
@@ -244,7 +267,10 @@ export function CareerHubModal({
                 <section className="career-section">
                   <div className="career-item fine-alert-card">
                     <div className="career-item-head">
-                      <strong>🚨 Multas Pendentes</strong>
+                      <strong className="ui-inline-row">
+                        <IconSiren size={15} />
+                        <span>Multas Pendentes</span>
+                      </strong>
                       <span className="career-fine-amt">${snapshot.unpaidFines}</span>
                     </div>
                     <button
@@ -263,7 +289,10 @@ export function CareerHubModal({
                 <h3>Seguro Automotivo</h3>
                 <div className="career-item">
                   <div className="career-item-head">
-                    <span>🛡️ Cobertura Semanal (-50% reparos)</span>
+                    <span className="ui-inline-row">
+                      <IconShield size={15} />
+                      <span>Cobertura Semanal (-50% reparos)</span>
+                    </span>
                     <span className="career-level-pill">${WEEKLY_CAR_INSURANCE_COST}/sem</span>
                   </div>
                   <button
@@ -318,8 +347,9 @@ export function CareerHubModal({
                     return (
                       <div key={up.id} className={`career-item ${installed ? 'completed' : ''}`}>
                         <div className="career-item-head">
-                          <strong>
-                            {up.icon} {up.name}
+                          <strong className="ui-inline-row">
+                            <HomeUpgradeIcon id={up.id} size={15} />
+                            <span>{up.name}</span>
                           </strong>
                           <span className="career-reward">{installed ? 'Instalado' : `$${up.price}`}</span>
                         </div>

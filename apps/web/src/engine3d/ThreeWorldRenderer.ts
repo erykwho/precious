@@ -36,6 +36,15 @@ import {
 } from './gestureMath';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import {
+  MENU_SHOWCASE_CENTER_TX,
+  MENU_SHOWCASE_CENTER_TY,
+  MENU_SHOWCASE_HOUR,
+  MENU_SHOWCASE_MINUTE,
+  MENU_SHOWCASE_WEATHER,
+  MENU_SHOWCASE_WEATHER_INTENSITY,
+  computeMenuShowcasePose,
+} from './menuShowcase';
+import {
   GraphicsQualityMode,
   PostProcessing3D,
   resolveGraphicsQualityBloomConfig,
@@ -178,6 +187,8 @@ export class ThreeWorldRenderer {
   private simTime = 0;
   private smokeTimer = 0;
   private mapNavMode = false;
+  private menuShowcaseMode = false;
+  private menuShowcaseElapsed = 0;
   private lastEmittedMode: CameraMode = 'isometric';
   private lastEmittedInCar = false;
   private lastCamUiEmit = 0;
@@ -384,7 +395,7 @@ export class ThreeWorldRenderer {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
-    if (!this.renderer) return;
+    if (!this.renderer || this.menuShowcaseMode) return;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pointerButton = e.button;
     if (this.activePointers.size === 1) {
@@ -402,6 +413,7 @@ export class ThreeWorldRenderer {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.menuShowcaseMode) return;
     const prev = this.activePointers.get(e.pointerId);
     if (!prev) return;
     const dx = e.clientX - prev.x;
@@ -453,6 +465,12 @@ export class ThreeWorldRenderer {
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
+    if (this.menuShowcaseMode) {
+      this.activePointers.delete(e.pointerId);
+      this.lastTwoFinger = null;
+      this.pointerDownPos = null;
+      return;
+    }
     const wasTap = this.activePointers.size === 1 && !this.pointerMoved && this.pointerButton === 0;
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size === 2) {
@@ -470,6 +488,7 @@ export class ThreeWorldRenderer {
   };
 
   private handleWheel = (e: WheelEvent): void => {
+    if (this.menuShowcaseMode) return;
     const inCar = this.lastSnapshot?.car.inCar ?? false;
     if (this.cameraController.getEffectiveMode(inCar) === 'isometric') {
       e.preventDefault();
@@ -576,6 +595,20 @@ export class ThreeWorldRenderer {
     this.mapNavMode = enabled;
   }
 
+  /**
+   * Purely visual Golden-Hour (17:15 clear) live showcase override for the MainMenu.
+   * Does not mutate GameEngine state, cameraController preferences, or persisted saves.
+   */
+  public setMenuShowcaseMode(enabled: boolean): void {
+    if (this.menuShowcaseMode === enabled) return;
+    this.menuShowcaseMode = enabled;
+    if (enabled) {
+      this.activePointers.clear();
+      this.lastTwoFinger = null;
+      this.pointerDownPos = null;
+    }
+  }
+
   public getGraphicsQuality(): GraphicsQualityMode {
     return this.graphicsQuality;
   }
@@ -594,6 +627,9 @@ export class ThreeWorldRenderer {
   }
 
   public getRequiredChunkRadius(): number {
+    if (this.menuShowcaseMode) {
+      return 2;
+    }
     const mode = this.getCameraMode();
     if (mode === 'isometric') {
       const dist = this.cameraController.getIsoAngles().dist;
@@ -603,6 +639,12 @@ export class ThreeWorldRenderer {
   }
 
   public getCameraTileCenter(): { tx: number; ty: number } {
+    if (this.menuShowcaseMode) {
+      return {
+        tx: Math.round(MENU_SHOWCASE_CENTER_TX),
+        ty: Math.round(MENU_SHOWCASE_CENTER_TY),
+      };
+    }
     const snap = this.lastSnapshot;
     if (!snap) return { tx: 6, ty: 9 };
     const off = this.cameraController.getPanOffsetTiles();
@@ -847,9 +889,12 @@ export class ThreeWorldRenderer {
     }
 
     this.lastSnapshot = snapshot;
-    const paused = snapshot.speed === 0 || snapshot.status === 'dead';
+    const isShowcase = this.menuShowcaseMode;
+    const paused = !isShowcase && (snapshot.speed === 0 || snapshot.status === 'dead');
     const dt = this.cameraController.consumeHitStop(Math.min(0.1, Math.max(0.001, rawDt)));
-    if (!paused) {
+    if (isShowcase) {
+      this.menuShowcaseElapsed += Math.min(0.05, Math.max(0.001, rawDt));
+    } else if (!paused) {
       this.simTime += dt;
     }
 
@@ -907,19 +952,21 @@ export class ThreeWorldRenderer {
     this.closedCurtainsSet.clear();
     for (const k of snapshot.closedCurtains) this.closedCurtainsSet.add(k);
 
-    // Update camera rig
-    const pose = this.cameraController.update({
-      player: snapshot.player,
-      car: snapshot.car,
-      dt,
-      simTime: this.simTime,
-      isSpeedPaused: paused,
-      aspect: this.camera.aspect,
-      openDoors: this.openDoorsSet,
-      lockedDoors: this.lockedDoorsSet,
-      activeBuildingId: snapshot.player.currentBuildingId,
-      vehicleTierId: snapshot.vehicleTierId ?? this.currentVehicleTierId,
-    });
+    // Update camera rig (showcase mode never mutates cameraController saved pose)
+    const pose = isShowcase
+      ? computeMenuShowcasePose(this.menuShowcaseElapsed, this.camera.aspect)
+      : this.cameraController.update({
+          player: snapshot.player,
+          car: snapshot.car,
+          dt,
+          simTime: this.simTime,
+          isSpeedPaused: paused,
+          aspect: this.camera.aspect,
+          openDoors: this.openDoorsSet,
+          lockedDoors: this.lockedDoorsSet,
+          activeBuildingId: snapshot.player.currentBuildingId,
+          vehicleTierId: snapshot.vehicleTierId ?? this.currentVehicleTierId,
+        });
     this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
     if (Math.abs(this.camera.fov - pose.fov) > 0.05) {
@@ -928,21 +975,23 @@ export class ThreeWorldRenderer {
     }
 
     const nowPerf = performance.now();
-    if (this.callbacks.onCameraChange && nowPerf - this.lastCamUiEmit > 110) {
+    if (!isShowcase && this.callbacks.onCameraChange && nowPerf - this.lastCamUiEmit > 110) {
       this.lastCamUiEmit = nowPerf;
       const iso = this.cameraController.getIsoAngles();
       this.callbacks.onCameraChange(
-        effectiveMode === 'isometric' ? iso.yaw : pose.lookHeading,
+        effectiveMode === 'isometric' ? iso.yaw : ('lookHeading' in pose ? pose.lookHeading : iso.yaw),
         iso.pitch,
       );
     }
 
     // Collect nearest street lights & update sky/IBL/lighting BEFORE vehicle beams so night factor is exact
-    const focus = tileToWorld3D(
-      snapshot.car.inCar ? snapshot.car.x : snapshot.player.x,
-      snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
-      0,
-    );
+    const focus = isShowcase
+      ? tileToWorld3D(MENU_SHOWCASE_CENTER_TX, MENU_SHOWCASE_CENTER_TY, 0)
+      : tileToWorld3D(
+          snapshot.car.inCar ? snapshot.car.x : snapshot.player.x,
+          snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
+          0,
+        );
     const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
     const allBuildings: BuiltBuilding3D[] = [];
     const allStreetscapes: BuiltChunkStreetscape[] = [];
@@ -984,32 +1033,40 @@ export class ThreeWorldRenderer {
       }
     }
 
+    const renderHour = isShowcase ? MENU_SHOWCASE_HOUR : snapshot.clock.hour;
+    const renderMinute = isShowcase ? MENU_SHOWCASE_MINUTE : snapshot.clock.minute;
+    const renderWeatherKind = isShowcase ? MENU_SHOWCASE_WEATHER : snapshot.weather.kind;
+    const renderWeatherIntensity = isShowcase
+      ? MENU_SHOWCASE_WEATHER_INTENSITY
+      : snapshot.weather.intensity;
+
     const lightsOnFactor = this.lighting.update({
       scene: this.scene,
       viewmodelScene: this.viewmodelScene,
       renderer: this.renderer,
       cameraPosition: this.camera.position,
       matLib: this.matLib,
-      hour: snapshot.clock.hour,
-      minute: snapshot.clock.minute,
-      weatherKind: snapshot.weather.kind,
-      weatherIntensity: snapshot.weather.intensity,
+      hour: renderHour,
+      minute: renderMinute,
+      weatherKind: renderWeatherKind,
+      weatherIntensity: renderWeatherIntensity,
       focusX: focus.x,
       focusZ: focus.z,
-      isIndoors: snapshot.player.currentBuildingId !== null,
+      isIndoors: isShowcase ? false : snapshot.player.currentBuildingId !== null,
       isNearPark,
-      simTime: this.simTime,
+      simTime: isShowcase ? this.simTime + this.menuShowcaseElapsed * 0.55 : this.simTime,
       dt,
-      paused,
-      carHeadlights: this.playerCarRig
-        ? {
-            x: snapshot.car.x * TILE_WORLD_SIZE,
-            y: 0.72,
-            z: snapshot.car.y * TILE_WORLD_SIZE,
-            heading: snapshot.car.heading,
-            on: snapshot.car.headlightsOn,
-          }
-        : undefined,
+      paused: isShowcase ? false : paused,
+      carHeadlights:
+        !isShowcase && this.playerCarRig
+          ? {
+              x: snapshot.car.x * TILE_WORLD_SIZE,
+              y: 0.72,
+              z: snapshot.car.y * TILE_WORLD_SIZE,
+              heading: snapshot.car.heading,
+              on: snapshot.car.headlightsOn,
+            }
+          : undefined,
       nearestStreetLights: streetLightCandidates.slice(0, 6),
     });
 
@@ -1020,12 +1077,12 @@ export class ThreeWorldRenderer {
       skyMood.nightFactor,
       skyMood.duskFactor * 0.9,
       skyMood.dawnFactor * 0.65,
-      snapshot.weather.kind === 'storm' ? 0.95 : snapshot.weather.kind === 'rain' ? 0.58 : snapshot.weather.kind === 'overcast' ? 0.25 : 0,
+      renderWeatherKind === 'storm' ? 0.95 : renderWeatherKind === 'rain' ? 0.58 : renderWeatherKind === 'overcast' ? 0.25 : 0,
     );
 
     // Update player character mesh & 1P viewmodel
-    const isFpFoot = !snapshot.car.inCar && effectiveMode === 'first_person';
-    const isRaining = snapshot.weather.kind === 'rain' || snapshot.weather.kind === 'storm';
+    const isFpFoot = !isShowcase && !snapshot.car.inCar && effectiveMode === 'first_person';
+    const isRaining = renderWeatherKind === 'rain' || renderWeatherKind === 'storm';
     this.charAssets?.setUmbrellaWetness(isRaining);
 
     const playerPosture: PlayerPosture = snapshot.player.posture ?? 'standing';
@@ -1088,7 +1145,7 @@ export class ThreeWorldRenderer {
       this.currentVehicleTierId = snapshot.vehicleTierId;
     }
 
-    const isFpCar = snapshot.car.inCar && effectiveMode === 'first_person';
+    const isFpCar = !isShowcase && snapshot.car.inCar && effectiveMode === 'first_person';
     if (this.playerCarRig) {
       if (snapshot.car.inCar) {
         setVehicleDriverAppearance(
@@ -1370,11 +1427,10 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Update buildings (cutaway strictly in isometric, real ceilings in 1P/3P)
-
+    // Update buildings (keep roofs ON and no cutaway during golden-hour showcase!)
     updateBuildingsState(allBuildings, {
-      activeBuildingId: snapshot.player.currentBuildingId,
-      isIsometric: effectiveMode === 'isometric',
+      activeBuildingId: isShowcase ? null : snapshot.player.currentBuildingId,
+      isIsometric: !isShowcase && effectiveMode === 'isometric',
       openDoors: this.openDoorsSet,
       lockedDoors: this.lockedDoorsSet,
       litRooms: this.litRoomsSet,
@@ -1440,10 +1496,11 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // GPU foliage wind sway & river water normal scrolling (strictly frozen when paused)
-    this.matLib.setWindTime(this.simTime);
+    // GPU foliage wind sway & river water normal scrolling (gentle breeze in menu showcase; frozen when paused)
+    const envWindTime = isShowcase ? this.simTime + this.menuShowcaseElapsed * 0.5 : this.simTime;
+    this.matLib.setWindTime(envWindTime);
     if (!paused) {
-      this.matLib.updateWaterScroll(this.simTime);
+      this.matLib.updateWaterScroll(envWindTime);
     }
 
     // Sync viewmodel lighting + FOV and render via EffectComposer (selective bloom + ACES + 1P hands)
@@ -1496,6 +1553,8 @@ export class ThreeWorldRenderer {
 
   public destroy(): void {
     this.mounted = false;
+    this.menuShowcaseMode = false;
+    this.menuShowcaseElapsed = 0;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (this.playerRig) {

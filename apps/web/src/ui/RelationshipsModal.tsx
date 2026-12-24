@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { type NpcRelationshipMemory, getSubjectiveImpression } from '@precious/core';
+import { IconUsers, IconX } from './icons';
 
 export type RelationshipFilterTier = 'all' | 'friends' | 'acquaintances' | 'tense';
 
@@ -93,14 +94,17 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
     >
       <div className="modal-card relationships-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header-row">
-          <h2>👥 Relações ({relationships.length})</h2>
+          <h2 className="ui-heading-inline">
+            <IconUsers size={18} />
+            <span>Relações ({relationships.length})</span>
+          </h2>
           <button
             type="button"
             className="icon-btn small-icon"
             onClick={onClose}
             aria-label="Fechar relações"
           >
-            ✕
+            <IconX size={18} />
           </button>
         </div>
 
@@ -186,13 +190,7 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
                           {rel.discoveredTraits.map((trait) => (
                             <span
                               key={trait}
-                              style={{
-                                fontSize: '11px',
-                                padding: '2px 7px',
-                                borderRadius: '999px',
-                                background: 'rgba(148, 163, 184, 0.16)',
-                                color: '#e2e8f0',
-                              }}
+                              className="rel-trait-chip"
                             >
                               {trait}
                             </span>
