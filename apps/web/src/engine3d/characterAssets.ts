@@ -40,6 +40,7 @@ import {
   buildUpperArmGeometry,
   buildWeaponGeometryParts,
   buildShinGeometry,
+  getEyePositions,
   mergeNormalizedGeometries,
 } from './characterGeometry';
 import { CharacterTextures, createCharacterTextures } from './characterTextures';
@@ -447,6 +448,18 @@ export class CharacterAssetLibrary3D {
 
   public getEyeballGeo(lod: CharacterLod): THREE.BufferGeometry {
     return this.getOrBuildGeo(`eyeball:${lod}`, () => buildEyeballGeometry(lod));
+  }
+
+  public getEyesPairGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`eyepair:${build}:${lod}`, () => {
+      const eyePos = getEyePositions(build);
+      const base = this.getEyeballGeo(lod);
+      const left = base.clone();
+      left.translate(eyePos.left.x, eyePos.left.y, eyePos.left.z);
+      const right = base.clone();
+      right.translate(eyePos.right.x, eyePos.right.y, eyePos.right.z);
+      return mergeNormalizedGeometries([left, right]);
+    });
   }
 
   public getEyelidGeo(): THREE.BufferGeometry {

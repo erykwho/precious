@@ -277,6 +277,7 @@ export function buildChunkTerrain3D(
   roadCorridorMask?: Uint8Array,
 ): { group: THREE.Group; disposables: THREE.Object3D[] } {
   const group = new THREE.Group();
+  group.name = 'ChunkTerrain';
   // Never emit solid y=+0.06m grass quads for out-of-bounds chunks (cx < 0, cx >= WORLD_CHUNKS, etc.) —
   // buildHorizonValley3D already renders the carved valley skirt beneath Porto Sol's ocean and west highway!
   if (
@@ -477,69 +478,100 @@ export function buildChunkTerrain3D(
         const c = cornerLeg;
         const roadBuilder = getBuilder('road');
         const roadY = 0.008;
-        const dOff = curbLipW + curbMiterShift;
+        const diagOff = Math.min(c - 0.02, curbLipW * Math.SQRT2);
         if (chamferCorner === 'nw') {
+          const skipN = getRoadConcaveCorner(tx, ty - 1) === 'se';
+          const skipW = getRoadConcaveCorner(tx - 1, ty) === 'se';
           b.addTopPolygon([[x0 + c, z0], [x0, z0 + c], [x0, z1], [x1, z1], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x0, z0, x0, z0 + c, x0 + c, z0, roadY, uvScale);
           curbBuilder.addSideWall(x0 + c, z0, x0, z0 + c, roadY, topY, -Math.SQRT1_2, -Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x0 + c, z0,
             x0, z0 + c,
-            x0 + curbLipW, z0 + c + curbMiterShift,
-            x0 + c + curbMiterShift, z0 + curbLipW,
+            skipW ? x0 : x0 + curbLipW,
+            skipW ? z0 + c + diagOff : z0 + c + curbMiterShift,
+            skipN ? x0 + c + diagOff : x0 + c + curbMiterShift,
+            skipN ? z0 : z0 + curbLipW,
             curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x1, z0, x0 + c, z0, roadY, topY, 0, -1, swUv);
-          curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z0, z0 + curbLipW, curbCapY, swUv);
-          curbBuilder.addSideWall(x0, z0 + c, x0, z1, roadY, topY, -1, 0, swUv);
-          curbBuilder.addTopRect(x0, x0 + curbLipW, z0 + c + curbMiterShift, z1, curbCapY, swUv);
+          if (!skipN) {
+            curbBuilder.addSideWall(x1, z0, x0 + c, z0, roadY, topY, 0, -1, swUv);
+            curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z0, z0 + curbLipW, curbCapY, swUv);
+          }
+          if (!skipW) {
+            curbBuilder.addSideWall(x0, z0 + c, x0, z1, roadY, topY, -1, 0, swUv);
+            curbBuilder.addTopRect(x0, x0 + curbLipW, z0 + c + curbMiterShift, z1, curbCapY, swUv);
+          }
         } else if (chamferCorner === 'ne') {
+          const skipN = getRoadConcaveCorner(tx, ty - 1) === 'sw';
+          const skipE = getRoadConcaveCorner(tx + 1, ty) === 'sw';
           b.addTopPolygon([[x0, z0], [x0, z1], [x1, z1], [x1, z0 + c], [x1 - c, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x1, z0, x1 - c, z0, x1, z0 + c, roadY, uvScale);
           curbBuilder.addSideWall(x1, z0 + c, x1 - c, z0, roadY, topY, Math.SQRT1_2, -Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x1 - c, z0,
-            x1 - c - curbMiterShift, z0 + curbLipW,
-            x1 - curbLipW, z0 + c + curbMiterShift,
+            skipN ? x1 - c - diagOff : x1 - c - curbMiterShift,
+            skipN ? z0 : z0 + curbLipW,
+            skipE ? x1 : x1 - curbLipW,
+            skipE ? z0 + c + diagOff : z0 + c + curbMiterShift,
             x1, z0 + c,
             curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x1 - c, z0, x0, z0, roadY, topY, 0, -1, swUv);
-          curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z0, z0 + curbLipW, curbCapY, swUv);
-          curbBuilder.addSideWall(x1, z1, x1, z0 + c, roadY, topY, 1, 0, swUv);
-          curbBuilder.addTopRect(x1 - curbLipW, x1, z0 + c + curbMiterShift, z1, curbCapY, swUv);
+          if (!skipN) {
+            curbBuilder.addSideWall(x1 - c, z0, x0, z0, roadY, topY, 0, -1, swUv);
+            curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z0, z0 + curbLipW, curbCapY, swUv);
+          }
+          if (!skipE) {
+            curbBuilder.addSideWall(x1, z1, x1, z0 + c, roadY, topY, 1, 0, swUv);
+            curbBuilder.addTopRect(x1 - curbLipW, x1, z0 + c + curbMiterShift, z1, curbCapY, swUv);
+          }
         } else if (chamferCorner === 'sw') {
+          const skipS = getRoadConcaveCorner(tx, ty + 1) === 'ne';
+          const skipW = getRoadConcaveCorner(tx - 1, ty) === 'ne';
           b.addTopPolygon([[x0, z0], [x0, z1 - c], [x0 + c, z1], [x1, z1], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x0, z1, x0 + c, z1, x0, z1 - c, roadY, uvScale);
           curbBuilder.addSideWall(x0, z1 - c, x0 + c, z1, roadY, topY, -Math.SQRT1_2, Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x0, z1 - c,
             x0 + c, z1,
-            x0 + c + curbMiterShift, z1 - curbLipW,
-            x0 + curbLipW, z1 - c - curbMiterShift,
+            skipS ? x0 + c + diagOff : x0 + c + curbMiterShift,
+            skipS ? z1 : z1 - curbLipW,
+            skipW ? x0 : x0 + curbLipW,
+            skipW ? z1 - c - diagOff : z1 - c - curbMiterShift,
             curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x0 + c, z1, x1, z1, roadY, topY, 0, 1, swUv);
-          curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z1 - curbLipW, z1, curbCapY, swUv);
-          curbBuilder.addSideWall(x0, z0, x0, z1 - c, roadY, topY, -1, 0, swUv);
-          curbBuilder.addTopRect(x0, x0 + curbLipW, z0, z1 - c - curbMiterShift, curbCapY, swUv);
+          if (!skipS) {
+            curbBuilder.addSideWall(x0 + c, z1, x1, z1, roadY, topY, 0, 1, swUv);
+            curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z1 - curbLipW, z1, curbCapY, swUv);
+          }
+          if (!skipW) {
+            curbBuilder.addSideWall(x0, z0, x0, z1 - c, roadY, topY, -1, 0, swUv);
+            curbBuilder.addTopRect(x0, x0 + curbLipW, z0, z1 - c - curbMiterShift, curbCapY, swUv);
+          }
         } else {
+          const skipS = getRoadConcaveCorner(tx, ty + 1) === 'nw';
+          const skipE = getRoadConcaveCorner(tx + 1, ty) === 'nw';
           b.addTopPolygon([[x0, z0], [x0, z1], [x1 - c, z1], [x1, z1 - c], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x1, z1, x1, z1 - c, x1 - c, z1, roadY, uvScale);
           curbBuilder.addSideWall(x1 - c, z1, x1, z1 - c, roadY, topY, Math.SQRT1_2, Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x1 - c, z1,
             x1, z1 - c,
-            x1 - curbLipW, z1 - c - curbMiterShift,
-            x1 - c - curbMiterShift, z1 - curbLipW,
+            skipE ? x1 : x1 - curbLipW,
+            skipE ? z1 - c - diagOff : z1 - c - curbMiterShift,
+            skipS ? x1 - c - diagOff : x1 - c - curbMiterShift,
+            skipS ? z1 : z1 - curbLipW,
             curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x0, z1, x1 - c, z1, roadY, topY, 0, 1, swUv);
-          curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z1 - curbLipW, z1, curbCapY, swUv);
-          curbBuilder.addSideWall(x1, z1 - c, x1, z0, roadY, topY, 1, 0, swUv);
-          curbBuilder.addTopRect(x1 - curbLipW, x1, z0, z1 - c - curbMiterShift, curbCapY, swUv);
+          if (!skipS) {
+            curbBuilder.addSideWall(x0, z1, x1 - c, z1, roadY, topY, 0, 1, swUv);
+            curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z1 - curbLipW, z1, curbCapY, swUv);
+          }
+          if (!skipE) {
+            curbBuilder.addSideWall(x1, z1 - c, x1, z0, roadY, topY, 1, 0, swUv);
+            curbBuilder.addTopRect(x1 - curbLipW, x1, z0, z1 - c - curbMiterShift, curbCapY, swUv);
+          }
         }
-        void dOff;
         // Still emit vertical side lips on the two non-road edges if they drop down
         const remainingEdges: Array<{
           dx: number;
@@ -1275,14 +1307,16 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
 
   // Dense organic tree-line skirt bridging playable world edge to foothills + pine/oak hillside clusters (skipping ocean bay & west highway!)
   if (wLib.foliageOpaque && wLib.barkOak) {
-    group.add(buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D, shouldSkipPerimeterTree));
-    group.add(
-      buildFoothillTreeClusters3D(
-        wLib as WorldMaterialLibrary3D,
-        foothillTrees,
-        shouldSkipPerimeterTree,
-      ),
+    const distantTrees = buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D, shouldSkipPerimeterTree);
+    distantTrees.name = 'HorizonDistantTrees';
+    group.add(distantTrees);
+    const foothillTreeGroup = buildFoothillTreeClusters3D(
+      wLib as WorldMaterialLibrary3D,
+      foothillTrees,
+      shouldSkipPerimeterTree,
     );
+    foothillTreeGroup.name = 'HorizonFoothillTrees';
+    group.add(foothillTreeGroup);
   }
 
   return group;

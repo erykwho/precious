@@ -106,6 +106,11 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   getAtmScreenMaterial: () => THREE.MeshStandardMaterial;
   getVendingFrontMaterial: () => THREE.MeshStandardMaterial;
   getFuelPumpScreenMaterial: () => THREE.MeshStandardMaterial;
+  getWindowGlassMaterial: (
+    isCommercialStorefront: boolean,
+    litAtNight: boolean,
+    warmBucket: 0 | 1,
+  ) => THREE.MeshStandardMaterial;
 
   // GPU wind sway time uniform (frozen when paused)
   windTimeUniform: { value: number };
@@ -907,6 +912,21 @@ export function createWorldMaterialLibrary3D(
           roughness: 0.2,
         });
       }),
+    getWindowGlassMaterial: (isCommercialStorefront, litAtNight, warmBucket) =>
+      getCachedStreetMat(
+        `win_glass:${isCommercialStorefront ? 'C' : 'R'}:${litAtNight ? 1 : 0}:${warmBucket}`,
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
+            emissive: warmBucket === 1 ? 0xffe2a8 : 0xffca6e,
+            emissiveIntensity: 0.04,
+            roughness: 0.08,
+            metalness: 0.32,
+            envMapIntensity: 1.35,
+            transparent: true,
+            opacity: isCommercialStorefront ? 0.46 : 0.62,
+          }),
+      ),
     dispose() {
       const disposed = new Set<THREE.Texture>();
       const killTex = (t: THREE.Texture | undefined) => {

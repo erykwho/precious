@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.24.0';
+export const APP_VERSION = '3.25.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.25.0',
+    date: '24/12/2026',
+    title: 'Vidros LOD1 Nítidos, Pré-Aquecimento Exato, Meios-Fios Limpos e Redução de Chamadas',
+    highlights: [
+      'Veículos LOD1 com cabine e vidros nítidos: a pilha de cabine em 3 fatias expõe para-brisa, vigia traseiro e janelas laterais com material opaco acetinado nos 10 modelos (sem blocos fechados em sedãs escuros ou vans); o caminhão de entrega teve a cabine encerrada em x = 1,12 m, chassi escuro e baú branco alinhados ao LOD0.',
+      'Pré-aquecimento exato sem saltos de shader: a luz pontual interna do cockpit foi substituída por preenchimento emissivo suave no painel, garantindo compilação real nos regimes 0/0 (dia) e 5/2 (noite e tempestade; 3/2 no mobile) tanto no EffectComposer quanto no retrovisor, com cobertura completa de materiais de veículos, personagens, prédios e sobreposições de chuva e trinca.',
+      'Meios-fios chanfrados sem pontas e fumaça do capô calibrada: os 4 ramos de esquina chanfrada agora respeitam meios-fios côncavos adjacentes (eliminando as 183 sobreposições pelo mapa); a fumaça do motor ganhou desvanecimento próximo à câmera e atenuação em 1ª pessoa no cockpit; e o braço direito no modo retrato foi recolhido abaixo do aro do volante, livre do rádio, dos ícones laterais e dos pedais.',
+      'Menos draw calls, retrovisor leve e telemetria clara: pool global de vidros de janela entre chunks, faixas brancas unificadas por setor viário, par de olhos mesclado no LOD1, transição NPC LOD1/LOD2 em 10 m / 14 m, árvores distantes do horizonte ocultadas apenas no retrovisor, categorias semânticas em breakdown (fim do balde opaco world_other) e diagnóstico shadowDiag em window.__preciousPerfDebug().',
+    ],
+  },
   {
     version: '3.24.0',
     date: '24/12/2026',

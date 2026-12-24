@@ -16,12 +16,14 @@ import {
   makeTireTreadTextures,
 } from './vehicleTextures3d';
 
+import { VehicleLod1Geos, buildVehicleLod1Proxy } from './vehicleLodProxy3d';
+
 export {
   PLAYER_LICENSE_PLATE,
   cityIdToPlatePrefix,
   formatMercosulPlate,
 };
-export type { MercosulCityPrefix };
+export type { MercosulCityPrefix, VehicleLod1Geos };
 
 export type VehicleModelId = VehicleTierId | ParkedVehicleKind;
 
@@ -525,15 +527,6 @@ export interface VehiclePrototypeGeos {
   brakeCaliperGeo: THREE.BufferGeometry;
   wheelPositions: Array<{ x: number; y: number; z: number; isFront: boolean; isLeft: boolean }>;
   lod1: VehicleLod1Geos;
-}
-
-export interface VehicleLod1Geos {
-  bodyPaint: THREE.BufferGeometry;
-  glass: THREE.BufferGeometry;
-  dark: THREE.BufferGeometry;
-  chrome: THREE.BufferGeometry;
-  lights: THREE.BufferGeometry;
-  cargo?: THREE.BufferGeometry;
 }
 
 /**
@@ -1768,196 +1761,13 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     proto.taxiChecker = mergeNormalized([sL, sR]);
   }
 
-  // Build genuine low-poly LOD1 proxy (~650-850 tris vs ~8,400 LOD0 tris, 5-6 draw calls)
-  const makeBoxAt = (
-    w: number,
-    h: number,
-    d: number,
-    tx: number,
-    ty: number,
-    tz: number,
-    rotZ = 0,
-  ): THREE.BufferGeometry => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    if (rotZ !== 0) g.rotateZ(rotZ);
-    g.translate(tx, ty, tz);
-    return g;
-  };
-  const makeExtrudedLow = (pts: THREE.Vector2[], depth: number): THREE.BufferGeometry => {
-    const sh = new THREE.Shape(pts);
-    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 1 });
-    g.translate(0, 0, -depth * 0.5);
-    return g;
-  };
-  const mergeColoredLights = (
-    parts: Array<{ geo: THREE.BufferGeometry; hex: number }>,
-  ): THREE.BufferGeometry => {
-    const colored: THREE.BufferGeometry[] = [];
-    const tmpColor = new THREE.Color();
-    for (const p of parts) {
-      const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
-      if (!g.getAttribute('normal')) g.computeVertexNormals();
-      const cnt = g.getAttribute('position').count;
-      if (!g.getAttribute('uv')) {
-        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-      }
-      tmpColor.setHex(p.hex);
-      const colors = new Float32Array(cnt * 3);
-      for (let i = 0; i < cnt; i += 1) {
-        colors[i * 3] = tmpColor.r;
-        colors[i * 3 + 1] = tmpColor.g;
-        colors[i * 3 + 2] = tmpColor.b;
-      }
-      for (const key of Object.keys(g.attributes)) {
-        if (key !== 'position' && key !== 'normal' && key !== 'uv') {
-          g.deleteAttribute(key);
-        }
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      colored.push(g);
-    }
-    let totalVerts = 0;
-    for (const g of colored) totalVerts += g.getAttribute('position').count;
-    const pos = new Float32Array(totalVerts * 3);
-    const nrm = new Float32Array(totalVerts * 3);
-    const uv = new Float32Array(totalVerts * 2);
-    const col = new Float32Array(totalVerts * 3);
-    let offset = 0;
-    for (const g of colored) {
-      const pAttr = g.getAttribute('position') as THREE.BufferAttribute;
-      const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
-      const uAttr = g.getAttribute('uv') as THREE.BufferAttribute;
-      const cAttr = g.getAttribute('color') as THREE.BufferAttribute;
-      pos.set(pAttr.array as Float32Array, offset * 3);
-      nrm.set(nAttr.array as Float32Array, offset * 3);
-      uv.set(uAttr.array as Float32Array, offset * 2);
-      col.set(cAttr.array as Float32Array, offset * 3);
-      offset += pAttr.count;
-      g.dispose();
-    }
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    merged.computeBoundingSphere();
-    return merged;
-  };
-
-  const isPassenger =
-    spec.bodyStyle !== 'truck' && spec.bodyStyle !== 'van' && spec.bodyStyle !== 'pickup';
-  const fBumpY = spec.rideHeight + 0.14;
-  const rBumpY = isTruck ? 0.56 : spec.rideHeight + 0.15;
-  const mirrorX = spec.windshieldBotX - (isTruck ? 0.14 : 0.24);
-  const mirrorY = isTruck ? spec.beltY + 0.04 : spec.beltY - 0.035;
-  const mirrorZ = halfW - 0.02;
-
-  // Low-poly extruded side profile preserving authentic sedan / hatch / pickup / van / truck silhouette
-  const lowerPts: THREE.Vector2[] = [
-    new THREE.Vector2(-halfL + 0.04, spec.rideHeight),
-    new THREE.Vector2(halfL - 0.04, spec.rideHeight),
-    new THREE.Vector2(halfL, spec.rideHeight + 0.18),
-    new THREE.Vector2(halfL - 0.06, spec.noseY),
-    new THREE.Vector2(spec.windshieldBotX, spec.beltY),
-    new THREE.Vector2(-halfL + 0.06, spec.beltY),
-    new THREE.Vector2(-halfL, spec.beltY - 0.12),
-  ];
-  const bodyParts: THREE.BufferGeometry[] = [
-    makeExtrudedLow(lowerPts, spec.width - 0.04),
-  ];
-  const cabPts: THREE.Vector2[] = [
-    new THREE.Vector2(spec.rearGlassBotX, spec.beltY - 0.02),
-    new THREE.Vector2(spec.windshieldBotX, spec.beltY - 0.02),
-    new THREE.Vector2(spec.windshieldTopX, spec.roofY),
-    new THREE.Vector2(spec.rearGlassTopX, spec.roofY),
-  ];
-  const cabWidth = spec.width - spec.tumblehome * 2.1;
-  bodyParts.push(makeExtrudedLow(cabPts, cabWidth));
-
-  // Low-poly glass wrap strip slightly recessed outside greenhouse cabin edges
-  const glassParts: THREE.BufferGeometry[] = [
-    makeExtrudedLow(
-      [
-        new THREE.Vector2(spec.rearGlassBotX + 0.05, spec.beltY + 0.03),
-        new THREE.Vector2(spec.windshieldBotX - 0.05, spec.beltY + 0.03),
-        new THREE.Vector2(spec.windshieldTopX - 0.04, spec.roofY - 0.06),
-        new THREE.Vector2(spec.rearGlassTopX + 0.04, spec.roofY - 0.06),
-      ],
-      cabWidth + 0.03,
-    ),
-  ];
-
-  // Low-poly dark chassis, bumpers, mirrors, and 10-sided tires
-  const darkParts: THREE.BufferGeometry[] = [
-    makeBoxAt(spec.len - 0.28, 0.14, spec.width - 0.36, 0, spec.rideHeight + 0.02, 0),
-    makeBoxAt(0.14, 0.1, 0.18, mirrorX, mirrorY, -mirrorZ),
-    makeBoxAt(0.14, 0.1, 0.18, mirrorX, mirrorY, mirrorZ),
-  ];
-  if (isPassenger) {
-    bodyParts.push(makeBoxAt(0.18, 0.24, spec.width - 0.08, halfL - 0.02, fBumpY, 0));
-    bodyParts.push(makeBoxAt(0.18, 0.24, spec.width - 0.08, -halfL + 0.02, rBumpY, 0));
-  } else {
-    darkParts.push(makeBoxAt(0.2, 0.26, spec.width - 0.06, halfL - 0.02, fBumpY, 0));
-    darkParts.push(makeBoxAt(0.2, 0.26, spec.width - 0.06, -halfL + 0.02, rBumpY, 0));
-  }
-  const chromeParts: THREE.BufferGeometry[] = [
-    makeBoxAt(0.06, 0.22, spec.width * 0.44, halfL - 0.01, spec.rideHeight + 0.34, 0),
-  ];
-  if (spec.hasRollBar) {
-    chromeParts.push(makeBoxAt(0.08, 0.08, spec.width - 0.4, -0.56, spec.roofY - 0.06, 0));
-    for (const s of [-1, 1]) {
-      chromeParts.push(makeBoxAt(0.08, spec.roofY - spec.beltY + 0.04, 0.08, -0.56, (spec.roofY + spec.beltY) * 0.5 - 0.04, s * (halfW - 0.22)));
-    }
-  }
-
-  const lowTireGeo = new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, spec.tireWidth, 10);
-  lowTireGeo.rotateX(Math.PI / 2);
-  const lowRimGeo = new THREE.CylinderGeometry(spec.wheelRadius * 0.58, spec.wheelRadius * 0.58, spec.tireWidth + 0.02, 8);
-  lowRimGeo.rotateX(Math.PI / 2);
-  for (const wp of wheelPositions) {
-    const t = lowTireGeo.clone();
-    t.translate(wp.x, wp.y, wp.z);
-    darkParts.push(t);
-    const r = lowRimGeo.clone();
-    r.translate(wp.x, wp.y, wp.z);
-    chromeParts.push(r);
-  }
-  lowTireGeo.dispose();
-  lowRimGeo.dispose();
-
-  if (spec.bodyStyle === 'pickup') {
-    darkParts.push(makeBoxAt(1.88, 0.06, spec.width - 0.32, -1.3, spec.beltY - 0.06, 0));
-  }
-
-  const lightParts: Array<{ geo: THREE.BufferGeometry; hex: number }> = [
-    { geo: makeBoxAt(0.08, 0.14, 0.36, halfL - 0.02, spec.noseY - 0.12, -(halfW - 0.3)), hex: 0xf1f5f9 },
-    { geo: makeBoxAt(0.08, 0.14, 0.36, halfL - 0.02, spec.noseY - 0.12, halfW - 0.3), hex: 0xf1f5f9 },
-    { geo: makeBoxAt(0.08, 0.16, 0.38, -halfL + 0.02, spec.beltY - 0.18, -(halfW - 0.28)), hex: 0x8a0c12 },
-    { geo: makeBoxAt(0.08, 0.16, 0.38, -halfL + 0.02, spec.beltY - 0.18, halfW - 0.28), hex: 0x8a0c12 },
-  ];
-  if (spec.hasTaxiSign) {
-    lightParts.push({ geo: makeBoxAt(0.24, 0.14, 0.42, -0.35, spec.roofY + 0.07, 0), hex: 0xfbbf24 });
-  }
-  const lowLightsMerged = mergeColoredLights(lightParts);
-  for (const lp of lightParts) lp.geo.dispose();
-
-  const cargoLow = isTruck
-    ? makeBoxAt(3.38, 1.98, spec.width - 0.06, -1.04, 1.72, 0)
-    : undefined;
-
+  // Build genuine low-poly LOD1 proxy (~650-900 tris vs ~8,400 LOD0 tris, 5-6 draw calls)
   proto.lod1.bodyPaint.dispose();
   proto.lod1.glass.dispose();
   proto.lod1.dark.dispose();
   proto.lod1.chrome.dispose();
   proto.lod1.lights.dispose();
-  proto.lod1 = {
-    bodyPaint: mergeNormalized(bodyParts),
-    glass: mergeNormalized(glassParts),
-    dark: mergeNormalized(darkParts),
-    chrome: mergeNormalized(chromeParts),
-    lights: lowLightsMerged,
-    ...(cargoLow ? { cargo: cargoLow } : {}),
-  };
+  proto.lod1 = buildVehicleLod1Proxy(spec, wheelPositions, mergeNormalized);
 
   // Tag every geometry in prototype (including LOD1 merged buffers) as shared
   for (const val of Object.values(proto)) {
@@ -1989,6 +1799,7 @@ export class VehicleAssetLibrary3D {
   public readonly chromeMat: THREE.MeshStandardMaterial;
   public readonly interiorMat: THREE.MeshStandardMaterial;
   public readonly glassMat: THREE.MeshPhysicalMaterial;
+  public readonly lod1GlassMat: THREE.MeshStandardMaterial;
   public readonly lod1DarkMat: THREE.MeshStandardMaterial;
   public readonly lod1LightsMat: THREE.MeshStandardMaterial;
   public readonly brakeDiscMat: THREE.MeshStandardMaterial;
@@ -2071,6 +1882,17 @@ export class VehicleAssetLibrary3D {
         opacity: 0.36,
         side: THREE.DoubleSide,
         depthWrite: false,
+      }),
+    );
+
+    // Opaque reflective satin glass for LOD1 proxies (clear readability on dark sedans/vans, below bloom threshold)
+    this.lod1GlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x35536e,
+        roughness: 0.18,
+        metalness: 0.36,
+        envMapIntensity: 0.72,
+        transparent: false,
       }),
     );
 
