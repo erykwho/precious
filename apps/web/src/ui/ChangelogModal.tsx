@@ -19,7 +19,7 @@ export function ChangelogModal({ onClose }: ChangelogModalProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="memorial-header">
-          <div>
+          <div className="changelog-title-group">
             <h2 className="ui-heading-inline">
               <IconScroll size={18} />
               <span>Novidades</span>

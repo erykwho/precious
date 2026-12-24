@@ -55,6 +55,28 @@ export const VEHICLE_COCKPIT_LOCAL = {
   right: -0.34,
   up: 1.24,
 };
+export const VEHICLE_COCKPIT_PORTRAIT_ASPECT_THRESHOLD = 0.72;
+export const VEHICLE_COCKPIT_PORTRAIT_LOCAL = {
+  forward: -0.46,
+  right: -0.20,
+  up: 1.24,
+};
+
+/**
+ * Single source of truth for cockpit eye local offset.
+ * On narrow portrait mobile viewports (aspect < 0.72), shifts slightly back and right toward
+ * cabin center so the infotainment clock, cluster, rearview mirror, and wheel grips stay unclipped.
+ */
+export function resolveCockpitEyeLocal(aspect: number): {
+  forward: number;
+  right: number;
+  up: number;
+} {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
+  return safeAspect < VEHICLE_COCKPIT_PORTRAIT_ASPECT_THRESHOLD
+    ? VEHICLE_COCKPIT_PORTRAIT_LOCAL
+    : VEHICLE_COCKPIT_LOCAL;
+}
 
 /** Camera sphere/frustum safety constants derived from WALL_THICK=0.18m and near=0.12m */
 export const CAMERA_MIN_WALL_MARGIN_M = 0.18 * 0.5 + 0.12 * 1.4; // 0.258m
@@ -1032,16 +1054,17 @@ export class CameraController {
       const suspY = car.pitch * 0.035;
       const suspRight = car.roll * 0.03;
 
+      const cockpitEye = resolveCockpitEyeLocal(aspect);
       desiredPos = {
         x:
           cWorld.x +
-          carFwd.x * VEHICLE_COCKPIT_LOCAL.forward +
-          carRight.x * (VEHICLE_COCKPIT_LOCAL.right + suspRight),
-        y: VEHICLE_COCKPIT_LOCAL.up + seatDeltaY + suspY,
+          carFwd.x * cockpitEye.forward +
+          carRight.x * (cockpitEye.right + suspRight),
+        y: cockpitEye.up + seatDeltaY + suspY,
         z:
           cWorld.z +
-          carFwd.z * VEHICLE_COCKPIT_LOCAL.forward +
-          carRight.z * (VEHICLE_COCKPIT_LOCAL.right + suspRight),
+          carFwd.z * cockpitEye.forward +
+          carRight.z * (cockpitEye.right + suspRight),
       };
       const lookYawTotal = wrapAngleRad(car.heading + this.vehicleHeadYawOffset);
       const lookFwd = coreHeadingToForwardXZ(lookYawTotal);

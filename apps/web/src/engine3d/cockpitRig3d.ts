@@ -182,6 +182,121 @@ export function computeCockpitHoodPopAngle(frontHp: number, engineHp: number): n
   return Math.min(0.18, dmg * 0.16);
 }
 
+export type CockpitMirrorQuality = 'low' | 'medium' | 'high';
+
+/** Shared wiper pivot lateral offsets along the lower windshield cowl (meters). */
+export const WIPER_PIVOTS_Z = [-0.58, 0.06] as const;
+
+/**
+ * Throttled rear-view mirror RT cadence by graphics quality:
+ * - high: every 2 frames
+ * - medium: every 4 frames
+ * - low: 0 (RT disabled, uses enhanced dynamic sky/horizon/road canvas fallback)
+ */
+export function resolveMirrorUpdateInterval(quality: CockpitMirrorQuality): number {
+  if (quality === 'high') return 2;
+  if (quality === 'medium') return 4;
+  return 0;
+}
+
+/**
+ * Pure scheduler for the live 256x64 WebGLRenderTarget rear-view mirror pass.
+ * Strictly respects INV-SIM-01 pause freeze once initial/dirty frame is captured.
+ */
+export function shouldRenderRearMirrorPass(params: {
+  quality: CockpitMirrorQuality;
+  isFpCar: boolean;
+  paused: boolean;
+  frameIndex: number;
+  dirty: boolean;
+}): boolean {
+  const interval = resolveMirrorUpdateInterval(params.quality);
+  if (interval <= 0 || !params.isFpCar) return false;
+  if (params.dirty) return true;
+  if (params.paused) return false;
+  const safeFrame = Math.max(0, Math.floor(params.frameIndex));
+  return safeFrame % interval === 0;
+}
+
+/**
+ * Deterministic wiper oscillation state driven purely by simTime (freezes when paused).
+ */
+export function computeWiperSweepState(
+  weatherKind: WeatherKind,
+  simTime: number,
+): {
+  isWet: boolean;
+  isStorm: boolean;
+  angle: number;
+  sweepDirection: number;
+  rainIntensity: number;
+} {
+  const isWet = weatherKind === 'rain' || weatherKind === 'storm';
+  const isStorm = weatherKind === 'storm';
+  if (!isWet) {
+    return {
+      isWet: false,
+      isStorm: false,
+      angle: 0.04,
+      sweepDirection: 0,
+      rainIntensity: 0,
+    };
+  }
+  const speed = isStorm ? 4.4 : 2.6;
+  const phase = simTime * speed;
+  const angle = 0.04 + (0.5 - 0.5 * Math.cos(phase)) * 1.08;
+  const sweepDirection = Math.sin(phase) >= 0 ? 1 : -1;
+  return {
+    isWet: true,
+    isStorm,
+    angle,
+    sweepDirection,
+    rainIntensity: isStorm ? 0.94 : 0.64,
+  };
+}
+
+/**
+ * CPU mirror of the windshield raindrop shader's dual-wiper clear-arc mask.
+ * Returns droplet retention factor in [0.08..1.0] for UV coordinates (u, v) in [0..1].
+ */
+export function computeWiperClearMask(
+  u: number,
+  v: number,
+  wiperAngle: number,
+  rainIntensity: number,
+): number {
+  const clampedIntensity = Math.max(0, Math.min(1, rainIntensity));
+  if (clampedIntensity <= 0.01) return 0;
+
+  const px = (u - 0.5) * COCKPIT_METRICS.windshield.width;
+  const py = (v - 0.5) * COCKPIT_METRICS.windshield.height;
+  const pivotBaseY = -COCKPIT_METRICS.windshield.height * 0.5 + 0.015;
+  const minR = 0.09;
+  const maxR = 0.56;
+  let cleared = 0;
+
+  for (const pivotZ of WIPER_PIVOTS_Z) {
+    const dx = px - pivotZ;
+    const dy = py - pivotBaseY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < minR || dist > maxR) continue;
+    const radialFade =
+      Math.min(1, Math.max(0, (dist - minR) / 0.04)) *
+      Math.min(1, Math.max(0, (maxR - dist) / 0.05));
+    const ang = Math.atan2(Math.max(0, dy), dx);
+    // Blade rests near 0.04 rad (+X/+Z side) and sweeps smoothly through wiperAngle up to 1.12 rad
+    if (dy >= 0 && ang >= 0.0 && ang <= wiperAngle + 0.03) {
+      const distBehind = Math.max(0, wiperAngle - ang);
+      // Freshly cleared directly behind blade, gradually regrowing with rain intensity
+      const regrowth = Math.min(1, distBehind * (0.35 + clampedIntensity * 0.42));
+      const arcClear = radialFade * (1 - regrowth * 0.62);
+      if (arcClear > cleared) cleared = arcClear;
+    }
+  }
+
+  return Math.max(0.08, Math.min(1, 1 - cleared * 0.92));
+}
+
 /**
  * Deterministic PRNG for procedural cockpit textures (zero Math.random()).
  */
@@ -213,85 +328,138 @@ function safeCreateCanvas(
 }
 
 /**
- * Generates a tileable 512x512 translucent directional raindrop streak texture.
- * Uses fine tapered liquid streaks and delicate meniscus tips — ZERO fat snow polka-dots!
+ * Creates a custom GLSL windshield raindrop bead + rivulet ShaderMaterial
+ * with dual-wiper angular clear-arc masking driven purely by simTime.
  */
-function createWindshieldRainStreakTexture(): THREE.CanvasTexture | null {
-  const created = safeCreateCanvas(512, 512);
-  if (!created) return null;
-  const { canvas, ctx } = created;
-  ctx.clearRect(0, 0, 512, 512);
-
-  const rand = createMulberry32(902104);
-
-  // Subtle vertical-diagonal wind-swept rain streaks (tileable via wrapped draws)
-  for (let i = 0; i < 88; i += 1) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const len = 18 + rand() * 34;
-    const driftX = 3 + rand() * 5;
-    const lw = 0.9 + rand() * 1.4;
-    const alpha = 0.08 + rand() * 0.2;
-
-    for (const dy of [-512, 0, 512]) {
-      for (const dx of [-512, 0, 512]) {
-        const sx = x + dx;
-        const sy = y + dy;
-        const ex = sx + driftX;
-        const ey = sy + len;
-        if (ex < -8 || sx > 520 || ey < -8 || sy > 520) continue;
-
-        const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-        grad.addColorStop(0, `rgba(186, 224, 252, 0)`);
-        grad.addColorStop(0.7, `rgba(196, 228, 252, ${alpha.toFixed(3)})`);
-        grad.addColorStop(1, `rgba(224, 242, 254, ${(alpha * 1.25).toFixed(3)})`);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = lw;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-
-        // Delicate refracted leading meniscus highlight (tiny teardrop tip, not a dot!)
-        ctx.fillStyle = `rgba(224, 242, 254, ${(alpha * 0.95).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.ellipse(ex, ey, lw * 0.72, lw * 1.15, 0.14, 0, Math.PI * 2);
-        ctx.fill();
+function createWindshieldRainShaderMaterial() {
+  const uniforms = {
+    uTime: { value: 0 },
+    uWiperAngle: { value: 0.04 },
+    uRainIntensity: { value: 0 },
+    uCarSpeed: { value: 0 },
+    uSkyHorizon: { value: new THREE.Color(0xb8d4f0) },
+    uLightsOn: { value: 0 },
+    uGlassSize: {
+      value: new THREE.Vector2(
+        COCKPIT_METRICS.windshield.width,
+        COCKPIT_METRICS.windshield.height,
+      ),
+    },
+    uPivotsZ: { value: new THREE.Vector2(WIPER_PIVOTS_Z[0], WIPER_PIVOTS_Z[1]) },
+  };
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
-    }
-  }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWiperAngle;
+      uniform float uRainIntensity;
+      uniform float uCarSpeed;
+      uniform vec3 uSkyHorizon;
+      uniform float uLightsOn;
+      uniform vec2 uGlassSize;
+      uniform vec2 uPivotsZ;
+      varying vec2 vUv;
 
-  // Faint micro-rivulets running longer and thinner
-  for (let i = 0; i < 18; i += 1) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const len = 56 + rand() * 68;
-    const alpha = 0.06 + rand() * 0.11;
-    const midOff = (rand() - 0.5) * 6;
-    for (const dy of [-512, 0, 512]) {
-      const sy = y + dy;
-      const ey = sy + len;
-      if (ey < -8 || sy > 520) continue;
-      const grad = ctx.createLinearGradient(x, sy, x + 5, ey);
-      grad.addColorStop(0, 'rgba(186, 224, 252, 0)');
-      grad.addColorStop(0.55, `rgba(196, 228, 252, ${alpha.toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(218, 238, 254, 0.14)');
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(x, sy);
-      ctx.quadraticCurveTo(x + midOff, sy + len * 0.5, x + 4.5, ey);
-      ctx.stroke();
-    }
-  }
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2.4, 1.35);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+      // Single raindrop bead layer returning vec2(beadMask, specularRefraction)
+      vec2 dropletLayer(vec2 uv, float scale, float driftSpeed, float seedShift) {
+        vec2 gv = uv * scale;
+        gv.y += uTime * driftSpeed;
+        vec2 id = floor(gv);
+        vec2 f = fract(gv) - 0.5;
+        float rnd = hash21(id + seedShift);
+        if (rnd < 0.34) return vec2(0.0);
+
+        float phase = fract(uTime * 0.25 + rnd * 6.2831);
+        float px = (rnd - 0.5) * 0.52;
+        float py = (fract(rnd * 17.3) - 0.5) * 0.44 - phase * 0.14;
+        vec2 d = f - vec2(px, py);
+        // Teardrop elongation scaled slightly downward by airflow speed
+        float stretch = 1.28 + min(0.8, abs(uCarSpeed) * 0.08);
+        d.y /= stretch;
+        float r = 0.07 + fract(rnd * 31.7) * 0.075;
+        float dist = length(d);
+        float body = smoothstep(r, r * 0.35, dist);
+        // Bright caustic meniscus at bottom edge + subtle dark rim at top
+        float glint = smoothstep(r * 0.45, 0.0, length(d - vec2(-r * 0.16, -r * 0.34)));
+        return vec2(body, glint);
+      }
+
+      // Thin trailing rivulet streak
+      float rivuletLayer(vec2 uv, float scale, float speed) {
+        vec2 gv = vec2(uv.x * scale, uv.y * scale * 0.34 + uTime * speed);
+        vec2 id = floor(gv);
+        vec2 f = fract(gv) - 0.5;
+        float rnd = hash21(id + 19.7);
+        if (rnd < 0.68) return 0.0;
+        float wobble = sin((uv.y * 28.0) + rnd * 18.0) * 0.07;
+        float dx = abs(f.x - (rnd - 0.5) * 0.45 - wobble);
+        float line = smoothstep(0.042, 0.008, dx);
+        float tip = smoothstep(0.18, 0.48, f.y) * smoothstep(0.54, 0.42, f.y);
+        return line * (0.28 + tip * 0.72);
+      }
+
+      float wiperRetention(vec2 uv) {
+        vec2 p = (uv - 0.5) * uGlassSize;
+        float pivotY = -uGlassSize.y * 0.5 + 0.015;
+        float cleared = 0.0;
+        for (int i = 0; i < 2; i++) {
+          float pz = i == 0 ? uPivotsZ.x : uPivotsZ.y;
+          vec2 d = p - vec2(pz, pivotY);
+          float dist = length(d);
+          float radMask = smoothstep(0.07, 0.11, dist) * smoothstep(0.58, 0.52, dist);
+          if (radMask > 0.001 && d.y >= 0.0) {
+            float ang = atan(d.y, d.x);
+            float inside = smoothstep(-0.01, 0.02, ang) * smoothstep(uWiperAngle + 0.04, uWiperAngle - 0.015, ang);
+            float distBehind = max(0.0, uWiperAngle - ang);
+            float regrowth = clamp(distBehind * (0.35 + uRainIntensity * 0.42), 0.0, 1.0);
+            float c = radMask * inside * (1.0 - regrowth * 0.62);
+            cleared = max(cleared, c);
+          }
+        }
+        return clamp(1.0 - cleared * 0.92, 0.08, 1.0);
+      }
+
+      void main() {
+        if (uRainIntensity <= 0.01) discard;
+        float speedFactor = 1.0 + min(1.5, abs(uCarSpeed) * 0.14);
+        vec2 aspectUv = vec2(vUv.x * 2.0, vUv.y);
+        vec2 layerA = dropletLayer(aspectUv, 14.0, 0.18 * speedFactor, 1.3);
+        vec2 layerB = dropletLayer(aspectUv, 24.0, 0.30 * speedFactor, 7.9);
+        float riv = rivuletLayer(aspectUv, 11.0, 0.24 * speedFactor);
+
+        float retention = wiperRetention(vUv);
+        float beads = clamp(layerA.x * 0.85 + layerB.x * 0.72 + riv * 0.65, 0.0, 1.0);
+        float glints = clamp(layerA.y + layerB.y * 0.85 + riv * 0.35, 0.0, 1.0);
+        float alpha = (beads * 0.36 + glints * 0.42) * uRainIntensity * retention;
+
+        // Subtle wiped-edge meniscus sheen along outer arc
+        float haze = (1.0 - retention) * 0.035 * uRainIntensity;
+        vec3 baseTint = mix(vec3(0.76, 0.87, 0.98), uSkyHorizon + vec3(0.18, 0.22, 0.28), 0.48);
+        vec3 glintTint = mix(vec3(0.92, 0.96, 1.0), vec3(1.0, 0.95, 0.84), uLightsOn * 0.22);
+        vec3 col = mix(baseTint, glintTint, glints);
+        float finalAlpha = clamp(alpha + haze, 0.0, 0.78);
+        if (finalAlpha < 0.008) discard;
+        gl_FragColor = vec4(col, finalAlpha);
+      }
+    `,
+  });
+  return { material, uniforms };
 }
 
 /**
@@ -405,42 +573,112 @@ function hexToCss(hex: number): string {
   return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
 }
 
+function blendHexColor(hex: number, floorRgb: [number, number, number], minWeight: number): string {
+  const r = (hex >> 16) & 255;
+  const g = (hex >> 8) & 255;
+  const b = hex & 255;
+  const nr = Math.round(r * (1 - minWeight) + floorRgb[0] * minWeight);
+  const ng = Math.round(g * (1 - minWeight) + floorRgb[1] * minWeight);
+  const nb = Math.round(b * (1 - minWeight) + floorRgb[2] * minWeight);
+  return `rgb(${nr}, ${ng}, ${nb})`;
+}
+
+/**
+ * Enhanced dynamic fallback rear-view mirror synced to SkyMood, nightFactor, heading, and weather.
+ * Ensures the mirror NEVER collapses into matte black on 'low' quality or headless environments.
+ */
 function drawRearViewMirror(
   ctx: CanvasRenderingContext2D,
   skyZenithHex: number,
   skyHorizonHex: number,
   lightsOnFactor: number,
   hasTrafficBehind: boolean,
+  headingRad = 0,
+  weatherKind: WeatherKind = 'clear',
 ): void {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Reflected sky + horizon gradient inside upper rear window cutout
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.64);
-  skyGrad.addColorStop(0, hexToCss(skyZenithHex));
-  skyGrad.addColorStop(1, hexToCss(skyHorizonHex));
+  const nightMix = Math.max(0, Math.min(1, lightsOnFactor));
+  const isWet = weatherKind === 'rain' || weatherKind === 'storm';
+
+  // Reflected sky + horizon gradient with night ambient floor so glass stays readable
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.62);
+  skyGrad.addColorStop(
+    0,
+    nightMix > 0.35
+      ? blendHexColor(skyZenithHex, [34, 48, 72], nightMix * 0.62)
+      : hexToCss(skyZenithHex),
+  );
+  skyGrad.addColorStop(
+    1,
+    nightMix > 0.35
+      ? blendHexColor(skyHorizonHex, [76, 98, 128], nightMix * 0.65)
+      : hexToCss(skyHorizonHex),
+  );
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle asphalt strip fading behind horizon
-  const nightMix = Math.max(0, Math.min(1, lightsOnFactor));
-  const roadGrad = ctx.createLinearGradient(0, h * 0.56, 0, h);
-  roadGrad.addColorStop(0, nightMix > 0.5 ? '#1b2230' : '#4a5568');
-  roadGrad.addColorStop(1, nightMix > 0.5 ? '#0b0f17' : '#252c36');
+  // Subtle horizon glow band shifted gently with car heading
+  const sunShift = Math.sin(headingRad) * w * 0.22;
+  const glowGrad = ctx.createRadialGradient(
+    w * 0.5 + sunShift,
+    h * 0.52,
+    4,
+    w * 0.5 + sunShift,
+    h * 0.52,
+    w * 0.38,
+  );
+  glowGrad.addColorStop(
+    0,
+    nightMix > 0.5
+      ? 'rgba(130, 168, 224, 0.30)'
+      : 'rgba(255, 240, 210, 0.36)',
+  );
+  glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = glowGrad;
+  ctx.fillRect(0, 0, w, h * 0.64);
+
+  // Subtle asphalt strip fading behind horizon with wet-road sky tint
+  const roadGrad = ctx.createLinearGradient(0, h * 0.54, 0, h);
+  roadGrad.addColorStop(
+    0,
+    nightMix > 0.5 ? (isWet ? '#33445c' : '#2a3548') : '#5d6b7f',
+  );
+  roadGrad.addColorStop(
+    1,
+    nightMix > 0.5 ? (isWet ? '#1d2738' : '#18202e') : '#323c4a',
+  );
   ctx.fillStyle = roadGrad;
-  ctx.fillRect(0, h * 0.56, w, h * 0.44);
+  ctx.fillRect(0, h * 0.54, w, h * 0.46);
+
+  // Faint roadside streetlight bokeh orbs gliding by heading at night/overcast
+  if (nightMix > 0.25 || isWet) {
+    const phaseOffset = (((headingRad / (Math.PI * 2)) % 1) + 1) % 1;
+    for (let i = 0; i < 4; i += 1) {
+      const lx = ((i * 0.28 + phaseOffset * 0.6) % 0.88 + 0.06) * w;
+      const ly = h * (0.48 + (i % 2) * 0.06);
+      const orb = ctx.createRadialGradient(lx, ly, 0.5, lx, ly, 7);
+      orb.addColorStop(0, `rgba(255, 220, 152, ${(0.28 + nightMix * 0.42).toFixed(2)})`);
+      orb.addColorStop(1, 'rgba(255, 196, 120, 0)');
+      ctx.fillStyle = orb;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   // Faint center dashed lane hint converging toward horizon
-  ctx.fillStyle = nightMix > 0.5 ? 'rgba(203, 213, 225, 0.28)' : 'rgba(226, 232, 240, 0.42)';
-  ctx.fillRect(w * 0.49, h * 0.64, w * 0.02, h * 0.14);
-  ctx.fillRect(w * 0.485, h * 0.84, w * 0.03, h * 0.14);
+  ctx.fillStyle = nightMix > 0.5 ? 'rgba(218, 228, 240, 0.42)' : 'rgba(236, 242, 248, 0.52)';
+  ctx.fillRect(w * 0.49, h * 0.62, w * 0.02, h * 0.14);
+  ctx.fillRect(w * 0.485, h * 0.82, w * 0.03, h * 0.14);
 
   // Interior rear C-pillar silhouette framing left & right edges of reflection
-  ctx.fillStyle = 'rgba(12, 16, 24, 0.72)';
+  ctx.fillStyle = 'rgba(18, 24, 34, 0.62)';
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(w * 0.11, 0);
+  ctx.lineTo(w * 0.10, 0);
   ctx.lineTo(w * 0.04, h);
   ctx.lineTo(0, h);
   ctx.closePath();
@@ -448,38 +686,38 @@ function drawRearViewMirror(
 
   ctx.beginPath();
   ctx.moveTo(w, 0);
-  ctx.lineTo(w * 0.89, 0);
+  ctx.lineTo(w * 0.90, 0);
   ctx.lineTo(w * 0.96, h);
   ctx.lineTo(w, h);
   ctx.closePath();
   ctx.fill();
 
   // Rear headrest silhouettes subtly tucked along bottom
-  ctx.fillStyle = 'rgba(15, 20, 28, 0.82)';
+  ctx.fillStyle = 'rgba(22, 28, 38, 0.72)';
   ctx.beginPath();
-  ctx.roundRect(w * 0.16, h * 0.76, w * 0.16, h * 0.28, 8);
-  ctx.roundRect(w * 0.68, h * 0.76, w * 0.16, h * 0.28, 8);
+  ctx.roundRect(w * 0.16, h * 0.78, w * 0.14, h * 0.24, 6);
+  ctx.roundRect(w * 0.70, h * 0.78, w * 0.14, h * 0.24, 6);
   ctx.fill();
 
   // Twin subtle trailing headlight dots when traffic car is behind
   if (hasTrafficBehind) {
-    const glowAlpha = 0.52 + nightMix * 0.34;
+    const glowAlpha = 0.64 + nightMix * 0.30;
     for (const gx of [w * 0.42, w * 0.56]) {
-      const hg = ctx.createRadialGradient(gx, h * 0.67, 0.5, gx, h * 0.67, 11);
-      hg.addColorStop(0, `rgba(255, 244, 214, ${glowAlpha.toFixed(2)})`);
-      hg.addColorStop(0.4, `rgba(253, 224, 150, ${(glowAlpha * 0.38).toFixed(2)})`);
+      const hg = ctx.createRadialGradient(gx, h * 0.66, 0.5, gx, h * 0.66, 13);
+      hg.addColorStop(0, `rgba(255, 248, 224, ${glowAlpha.toFixed(2)})`);
+      hg.addColorStop(0.42, `rgba(253, 224, 150, ${(glowAlpha * 0.45).toFixed(2)})`);
       hg.addColorStop(1, 'rgba(253, 224, 150, 0)');
       ctx.fillStyle = hg;
       ctx.beginPath();
-      ctx.arc(gx, h * 0.67, 11, 0, Math.PI * 2);
+      ctx.arc(gx, h * 0.66, 13, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // Soft diagonal mirror sheen
   const sheen = ctx.createLinearGradient(0, 0, w * 0.75, h);
-  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.02)');
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.13)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.04)');
   sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, w, h);
@@ -862,6 +1100,9 @@ export interface CarCockpitRig3D {
   binnacleRoofY: number;
   setHoodColor: (colorHex: number) => void;
   setVehicleTier: (tierId: VehicleTierId, colorHex: number) => void;
+  setLiveMirrorTexture: (texture: THREE.Texture | null) => void;
+  isUsingLiveMirror: () => boolean;
+  getWiperState: () => { angle: number; rainIntensity: number; time: number };
   getSeatDeltaY: () => number;
   getArmContinuityState: () => {
     leftGapM: number;
@@ -905,46 +1146,54 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     return t;
   };
 
-  // --- Soft-touch interior PBR materials (anti-glare calibration) ---
+  // --- Layered satin-graphite interior PBR materials (lifted so roof shadow never crushes to #000) ---
   const dashMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.78, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({ color: 0x343d4b, roughness: 0.68, metalness: 0.1 }),
   );
   const cowlMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.88, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ color: 0x252c38, roughness: 0.78, metalness: 0.08 }),
+  );
+  const stitchMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6b7c93, roughness: 0.74, metalness: 0.12 }),
   );
   const trimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x3b4757, roughness: 0.42, metalness: 0.45 }),
+    new THREE.MeshStandardMaterial({ color: 0x526277, roughness: 0.36, metalness: 0.58 }),
   );
   const chromeMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.75 }),
+    new THREE.MeshStandardMaterial({ color: 0xd8e1eb, roughness: 0.22, metalness: 0.8 }),
   );
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1f2632,
-      emissive: new THREE.Color(0x090c12),
-      emissiveIntensity: 0.28,
-      roughness: 0.86,
-      metalness: 0.04,
+      color: 0x364152,
+      emissive: new THREE.Color(0x101622),
+      emissiveIntensity: 0.34,
+      roughness: 0.74,
+      metalness: 0.06,
     }),
   );
   const headlinerMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2b3340,
-      emissive: new THREE.Color(0x131822),
-      emissiveIntensity: 0.5,
-      roughness: 0.92,
-      metalness: 0.02,
+      color: 0x3a4454,
+      emissive: new THREE.Color(0x151c29),
+      emissiveIntensity: 0.42,
+      roughness: 0.88,
+      metalness: 0.03,
     }),
   );
   const doorCardMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.8, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.72, metalness: 0.08 }),
   );
   const leatherMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.62, metalness: 0.12 }),
+    new THREE.MeshStandardMaterial({ color: 0x282f3b, roughness: 0.52, metalness: 0.16 }),
   );
   const seatMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.88, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ color: 0x2d3644, roughness: 0.84, metalness: 0.03 }),
   );
+  // Subtle non-shadow interior bounce light synced to SkyMood + night cluster glow
+  const interiorBounceLight = new THREE.PointLight(0xa8c4e4, 0.0, 2.8, 1.8);
+  interiorBounceLight.position.set(0.12, 1.12, -0.14);
+  interiorBounceLight.castShadow = false;
+  cabinGroup.add(interiorBounceLight);
   const markerMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xdc2626,
@@ -1027,7 +1276,14 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   gloveHandle.position.set(0.328, 0.84, 0.36);
   cabinGroup.add(gloveHandle);
 
-  // 4 recessed slatted air vents (outer left/right + center pair above infotainment)
+  // Stitched dashboard brow trim catching soft interior bounce highlight
+  const dashStitchLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.008, 0.52)), stitchMat);
+  dashStitchLeft.position.set(0.352, 0.935, -0.58);
+  const dashStitchRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.008, 0.78)), stitchMat);
+  dashStitchRight.position.set(0.352, 0.935, 0.44);
+  cabinGroup.add(dashStitchLeft, dashStitchRight);
+
+  // 4 recessed slatted air vents with crisp brushed chrome bezel rings
   const ventPositions: Array<[number, number, number, number]> = [
     [0.332, 0.88, -0.72, 0.14],
     [0.332, 0.88, 0.72, 0.14],
@@ -1038,6 +1294,16 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     const bezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.044, vw)), cowlMat);
     bezel.position.set(vx, vy, vz);
     cabinGroup.add(bezel);
+    // Chrome surround frame (top/bottom/left/right hairline bars)
+    const rimTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
+    rimTop.position.set(vx - 0.003, vy + 0.022, vz);
+    const rimBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
+    rimBot.position.set(vx - 0.003, vy - 0.022, vz);
+    const rimL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
+    rimL.position.set(vx - 0.003, vy, vz - vw * 0.5 - 0.002);
+    const rimR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
+    rimR.position.set(vx - 0.003, vy, vz + vw * 0.5 + 0.002);
+    cabinGroup.add(rimTop, rimBot, rimL, rimR);
     for (const sy of [-0.01, 0.01]) {
       const slat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.006, vw - 0.016)), trimMat);
       slat.position.set(vx - 0.002, vy + sy, vz);
@@ -1073,6 +1339,12 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const bEyebrow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ + 0.008)), cowlMat);
   bEyebrow.position.set(bCenterX, b.maxY - 0.011, bCenterZ);
   cabinGroup.add(bEyebrow);
+  const bEyebrowStitch = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.01, 0.005, bWidthZ - 0.02)),
+    stitchMat,
+  );
+  bEyebrowStitch.position.set(b.minX + 0.002, b.maxY - 0.004, bCenterZ);
+  cabinGroup.add(bEyebrowStitch);
 
   // --- Live 512x208 Gauge Cluster (0.26% aspect stretch, non-bloom linear RGB) ---
   const gaugeCanvasRes = safeCreateCanvas(COCKPIT_METRICS.gauge.canvasW, COCKPIT_METRICS.gauge.canvasH);
@@ -1213,10 +1485,18 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const hub = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.048, 0.056, 0.038, 16)),
-    cowlMat,
+    dashMat,
   );
   hub.rotation.z = Math.PI / 2;
   steeringWheel.add(hub);
+
+  const hubTrimRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.046, 0.004, 8, 24)),
+    chromeMat,
+  );
+  hubTrimRing.rotation.y = Math.PI / 2;
+  hubTrimRing.position.set(-0.019, 0, 0);
+  steeringWheel.add(hubTrimRing);
 
   const hubBadge = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 0.042, 12)),
@@ -1266,29 +1546,49 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   cabinGroup.add(steeringWheel);
 
-  // Dynamic continuous shoulder-to-wrist forearm/sleeve assemblies (ZERO floating mushroom stubs!)
+  // Dynamic organic shoulder-to-wrist forearm/sleeve assemblies (rounded capsule wrists + cuff collar + wristwatch)
   const unitUp = new THREE.Vector3(0, 1, 0);
   const armCuffMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78, metalness: 0.08 }),
+    new THREE.MeshStandardMaterial({ color: 0x162842, roughness: 0.72, metalness: 0.06 }),
   );
-  const makeDynamicArm = (shoulderPos: THREE.Vector3) => {
-    const wristGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 1, 12));
+  const watchStrapMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6, metalness: 0.14 }),
+  );
+  const WRIST_CAP_BASE_H = 0.04 + 2 * 0.0235;
+  const makeDynamicArm = (shoulderPos: THREE.Vector3, hasWatch: boolean) => {
+    const wristGeo = trackGeo(new THREE.CapsuleGeometry(0.0235, 0.04, 6, 12));
     const wristMesh = new THREE.Mesh(wristGeo, handSkinMat);
-    const cuffGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.033, 0.024, 12));
+    // Beveled torus sleeve cuff collar aligned perpendicular to forearm axis (+Y)
+    const cuffGeo = trackGeo(new THREE.TorusGeometry(0.031, 0.0115, 8, 16));
+    cuffGeo.rotateX(Math.PI / 2);
     const cuffMesh = new THREE.Mesh(cuffGeo, armCuffMat);
-    const sleeveGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.052, 1, 12));
+    const sleeveGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.05, 1, 14));
     const sleeveMesh = new THREE.Mesh(sleeveGeo, handSleeveMat);
     cabinGroup.add(wristMesh, cuffMesh, sleeveMesh);
-    return { shoulderPos, wristMesh, cuffMesh, sleeveMesh, gapM: 0, sleeveLenM: 0 };
+
+    let watchGroup: THREE.Group | null = null;
+    if (hasWatch) {
+      watchGroup = new THREE.Group();
+      const strapGeo = trackGeo(new THREE.TorusGeometry(0.0245, 0.0045, 6, 16));
+      strapGeo.rotateX(Math.PI / 2);
+      const strap = new THREE.Mesh(strapGeo, watchStrapMat);
+      const bezel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12)), chromeMat);
+      bezel.position.set(-0.018, 0, -0.014);
+      bezel.rotation.z = Math.PI * 0.45;
+      watchGroup.add(strap, bezel);
+      cabinGroup.add(watchGroup);
+    }
+    return { shoulderPos, wristMesh, cuffMesh, sleeveMesh, watchGroup, gapM: 0, sleeveLenM: 0 };
   };
   // Anchored inside lower torso edge so sleeves stay continuous across both 1280×720 and 390×844!
-  const leftArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.58));
-  const rightArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.10));
+  const leftArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.58), true);
+  const rightArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.10), false);
 
   const _armWristPos = new THREE.Vector3();
   const _armDir = new THREE.Vector3();
   const _armCuffPos = new THREE.Vector3();
   const _armQuat = new THREE.Quaternion();
+  const _sleeveColorTmp = new THREE.Color();
   const syncDynamicArm = (
     arm: ReturnType<typeof makeDynamicArm>,
     localWristOnWheel: THREE.Vector3,
@@ -1297,22 +1597,25 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     _armDir.subVectors(arm.shoulderPos, _armWristPos);
     const totalLen = Math.max(0.08, _armDir.length());
     _armDir.divideScalar(totalLen);
-    // Point cylinder +Y from wrist toward shoulder? Actually radiusTop=narrow(wrist) -> radiusBottom=wide(shoulder),
-    // so align +Y from shoulder toward wrist!
     const wristToShoulderDir = _armDir;
     const shoulderToWristDir = wristToShoulderDir.clone().negate();
     _armQuat.setFromUnitVectors(unitUp, shoulderToWristDir);
 
-    const wristSegLen = Math.min(0.055, totalLen * 0.22);
-    arm.wristMesh.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.5);
+    const wristSegLen = Math.min(0.062, totalLen * 0.24);
+    arm.wristMesh.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.42);
     arm.wristMesh.quaternion.copy(_armQuat);
-    arm.wristMesh.scale.set(1, wristSegLen, 1);
+    arm.wristMesh.scale.set(1, wristSegLen / WRIST_CAP_BASE_H, 0.88);
 
-    _armCuffPos.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen);
+    if (arm.watchGroup) {
+      arm.watchGroup.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.48);
+      arm.watchGroup.quaternion.copy(_armQuat);
+    }
+
+    _armCuffPos.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
     arm.cuffMesh.position.copy(_armCuffPos);
     arm.cuffMesh.quaternion.copy(_armQuat);
 
-    const sleeveStart = wristSegLen - 0.01;
+    const sleeveStart = wristSegLen * 0.92 - 0.008;
     const sleeveLen = Math.max(0.06, totalLen - sleeveStart);
     arm.sleeveMesh.position
       .copy(_armWristPos)
@@ -1322,7 +1625,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
     const expectedEnd = _armWristPos
       .clone()
-      .addScaledVector(wristToShoulderDir, wristSegLen);
+      .addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
     const sleeveTopEnd = arm.sleeveMesh.position
       .clone()
       .addScaledVector(shoulderToWristDir, sleeveLen * 0.5);
@@ -1346,6 +1649,10 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       side * COCKPIT_METRICS.aPillarTop.zAbs,
     );
     cabinGroup.add(makeStrut(aBot, aTop, 0.068, 0.068, pillarMat, ownedGeos));
+    // Slender inner bevel highlight strip catching interior bounce along A-pillar
+    const aTrimBot = new THREE.Vector3(aBot.x - 0.032, aBot.y + 0.02, aBot.z - side * 0.028);
+    const aTrimTop = new THREE.Vector3(aTop.x - 0.032, aTop.y - 0.02, aTop.z - side * 0.028);
+    cabinGroup.add(makeStrut(aTrimBot, aTrimTop, 0.01, 0.012, trimMat, ownedGeos));
 
     // B-pillar
     const bPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.78, 0.068)), pillarMat);
@@ -1397,7 +1704,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   headliner.position.set(-0.19, 1.685, 0);
   cabinGroup.add(headliner);
 
-  // --- Realistic Rear-View Mirror (sky/horizon/rear-cabin/traffic-glare CanvasTexture + physical clearcoat) ---
+  // --- Hybrid Rear-View Mirror (live 256x64 RT on medium/high + night-legible dynamic canvas fallback on low/headless) ---
   const mirrorStem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.095, 0.022)), pillarMat);
   mirrorStem.position.set(0.455, 1.605, 0);
   cabinGroup.add(mirrorStem);
@@ -1407,21 +1714,21 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   cabinGroup.add(mirrorFrame);
 
   const mirrorCanvasRes = safeCreateCanvas(256, 64);
-  const mirrorTex = trackTex(mirrorCanvasRes ? new THREE.CanvasTexture(mirrorCanvasRes.canvas) : null);
-  if (mirrorTex) {
-    mirrorTex.colorSpace = THREE.SRGBColorSpace;
+  const mirrorFallbackTex = trackTex(mirrorCanvasRes ? new THREE.CanvasTexture(mirrorCanvasRes.canvas) : null);
+  if (mirrorFallbackTex) {
+    mirrorFallbackTex.colorSpace = THREE.SRGBColorSpace;
   }
   const mirrorMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      ...(mirrorTex ? { map: mirrorTex, emissiveMap: mirrorTex } : {}),
-      color: mirrorTex ? 0xffffff : 0x3b4d63,
-      metalness: 0.55,
-      roughness: 0.08,
+      ...(mirrorFallbackTex ? { map: mirrorFallbackTex, emissiveMap: mirrorFallbackTex } : {}),
+      color: mirrorFallbackTex ? 0xffffff : 0x566c86,
+      metalness: 0.14,
+      roughness: 0.1,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      envMapIntensity: 0.85,
-      emissive: new THREE.Color(mirrorTex ? 0xffffff : 0x1e293b),
-      emissiveIntensity: 0.28,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 0.55,
+      emissive: new THREE.Color(mirrorFallbackTex ? 0xffffff : 0x3b4f69),
+      emissiveIntensity: 0.72,
     }),
   );
   const mirrorGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.204, 0.05)), mirrorMat);
@@ -1429,24 +1736,46 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   mirrorGlass.rotation.y = -Math.PI / 2;
   cabinGroup.add(mirrorGlass);
 
-  // --- Windshield Glass: Directional Raindrop Streaks + Progressive 3-Tier Cracks + Animated Wipers ---
+  let activeLiveMirrorTex: THREE.Texture | null = null;
+  const setLiveMirrorTexture = (tex: THREE.Texture | null) => {
+    if (tex === activeLiveMirrorTex) return;
+    activeLiveMirrorTex = tex;
+    if (tex) {
+      // Flip horizontally so driver-left (-Z) mirrors left side behind car!
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(-1, 1);
+      tex.offset.set(1, 0);
+      mirrorMat.map = tex;
+      mirrorMat.emissiveMap = tex;
+      mirrorMat.color.setHex(0xffffff);
+      mirrorMat.emissive.setHex(0xffffff);
+      mirrorMat.metalness = 0.06;
+      mirrorMat.emissiveIntensity = 0.88;
+      mirrorMat.needsUpdate = true;
+    } else {
+      mirrorMat.map = mirrorFallbackTex;
+      mirrorMat.emissiveMap = mirrorFallbackTex;
+      mirrorMat.color.setHex(mirrorFallbackTex ? 0xffffff : 0x566c86);
+      mirrorMat.emissive.setHex(mirrorFallbackTex ? 0xffffff : 0x3b4f69);
+      mirrorMat.metalness = 0.14;
+      mirrorMat.emissiveIntensity = 0.72;
+      mirrorMat.needsUpdate = true;
+    }
+  };
+
+  // --- Windshield Glass: Raindrop Bead & Clear-Arc Shader + Progressive 3-Tier Cracks + Grounded Wipers ---
   const ws = COCKPIT_METRICS.windshield;
-  const rainTex = trackTex(createWindshieldRainStreakTexture());
-  const rainMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      ...(rainTex ? { map: rainTex } : {}),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
+  const rainShader = createWindshieldRainShaderMaterial();
+  const rainMat = trackMat(rainShader.material);
+  const rainUniforms = rainShader.uniforms;
   const rainPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(ws.width, ws.height)), rainMat);
   rainPlane.position.set(ws.centerX + 0.004, ws.centerY, 0);
   rainPlane.rotation.order = 'YXZ';
   rainPlane.rotation.y = -Math.PI / 2;
   rainPlane.rotation.x = ws.slopeX;
   rainPlane.renderOrder = 3;
+  rainPlane.visible = false;
   cabinGroup.add(rainPlane);
 
   const crackCanvasRes = safeCreateCanvas(512, 256);
@@ -1471,22 +1800,65 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   crackPlane.renderOrder = 2;
   cabinGroup.add(crackPlane);
 
-  // Dual animated windshield wipers sitting outside glass base along cowl
+  // Dual grounded cowl-mounted windshield wipers with pivot bases, elbow linkage, yoke bridge & rubber blade
   const wiperArms: THREE.Group[] = [];
-  for (const wz of [-0.6, 0.04]) {
+  for (const wz of WIPER_PIVOTS_Z) {
     const wiperBase = new THREE.Group();
-    wiperBase.position.set(0.775, 0.968, wz);
+    wiperBase.position.set(0.79, 0.968, wz);
     wiperBase.rotation.order = 'YXZ';
     wiperBase.rotation.y = -Math.PI / 2;
     wiperBase.rotation.x = ws.slopeX;
 
-    const armPivot = new THREE.Group();
-    const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.014, 0.014)), cowlMat);
-    arm.position.set(0.14, 0.014, 0.018);
-    armPivot.add(arm);
+    // Molded cowl mounting grommet & nut cap seated directly onto the cowl
+    const mountCollar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.024, 0.032, 0.028, 12)),
+      cowlMat,
+    );
+    mountCollar.rotation.x = Math.PI / 2;
+    mountCollar.position.set(0, 0, 0.01);
+    wiperBase.add(mountCollar);
 
-    const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.012, 0.01)), leatherMat);
-    blade.position.set(0.32, 0.022, 0.018);
+    const pivotCap = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.012, 0.015, 0.02, 6)),
+      trimMat,
+    );
+    pivotCap.rotation.x = Math.PI / 2;
+    pivotCap.position.set(0, 0, 0.022);
+    wiperBase.add(pivotCap);
+
+    const armPivot = new THREE.Group();
+    // Arm heel seated flush against pivot cap
+    const armHeel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.022, 0.02)), cowlMat);
+    armHeel.position.set(0.024, 0.004, 0.022);
+    armPivot.add(armHeel);
+
+    // Primary lower arm segment
+    const lowerArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.014, 0.013)), cowlMat);
+    lowerArm.position.set(0.125, 0.012, 0.02);
+    lowerArm.rotation.z = 0.06;
+    armPivot.add(lowerArm);
+
+    // Elbow hinge pin + angled upper arm segment
+    const elbowPin = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 8)),
+      chromeMat,
+    );
+    elbowPin.rotation.x = Math.PI / 2;
+    elbowPin.position.set(0.214, 0.018, 0.02);
+    armPivot.add(elbowPin);
+
+    const upperArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.145, 0.012, 0.012)), trimMat);
+    upperArm.position.set(0.285, 0.022, 0.018);
+    upperArm.rotation.z = 0.02;
+    armPivot.add(upperArm);
+
+    // Center yoke bridge clip + slender tapered rubber squeegee blade
+    const yokeBridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.015, 0.016)), cowlMat);
+    yokeBridge.position.set(0.355, 0.024, 0.016);
+    armPivot.add(yokeBridge);
+
+    const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.011, 0.012)), leatherMat);
+    blade.position.set(0.355, 0.024, 0.009);
     armPivot.add(blade);
 
     wiperBase.add(armPivot);
@@ -1518,9 +1890,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   applyTier('compact_sedan', 0x2563eb);
 
   // Draw initial static mirror/infotainment states if canvas exists
-  if (mirrorCanvasRes && mirrorTex) {
-    drawRearViewMirror(mirrorCanvasRes.ctx, 0x3b82f6, 0xbfdbfe, 0, false);
-    mirrorTex.needsUpdate = true;
+  if (mirrorCanvasRes && mirrorFallbackTex) {
+    drawRearViewMirror(mirrorCanvasRes.ctx, 0x3b82f6, 0xbfdbfe, 0, false, 0, 'clear');
+    mirrorFallbackTex.needsUpdate = true;
   }
   if (infoCanvasRes && infoTex) {
     drawInfotainmentScreen(infoCanvasRes.ctx, '08:00', 'Vila Aurora', 'clear');
@@ -1539,6 +1911,17 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     setVehicleTier(tierId: VehicleTierId, colorHex: number) {
       applyTier(tierId, colorHex);
     },
+    setLiveMirrorTexture,
+    isUsingLiveMirror() {
+      return activeLiveMirrorTex !== null;
+    },
+    getWiperState() {
+      return {
+        angle: rainUniforms.uWiperAngle.value,
+        rainIntensity: rainUniforms.uRainIntensity.value,
+        time: rainUniforms.uTime.value,
+      };
+    },
     getSeatDeltaY() {
       return currentSeatDeltaY;
     },
@@ -1552,7 +1935,22 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     },
     update(car, carFuel, carHealth, weatherKind, simTime, visible, opts) {
       root.visible = visible;
-      if (!visible) return;
+      if (!visible) {
+        interiorBounceLight.intensity = 0;
+        return;
+      }
+
+      const lightsOn = Math.max(0, Math.min(1, opts?.lightsOnFactor ?? 0));
+      const skyHorizonHex = opts?.skyHorizonHex ?? 0xbfdbfe;
+
+      // Subtle non-shadow interior bounce light synced to SkyMood + night cluster glow
+      if (lightsOn > 0.25) {
+        interiorBounceLight.color.setHex(0x8fb8e6);
+        interiorBounceLight.intensity = 0.58 + lightsOn * 0.58;
+      } else {
+        interiorBounceLight.color.setHex(skyHorizonHex).lerp(new THREE.Color(0xdce8f8), 0.55);
+        interiorBounceLight.intensity = 0.42;
+      }
 
       // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
       steeringWheel.rotation.x = car.steeringAngle * 4.4;
@@ -1560,7 +1958,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       syncDynamicArm(leftArm, wristLocalTargets.left);
       syncDynamicArm(rightArm, wristLocalTargets.right);
 
-      // Sync driver hands skin & sleeve color with active player appearance
+      // Sync driver hands skin, sleeve & harmonized cuff collar color with active player appearance
       if (opts?.appearance) {
         handSkinMat.color.setHex(opts.appearance.skinHex);
         const sleeveHex =
@@ -1568,6 +1966,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
             ? opts.appearance.jacketHex
             : opts.appearance.shirtHex;
         handSleeveMat.color.setHex(sleeveHex);
+        _sleeveColorTmp.setHex(sleeveHex).multiplyScalar(0.72);
+        armCuffMat.color.copy(_sleeveColorTmp);
       }
 
       // Shifter position & animated handbrake lever synced identically to gear / handbrake state
@@ -1601,17 +2001,26 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
         gaugeTex.needsUpdate = true;
       }
 
-      // Quantized rear-view mirror reflection refresh (0ms steady-state cost)
-      if (mirrorCanvasRes && mirrorTex) {
+      // Quantized fallback rear-view mirror reflection refresh (used when low quality or headless)
+      if (!activeLiveMirrorTex && mirrorCanvasRes && mirrorFallbackTex) {
         const zenith = opts?.skyZenithHex ?? 0x3b82f6;
-        const horizon = opts?.skyHorizonHex ?? 0xbfdbfe;
-        const lightsQ = Math.round((opts?.lightsOnFactor ?? 0) * 10);
+        const horizon = skyHorizonHex;
+        const lightsQ = Math.round(lightsOn * 10);
         const hasTrail = Boolean(opts?.hasTrafficBehind);
-        const mKey = `${zenith}-${horizon}-${lightsQ}-${hasTrail ? 1 : 0}`;
+        const headingQ = Math.round(car.heading * 10);
+        const mKey = `${zenith}-${horizon}-${lightsQ}-${hasTrail ? 1 : 0}-${headingQ}-${weatherKind}`;
         if (mKey !== lastMirrorKey) {
           lastMirrorKey = mKey;
-          drawRearViewMirror(mirrorCanvasRes.ctx, zenith, horizon, lightsQ / 10, hasTrail);
-          mirrorTex.needsUpdate = true;
+          drawRearViewMirror(
+            mirrorCanvasRes.ctx,
+            zenith,
+            horizon,
+            lightsQ / 10,
+            hasTrail,
+            car.heading,
+            weatherKind,
+          );
+          mirrorFallbackTex.needsUpdate = true;
         }
       }
 
@@ -1627,21 +2036,19 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
         }
       }
 
-      // Wet weather: translucent directional raindrop streaks + sweeping dual wipers
-      const isWet = weatherKind === 'rain' || weatherKind === 'storm';
-      const isStorm = weatherKind === 'storm';
-      rainMat.opacity = isWet ? (isStorm ? 0.72 : 0.46) : 0;
-      if (isWet && rainTex) {
-        const speedBoost = 1 + Math.min(1.4, Math.abs(car.speed) * 0.14);
-        rainTex.offset.y = -((simTime * 0.28 * speedBoost) % 1);
-        rainTex.offset.x = -((simTime * 0.045 * speedBoost) % 1);
-      }
-      wiperStalk.rotation.x = Math.PI / 2 + (isWet ? 0.22 : 0);
-      const wiperAngle = isWet
-        ? (0.5 - 0.5 * Math.cos(simTime * (isStorm ? 4.4 : 2.6))) * 1.05
-        : 0.02;
+      // Wet weather: raindrop bead/rivulet shader + dual-wiper sweep clear-arc (strictly driven by simTime)
+      const wiperState = computeWiperSweepState(weatherKind, simTime);
+      rainPlane.visible = wiperState.isWet;
+      rainUniforms.uTime.value = simTime;
+      rainUniforms.uWiperAngle.value = wiperState.angle;
+      rainUniforms.uRainIntensity.value = wiperState.rainIntensity;
+      rainUniforms.uCarSpeed.value = car.speed;
+      rainUniforms.uSkyHorizon.value.setHex(skyHorizonHex);
+      rainUniforms.uLightsOn.value = lightsOn;
+
+      wiperStalk.rotation.x = Math.PI / 2 + (wiperState.isWet ? 0.22 : 0);
       for (const arm of wiperArms) {
-        arm.rotation.z = wiperAngle;
+        arm.rotation.z = wiperState.angle;
       }
 
       // Progressive 3-tier spiderweb windshield cracks synced to damageZones.windshield
@@ -1658,6 +2065,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       void currentTier;
     },
     dispose() {
+      activeLiveMirrorTex = null;
       for (const g of ownedGeos) g.dispose();
       for (const m of ownedMats) m.dispose();
       for (const t of ownedTexs) t.dispose();
