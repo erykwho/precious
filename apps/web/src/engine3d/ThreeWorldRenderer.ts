@@ -14,6 +14,7 @@ import { BuiltBuilding3D, buildChunkBuildings3D, updateBuildingsState } from './
 import {
   CameraController,
   cameraForwardRightToTileVector,
+  resolveModeVerticalFov,
 } from './cameraController';
 import {
   CharacterAssetLibrary3D,
@@ -265,8 +266,8 @@ export class ThreeWorldRenderer {
     });
     scene.add(playerCarRig.root);
 
-    const carCockpitRig = createCarCockpitRig3D(matLib);
-    carCockpitRig.setHoodColor(starterTier.colorHex);
+    const carCockpitRig = createCarCockpitRig3D();
+    carCockpitRig.setVehicleTier(starterTier.id, starterTier.colorHex);
     playerCarRig.root.add(carCockpitRig.root);
 
     // Pooled asphalt tire skid/scuff marks
@@ -334,10 +335,16 @@ export class ThreeWorldRenderer {
       this.isMobileViewport = window.innerWidth <= 768;
       const nextCfg = resolveGraphicsQualityBloomConfig(this.graphicsQuality, this.isMobileViewport);
       const nextAspect = w / h;
+      const inCar = this.lastSnapshot?.car.inCar ?? false;
+      const effMode = this.cameraController.getEffectiveMode(inCar);
+      const speedRatio = Math.min(1, Math.max(0, Math.abs(this.lastSnapshot?.car.speed ?? 0) / 11.4));
+      const nextFov = resolveModeVerticalFov(effMode, inCar, nextAspect, speedRatio);
       this.camera.aspect = nextAspect;
+      this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
       if (this.viewmodelCamera) {
         this.viewmodelCamera.aspect = nextAspect;
+        this.viewmodelCamera.fov = nextFov;
         this.viewmodelCamera.updateProjectionMatrix();
       }
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextCfg.pixelRatioCap));
@@ -872,6 +879,18 @@ export class ThreeWorldRenderer {
       }
     }
 
+    // Sync live door/window/curtain/light sets BEFORE camera update so DDA never lags by 1 frame
+    this.openDoorsSet.clear();
+    for (const k of snapshot.openDoors) this.openDoorsSet.add(k);
+    this.lockedDoorsSet.clear();
+    for (const k of snapshot.lockedDoors) this.lockedDoorsSet.add(k);
+    this.litRoomsSet.clear();
+    for (const k of snapshot.litRooms) this.litRoomsSet.add(k);
+    this.openWindowsSet.clear();
+    for (const k of snapshot.openWindows) this.openWindowsSet.add(k);
+    this.closedCurtainsSet.clear();
+    for (const k of snapshot.closedCurtains) this.closedCurtainsSet.add(k);
+
     // Update camera rig
     const pose = this.cameraController.update({
       player: snapshot.player,
@@ -879,6 +898,11 @@ export class ThreeWorldRenderer {
       dt,
       simTime: this.simTime,
       isSpeedPaused: paused,
+      aspect: this.camera.aspect,
+      openDoors: this.openDoorsSet,
+      lockedDoors: this.lockedDoorsSet,
+      activeBuildingId: snapshot.player.currentBuildingId,
+      vehicleTierId: snapshot.vehicleTierId ?? this.currentVehicleTierId,
     });
     this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
@@ -1020,6 +1044,7 @@ export class ThreeWorldRenderer {
       snapshot.player.strideAmplitude,
       snapshot.player.attackSwingTimer,
       isFpFoot && snapshot.status === 'alive',
+      this.camera.aspect,
     );
 
     // Update player car & cockpit rig (swap sculpted model/color when vehicleTierId upgrades)
@@ -1039,7 +1064,7 @@ export class ThreeWorldRenderer {
         plateSeed: 0,
       });
       if (this.carCockpitRig) {
-        this.carCockpitRig.setHoodColor(tier.colorHex);
+        this.carCockpitRig.setVehicleTier(tier.id, tier.colorHex);
         nextRig.root.add(this.carCockpitRig.root);
       }
       this.scene.add(nextRig.root);
@@ -1163,6 +1188,30 @@ export class ThreeWorldRenderer {
       }
     }
     if (this.carCockpitRig) {
+      let hasTrafficBehind = false;
+      if (isFpCar && snapshot.trafficVehicles.length > 0) {
+        const bCos = Math.cos(snapshot.car.heading);
+        const bSin = Math.sin(snapshot.car.heading);
+        for (const tv of snapshot.trafficVehicles) {
+          const dx = tv.x - snapshot.car.x;
+          const dy = tv.y - snapshot.car.y;
+          const behind = -(dx * bCos + dy * bSin);
+          const lateral = Math.abs(-dx * bSin + dy * bCos);
+          if (behind > 1.8 && behind < 16 && lateral < 2.4) {
+            hasTrafficBehind = true;
+            break;
+          }
+        }
+      }
+      const cityName =
+        snapshot.currentContainingCityId === 'vila_aurora'
+          ? 'Vila Aurora'
+          : snapshot.currentContainingCityId === 'porto_sol'
+            ? 'Porto Sol'
+            : snapshot.currentContainingCityId === 'serra_verde'
+              ? 'Serra Verde'
+              : 'Rodovia';
+      const clockText = `${String(snapshot.clock.hour).padStart(2, '0')}:${String(snapshot.clock.minute).padStart(2, '0')}`;
       this.carCockpitRig.update(
         snapshot.car,
         snapshot.carFuel,
@@ -1170,6 +1219,15 @@ export class ThreeWorldRenderer {
         snapshot.weather.kind,
         this.simTime,
         isFpCar,
+        {
+          appearance: snapshot.player.appearance,
+          lightsOnFactor,
+          skyZenithHex: skyMood.zenithColor.getHex(),
+          skyHorizonHex: skyMood.horizonColor.getHex(),
+          cityName,
+          clockText,
+          hasTrafficBehind,
+        },
       );
     }
 
@@ -1297,16 +1355,6 @@ export class ThreeWorldRenderer {
     }
 
     // Update buildings (cutaway strictly in isometric, real ceilings in 1P/3P)
-    this.openDoorsSet.clear();
-    for (const k of snapshot.openDoors) this.openDoorsSet.add(k);
-    this.lockedDoorsSet.clear();
-    for (const k of snapshot.lockedDoors) this.lockedDoorsSet.add(k);
-    this.litRoomsSet.clear();
-    for (const k of snapshot.litRooms) this.litRoomsSet.add(k);
-    this.openWindowsSet.clear();
-    for (const k of snapshot.openWindows) this.openWindowsSet.add(k);
-    this.closedCurtainsSet.clear();
-    for (const k of snapshot.closedCurtains) this.closedCurtainsSet.add(k);
 
     updateBuildingsState(allBuildings, {
       activeBuildingId: snapshot.player.currentBuildingId,

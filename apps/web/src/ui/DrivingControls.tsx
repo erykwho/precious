@@ -1,4 +1,4 @@
-import type { CarState, VehicleControlInput } from '@precious/core';
+import { type CarState, type VehicleControlInput, deriveCarGearLabel } from '@precious/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface DrivingControlsProps {
@@ -108,14 +108,7 @@ export function DrivingControls({
   );
 
   const speedKmh = Math.round(Math.abs(car.speed) * 6.5);
-  const gearLabel =
-    car.speed < -0.15 || car.reverseLightsOn
-      ? 'R'
-      : car.speed > 0.15
-        ? 'D'
-        : pressedSet.has('handbrake')
-          ? 'P'
-          : 'N';
+  const gearLabel = deriveCarGearLabel(car, pressedSet.has('handbrake'));
 
   if (compactDesktop) {
     const fuelPct = Math.round(carFuel);

@@ -1,0 +1,1503 @@
+import * as THREE from 'three';
+import {
+  type CarState,
+  type PlayerAppearance,
+  type VehicleTierId,
+  type WeatherKind,
+  deriveCarGearLabel,
+} from '@precious/core';
+import { VEHICLE_SPECS } from './vehicleAssets3d';
+
+/**
+ * Single source of truth for compact_sedan-referenced cockpit metric dimensions (meters).
+ * Local car coords: +X forward, +Y up, -Z left/driver side, +Z right/passenger side.
+ */
+export const COCKPIT_METRICS = {
+  eyeLocal: { x: -0.34, y: 1.24, z: -0.34 },
+  dashFrontX: 0.80,
+  dashBackX: 0.34,
+  dashBottomY: 0.64,
+  dashTopY: 0.94,
+  dashCowlMinX: 0.50,
+  dashCowlMaxX: 0.86,
+  dashCowlTopY: 0.97,
+  cabinHalfWidth: 0.88,
+  binnacle: {
+    minX: 0.34,
+    maxX: 0.62,
+    floorY: 0.935,
+    maxY: 1.135,
+    minZ: -0.57,
+    maxZ: -0.11,
+  },
+  gauge: {
+    centerX: 0.40,
+    centerY: 1.045,
+    centerZ: -0.34,
+    width: 0.356,
+    height: 0.145,
+    tiltX: -0.08,
+    canvasW: 512,
+    canvasH: 208,
+  },
+  wheel: {
+    hubX: 0.16,
+    hubY: 0.89,
+    hubZ: -0.34,
+    rotZ: 0.28,
+    rimRadius: 0.145,
+    rimTube: 0.016,
+    markerTube: 0.0185,
+    markerArc: 0.14,
+  },
+  windshield: {
+    centerX: 0.62,
+    centerY: 1.265,
+    width: 1.56,
+    height: 0.66,
+    slopeX: 0.48,
+  },
+  aPillarBottom: { x: 0.79, y: 0.94, zAbs: 0.85 },
+  aPillarTop: { x: 0.45, y: 1.59, zAbs: 0.81 },
+  bPillarX: -0.78,
+  headlinerMinY: 1.59,
+  headlinerMaxY: 1.64,
+  doorCardZAbs: 0.87,
+  rearBulkheadX: -0.88,
+} as const;
+
+export const COCKPIT_DEFAULT_PITCH_RAD = -0.05;
+export const COCKPIT_HARD_BRAKE_PITCH_RAD = -0.09;
+
+/**
+ * Vertical shift applied to both the cockpit cabin shell and the 1P cockpit camera eye
+ * so taller trucks (utility_pickup) and lower coupes (sport_coupe) preserve identical dash framing.
+ */
+export function computeCockpitSeatDeltaY(tierId: VehicleTierId): number {
+  const baseSeatY = VEHICLE_SPECS.compact_sedan.driverSeatY;
+  const spec = VEHICLE_SPECS[tierId] ?? VEHICLE_SPECS.compact_sedan;
+  return spec.driverSeatY - baseSeatY;
+}
+
+/**
+ * Pure geometric clearance helper used by tests to prove:
+ * 1) The optical axis from the driver eye clears the binnacle eyebrow even under hard braking.
+ * 2) The steering wheel top rim projects below the gauge cluster bottom edge.
+ * 3) The gauge canvas and 3D plane aspect match within < 1%.
+ */
+export function computeCockpitOpticalClearance(pitchRad: number): {
+  opticalYAtBinnacleFront: number;
+  opticalYAtBinnacleBack: number;
+  frontClearanceM: number;
+  backClearanceM: number;
+  wheelRimTopProjectedAtGaugeM: number;
+  wheelToGaugeClearanceM: number;
+  gaugeAspectDistortionPct: number;
+} {
+  const { eyeLocal, binnacle, gauge, wheel } = COCKPIT_METRICS;
+  const sinP = Math.sin(pitchRad);
+  const opticalYAtBinnacleFront = eyeLocal.y + (binnacle.minX - eyeLocal.x) * sinP;
+  const opticalYAtBinnacleBack = eyeLocal.y + (binnacle.maxX - eyeLocal.x) * sinP;
+  const frontClearanceM = opticalYAtBinnacleFront - binnacle.maxY;
+  const backClearanceM = opticalYAtBinnacleBack - binnacle.maxY;
+
+  const rimTopX = wheel.hubX - wheel.rimRadius * Math.sin(wheel.rotZ);
+  const rimTopY = wheel.hubY + wheel.rimRadius * Math.cos(wheel.rotZ);
+  const rimSlope = (rimTopY - eyeLocal.y) / (rimTopX - eyeLocal.x);
+  const wheelRimTopProjectedAtGaugeM = eyeLocal.y + rimSlope * (gauge.centerX - eyeLocal.x);
+  const gaugeBottomY = gauge.centerY - gauge.height * 0.5;
+  const wheelToGaugeClearanceM = gaugeBottomY - wheelRimTopProjectedAtGaugeM;
+
+  const canvasAspect = gauge.canvasW / gauge.canvasH;
+  const planeAspect = gauge.width / gauge.height;
+  const gaugeAspectDistortionPct = (Math.abs(canvasAspect - planeAspect) / canvasAspect) * 100;
+
+  return {
+    opticalYAtBinnacleFront,
+    opticalYAtBinnacleBack,
+    frontClearanceM,
+    backClearanceM,
+    wheelRimTopProjectedAtGaugeM,
+    wheelToGaugeClearanceM,
+    gaugeAspectDistortionPct,
+  };
+}
+
+/**
+ * Pure helper computing cockpit hood dimensions and base slope from VEHICLE_SPECS.
+ */
+export function computeCockpitHoodBounds(tierId: VehicleTierId): {
+  hingeX: number;
+  hingeY: number;
+  length: number;
+  width: number;
+  height: number;
+  baseSlopeZ: number;
+} {
+  const spec = VEHICLE_SPECS[tierId] ?? VEHICLE_SPECS.compact_sedan;
+  const hingeX = spec.windshieldBotX + 0.08;
+  const hingeY = spec.beltY - 0.04;
+  const length = Math.max(0.85, spec.len * 0.5 - hingeX - 0.04);
+  const width = Math.max(1.2, spec.width - 0.08);
+  const height = 0.1;
+  const baseSlopeZ = Math.atan2(spec.noseY - hingeY, length);
+  return { hingeX, hingeY, length, width, height, baseSlopeZ };
+}
+
+/**
+ * Pure helper mapping windshield zone integrity (0..100) to crack overlay tier (0..3) and opacity.
+ */
+export function computeWindshieldCrackState(windshieldHp: number): {
+  tier: 0 | 1 | 2 | 3;
+  opacity: number;
+} {
+  const hp = Math.max(0, Math.min(100, Number.isFinite(windshieldHp) ? windshieldHp : 100));
+  if (hp >= 82) return { tier: 0, opacity: 0 };
+  if (hp >= 55) return { tier: 1, opacity: 0.42 + ((82 - hp) / 27) * 0.22 };
+  if (hp >= 28) return { tier: 2, opacity: 0.64 + ((55 - hp) / 27) * 0.18 };
+  return { tier: 3, opacity: 0.82 + ((28 - hp) / 28) * 0.14 };
+}
+
+/**
+ * Pure helper computing cockpit hood pop-up angle from min(front, engine) integrity.
+ */
+export function computeCockpitHoodPopAngle(frontHp: number, engineHp: number): number {
+  const minHp = Math.max(0, Math.min(100, Math.min(frontHp, engineHp)));
+  if (minHp >= 60) return 0;
+  const dmg = (60 - minHp) / 60;
+  return Math.min(0.18, dmg * 0.16);
+}
+
+/**
+ * Deterministic PRNG for procedural cockpit textures (zero Math.random()).
+ */
+function createMulberry32(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function safeCreateCanvas(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    return { canvas, ctx };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Generates a tileable 512x512 translucent directional raindrop streak texture.
+ * Uses fine tapered liquid streaks and delicate meniscus tips — ZERO fat snow polka-dots!
+ */
+function createWindshieldRainStreakTexture(): THREE.CanvasTexture | null {
+  const created = safeCreateCanvas(512, 512);
+  if (!created) return null;
+  const { canvas, ctx } = created;
+  ctx.clearRect(0, 0, 512, 512);
+
+  const rand = createMulberry32(902104);
+
+  // Subtle vertical-diagonal wind-swept rain streaks (tileable via wrapped draws)
+  for (let i = 0; i < 88; i += 1) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const len = 18 + rand() * 34;
+    const driftX = 3 + rand() * 5;
+    const lw = 0.9 + rand() * 1.4;
+    const alpha = 0.08 + rand() * 0.2;
+
+    for (const dy of [-512, 0, 512]) {
+      for (const dx of [-512, 0, 512]) {
+        const sx = x + dx;
+        const sy = y + dy;
+        const ex = sx + driftX;
+        const ey = sy + len;
+        if (ex < -8 || sx > 520 || ey < -8 || sy > 520) continue;
+
+        const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+        grad.addColorStop(0, `rgba(186, 224, 252, 0)`);
+        grad.addColorStop(0.7, `rgba(196, 228, 252, ${alpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(224, 242, 254, ${(alpha * 1.25).toFixed(3)})`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // Delicate refracted leading meniscus highlight (tiny teardrop tip, not a dot!)
+        ctx.fillStyle = `rgba(224, 242, 254, ${(alpha * 0.95).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, lw * 0.72, lw * 1.15, 0.14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Faint micro-rivulets running longer and thinner
+  for (let i = 0; i < 18; i += 1) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const len = 56 + rand() * 68;
+    const alpha = 0.06 + rand() * 0.11;
+    const midOff = (rand() - 0.5) * 6;
+    for (const dy of [-512, 0, 512]) {
+      const sy = y + dy;
+      const ey = sy + len;
+      if (ey < -8 || sy > 520) continue;
+      const grad = ctx.createLinearGradient(x, sy, x + 5, ey);
+      grad.addColorStop(0, 'rgba(186, 224, 252, 0)');
+      grad.addColorStop(0.55, `rgba(196, 228, 252, ${alpha.toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(218, 238, 254, 0.14)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(x, sy);
+      ctx.quadraticCurveTo(x + midOff, sy + len * 0.5, x + 4.5, ey);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.4, 1.35);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Draws progressive 3-tier spiderweb windshield cracks anchored on the upper-right passenger side
+ * so moderate damage stays readable without blinding the driver's center sightline.
+ */
+function drawWindshieldCracks(ctx: CanvasRenderingContext2D, tier: 0 | 1 | 2 | 3): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (tier === 0) return;
+
+  const cx = w * 0.72;
+  const cy = h * 0.34;
+  const rand = createMulberry32(77310 + tier * 13);
+
+  const drawRing = (radius: number, segs: number, jitter: number, alpha: number, lw: number) => {
+    ctx.strokeStyle = `rgba(226, 238, 250, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i += 1) {
+      const a = (i / segs) * Math.PI * 2;
+      const r = radius + (rand() - 0.5) * jitter;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r * 0.78;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  };
+
+  // Impact chip core
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, tier >= 3 ? 4.5 : 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  const spokeCount = tier === 1 ? 6 : tier === 2 ? 10 : 14;
+  const maxReach = tier === 1 ? 42 : tier === 2 ? 105 : 225;
+
+  for (let i = 0; i < spokeCount; i += 1) {
+    const baseAngle = (i / spokeCount) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+    const reach = maxReach * (0.55 + rand() * 0.55);
+    const steps = tier === 1 ? 3 : tier === 2 ? 5 : 8;
+    let px = cx;
+    let py = cy;
+
+    // Dark refraction shadow under crack for legibility against bright sky
+    ctx.strokeStyle = `rgba(15, 23, 42, ${tier >= 3 ? 0.5 : 0.32})`;
+    ctx.lineWidth = tier >= 3 ? 2.4 : 1.7;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    const pts: Array<[number, number]> = [];
+    for (let s = 1; s <= steps; s += 1) {
+      const frac = s / steps;
+      const ang = baseAngle + (rand() - 0.5) * 0.28;
+      const stepR = reach * frac;
+      px = cx + Math.cos(ang) * stepR;
+      py = cy + Math.sin(ang) * stepR * 0.82;
+      pts.push([px, py]);
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(232, 242, 252, ${tier === 1 ? 0.72 : 0.86})`;
+    ctx.lineWidth = tier >= 3 ? 1.35 : 1.0;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (const [qx, qy] of pts) {
+      ctx.lineTo(qx, qy);
+    }
+    ctx.stroke();
+  }
+
+  drawRing(16, 12, 5, 0.78, 1.1);
+  if (tier >= 2) {
+    drawRing(38, 16, 9, 0.65, 1.0);
+    drawRing(68, 18, 14, 0.45, 0.85);
+  }
+  if (tier >= 3) {
+    drawRing(104, 22, 18, 0.48, 0.9);
+    // Secondary stress crack crossing upper-center glass
+    ctx.strokeStyle = 'rgba(232, 242, 252, 0.62)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(cx - 48, cy - 12);
+    ctx.lineTo(w * 0.46, h * 0.28);
+    ctx.lineTo(w * 0.28, h * 0.44);
+    ctx.lineTo(w * 0.14, h * 0.36);
+    ctx.stroke();
+  }
+}
+
+function hexToCss(hex: number): string {
+  return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+function drawRearViewMirror(
+  ctx: CanvasRenderingContext2D,
+  skyZenithHex: number,
+  skyHorizonHex: number,
+  lightsOnFactor: number,
+  hasTrafficBehind: boolean,
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Reflected sky + horizon gradient inside upper rear window cutout
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.64);
+  skyGrad.addColorStop(0, hexToCss(skyZenithHex));
+  skyGrad.addColorStop(1, hexToCss(skyHorizonHex));
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle asphalt strip fading behind horizon
+  const nightMix = Math.max(0, Math.min(1, lightsOnFactor));
+  const roadGrad = ctx.createLinearGradient(0, h * 0.56, 0, h);
+  roadGrad.addColorStop(0, nightMix > 0.5 ? '#1b2230' : '#4a5568');
+  roadGrad.addColorStop(1, nightMix > 0.5 ? '#0b0f17' : '#252c36');
+  ctx.fillStyle = roadGrad;
+  ctx.fillRect(0, h * 0.56, w, h * 0.44);
+
+  // Faint center dashed lane hint converging toward horizon
+  ctx.fillStyle = nightMix > 0.5 ? 'rgba(203, 213, 225, 0.28)' : 'rgba(226, 232, 240, 0.42)';
+  ctx.fillRect(w * 0.49, h * 0.64, w * 0.02, h * 0.14);
+  ctx.fillRect(w * 0.485, h * 0.84, w * 0.03, h * 0.14);
+
+  // Interior rear C-pillar silhouette framing left & right edges of reflection
+  ctx.fillStyle = 'rgba(12, 16, 24, 0.72)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(w * 0.11, 0);
+  ctx.lineTo(w * 0.04, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(w, 0);
+  ctx.lineTo(w * 0.89, 0);
+  ctx.lineTo(w * 0.96, h);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Rear headrest silhouettes subtly tucked along bottom
+  ctx.fillStyle = 'rgba(15, 20, 28, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(w * 0.16, h * 0.76, w * 0.16, h * 0.28, 8);
+  ctx.roundRect(w * 0.68, h * 0.76, w * 0.16, h * 0.28, 8);
+  ctx.fill();
+
+  // Twin subtle trailing headlight dots when traffic car is behind
+  if (hasTrafficBehind) {
+    const glowAlpha = 0.52 + nightMix * 0.34;
+    for (const gx of [w * 0.42, w * 0.56]) {
+      const hg = ctx.createRadialGradient(gx, h * 0.67, 0.5, gx, h * 0.67, 11);
+      hg.addColorStop(0, `rgba(255, 244, 214, ${glowAlpha.toFixed(2)})`);
+      hg.addColorStop(0.4, `rgba(253, 224, 150, ${(glowAlpha * 0.38).toFixed(2)})`);
+      hg.addColorStop(1, 'rgba(253, 224, 150, 0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(gx, h * 0.67, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Soft diagonal mirror sheen
+  const sheen = ctx.createLinearGradient(0, 0, w * 0.75, h);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.02)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function drawInfotainmentScreen(
+  ctx: CanvasRenderingContext2D,
+  clockText: string,
+  cityName: string,
+  weatherKind: WeatherKind,
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  ctx.fillStyle = '#0a101d';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle top bar accent
+  ctx.fillStyle = '#131d31';
+  ctx.fillRect(0, 0, w, 30);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 15px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(clockText, 12, 20);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 13px sans-serif';
+  const weatherLabel =
+    weatherKind === 'storm'
+      ? 'TEMP.'
+      : weatherKind === 'rain'
+        ? 'CHUVA'
+        : weatherKind === 'overcast'
+          ? 'NUBL.'
+          : 'LIMPO';
+  ctx.fillText(`${weatherLabel} 22°C`, w - 12, 20);
+
+  // Center navigation / city pill
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 19px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(cityName, w * 0.5, 68);
+
+  // Subtle audio bar & divider
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(16, 86);
+  ctx.lineTo(w - 16, 86);
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(18, 102, 54, 4);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(72, 102, w - 90, 4);
+  ctx.fillStyle = '#64748b';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('FM 98.7 • RÁDIO AURORA', 18, 120);
+}
+
+function drawGaugeCluster(
+  ctx: CanvasRenderingContext2D,
+  car: CarState,
+  fuel: number,
+  health: number,
+  simTime: number,
+): void {
+  const w = ctx.canvas.width; // 512
+  const h = ctx.canvas.height; // 208
+  const kmh = Math.round(Math.abs(car.speed) * 6.5);
+  const gear = deriveCarGearLabel(car);
+  const speedRatio = Math.max(0, Math.min(1, Math.abs(car.speed) / 11.4));
+  // Simulated RPM arc (0.12 idle .. 0.94 redline)
+  const rpmRatio =
+    gear === 'P' || gear === 'N'
+      ? 0.11 + Math.sin(simTime * 11) * 0.01
+      : Math.max(0.16, Math.min(0.95, 0.18 + ((speedRatio * 3.2) % 1) * 0.52 + speedRatio * 0.25));
+
+  // Crisp dark obsidian cluster backing (kept below bloom threshold 1.48!)
+  const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.55, 16, w * 0.5, h * 0.55, w * 0.56);
+  bgGrad.addColorStop(0, '#0f172a');
+  bgGrad.addColorStop(1, '#06090f');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  // --- Left: Analog-style RPM Arc (center 114, 118, r=70) ---
+  const rpmCx = 112;
+  const rpmCy = 118;
+  const rpmR = 68;
+  const startA = Math.PI * 0.78;
+  const endA = Math.PI * 2.22;
+  const totalSweep = endA - startA;
+
+  // Track arc
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.arc(rpmCx, rpmCy, rpmR, startA, endA);
+  ctx.stroke();
+
+  // Redline zone (6k..7k)
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(rpmCx, rpmCy, rpmR, startA + totalSweep * 0.82, endA);
+  ctx.stroke();
+
+  // Active RPM sweep
+  const activeEnd = startA + totalSweep * rpmRatio;
+  ctx.strokeStyle = rpmRatio > 0.82 ? '#ef4444' : '#38bdf8';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(rpmCx, rpmCy, rpmR, startA, activeEnd);
+  ctx.stroke();
+
+  // Radial ticks & numbers 0..7
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 7; i += 1) {
+    const a = startA + (i / 7) * totalSweep;
+    const isRed = i >= 6;
+    ctx.strokeStyle = isRed ? '#f87171' : '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rpmCx + Math.cos(a) * (rpmR - 11), rpmCy + Math.sin(a) * (rpmR - 11));
+    ctx.lineTo(rpmCx + Math.cos(a) * (rpmR + 2), rpmCy + Math.sin(a) * (rpmR + 2));
+    ctx.stroke();
+
+    ctx.fillStyle = isRed ? '#fca5a5' : '#94a3b8';
+    ctx.fillText(
+      String(i),
+      rpmCx + Math.cos(a) * (rpmR - 23),
+      rpmCy + Math.sin(a) * (rpmR - 23),
+    );
+  }
+
+  // Needle
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(rpmCx, rpmCy);
+  ctx.lineTo(rpmCx + Math.cos(activeEnd) * (rpmR - 14), rpmCy + Math.sin(activeEnd) * (rpmR - 14));
+  ctx.stroke();
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.arc(rpmCx, rpmCy, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText('RPM ×1000', rpmCx, rpmCy + 42);
+
+  // --- Center: Digital Speedometer + Synced Gear Pill ---
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 64px monospace';
+  ctx.fillText(String(kmh), w * 0.5, 114);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('KM/H', w * 0.5, 134);
+
+  // Gear pill
+  const gearColor =
+    gear === 'R' ? '#f97316' : gear === 'D' ? '#22c55e' : gear === 'P' ? '#38bdf8' : '#cbd5e1';
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.roundRect(w * 0.5 - 26, 146, 52, 34, 8);
+  ctx.fill();
+  ctx.strokeStyle = gearColor;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = gearColor;
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillText(gear, w * 0.5, 171);
+
+  // --- Right: Fuel (F) & Engine/Car Health (HP) Curved Arcs ---
+  const rightCx = 400;
+  const rightCy = 118;
+  const fPct = Math.max(0, Math.min(1, fuel / 100));
+  const hPct = Math.max(0, Math.min(1, health / 100));
+
+  // Fuel outer arc (left half of right dial)
+  const fStart = Math.PI * 0.72;
+  const fEnd = Math.PI * 1.44;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(rightCx, rightCy, 66, fStart, fEnd);
+  ctx.stroke();
+  ctx.strokeStyle = fPct < 0.2 ? '#ef4444' : '#38bdf8';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(rightCx, rightCy, 66, fStart, fStart + (fEnd - fStart) * fPct);
+  ctx.stroke();
+
+  // HP outer arc (right half of right dial)
+  const hEnd = Math.PI * 0.28;
+  const hStart = -Math.PI * 0.44;
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(rightCx, rightCy, 66, hStart, hEnd);
+  ctx.stroke();
+  ctx.strokeStyle = hPct < 0.35 ? '#ef4444' : hPct < 0.6 ? '#f59e0b' : '#22c55e';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(rightCx, rightCy, 66, hEnd - (hEnd - hStart) * hPct, hEnd);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = fPct < 0.2 ? '#fca5a5' : '#93c5fd';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(`F`, rightCx - 28, rightCy - 8);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText(`${Math.round(fPct * 100)}%`, rightCx - 28, rightCy + 14);
+
+  ctx.fillStyle = hPct < 0.35 ? '#fca5a5' : hPct < 0.6 ? '#fcd34d' : '#86efac';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(`HP`, rightCx + 28, rightCy - 8);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 16px monospace';
+  ctx.fillText(`${Math.round(hPct * 100)}%`, rightCx + 28, rightCy + 14);
+
+  // Subtle divider line
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(rightCx, rightCy - 28);
+  ctx.lineTo(rightCx, rightCy + 28);
+  ctx.stroke();
+
+  // --- Top Warning & Status Icon Bar ---
+  const blinkOn = Math.floor(simTime * 3.0) % 2 === 0;
+  const turningLeft = car.steeringAngle < -0.22 && blinkOn;
+  const turningRight = car.steeringAngle > 0.22 && blinkOn;
+
+  // Turn arrows
+  ctx.fillStyle = turningLeft ? '#22c55e' : '#1e293b';
+  ctx.beginPath();
+  ctx.moveTo(192, 26);
+  ctx.lineTo(206, 17);
+  ctx.lineTo(206, 35);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = turningRight ? '#22c55e' : '#1e293b';
+  ctx.beginPath();
+  ctx.moveTo(320, 26);
+  ctx.lineTo(306, 17);
+  ctx.lineTo(306, 35);
+  ctx.closePath();
+  ctx.fill();
+
+  // Dipped-beam headlight icon
+  ctx.fillStyle = car.headlightsOn ? '#fde047' : '#334155';
+  ctx.beginPath();
+  ctx.arc(228, 26, 6, -Math.PI * 0.5, Math.PI * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = car.headlightsOn ? '#fde047' : '#334155';
+  ctx.lineWidth = 2;
+  for (const dy of [-4, 0, 4]) {
+    ctx.beginPath();
+    ctx.moveTo(222, 26 + dy);
+    ctx.lineTo(214, 28 + dy);
+    ctx.stroke();
+  }
+
+  // Handbrake (P) icon
+  const hbOn = Boolean(car.handbrakeActive) || !car.inCar;
+  ctx.strokeStyle = hbOn ? '#ef4444' : '#334155';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(256, 26, 9, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = hbOn ? '#ef4444' : '#334155';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText('P', 256, 30);
+
+  // Seatbelt icon
+  ctx.strokeStyle = car.seatbeltFastened ? '#22c55e' : '#ef4444';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(284, 21, 3.6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(278, 34);
+  ctx.lineTo(290, 24);
+  ctx.stroke();
+
+  // Check-engine silhouette (amber when engine < 55 or health < 45)
+  const engWarn = (car.damageZones?.engine ?? health) < 55 || health < 45;
+  ctx.fillStyle = engWarn ? '#f59e0b' : '#1e293b';
+  ctx.beginPath();
+  ctx.roundRect(w * 0.5 - 12, 42, 24, 12, 2);
+  ctx.fill();
+  ctx.fillRect(w * 0.5 - 16, 45, 4, 6);
+  ctx.fillRect(w * 0.5 + 12, 45, 4, 6);
+  ctx.fillRect(w * 0.5 - 5, 39, 10, 3);
+}
+
+function makeStrut(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  widthX: number,
+  depthZ: number,
+  material: THREE.Material,
+  geos: THREE.BufferGeometry[],
+): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const geo = new THREE.BoxGeometry(widthX, len, depthZ);
+  geos.push(geo);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.addVectors(a, b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return mesh;
+}
+
+export interface CockpitUpdateOptions {
+  appearance?: PlayerAppearance;
+  lightsOnFactor?: number;
+  skyZenithHex?: number;
+  skyHorizonHex?: number;
+  cityName?: string;
+  clockText?: string;
+  hasTrafficBehind?: boolean;
+}
+
+/**
+ * Dedicated Steam-quality 3D First-Person Car Cockpit Rig mounted onto the player's car.
+ * Visible EXCLUSIVELY when `inCar === true && mode === 'first_person'`.
+ */
+export interface CarCockpitRig3D {
+  root: THREE.Group;
+  cabinGroup: THREE.Group;
+  steeringWheel: THREE.Group;
+  hoodPivot: THREE.Group;
+  binnacleRoofY: number;
+  setHoodColor: (colorHex: number) => void;
+  setVehicleTier: (tierId: VehicleTierId, colorHex: number) => void;
+  getSeatDeltaY: () => number;
+  update: (
+    car: CarState,
+    carFuel: number,
+    carHealth: number,
+    weatherKind: WeatherKind,
+    simTime: number,
+    visible: boolean,
+    opts?: CockpitUpdateOptions,
+  ) => void;
+  dispose: () => void;
+}
+
+export function createCarCockpitRig3D(): CarCockpitRig3D {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const cabinGroup = new THREE.Group();
+  root.add(cabinGroup);
+
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+  const ownedTexs: THREE.Texture[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    ownedGeos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    ownedMats.push(m);
+    return m;
+  };
+  const trackTex = <T extends THREE.Texture | null>(t: T): T => {
+    if (t) ownedTexs.push(t);
+    return t;
+  };
+
+  // --- Soft-touch interior PBR materials (anti-glare calibration) ---
+  const dashMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.78, metalness: 0.08 }),
+  );
+  const cowlMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.88, metalness: 0.04 }),
+  );
+  const trimMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x3b4757, roughness: 0.42, metalness: 0.45 }),
+  );
+  const chromeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.75 }),
+  );
+  const pillarMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x181e26, roughness: 0.86, metalness: 0.04 }),
+  );
+  const headlinerMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.92, metalness: 0.02 }),
+  );
+  const doorCardMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.8, metalness: 0.06 }),
+  );
+  const leatherMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.62, metalness: 0.12 }),
+  );
+  const seatMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.88, metalness: 0.02 }),
+  );
+  const markerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.55,
+      metalness: 0.08,
+    }),
+  );
+  const handSkinMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xdca37c, roughness: 0.72, metalness: 0.02 }),
+  );
+  const handSleeveMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.84, metalness: 0.04 }),
+  );
+  // Preserves PR 4A satin clearcoat tuning to avoid night streetlamp glare hotspots on hood
+  const hoodMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x2563eb,
+      roughness: 0.38,
+      metalness: 0.3,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.34,
+      envMapIntensity: 0.72,
+    }),
+  );
+
+  // --- Tier-adapted exterior hood attached to root (NOT shifted by cabin seatDeltaY) ---
+  const hoodPivot = new THREE.Group();
+  root.add(hoodPivot);
+  const hoodMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1, 1, 1)), hoodMat);
+  hoodPivot.add(hoodMesh);
+
+  // --- Cabin floorwell & rear bulkhead (seals side/bottom/rear daylight leaks) ---
+  const floorWell = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.76, 0.08, 1.76)), pillarMat);
+  floorWell.position.set(0.0, 0.38, 0);
+  cabinGroup.add(floorWell);
+
+  const rearBulkhead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 1.28, 1.78)), pillarMat);
+  rearBulkhead.position.set(COCKPIT_METRICS.rearBulkheadX, 0.98, 0);
+  cabinGroup.add(rearBulkhead);
+
+  // Low driver/passenger seatbacks tucked behind camera eye
+  for (const sz of [-0.35, 0.35]) {
+    const seatBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.56, 0.48)), seatMat);
+    seatBack.position.set(-0.62, 0.68, sz);
+    seatBack.rotation.z = 0.14;
+    cabinGroup.add(seatBack);
+  }
+
+  // --- Sculpted curved/beveled lower dashMain (top flush at y = 0.94m) ---
+  const dashShape = new THREE.Shape();
+  dashShape.moveTo(0.36, 0.65);
+  dashShape.lineTo(0.79, 0.65);
+  dashShape.lineTo(0.79, 0.928);
+  dashShape.lineTo(0.40, 0.928);
+  dashShape.quadraticCurveTo(0.34, 0.928, 0.345, 0.85);
+  dashShape.quadraticCurveTo(0.35, 0.72, 0.36, 0.65);
+  const dashGeo = trackGeo(
+    new THREE.ExtrudeGeometry(dashShape, {
+      depth: 1.72,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.012,
+      bevelSegments: 2,
+    }),
+  );
+  dashGeo.translate(0, 0, -0.86);
+  const dashMain = new THREE.Mesh(dashGeo, dashMat);
+  cabinGroup.add(dashMain);
+
+  // Upper matte anti-glare dash cowl meeting windshield base (y = 0.94..0.97m)
+  const dashCowl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.032, 1.76)), cowlMat);
+  dashCowl.position.set(0.68, 0.955, 0);
+  cabinGroup.add(dashCowl);
+
+  // Glovebox panel seam + chrome latch on passenger dash
+  const gloveDoor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.18, 0.56)), cowlMat);
+  gloveDoor.position.set(0.338, 0.78, 0.49);
+  cabinGroup.add(gloveDoor);
+  const gloveHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.018, 0.09)), chromeMat);
+  gloveHandle.position.set(0.328, 0.84, 0.36);
+  cabinGroup.add(gloveHandle);
+
+  // 4 recessed slatted air vents (outer left/right + center pair above infotainment)
+  const ventPositions: Array<[number, number, number, number]> = [
+    [0.332, 0.88, -0.72, 0.14],
+    [0.332, 0.88, 0.72, 0.14],
+    [0.328, 0.905, -0.056, 0.092],
+    [0.328, 0.905, 0.056, 0.092],
+  ];
+  for (const [vx, vy, vz, vw] of ventPositions) {
+    const bezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.044, vw)), cowlMat);
+    bezel.position.set(vx, vy, vz);
+    cabinGroup.add(bezel);
+    for (const sy of [-0.01, 0.01]) {
+      const slat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.006, vw - 0.016)), trimMat);
+      slat.position.set(vx - 0.002, vy + sy, vz);
+      cabinGroup.add(slat);
+    }
+  }
+
+  // --- Contiguous recessed instrument binnacle seated FLUSH on y = 0.94m (ZERO floating bar!) ---
+  const b = COCKPIT_METRICS.binnacle;
+  const bLenX = b.maxX - b.minX;
+  const bCenterX = (b.minX + b.maxX) * 0.5;
+  const bCenterZ = (b.minZ + b.maxZ) * 0.5;
+  const bWidthZ = b.maxZ - b.minZ;
+  const cheekH = b.maxY - b.floorY - 0.016;
+  const cheekCenterY = b.floorY + cheekH * 0.5;
+
+  const bCheekL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX, cheekH, 0.026)), cowlMat);
+  bCheekL.position.set(bCenterX, cheekCenterY, b.minZ + 0.013);
+  cabinGroup.add(bCheekL);
+
+  const bCheekR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX, cheekH, 0.026)), cowlMat);
+  bCheekR.position.set(bCenterX, cheekCenterY, b.maxZ - 0.013);
+  cabinGroup.add(bCheekR);
+
+  const bBackShroud = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.032, cheekH, bWidthZ)), cowlMat);
+  bBackShroud.position.set(b.maxX - 0.016, cheekCenterY, bCenterZ);
+  cabinGroup.add(bBackShroud);
+
+  const bFloorLip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX + 0.012, 0.024, bWidthZ)), cowlMat);
+  bFloorLip.position.set(bCenterX - 0.005, b.floorY + 0.012, bCenterZ);
+  cabinGroup.add(bFloorLip);
+
+  const bEyebrow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ + 0.008)), cowlMat);
+  bEyebrow.position.set(bCenterX, b.maxY - 0.011, bCenterZ);
+  cabinGroup.add(bEyebrow);
+
+  // --- Live 512x208 Gauge Cluster (0.26% aspect stretch, non-bloom linear RGB) ---
+  const gaugeCanvasRes = safeCreateCanvas(COCKPIT_METRICS.gauge.canvasW, COCKPIT_METRICS.gauge.canvasH);
+  const gaugeTex = trackTex(gaugeCanvasRes ? new THREE.CanvasTexture(gaugeCanvasRes.canvas) : null);
+  if (gaugeTex) {
+    gaugeTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const gaugeMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      ...(gaugeTex ? { map: gaugeTex } : {}),
+      color: gaugeTex ? 0xffffff : 0x0f172a,
+      toneMapped: false,
+      fog: false,
+    }),
+  );
+  const gaugePlane = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(COCKPIT_METRICS.gauge.width, COCKPIT_METRICS.gauge.height)),
+    gaugeMat,
+  );
+  gaugePlane.position.set(
+    COCKPIT_METRICS.gauge.centerX,
+    COCKPIT_METRICS.gauge.centerY,
+    COCKPIT_METRICS.gauge.centerZ,
+  );
+  gaugePlane.rotation.order = 'YXZ';
+  gaugePlane.rotation.y = -Math.PI / 2;
+  gaugePlane.rotation.x = COCKPIT_METRICS.gauge.tiltX;
+  cabinGroup.add(gaugePlane);
+
+  // --- Center Stack + Mini Infotainment Screen + HVAC Dials + Tunnel + Shifter + Handbrake ---
+  const centerStack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)), cowlMat);
+  centerStack.position.set(0.355, 0.80, 0);
+  cabinGroup.add(centerStack);
+
+  const infoCanvasRes = safeCreateCanvas(256, 128);
+  const infoTex = trackTex(infoCanvasRes ? new THREE.CanvasTexture(infoCanvasRes.canvas) : null);
+  if (infoTex) {
+    infoTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const infoMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      ...(infoTex ? { map: infoTex } : {}),
+      color: infoTex ? 0xffffff : 0x0a101d,
+      toneMapped: false,
+      fog: false,
+    }),
+  );
+  const infoPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.184, 0.092)), infoMat);
+  infoPlane.position.set(0.298, 0.822, 0);
+  infoPlane.rotation.y = -Math.PI / 2;
+  cabinGroup.add(infoPlane);
+
+  for (const dz of [-0.06, 0, 0.06]) {
+    const dial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.018, 12)), trimMat);
+    dial.rotation.z = Math.PI / 2;
+    dial.position.set(0.295, 0.725, dz);
+    cabinGroup.add(dial);
+  }
+
+  const consoleBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 0.28, 0.26)), dashMat);
+  consoleBox.position.set(-0.11, 0.52, 0);
+  cabinGroup.add(consoleBox);
+
+  // Shifter boot + knob
+  const shifterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.03, 0.11)), cowlMat);
+  shifterBase.position.set(0.18, 0.67, -0.02);
+  cabinGroup.add(shifterBase);
+  const shifterPivot = new THREE.Group();
+  shifterPivot.position.set(0.18, 0.68, -0.02);
+  const shifterRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.01, 0.12, 8)), chromeMat);
+  shifterRod.position.set(0, 0.06, 0);
+  const shifterKnob = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.034, 0.046, 0.038)), leatherMat);
+  shifterKnob.position.set(0, 0.125, 0);
+  shifterPivot.add(shifterRod, shifterKnob);
+  cabinGroup.add(shifterPivot);
+
+  // Animated handbrake lever
+  const handbrakePivot = new THREE.Group();
+  handbrakePivot.position.set(-0.08, 0.665, 0.055);
+  const hbArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.022, 0.024)), leatherMat);
+  hbArm.position.set(0.075, 0.012, 0);
+  const hbButton = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.02, 8)), chromeMat);
+  hbButton.rotation.z = Math.PI / 2;
+  hbButton.position.set(0.16, 0.012, 0);
+  handbrakePivot.add(hbArm, hbButton);
+  cabinGroup.add(handbrakePivot);
+
+  // Twin cupholders + armrest lid
+  for (const cz of [-0.055, 0.055]) {
+    const cup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.038, 0.034, 0.014, 14)), cowlMat);
+    cup.position.set(-0.24, 0.662, cz);
+    cabinGroup.add(cup);
+  }
+  const armrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.05, 0.2)), leatherMat);
+  armrest.position.set(-0.44, 0.68, 0);
+  cabinGroup.add(armrest);
+
+  // --- Steering Column, Turn-Signal & Wiper Stalks, Wheel & 10-and-2 Driver Hands ---
+  const wCfg = COCKPIT_METRICS.wheel;
+  const colShroud = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.056, 0.068, 0.22, 14)), cowlMat);
+  colShroud.rotation.z = Math.PI / 2 - 0.12;
+  colShroud.position.set(0.265, 0.89, wCfg.hubZ);
+  cabinGroup.add(colShroud);
+
+  // Left turn-signal stalk & right wiper stalk
+  const turnStalk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.12, 8)), trimMat);
+  turnStalk.rotation.x = Math.PI / 2;
+  turnStalk.position.set(0.24, 0.905, wCfg.hubZ - 0.095);
+  cabinGroup.add(turnStalk);
+
+  const wiperStalk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.115, 8)), trimMat);
+  wiperStalk.rotation.x = Math.PI / 2;
+  wiperStalk.position.set(0.24, 0.905, wCfg.hubZ + 0.09);
+  cabinGroup.add(wiperStalk);
+
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(wCfg.hubX, wCfg.hubY, wCfg.hubZ);
+  steeringWheel.rotation.z = wCfg.rotZ;
+
+  const rim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(wCfg.rimRadius, wCfg.rimTube, 12, 32)),
+    leatherMat,
+  );
+  rim.rotation.y = Math.PI / 2;
+  steeringWheel.add(rim);
+
+  // Arc-wrapped top center marker (radius > rimTube wraps cleanly around tube — zero split nub!)
+  const marker = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(wCfg.rimRadius, wCfg.markerTube, 10, 8, wCfg.markerArc)),
+    markerMat,
+  );
+  marker.rotation.order = 'YXZ';
+  marker.rotation.y = Math.PI / 2;
+  marker.rotation.x = Math.PI / 2 - wCfg.markerArc * 0.5;
+  steeringWheel.add(marker);
+
+  const hub = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.048, 0.056, 0.038, 16)),
+    cowlMat,
+  );
+  hub.rotation.z = Math.PI / 2;
+  steeringWheel.add(hub);
+
+  const hubBadge = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 0.042, 12)),
+    chromeMat,
+  );
+  hubBadge.rotation.z = Math.PI / 2;
+  steeringWheel.add(hubBadge);
+
+  const spokeH = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.022, 0.275)), trimMat);
+  steeringWheel.add(spokeH);
+
+  const spokeV = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.132, 0.026)), trimMat);
+  spokeV.position.set(0, -0.066, 0);
+  steeringWheel.add(spokeV);
+
+  // Sculpted 10-and-2 driver hands + forearms synced to player appearance
+  const gripAngle = 0.96; // ±55° from top
+  for (const side of [-1, 1] as const) {
+    const handAnchor = new THREE.Group();
+    handAnchor.position.set(
+      0.008,
+      wCfg.rimRadius * Math.cos(gripAngle),
+      side * wCfg.rimRadius * Math.sin(gripAngle),
+    );
+    handAnchor.rotation.x = -side * gripAngle * 0.35;
+
+    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.034, 12, 10)), handSkinMat);
+    palm.scale.set(0.92, 0.85, 0.62);
+    palm.position.set(-0.012, 0, side * 0.008);
+    handAnchor.add(palm);
+
+    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.015, 0.034, 5, 8)), handSkinMat);
+    fingers.rotation.z = Math.PI * 0.5;
+    fingers.position.set(0.018, 0.004, side * -0.004);
+    handAnchor.add(fingers);
+
+    const thumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.009, 0.024, 4, 6)), handSkinMat);
+    thumb.rotation.x = side * 0.65;
+    thumb.position.set(-0.008, 0.014, side * -0.024);
+    handAnchor.add(thumb);
+
+    const wrist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.06, 10)), handSkinMat);
+    wrist.rotation.z = Math.PI / 2 - 0.32;
+    wrist.rotation.y = side * 0.28;
+    wrist.position.set(-0.044, -0.016, side * 0.018);
+    handAnchor.add(wrist);
+
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.033, 0.044, 0.28, 12)), handSleeveMat);
+    sleeve.rotation.z = Math.PI / 2 - 0.36;
+    sleeve.rotation.y = side * 0.34;
+    sleeve.position.set(-0.185, -0.072, side * 0.072);
+    handAnchor.add(sleeve);
+
+    steeringWheel.add(handAnchor);
+  }
+
+  cabinGroup.add(steeringWheel);
+
+  // --- Full Cabin Enclosure: A-pillars, B-pillars, Headliner, Door Cards & Window Rails ---
+  for (const side of [-1, 1] as const) {
+    const aBot = new THREE.Vector3(
+      COCKPIT_METRICS.aPillarBottom.x,
+      COCKPIT_METRICS.aPillarBottom.y - 0.015, // buried flush inside dash!
+      side * COCKPIT_METRICS.aPillarBottom.zAbs,
+    );
+    const aTop = new THREE.Vector3(
+      COCKPIT_METRICS.aPillarTop.x,
+      COCKPIT_METRICS.aPillarTop.y + 0.015,
+      side * COCKPIT_METRICS.aPillarTop.zAbs,
+    );
+    cabinGroup.add(makeStrut(aBot, aTop, 0.068, 0.068, pillarMat, ownedGeos));
+
+    // B-pillar
+    const bPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.72, 0.068)), pillarMat);
+    bPillar.position.set(COCKPIT_METRICS.bPillarX, 1.24, side * 0.85);
+    cabinGroup.add(bPillar);
+
+    // Upper window frame rail tying A-pillar top to B-pillar top
+    cabinGroup.add(
+      makeStrut(
+        aTop,
+        new THREE.Vector3(COCKPIT_METRICS.bPillarX, 1.59, side * 0.83),
+        0.056,
+        0.068,
+        pillarMat,
+        ownedGeos,
+      ),
+    );
+
+    // Interior door card sealing Y = 0.36..0.95 at Z = ±0.87
+    const doorCard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.68, 0.59, 0.055)), doorCardMat);
+    doorCard.position.set(-0.02, 0.655, side * COCKPIT_METRICS.doorCardZAbs);
+    cabinGroup.add(doorCard);
+
+    // Window sill rubber beltline molding
+    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.66, 0.032, 0.068)), cowlMat);
+    sill.position.set(-0.02, 0.952, side * (COCKPIT_METRICS.doorCardZAbs - 0.015));
+    cabinGroup.add(sill);
+
+    // Armrest ledge + brushed handle + power window switches
+    const doorArmrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.055, 0.085)), leatherMat);
+    doorArmrest.position.set(-0.08, 0.76, side * (COCKPIT_METRICS.doorCardZAbs - 0.052));
+    cabinGroup.add(doorArmrest);
+
+    const doorHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.022, 0.028)), chromeMat);
+    doorHandle.position.set(0.18, 0.87, side * (COCKPIT_METRICS.doorCardZAbs - 0.034));
+    cabinGroup.add(doorHandle);
+
+    const switchPod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 0.018, 0.036)), trimMat);
+    switchPod.position.set(0.1, 0.792, side * (COCKPIT_METRICS.doorCardZAbs - 0.058));
+    cabinGroup.add(switchPod);
+  }
+
+  // Windshield upper header bar & full fabric headliner roof (Y = 1.59..1.64)
+  const topBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.068, 1.72)), pillarMat);
+  topBar.position.set(0.45, 1.605, 0);
+  cabinGroup.add(topBar);
+
+  const headliner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.38, 0.05, 1.74)), headlinerMat);
+  headliner.position.set(-0.19, 1.615, 0);
+  cabinGroup.add(headliner);
+
+  // --- Realistic Rear-View Mirror (sky/horizon/rear-cabin/traffic-glare CanvasTexture + physical clearcoat) ---
+  const mirrorStem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.095, 0.022)), pillarMat);
+  mirrorStem.position.set(0.455, 1.545, 0);
+  cabinGroup.add(mirrorStem);
+
+  const mirrorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.064, 0.224)), cowlMat);
+  mirrorFrame.position.set(0.445, 1.488, 0);
+  cabinGroup.add(mirrorFrame);
+
+  const mirrorCanvasRes = safeCreateCanvas(256, 64);
+  const mirrorTex = trackTex(mirrorCanvasRes ? new THREE.CanvasTexture(mirrorCanvasRes.canvas) : null);
+  if (mirrorTex) {
+    mirrorTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const mirrorMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      ...(mirrorTex ? { map: mirrorTex, emissiveMap: mirrorTex } : {}),
+      color: mirrorTex ? 0xffffff : 0x3b4d63,
+      metalness: 0.55,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 0.85,
+      emissive: new THREE.Color(mirrorTex ? 0xffffff : 0x1e293b),
+      emissiveIntensity: 0.28,
+    }),
+  );
+  const mirrorGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.204, 0.05)), mirrorMat);
+  mirrorGlass.position.set(0.43, 1.488, 0);
+  mirrorGlass.rotation.y = -Math.PI / 2;
+  cabinGroup.add(mirrorGlass);
+
+  // --- Windshield Glass: Directional Raindrop Streaks + Progressive 3-Tier Cracks + Animated Wipers ---
+  const ws = COCKPIT_METRICS.windshield;
+  const rainTex = trackTex(createWindshieldRainStreakTexture());
+  const rainMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      ...(rainTex ? { map: rainTex } : {}),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const rainPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(ws.width, ws.height)), rainMat);
+  rainPlane.position.set(ws.centerX + 0.004, ws.centerY, 0);
+  rainPlane.rotation.order = 'YXZ';
+  rainPlane.rotation.y = -Math.PI / 2;
+  rainPlane.rotation.x = ws.slopeX;
+  rainPlane.renderOrder = 3;
+  cabinGroup.add(rainPlane);
+
+  const crackCanvasRes = safeCreateCanvas(512, 256);
+  const crackTex = trackTex(crackCanvasRes ? new THREE.CanvasTexture(crackCanvasRes.canvas) : null);
+  if (crackTex) {
+    crackTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const crackMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      ...(crackTex ? { map: crackTex } : {}),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  const crackPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(ws.width, ws.height)), crackMat);
+  crackPlane.position.set(ws.centerX - 0.004, ws.centerY, 0);
+  crackPlane.rotation.order = 'YXZ';
+  crackPlane.rotation.y = -Math.PI / 2;
+  crackPlane.rotation.x = ws.slopeX;
+  crackPlane.renderOrder = 2;
+  cabinGroup.add(crackPlane);
+
+  // Dual animated windshield wipers sitting outside glass base along cowl
+  const wiperArms: THREE.Group[] = [];
+  for (const wz of [-0.6, 0.04]) {
+    const wiperBase = new THREE.Group();
+    wiperBase.position.set(0.775, 0.968, wz);
+    wiperBase.rotation.order = 'YXZ';
+    wiperBase.rotation.y = -Math.PI / 2;
+    wiperBase.rotation.x = ws.slopeX;
+
+    const armPivot = new THREE.Group();
+    const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.014, 0.014)), cowlMat);
+    arm.position.set(0.14, 0.014, 0.018);
+    armPivot.add(arm);
+
+    const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.012, 0.01)), leatherMat);
+    blade.position.set(0.32, 0.022, 0.018);
+    armPivot.add(blade);
+
+    wiperBase.add(armPivot);
+    cabinGroup.add(wiperBase);
+    wiperArms.push(armPivot);
+  }
+
+  let currentTier: VehicleTierId = 'compact_sedan';
+  let currentSeatDeltaY = 0;
+  let lastGaugeUpdate = -1;
+  let lastCrackTier: 0 | 1 | 2 | 3 = 0;
+  let lastMirrorKey = '';
+  let lastInfoKey = '';
+
+  const applyTier = (tierId: VehicleTierId, colorHex: number) => {
+    currentTier = tierId;
+    const hb = computeCockpitHoodBounds(tierId);
+    hoodPivot.position.set(hb.hingeX, hb.hingeY, 0);
+    hoodMesh.scale.set(hb.length, hb.height, hb.width);
+    hoodMesh.position.set(hb.length * 0.5, -0.02, 0);
+    hoodMesh.rotation.z = hb.baseSlopeZ;
+    hoodMat.color.setHex(colorHex);
+
+    currentSeatDeltaY = computeCockpitSeatDeltaY(tierId);
+    cabinGroup.position.y = currentSeatDeltaY;
+  };
+  applyTier('compact_sedan', 0x2563eb);
+
+  // Draw initial static mirror/infotainment states if canvas exists
+  if (mirrorCanvasRes && mirrorTex) {
+    drawRearViewMirror(mirrorCanvasRes.ctx, 0x3b82f6, 0xbfdbfe, 0, false);
+    mirrorTex.needsUpdate = true;
+  }
+  if (infoCanvasRes && infoTex) {
+    drawInfotainmentScreen(infoCanvasRes.ctx, '08:00', 'Vila Aurora', 'clear');
+    infoTex.needsUpdate = true;
+  }
+
+  return {
+    root,
+    cabinGroup,
+    steeringWheel,
+    hoodPivot,
+    binnacleRoofY: COCKPIT_METRICS.binnacle.maxY,
+    setHoodColor(colorHex: number) {
+      hoodMat.color.setHex(colorHex);
+    },
+    setVehicleTier(tierId: VehicleTierId, colorHex: number) {
+      applyTier(tierId, colorHex);
+    },
+    getSeatDeltaY() {
+      return currentSeatDeltaY;
+    },
+    update(car, carFuel, carHealth, weatherKind, simTime, visible, opts) {
+      root.visible = visible;
+      if (!visible) return;
+
+      // Steering wheel + attached 10-and-2 driver hands rotate smoothly with steeringAngle
+      steeringWheel.rotation.x = car.steeringAngle * 4.4;
+
+      // Sync driver hands skin & sleeve color with active player appearance
+      if (opts?.appearance) {
+        handSkinMat.color.setHex(opts.appearance.skinHex);
+        const sleeveHex =
+          opts.appearance.jacketHex !== opts.appearance.shirtHex
+            ? opts.appearance.jacketHex
+            : opts.appearance.shirtHex;
+        handSleeveMat.color.setHex(sleeveHex);
+      }
+
+      // Shifter position & animated handbrake lever synced identically to gear / handbrake state
+      const gear = deriveCarGearLabel(car);
+      shifterPivot.rotation.z =
+        gear === 'R' ? 0.16 : gear === 'D' ? -0.14 : gear === 'P' ? -0.22 : 0;
+      const hbUp = Boolean(car.handbrakeActive) || !car.inCar;
+      handbrakePivot.rotation.z = hbUp ? 0.36 : 0.05;
+
+      // Pop cockpit hood slightly ajar when front or engine zone drops below 60%
+      const frontHp = car.damageZones?.front ?? carHealth;
+      const engineHp = car.damageZones?.engine ?? carHealth;
+      hoodPivot.rotation.z = computeCockpitHoodPopAngle(frontHp, engineHp);
+
+      // Refresh live 512x208 instrument cluster (~20Hz)
+      if (gaugeCanvasRes && gaugeTex && (lastGaugeUpdate < 0 || simTime - lastGaugeUpdate > 0.05 || simTime < lastGaugeUpdate)) {
+        lastGaugeUpdate = simTime;
+        drawGaugeCluster(gaugeCanvasRes.ctx, car, carFuel, carHealth, simTime);
+        gaugeTex.needsUpdate = true;
+      }
+
+      // Quantized rear-view mirror reflection refresh (0ms steady-state cost)
+      if (mirrorCanvasRes && mirrorTex) {
+        const zenith = opts?.skyZenithHex ?? 0x3b82f6;
+        const horizon = opts?.skyHorizonHex ?? 0xbfdbfe;
+        const lightsQ = Math.round((opts?.lightsOnFactor ?? 0) * 10);
+        const hasTrail = Boolean(opts?.hasTrafficBehind);
+        const mKey = `${zenith}-${horizon}-${lightsQ}-${hasTrail ? 1 : 0}`;
+        if (mKey !== lastMirrorKey) {
+          lastMirrorKey = mKey;
+          drawRearViewMirror(mirrorCanvasRes.ctx, zenith, horizon, lightsQ / 10, hasTrail);
+          mirrorTex.needsUpdate = true;
+        }
+      }
+
+      // Quantized infotainment screen refresh
+      if (infoCanvasRes && infoTex) {
+        const clockText = opts?.clockText ?? '08:00';
+        const cityName = opts?.cityName ?? 'Vila Aurora';
+        const iKey = `${clockText}-${cityName}-${weatherKind}`;
+        if (iKey !== lastInfoKey) {
+          lastInfoKey = iKey;
+          drawInfotainmentScreen(infoCanvasRes.ctx, clockText, cityName, weatherKind);
+          infoTex.needsUpdate = true;
+        }
+      }
+
+      // Wet weather: translucent directional raindrop streaks + sweeping dual wipers
+      const isWet = weatherKind === 'rain' || weatherKind === 'storm';
+      const isStorm = weatherKind === 'storm';
+      rainMat.opacity = isWet ? (isStorm ? 0.72 : 0.46) : 0;
+      if (isWet && rainTex) {
+        const speedBoost = 1 + Math.min(1.4, Math.abs(car.speed) * 0.14);
+        rainTex.offset.y = -((simTime * 0.28 * speedBoost) % 1);
+        rainTex.offset.x = -((simTime * 0.045 * speedBoost) % 1);
+      }
+      wiperStalk.rotation.x = Math.PI / 2 + (isWet ? 0.22 : 0);
+      const wiperAngle = isWet
+        ? (0.5 - 0.5 * Math.cos(simTime * (isStorm ? 4.4 : 2.6))) * 1.05
+        : 0.02;
+      for (const arm of wiperArms) {
+        arm.rotation.z = wiperAngle;
+      }
+
+      // Progressive 3-tier spiderweb windshield cracks synced to damageZones.windshield
+      const wsHp = car.damageZones?.windshield ?? carHealth;
+      const crackState = computeWindshieldCrackState(wsHp);
+      crackMat.opacity = crackState.opacity;
+      if (crackCanvasRes && crackTex && crackState.tier !== lastCrackTier) {
+        lastCrackTier = crackState.tier;
+        drawWindshieldCracks(crackCanvasRes.ctx, crackState.tier);
+        crackTex.needsUpdate = true;
+      }
+
+      // Keep seat delta strictly synced if caller switched tier externally
+      void currentTier;
+    },
+    dispose() {
+      for (const g of ownedGeos) g.dispose();
+      for (const m of ownedMats) m.dispose();
+      for (const t of ownedTexs) t.dispose();
+    },
+  };
+}

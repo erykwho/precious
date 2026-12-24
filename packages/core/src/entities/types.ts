@@ -242,6 +242,8 @@ export interface CarState {
   // Pillar 2 Realistic collisions & safety
   seatbeltFastened: boolean;
   damageZones: CarDamageZones;
+  /** Ephemeral runtime flag updated by stepVehiclePhysics from input.handbrake (Space or touch P) */
+  handbrakeActive?: boolean;
 }
 
 export interface BrokenPropRecord {

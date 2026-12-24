@@ -240,7 +240,24 @@ export function createDefaultCarState(
     hornTimer: 0,
     seatbeltFastened: false,
     damageZones: createDefaultCarDamageZones(),
+    handbrakeActive: false,
   };
+}
+
+export type CarGearLabel = 'P' | 'R' | 'N' | 'D';
+
+/**
+ * Single source of truth for HUD and 3D cockpit gear indicator ('P' | 'R' | 'N' | 'D').
+ * Ensures parked/neutral/handbrake state matches identically across touch, keyboard Space, and 3D gauge cluster.
+ */
+export function deriveCarGearLabel(
+  car: Pick<CarState, 'speed' | 'reverseLightsOn' | 'inCar' | 'handbrakeActive'>,
+  handbrakeHeld = false,
+): CarGearLabel {
+  if (car.speed < -0.15 || car.reverseLightsOn) return 'R';
+  if (car.speed > 0.15) return 'D';
+  if (!car.inCar || car.handbrakeActive || handbrakeHeld) return 'P';
+  return 'N';
 }
 
 /**
@@ -258,6 +275,7 @@ export function stepVehiclePhysics(
   }
 
   const input = sanitizeVehicleInput(ctx.input);
+  car.handbrakeActive = input.handbrake;
   const substeps = Math.min(
     VEHICLE_MAX_SUBSTEPS,
     Math.max(1, Math.ceil(dt / VEHICLE_PHYSICS_MAX_SUBSTEP)),
