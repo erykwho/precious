@@ -985,6 +985,7 @@ export function App() {
       } else {
         lastInteractionAtRef.current = performance.now();
         lastRenderAt = 0;
+        renderer.handleVisibilityResume();
         if (!menuOpenRef.current && soundEnabledRef.current) {
           soundEngineRef.current?.resume();
         }
@@ -1776,18 +1777,9 @@ export function App() {
     onToggleCareerHub: handleToggleCareerHub,
   });
 
-  const crashBlurPx =
-    !menuOpen && snapshot && snapshot.crashDazeTimer > 0
-      ? Math.min(2.2, snapshot.crashDazeTimer * 0.95)
-      : 0;
-
   return (
     <div className="game-viewport">
-      <div
-        ref={canvasHostRef}
-        className="canvas-host"
-        style={crashBlurPx > 0 ? { filter: `blur(${crashBlurPx.toFixed(2)}px)` } : undefined}
-      />
+      <div ref={canvasHostRef} className="canvas-host" />
 
       {!menuOpen && snapshot && snapshot.crashDazeTimer > 0 && (
         <div

@@ -101,35 +101,35 @@ export class LightingAtmosphere3D {
     this.fog = new THREE.FogExp2(0x94c6e8, 0.0022);
     scene.fog = this.fog;
 
-    // Pooled warm streetlights (6 nearest active lights at dusk/night/rain, calibrated against roof glare)
+    // Pooled warm streetlights kept visible=true (intensity=0 when off) so NUM_POINT_LIGHTS never triggers mid-drive shader recompiles
     for (let i = 0; i < 6; i += 1) {
       const pl = new THREE.PointLight(0xffd9a0, 0, 20, 1.6);
       pl.castShadow = false;
-      pl.visible = false;
+      pl.visible = true;
       scene.add(pl);
       this.streetLightPool.push(pl);
     }
 
-    // Fixed pool of 3 interior PointLights (prevents NUM_POINT_LIGHTS shader recompiles on chunk streaming!)
+    // Fixed pool of 3 interior PointLights kept visible=true (intensity=0 when off) for constant NUM_POINT_LIGHTS
     for (let i = 0; i < 3; i += 1) {
       const il = new THREE.PointLight(0xffd280, 0, 18, 0.95);
       il.castShadow = false;
-      il.visible = false;
+      il.visible = true;
       scene.add(il);
       this.interiorLightPool.push(il);
     }
 
-    // Dual player car headlight spotlights (anchored at sculpted front lamp position)
+    // Dual player car headlight spotlights kept visible=true (intensity=0 when off) so NUM_SPOT_LIGHTS never changes mid-drive
     this.headlightLeft = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightLeftTarget = new THREE.Object3D();
     this.headlightLeft.target = this.headlightLeftTarget;
-    this.headlightLeft.visible = false;
+    this.headlightLeft.visible = true;
     scene.add(this.headlightLeft, this.headlightLeftTarget);
 
     this.headlightRight = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightRightTarget = new THREE.Object3D();
     this.headlightRight.target = this.headlightRightTarget;
-    this.headlightRight.visible = false;
+    this.headlightRight.visible = true;
     scene.add(this.headlightRight, this.headlightRightTarget);
 
     // GPU-driven wet weather (2-layer rain ribbons, puddles w/ ripples, splashes)
@@ -171,10 +171,12 @@ export class LightingAtmosphere3D {
   public getActivePointLightCount(): number {
     let count = 0;
     for (let i = 0; i < this.streetLightPool.length; i += 1) {
-      if (this.streetLightPool[i]!.visible) count += 1;
+      const pl = this.streetLightPool[i]!;
+      if (pl.visible && pl.intensity > 0.001) count += 1;
     }
     for (let i = 0; i < this.interiorLightPool.length; i += 1) {
-      if (this.interiorLightPool[i]!.visible) count += 1;
+      const il = this.interiorLightPool[i]!;
+      if (il.visible && il.intensity > 0.001) count += 1;
     }
     return count;
   }
@@ -350,11 +352,13 @@ export class LightingAtmosphere3D {
       this.headlightLeftTarget.updateMatrixWorld();
       this.headlightRightTarget.updateMatrixWorld();
     } else {
-      this.headlightLeft.visible = false;
-      this.headlightRight.visible = false;
+      this.headlightLeft.visible = true;
+      this.headlightRight.visible = true;
+      this.headlightLeft.intensity = 0;
+      this.headlightRight.intensity = 0;
     }
 
-    // Update pooled warm streetlights
+    // Update pooled warm streetlights (constant NUM_POINT_LIGHTS: zero intensity when inactive)
     const lightsOn =
       mood.nightFactor > 0.25 ||
       mood.duskFactor > 0.25 ||
@@ -365,27 +369,26 @@ export class LightingAtmosphere3D {
     for (let i = 0; i < this.streetLightPool.length; i += 1) {
       const pl = this.streetLightPool[i]!;
       const c = candidates[i];
+      pl.visible = true;
       if (lightsOn && c) {
-        pl.visible = true;
         pl.position.set(c.x, c.y, c.z);
         pl.intensity = mood.nightFactor > 0.45 ? 4.2 : weatherKind === 'storm' ? 3.8 : 3.0;
       } else {
-        pl.visible = false;
+        pl.intensity = 0;
       }
     }
 
-    // Update fixed pool of interior PointLights (strictly hidden when intensity <= 0.001)
+    // Update fixed pool of interior PointLights (constant NUM_POINT_LIGHTS: zero intensity when inactive)
     const interiorCandidates = params.activeInteriorLights ?? [];
     for (let i = 0; i < this.interiorLightPool.length; i += 1) {
       const il = this.interiorLightPool[i]!;
       const c = interiorCandidates[i];
+      il.visible = true;
       if (c && c.intensity > 0.001) {
-        il.visible = true;
         il.position.set(c.x, c.y, c.z);
         il.distance = c.distance;
         il.intensity = c.intensity;
       } else {
-        il.visible = false;
         il.intensity = 0;
       }
     }

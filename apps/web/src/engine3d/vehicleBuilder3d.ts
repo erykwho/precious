@@ -276,7 +276,7 @@ export function createVehicleRig3D(
   const hoodPivot = new THREE.Group();
   hoodPivot.position.copy(proto.hoodPivotPos);
   const hoodMesh = new THREE.Mesh(proto.hoodGeo, bodyPaintMat);
-  hoodMesh.castShadow = true;
+  hoodMesh.castShadow = false;
   hoodMesh.receiveShadow = true;
   hoodPivot.add(hoodMesh);
   body.add(hoodPivot);
@@ -288,7 +288,7 @@ export function createVehicleRig3D(
     trunkPivot = new THREE.Group();
     trunkPivot.position.copy(proto.trunkPivotPos);
     trunkMesh = new THREE.Mesh(proto.trunkGeo, bodyPaintMat);
-    trunkMesh.castShadow = true;
+    trunkMesh.castShadow = false;
     trunkMesh.receiveShadow = true;
     trunkPivot.add(trunkMesh);
     body.add(trunkPivot);
@@ -351,7 +351,7 @@ export function createVehicleRig3D(
 
   // Satin dark trim (wheel-well liners, underbody pan, grille slats, wipers, door handles, mudflaps, bedliner)
   const trim = new THREE.Mesh(proto.trim, assets.trimMat);
-  trim.castShadow = true;
+  trim.castShadow = false;
   trim.receiveShadow = true;
   body.add(trim);
 
@@ -370,7 +370,7 @@ export function createVehicleRig3D(
   const frontBumperPivot = new THREE.Group();
   frontBumperPivot.position.set(spec.len * 0.5, spec.rideHeight + 0.14, 0);
   const fBumperMesh = new THREE.Mesh(proto.frontBumper, frontBumperMat);
-  fBumperMesh.castShadow = true;
+  fBumperMesh.castShadow = false;
   fBumperMesh.receiveShadow = true;
   const plateFrontMesh = new THREE.Mesh(proto.plateFront, plateMat);
   frontBumperPivot.add(fBumperMesh, plateFrontMesh);
@@ -379,7 +379,7 @@ export function createVehicleRig3D(
   const rearBumperPivot = new THREE.Group();
   rearBumperPivot.position.set(-spec.len * 0.5, spec.bodyStyle === 'truck' ? 0.56 : spec.rideHeight + 0.15, 0);
   const rBumperMesh = new THREE.Mesh(proto.rearBumper, rearBumperMat);
-  rBumperMesh.castShadow = true;
+  rBumperMesh.castShadow = false;
   rBumperMesh.receiveShadow = true;
   const plateRearMesh = new THREE.Mesh(proto.plateRear, plateMat);
   rearBumperPivot.add(rBumperMesh, plateRearMesh);
@@ -541,7 +541,7 @@ export function createVehicleRig3D(
     // Spinning tire + alloy rim
     const spin = new THREE.Group();
     const tire = new THREE.Mesh(proto.tireGeo, assets.tireMat);
-    tire.castShadow = true;
+    tire.castShadow = false;
     const rim = new THREE.Mesh(proto.rimGeo, rimMat);
     if (wp.isLeft) {
       // Orient outer deep-dish face, spokes & lug cap outward on left (-Z) wheels too

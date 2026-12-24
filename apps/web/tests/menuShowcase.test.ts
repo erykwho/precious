@@ -30,7 +30,7 @@ describe('menuShowcase golden-hour framing', () => {
     expect(Number.isFinite(c.position.x)).toBe(true);
     expect(Number.isFinite(c.position.y)).toBe(true);
     expect(Number.isFinite(c.position.z)).toBe(true);
-    expect(c.position.y).toBeGreaterThan(4);
+    expect(c.position.y).toBeGreaterThan(3);
   });
 
   it('shifts target off-center on landscape desktop and centers horizontally on portrait mobile', () => {

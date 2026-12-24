@@ -634,33 +634,32 @@ export function buildHairGeometry(
 
   if (style === 'curly') {
     const parts: THREE.BufferGeometry[] = [];
-    // Dark inner volume cap so scalp never peeks between curls
+    // Cohesive undulating volume cap reads as soft sculpted curls without glossy marble clustering
     parts.push(
       buildSkullPatchGeometry({
         phiMin: 0.02,
         phiMax: Math.PI * 0.72,
         thetaMin: -Math.PI,
         thetaMax: Math.PI,
-        phiSegs: lod === 1 ? 10 : 8,
-        thetaSegs: lod === 1 ? 14 : 10,
+        phiSegs: lod === 1 ? 14 : 10,
+        thetaSegs: lod === 1 ? 18 : 12,
         build,
-        offsetFn: () => 0.012,
+        offsetFn: (phi, theta) => 0.018 + 0.008 * Math.sin(phi * 9) * Math.cos(theta * 11),
         maskFn: (phi, theta) => isInsideHairline(phi, theta, Math.PI * 0.29, Math.PI * 0.67, 0.14),
       }),
     );
     const rng = seededRand(13379);
-    const curlCount = lod === 1 ? 28 : 16;
+    const curlCount = lod === 1 ? 12 : 8;
     const p = new THREE.Vector3();
     for (let i = 0; i < curlCount; i += 1) {
-      // Fibonacci hemisphere spiral over scalp
       const frac = (i + 0.5) / curlCount;
-      const phi = Math.acos(1 - frac * 1.48); // covers crown down to ~118°
+      const phi = Math.acos(1 - frac * 1.44);
       const theta = ((i * 2.3999632 + rng() * 0.28) % (Math.PI * 2)) - Math.PI;
       if (!isInsideHairline(phi, theta, Math.PI * 0.31, Math.PI * 0.68, 0.18)) continue;
-      skullSurfacePoint(phi, theta, 0.02 + rng() * 0.01, build, p);
-      const r = 0.028 + rng() * 0.014;
-      const curl = new THREE.SphereGeometry(r, lod === 1 ? 7 : 5, lod === 1 ? 6 : 5);
-      curl.scale(0.95 + rng() * 0.22, 0.85 + rng() * 0.22, 0.95 + rng() * 0.22);
+      skullSurfacePoint(phi, theta, 0.010 + rng() * 0.004, build, p);
+      const r = 0.026 + rng() * 0.009;
+      const curl = new THREE.SphereGeometry(r, lod === 1 ? 7 : 5, lod === 1 ? 5 : 4);
+      curl.scale(0.95 + rng() * 0.18, 0.62, 0.95 + rng() * 0.18);
       curl.translate(p.x, p.y, p.z);
       parts.push(curl);
     }

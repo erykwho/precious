@@ -80,6 +80,8 @@ import {
 } from './chunkStreamPool3d';
 import {
   DETAIL_RENDER_LAYER,
+  KeyedPassMetricsTracker,
+  MaxFrameDebugInfo,
   PARKED_CAR_SHADOW_DIST_SQ,
   PerfDebugInfo,
   PerfPhaseTimingMs,
@@ -263,10 +265,19 @@ export class ThreeWorldRenderer {
   private lastCamSig = '';
   private resizeDirty = true;
   private warmupDone = false;
+  private readonly passMetrics = new KeyedPassMetricsTracker(48);
   private lastMainCalls = 0;
   private lastMirrorCalls = 0;
   private lastShadowCalls = 0;
-  private lastPureMainCalls = 0;
+  private lastMainTris = 0;
+  private lastMirrorTris = 0;
+  private lastShadowTris = 0;
+  private lastShadowUpdated = false;
+  private lastMirrorUpdated = false;
+  private prevFrameTexCount = 0;
+  private prevFrameGeomCount = 0;
+  private prevFrameRecorded = false;
+  private maxFrameInfo: MaxFrameDebugInfo | null = null;
   private lastRenderPassesPerFrame = 0;
   private lastVisibleChunks = 0;
   private lastCulledRigs = 0;
@@ -797,6 +808,10 @@ export class ThreeWorldRenderer {
     this.phaseTimings.chunksQueryMs = Number(chunksQueryMs.toFixed(2));
   }
 
+  public handleVisibilityResume(): void {
+    this.lastFrameTimestampMs = -1;
+  }
+
   public getPerfDebugInfo(): PerfDebugInfo {
     const info = this.renderer?.info;
     const mode = !this.mounted
@@ -813,6 +828,10 @@ export class ThreeWorldRenderer {
       mirrorCalls: this.lastMirrorCalls,
       shadowCalls: this.lastShadowCalls,
       triangles: info?.render.triangles ?? 0,
+      mainTris: this.lastMainTris,
+      shadowTris: this.lastShadowTris,
+      mirrorTris: this.lastMirrorTris,
+      shadowUpdated: this.lastShadowUpdated,
       geometries: info?.memory.geometries ?? 0,
       textures: info?.memory.textures ?? 0,
       shadowUpdatesPerSec: this.shadowRate.getRatePerSec(nowMs),
@@ -828,6 +847,7 @@ export class ThreeWorldRenderer {
       targetFps: this.currentTargetFps,
       slowFrameCount: this.frameMsRing.getSlowFrameCount(),
       trueMaxFrameMs: this.frameMsRing.getTrueMaxFrameMs(),
+      maxFrameInfo: this.maxFrameInfo ? { ...this.maxFrameInfo, phases: { ...this.maxFrameInfo.phases } } : null,
       phases: { ...this.phaseTimings },
       frameMs: this.frameMsRing.getStats(),
       rendererMode: mode,
@@ -1080,8 +1100,24 @@ export class ThreeWorldRenderer {
     const frameNowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     if (this.lastFrameTimestampMs >= 0) {
       const frameDelta = frameNowMs - this.lastFrameTimestampMs;
-      // Never silently discard multi-second stalls; PerfRingBuffer tracks slowFrameCount & trueMaxFrameMs
+      // Never silently discard multi-second stalls; retain stall-frame telemetry breakdown
       if (frameDelta >= 0) {
+        if (frameDelta > this.frameMsRing.getTrueMaxFrameMs() && this.prevFrameRecorded) {
+          const curInfo = this.renderer.info;
+          this.maxFrameInfo = {
+            frameMs: Number(frameDelta.toFixed(2)),
+            calls: curInfo.render.calls,
+            mainCalls: this.lastMainCalls,
+            shadowCalls: this.lastShadowCalls,
+            mirrorCalls: this.lastMirrorCalls,
+            texDelta: curInfo.memory.textures - this.prevFrameTexCount,
+            geomDelta: curInfo.memory.geometries - this.prevFrameGeomCount,
+            programCount: curInfo.programs?.length ?? 0,
+            shadowUpdated: this.lastShadowUpdated,
+            mirrorUpdated: this.lastMirrorUpdated,
+            phases: { ...this.phaseTimings },
+          };
+        }
         this.frameMsRing.push(frameDelta);
       }
     }
@@ -1266,6 +1302,11 @@ export class ThreeWorldRenderer {
       this.lastMainCalls = 0;
       this.lastMirrorCalls = 0;
       this.lastShadowCalls = 0;
+      this.lastMainTris = 0;
+      this.lastMirrorTris = 0;
+      this.lastShadowTris = 0;
+      this.lastShadowUpdated = false;
+      this.lastMirrorUpdated = false;
       this.lastRenderPassesPerFrame = 0;
       this.phaseTimings.updateMs = 0;
       this.phaseTimings.mirrorMs = 0;
@@ -1618,6 +1659,9 @@ export class ThreeWorldRenderer {
           }
         }
       }
+    }
+    if (this.playerCarRig) {
+      setVehicleShadowCasting(this.playerCarRig, !isFpCar);
     }
     if (this.carCockpitRig) {
       if (!isFpCar) {
@@ -2217,12 +2261,48 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Pre-compile scene shaders once after initial chunks/rigs hydrate (off mid-drive path!)
+    // Pre-compile scene shaders once after initial chunks/rigs hydrate, temporarily showing hidden effect meshes
     if (!this.warmupDone && typeof this.renderer.compile === 'function') {
+      const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+      const revealTemp = (obj: THREE.Object3D | null | undefined) => {
+        if (!obj || obj.visible) return;
+        savedVis.push({ obj, vis: obj.visible });
+        obj.visible = true;
+      };
       try {
+        if (this.playerCarRig) {
+          revealTemp(this.playerCarRig.scuffLeftMesh);
+          revealTemp(this.playerCarRig.scuffRightMesh);
+          revealTemp(this.playerCarRig.scuffFrontMesh);
+          revealTemp(this.playerCarRig.scuffRearMesh);
+          revealTemp(this.playerCarRig.scuffHoodMesh);
+          revealTemp(this.playerCarRig.scuffRoofMesh);
+          revealTemp(this.playerCarRig.crackMesh);
+          revealTemp(this.playerCarRig.headlightBeamGroup);
+        }
+        if (this.carCockpitRig) {
+          revealTemp(this.carCockpitRig.root);
+        }
+        if (this.lighting) {
+          this.lighting.wetWeather.group.traverse((child) => {
+            if (!child.visible) revealTemp(child);
+          });
+        }
+        for (const s of this.allStreetscapesScratch) {
+          for (const m of s.streetLightSpillMeshes) revealTemp(m);
+        }
+        for (const b of this.allBuildingsScratch) {
+          for (const m of b.sconceSpillMeshes) revealTemp(m);
+          revealTemp(b.interiorLightSpillMesh);
+        }
         this.renderer.compile(this.scene, this.camera);
       } catch {
         // Ignore headless/stub renderer compile failures
+      } finally {
+        for (let i = savedVis.length - 1; i >= 0; i -= 1) {
+          const entry = savedVis[i]!;
+          entry.obj.visible = entry.vis;
+        }
       }
       this.warmupDone = true;
     }
@@ -2233,6 +2313,7 @@ export class ThreeWorldRenderer {
     // Render live throttled 256x64 rear-view mirror reflection on medium/high (70m far, layer 0, LOD1 vehicles!)
     let mirrorUpdated = false;
     let mirrorCalls = 0;
+    let mirrorTris = 0;
     const mirrorT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     if (isFpCar && !this.mirrorWasFpCar) {
       this.mirrorDirty = true;
@@ -2252,6 +2333,7 @@ export class ThreeWorldRenderer {
       });
       this.mirrorFrameCounter += 1;
       if (shouldUpdateMirror && this.ensureMirrorTarget()) {
+        const beforeMirrorTris = this.renderer.info.render.triangles;
         const res = executeRearMirrorPass({
           state: this.mirrorState,
           renderer: this.renderer,
@@ -2263,6 +2345,7 @@ export class ThreeWorldRenderer {
         });
         mirrorUpdated = res.updated;
         mirrorCalls = res.mirrorCalls;
+        mirrorTris = Math.max(0, this.renderer.info.render.triangles - beforeMirrorTris);
         if (res.updated) {
           this.mirrorDirty = false;
           this.lastMirrorKey = mirrorKey;
@@ -2273,6 +2356,8 @@ export class ThreeWorldRenderer {
     const mirrorMs = (typeof performance !== 'undefined' ? performance.now() : 0) - mirrorT0;
     this.phaseTimings.mirrorMs = Number(mirrorMs.toFixed(2));
     this.lastMirrorCalls = mirrorCalls;
+    this.lastMirrorTris = mirrorTris;
+    this.lastMirrorUpdated = mirrorUpdated;
 
     const usingComposer = Boolean(this.postProcessing?.isUsingComposer());
     this.lastRenderPassesPerFrame =
@@ -2282,8 +2367,11 @@ export class ThreeWorldRenderer {
       (hasFpHands ? 1 : 0) +
       (usingComposer ? 1 : 0);
 
+    const prevTex = this.renderer.info.memory.textures;
+    const prevGeom = this.renderer.info.memory.geometries;
     const mainT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const beforeMainCalls = this.renderer.info.render.calls;
+    const beforeMainTris = this.renderer.info.render.triangles;
     if (this.postProcessing) {
       this.postProcessing.render(hasFpHands);
     } else if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
@@ -2299,15 +2387,17 @@ export class ThreeWorldRenderer {
     const mainRenderMs = (typeof performance !== 'undefined' ? performance.now() : 0) - mainT0;
     this.phaseTimings.mainRenderMs = Number(mainRenderMs.toFixed(2));
     const mainAndShadowCalls = Math.max(0, this.renderer.info.render.calls - beforeMainCalls);
-    if (shadowUpdated) {
-      this.lastShadowCalls =
-        this.lastPureMainCalls > 0 ? Math.max(0, mainAndShadowCalls - this.lastPureMainCalls) : 0;
-      this.lastMainCalls = Math.max(0, mainAndShadowCalls - this.lastShadowCalls);
-    } else {
-      this.lastPureMainCalls = mainAndShadowCalls;
-      this.lastShadowCalls = 0;
-      this.lastMainCalls = mainAndShadowCalls;
-    }
+    const mainAndShadowTris = Math.max(0, this.renderer.info.render.triangles - beforeMainTris);
+    const passKey = KeyedPassMetricsTracker.buildKey(effectiveMode, visibleChunks, this.camera.rotation.y);
+    const passRes = this.passMetrics.record(passKey, shadowUpdated, mainAndShadowCalls, mainAndShadowTris);
+    this.lastMainCalls = passRes.mainCalls;
+    this.lastShadowCalls = passRes.shadowCalls;
+    this.lastMainTris = passRes.mainTris;
+    this.lastShadowTris = passRes.shadowTris;
+    this.lastShadowUpdated = shadowUpdated;
+    this.prevFrameTexCount = prevTex;
+    this.prevFrameGeomCount = prevGeom;
+    this.prevFrameRecorded = true;
 
     this.resizeDirty = false;
     this.lastVisualStateSig = visualStateSig;
@@ -2407,6 +2497,9 @@ export class ThreeWorldRenderer {
     this.camera = null;
     this.npcAppearanceCache.clear();
     this.frameMsRing.clear();
+    this.passMetrics.clear();
+    this.maxFrameInfo = null;
+    this.prevFrameRecorded = false;
     this.shadowRate.clear();
     this.mirrorRate.clear();
   }

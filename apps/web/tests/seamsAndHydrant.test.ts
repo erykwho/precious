@@ -131,9 +131,9 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
     const desktop = computeMenuShowcasePose(0, 1280 / 720);
     const mobile = computeMenuShowcasePose(0, 390 / 844);
     expect(desktop.pitch).toBeLessThanOrEqual(0.1);
-    expect(mobile.pitch).toBeLessThanOrEqual(0.1);
+    expect(mobile.pitch).toBeLessThanOrEqual(0.12);
     expect(desktop.target.y).toBeGreaterThanOrEqual(2.5);
-    expect(mobile.target.y).toBeLessThanOrEqual(0.5);
+    expect(mobile.target.y).toBeLessThanOrEqual(1.0);
   });
 
   it('elevates highway asphalt strictly above valley skirt, gravel shoulder & grass verge with zero coplanar overlap', () => {

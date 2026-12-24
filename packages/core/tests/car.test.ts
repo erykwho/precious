@@ -23,8 +23,8 @@ describe('Drivable Car & Collision-Avoiding Road Navigation', () => {
       expect(engine.world.getTile(node.tx, node.ty)).toBe('road');
     }
 
-    // Advance up to 20 real seconds so the car yields to live turning NPC traffic and reaches Porto Sol
-    for (let i = 0; i < 80; i += 1) {
+    // Advance up to 26.25 real seconds so the car yields to crossing pedestrians & live OBB-validated traffic and reaches Porto Sol
+    for (let i = 0; i < 105; i += 1) {
       engine.step(0.25);
     }
 

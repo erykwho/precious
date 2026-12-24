@@ -326,8 +326,26 @@ export function buildValidatedTurnArc(
     clamp(chordMidY, 1.0, WORLD_SIZE_TILES - 2.0),
   ]);
 
-  const SAMPLE_STEPS = 8;
-  const totalChecks = (SAMPLE_STEPS + 1) * 3;
+  // Candidate 6 & 7: outward shifts away from inner non-road corners when tight turns clip curbs
+  const turnSign = inFx * outRy - inFy * outRx >= 0 ? 1 : -1;
+  const chordDx = p2x - p0x;
+  const chordDy = p2y - p0y;
+  const chordDist = Math.hypot(chordDx, chordDy);
+  if (chordDist > 1e-3) {
+    const outNx = (-chordDy / chordDist) * -turnSign;
+    const outNy = (chordDx / chordDist) * -turnSign;
+    for (const shift of [0.75, 1.4]) {
+      candidates.push([
+        clamp(clampedCenterX + outNx * shift, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(clampedCenterY + outNy * shift, 1.0, WORLD_SIZE_TILES - 2.0),
+      ]);
+    }
+  }
+
+  const SAMPLE_STEPS = 12;
+  const OBB_HALF_FWD = 1.05;
+  const OBB_HALF_LAT = 0.48;
+  const totalChecks = (SAMPLE_STEPS + 1) * 5;
   let bestP1X = clampedCenterX;
   let bestP1Y = clampedCenterY;
   let bestScore = -1;
@@ -345,18 +363,19 @@ export function buildValidatedTurnArc(
       const dx = evaluateQuadBezierDeriv(p0x, cpX, p2x, t);
       const dy = evaluateQuadBezierDeriv(p0y, cpY, p2y, t);
       const dLen = Math.hypot(dx, dy);
-      const nx = dLen > 1e-4 ? -dy / dLen : outRx;
-      const ny = dLen > 1e-4 ? dx / dLen : outRy;
-      // Validate outer & inner wheel edge margin (0.36 tile ~ 0.72m half-track)
-      if (
-        isDrivableRoadTile(world.getTile(Math.round(bx + nx * 0.36), Math.round(by + ny * 0.36)))
-      ) {
-        score += 1;
-      }
-      if (
-        isDrivableRoadTile(world.getTile(Math.round(bx - nx * 0.36), Math.round(by - ny * 0.36)))
-      ) {
-        score += 1;
+      const fx = dLen > 1e-4 ? dx / dLen : inFx;
+      const fy = dLen > 1e-4 ? dy / dLen : inFy;
+      const nx = -fy;
+      const ny = fx;
+      // Validate 4-corner OBB footprint (±1.05 forward × ±0.48 lateral tiles) along arc tangent/normal
+      for (const sF of [-1, 1] as const) {
+        for (const sL of [-1, 1] as const) {
+          const cx = bx + fx * (sF * OBB_HALF_FWD) + nx * (sL * OBB_HALF_LAT);
+          const cy = by + fy * (sF * OBB_HALF_FWD) + ny * (sL * OBB_HALF_LAT);
+          if (isDrivableRoadTile(world.getTile(Math.round(cx), Math.round(cy)))) {
+            score += 1;
+          }
+        }
       }
     }
     if (score > bestScore) {
@@ -1863,6 +1882,22 @@ export class TrafficManager {
           const tx = Math.round(lx);
           const ty = Math.round(ly);
           if (!isDrivableRoadTile(world.getTile(tx, ty))) {
+            continue;
+          }
+          // Check 4-corner OBB footprint (±1.05 forward × ±0.48 lateral) stays strictly on drivable asphalt
+          let obbClear = true;
+          for (const sF of [-1, 1] as const) {
+            for (const sL of [-1, 1] as const) {
+              const cx = lx + fx * (sF * 1.05) + rx * (sL * 0.48);
+              const cy = ly + fy * (sF * 1.05) + ry * (sL * 0.48);
+              if (!isDrivableRoadTile(world.getTile(Math.round(cx), Math.round(cy)))) {
+                obbClear = false;
+                break;
+              }
+            }
+            if (!obbClear) break;
+          }
+          if (!obbClear) {
             continue;
           }
           if (fixed.parkedVehicleTiles.has(`${tx},${ty}`) || fixed.blockingPropTiles.has(`${tx},${ty}`)) {

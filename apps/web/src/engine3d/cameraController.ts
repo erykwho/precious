@@ -1339,7 +1339,7 @@ export class CameraController {
       };
       const lookYawTotal = wrapAngleRad(car.heading + this.vehicleHeadYawOffset);
       const lookFwd = coreHeadingToForwardXZ(lookYawTotal);
-      const baseCockpitPitch = aspect < 0.85 ? -0.09 : -0.05;
+      const baseCockpitPitch = aspect < 0.85 ? -0.055 : -0.05;
       const pitchLook = baseCockpitPitch - car.pitch * 0.04 + this.vehicleHeadPitchOffset;
       desiredTarget = {
         x: desiredPos.x + lookFwd.x * 16,
