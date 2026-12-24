@@ -1,15 +1,27 @@
 import * as THREE from 'three';
-import type { CarState, ParkedVehicleKind, PlayerAppearance, WeatherKind } from '@precious/core';
+import type {
+  CarDamageZones,
+  CarState,
+  PlayerAppearance,
+  WeatherKind,
+} from '@precious/core';
 import type { CharacterAssetLibrary3D } from './characterAssets';
 import { buildDriverBust3D, getAppearanceKey } from './characterBuilder3d';
 import type { MaterialLibrary3D } from './proceduralTextures';
+import {
+  VEHICLE_SPECS,
+  VehicleAssetLibrary3D,
+  VehicleModelId,
+  createVehicleAssetLibrary3D,
+} from './vehicleAssets3d';
 import { coreHeadingToYaw3D, tileToWorld3D } from './worldCoords';
 
 export interface VehicleRig3D {
   root: THREE.Group;
   body: THREE.Group;
-  wheels: THREE.Group[]; // [FL, FR, RL, RR]
-  frontSteerPivots: THREE.Group[]; // [FL, FR]
+  modelId: VehicleModelId;
+  wheels: THREE.Group[]; // [FL, FR, RL, RR] spin pivots
+  frontSteerPivots: THREE.Group[]; // [FL, FR] steer pivots
   headlightMats: THREE.MeshStandardMaterial[];
   taillightMats: THREE.MeshStandardMaterial[];
   reverseMats: THREE.MeshStandardMaterial[];
@@ -17,221 +29,360 @@ export interface VehicleRig3D {
   driverAppearanceKey: string;
   roofMesh: THREE.Object3D;
   chassisMesh: THREE.Object3D;
+  hoodPivot: THREE.Group;
+  frontBumperPivot: THREE.Group;
+  rearBumperPivot: THREE.Group;
+  leftMirrorPivot: THREE.Group;
+  rightMirrorPivot: THREE.Group;
   bodyPaintMat: THREE.MeshStandardMaterial;
   frontBumperMat: THREE.MeshStandardMaterial;
+  rearBumperMat: THREE.MeshStandardMaterial;
+  scuffLeftMat: THREE.MeshBasicMaterial;
+  scuffRightMat: THREE.MeshBasicMaterial;
+  windshieldCrackMat: THREE.MeshBasicMaterial;
   hoodWorldAnchor: THREE.Vector3;
+  ownedVehicleAssets?: VehicleAssetLibrary3D;
 }
 
-const VEHICLE_DIMS: Record<
-  ParkedVehicleKind,
-  { len: number; width: number; bodyH: number; cabH: number; cabLen: number; cabBack: number }
-> = {
-  sedan: { len: 4.3, width: 1.88, bodyH: 0.62, cabH: 0.56, cabLen: 2.15, cabBack: -0.28 },
-  taxi: { len: 4.35, width: 1.88, bodyH: 0.62, cabH: 0.58, cabLen: 2.15, cabBack: -0.28 },
-  pickup: { len: 4.75, width: 1.98, bodyH: 0.72, cabH: 0.62, cabLen: 1.65, cabBack: 0.35 },
-  van: { len: 4.65, width: 2.02, bodyH: 0.85, cabH: 0.92, cabLen: 3.45, cabBack: -0.35 },
-  delivery_truck: { len: 5.5, width: 2.16, bodyH: 0.85, cabH: 1.48, cabLen: 1.55, cabBack: 1.55 },
-};
-
-function makeWheel(): { pivot: THREE.Group; spin: THREE.Group } {
-  const pivot = new THREE.Group();
-  const spin = new THREE.Group();
-  pivot.add(spin);
-
-  const tire = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.34, 0.34, 0.24, 14),
-    new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.9, metalness: 0.05 }),
-  );
-  tire.rotation.x = Math.PI / 2;
-  tire.castShadow = true;
-  spin.add(tire);
-
-  const rim = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.21, 0.21, 0.26, 8),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.82 }),
-  );
-  rim.rotation.x = Math.PI / 2;
-  spin.add(rim);
-
-  const spoke = new THREE.Mesh(
-    new THREE.BoxGeometry(0.38, 0.06, 0.27),
-    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.75 }),
-  );
-  spin.add(spoke);
-
-  return { pivot, spin };
+export interface CreateVehicleRigOptions {
+  plateSeed?: number;
 }
 
 /**
- * Builds a multi-part realistic 3D vehicle aligned along local +X forward.
+ * Builds a commercial sculpted 3D vehicle aligned along local +X forward, +Y up, +Z right.
+ * All 4 rubber tires rest strictly flush at local y = 0.000.
+ * Shared GPU buffers/textures come from `sharedAssets` (tagged `userData.shared = true`).
  */
-export function createVehicleRig3D(kind: ParkedVehicleKind, colorHex: number): VehicleRig3D {
-  const d = VEHICLE_DIMS[kind];
+export function createVehicleRig3D(
+  modelId: VehicleModelId,
+  colorHex: number,
+  sharedAssets?: VehicleAssetLibrary3D,
+  options?: CreateVehicleRigOptions,
+): VehicleRig3D {
+  const assets = sharedAssets ?? createVehicleAssetLibrary3D();
+  const ownedVehicleAssets = sharedAssets ? undefined : assets;
+  const spec = VEHICLE_SPECS[modelId];
+  const proto = assets.getPrototype(modelId);
+
   const root = new THREE.Group();
+  root.userData.modelId = modelId;
   const body = new THREE.Group();
   root.add(body);
 
-  const bodyPaintMat = new THREE.MeshStandardMaterial({
+  // Per-instance paint material (MeshPhysicalMaterial extends MeshStandardMaterial for clearcoat luster)
+  const isCommercial = spec.bodyStyle === 'truck' || spec.bodyStyle === 'van';
+  const isLuxuryOrSport = spec.bodyStyle === 'coupe' || spec.bodyStyle === 'executive';
+  const bodyPaintMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
-    roughness: 0.32,
-    metalness: 0.58,
+    roughness: isCommercial ? 0.36 : isLuxuryOrSport ? 0.22 : 0.28,
+    metalness: isCommercial ? 0.24 : isLuxuryOrSport ? 0.46 : 0.36,
+    clearcoat: isCommercial ? 0.35 : isLuxuryOrSport ? 0.95 : 0.78,
+    clearcoatRoughness: isCommercial ? 0.32 : isLuxuryOrSport ? 0.11 : 0.16,
   });
+
+  const isPassenger =
+    spec.bodyStyle !== 'truck' && spec.bodyStyle !== 'van' && spec.bodyStyle !== 'pickup';
+  const baseBumperHex = isPassenger ? colorHex : 0x22262d;
   const frontBumperMat = new THREE.MeshStandardMaterial({
-    color: 0x22262d,
-    roughness: 0.72,
-    metalness: 0.25,
+    color: baseBumperHex,
+    roughness: isPassenger ? 0.34 : 0.72,
+    metalness: isPassenger ? 0.32 : 0.22,
   });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x1d2d3d,
-    roughness: 0.08,
-    metalness: 0.65,
+  const rearBumperMat = new THREE.MeshStandardMaterial({
+    color: baseBumperHex,
+    roughness: isPassenger ? 0.34 : 0.72,
+    metalness: isPassenger ? 0.32 : 0.22,
+  });
+  frontBumperMat.userData.baseColorHex = baseBumperHex;
+  rearBumperMat.userData.baseColorHex = baseBumperHex;
+
+  // Lower sculpted body shell with real semicircular wheel-arch cutouts
+  const lowerShell = new THREE.Mesh(proto.lowerShell, bodyPaintMat);
+  lowerShell.castShadow = true;
+  lowerShell.receiveShadow = true;
+  body.add(lowerShell);
+
+  // Hinged hood panel pivoted at the cowl (pops upward on front/engine collision damage!)
+  const hoodPivot = new THREE.Group();
+  hoodPivot.position.copy(proto.hoodPivotPos);
+  const hoodMesh = new THREE.Mesh(proto.hoodGeo, bodyPaintMat);
+  hoodMesh.castShadow = true;
+  hoodMesh.receiveShadow = true;
+  hoodPivot.add(hoodMesh);
+  body.add(hoodPivot);
+
+  // Tapered cabin roof cap + angled A/B/C pillars + glass + interior
+  const roofGroup = new THREE.Group();
+  const roofPillars = new THREE.Mesh(proto.roofPillars, bodyPaintMat);
+  roofPillars.castShadow = true;
+  roofPillars.receiveShadow = true;
+  roofGroup.add(roofPillars);
+
+  const glassSideRear = new THREE.Mesh(proto.glassSideRear, assets.glassMat);
+  roofGroup.add(glassSideRear);
+  const windshield = new THREE.Mesh(proto.windshieldGlass, assets.glassMat);
+  roofGroup.add(windshield);
+
+  // Exterior windshield crack overlay (visible when damageZones.windshield drops)
+  const windshieldCrackMat = new THREE.MeshBasicMaterial({
+    color: 0xe2e8f0,
+    map: assets.crackTex,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const crackMesh = new THREE.Mesh(proto.windshieldCrackPlane, windshieldCrackMat);
+  crackMesh.visible = false;
+  roofGroup.add(crackMesh);
+
+  // Interior bucket seats + headrests + dash + steering wheel visible through tinted glass
+  const interior = new THREE.Mesh(proto.interior, assets.interiorMat);
+  roofGroup.add(interior);
+
+  // Taxi illuminated roof sign & checkered side stripe
+  if (proto.taxiSignBox && proto.taxiSignFace) {
+    roofGroup.add(new THREE.Mesh(proto.taxiSignBox, assets.taxiSignBoxMat));
+    roofGroup.add(new THREE.Mesh(proto.taxiSignFace, assets.taxiSignFaceMat));
+  }
+  if (proto.taxiChecker) {
+    body.add(new THREE.Mesh(proto.taxiChecker, assets.taxiCheckerMat));
+  }
+
+  // Delivery truck corrugated cargo box + corner rails + roll-up rear shutter + DOT reflectors
+  if (proto.cargoBox && proto.cargoTrim && proto.cargoShutter && proto.cargoReflectors) {
+    const cargo = new THREE.Mesh(proto.cargoBox, assets.cargoMat);
+    cargo.castShadow = true;
+    cargo.receiveShadow = true;
+    body.add(cargo);
+    body.add(new THREE.Mesh(proto.cargoTrim, assets.cargoTrimMat));
+    const shutter = new THREE.Mesh(proto.cargoShutter, assets.cargoShutterMat);
+    shutter.receiveShadow = true;
+    body.add(shutter);
+    body.add(new THREE.Mesh(proto.cargoReflectors, assets.reflectorMat));
+  }
+
+  body.add(roofGroup);
+
+  // Satin dark trim (wheel-well liners, underbody pan, grille slats, wipers, door handles, mudflaps, bedliner)
+  const trim = new THREE.Mesh(proto.trim, assets.trimMat);
+  trim.castShadow = true;
+  trim.receiveShadow = true;
+  body.add(trim);
+
+  // Bright metallic chrome trim (grille surround, emblem, exhaust tip(s), step bars, roll bar)
+  body.add(new THREE.Mesh(proto.chrome, assets.chromeMat));
+
+  // Front & rear license plates (Mercosul-inspired shared CanvasTexture pool)
+  const plateMat = assets.getPlateMat(
+    options?.plateSeed ?? ((colorHex & 0xff) + Math.round(spec.len * 13)),
+  );
+  const fPlate = new THREE.Mesh(proto.plateFront, plateMat);
+  const rPlate = new THREE.Mesh(proto.plateRear, plateMat);
+  body.add(fPlate, rPlate);
+
+  // Contoured front & rear bumpers on separate pivots for realistic collision sag/tilt
+  const frontBumperPivot = new THREE.Group();
+  frontBumperPivot.position.set(spec.len * 0.5, spec.rideHeight + 0.14, 0);
+  const fBumperMesh = new THREE.Mesh(proto.frontBumper, frontBumperMat);
+  fBumperMesh.castShadow = true;
+  frontBumperPivot.add(fBumperMesh);
+  body.add(frontBumperPivot);
+
+  const rearBumperPivot = new THREE.Group();
+  rearBumperPivot.position.set(-spec.len * 0.5, spec.bodyStyle === 'truck' ? 0.56 : spec.rideHeight + 0.15, 0);
+  const rBumperMesh = new THREE.Mesh(proto.rearBumper, rearBumperMat);
+  rBumperMesh.castShadow = true;
+  rearBumperPivot.add(rBumperMesh);
+  body.add(rearBumperPivot);
+
+  // Wing side mirrors on door-edge pivots (droop on severe left/right impact!)
+  const mirrorX = spec.windshieldBotX - (spec.bodyStyle === 'truck' ? 0.14 : 0.24);
+  const mirrorY = spec.bodyStyle === 'truck' ? spec.beltY + 0.04 : spec.beltY - 0.035;
+  const mirrorZ = spec.width * 0.5 - 0.04;
+  const leftMirrorPivot = new THREE.Group();
+  leftMirrorPivot.position.set(mirrorX, mirrorY, -mirrorZ);
+  leftMirrorPivot.add(new THREE.Mesh(proto.leftMirror, assets.trimMat));
+  body.add(leftMirrorPivot);
+
+  const rightMirrorPivot = new THREE.Group();
+  rightMirrorPivot.position.set(mirrorX, mirrorY, mirrorZ);
+  rightMirrorPivot.add(new THREE.Mesh(proto.rightMirror, assets.trimMat));
+  body.add(rightMirrorPivot);
+
+  // Headlight, taillight, and reverse lamp clusters (per-side materials enable single-lamp damage!)
+  const hlLeftMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xfff0c4,
+    emissiveIntensity: 0.16,
+    roughness: 0.12,
+    metalness: 0.2,
+  });
+  const hlRightMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xfff0c4,
+    emissiveIntensity: 0.16,
+    roughness: 0.12,
+    metalness: 0.2,
+  });
+  const tlLeftMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.16,
+    roughness: 0.2,
+  });
+  const tlRightMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.16,
+    roughness: 0.2,
+  });
+  const revLeftMat = new THREE.MeshStandardMaterial({
+    color: 0xd1d5db,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.18,
+  });
+  const revRightMat = new THREE.MeshStandardMaterial({
+    color: 0xd1d5db,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.18,
   });
 
-  // Lower chassis body
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(d.len, d.bodyH, d.width), bodyPaintMat);
-  chassis.position.y = 0.36 + d.bodyH * 0.5;
-  chassis.castShadow = true;
-  chassis.receiveShadow = true;
-  body.add(chassis);
-
-  // Subtle hood slope / front bumper / rear bumper
-  const fBumper = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.28, d.width + 0.04),
-    frontBumperMat,
+  body.add(
+    new THREE.Mesh(proto.headlightLeft, hlLeftMat),
+    new THREE.Mesh(proto.headlightRight, hlRightMat),
+    new THREE.Mesh(proto.turnSignalFront, assets.turnSignalMat),
+    new THREE.Mesh(proto.taillightLeft, tlLeftMat),
+    new THREE.Mesh(proto.taillightRight, tlRightMat),
+    new THREE.Mesh(proto.reverseLeft, revLeftMat),
+    new THREE.Mesh(proto.reverseRight, revRightMat),
   );
-  fBumper.position.set(d.len * 0.5 + 0.02, 0.42, 0);
-  body.add(fBumper);
 
-  const rBumper = new THREE.Mesh(
-    new THREE.BoxGeometry(0.22, 0.28, d.width + 0.04),
-    new THREE.MeshStandardMaterial({ color: 0x22262d, roughness: 0.72 }),
-  );
-  rBumper.position.set(-d.len * 0.5 - 0.01, 0.42, 0);
-  body.add(rBumper);
+  // Subtle dark scuff/dent overlay decals on left & right doors (fade in on lateral collision!)
+  const scuffLeftMat = new THREE.MeshBasicMaterial({
+    color: 0x181412,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    side: THREE.DoubleSide,
+  });
+  const scuffRightMat = new THREE.MeshBasicMaterial({
+    color: 0x181412,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    side: THREE.DoubleSide,
+  });
+  const scuffLeftMesh = new THREE.Mesh(proto.scuffLeft, scuffLeftMat);
+  const scuffRightMesh = new THREE.Mesh(proto.scuffRight, scuffRightMat);
+  scuffLeftMesh.visible = false;
+  scuffRightMesh.visible = false;
+  body.add(scuffLeftMesh, scuffRightMesh);
 
-  // Cabin greenhouse
-  const cabGroup = new THREE.Group();
-  const cabY = 0.36 + d.bodyH + d.cabH * 0.5 - 0.03;
-  const cab = new THREE.Mesh(
-    new THREE.BoxGeometry(d.cabLen, d.cabH, d.width * 0.88),
-    glassMat,
-  );
-  cab.position.set(d.cabBack, cabY, 0);
-  cab.castShadow = true;
-  cabGroup.add(cab);
-
-  // Roof cap
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(d.cabLen * 0.94, 0.1, d.width * 0.88),
-    bodyPaintMat,
-  );
-  roof.position.set(d.cabBack, cabY + d.cabH * 0.5, 0);
-  roof.castShadow = true;
-  cabGroup.add(roof);
-  body.add(cabGroup);
-
-  if (kind === 'delivery_truck') {
-    const cargo = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 2.0, d.width * 0.98),
-      new THREE.MeshStandardMaterial({ color: 0xebeef2, roughness: 0.65 }),
-    );
-    cargo.position.set(-0.95, 1.85, 0);
-    cargo.castShadow = true;
-    body.add(cargo);
-  }
-  if (kind === 'taxi') {
-    const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.18, 0.6),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.35 }),
-    );
-    sign.position.set(d.cabBack, cabY + d.cabH * 0.5 + 0.14, 0);
-    cabGroup.add(sign);
-  }
-
-  // Grille & crisp realistic headlights (front = +X)
-  const grille = new THREE.Mesh(
-    new THREE.BoxGeometry(0.06, 0.24, d.width * 0.48),
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5, metalness: 0.6 }),
-  );
-  grille.position.set(d.len * 0.5 + 0.02, 0.68, 0);
-  body.add(grille);
-
-  const headlightMats: THREE.MeshStandardMaterial[] = [];
-  const taillightMats: THREE.MeshStandardMaterial[] = [];
-  const reverseMats: THREE.MeshStandardMaterial[] = [];
-
-  for (const side of [-1, 1]) {
-    const hlMat = new THREE.MeshStandardMaterial({
-      color: 0xfffbeb,
-      emissive: 0xffefc2,
-      emissiveIntensity: 0.2,
-      roughness: 0.15,
-    });
-    headlightMats.push(hlMat);
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.32), hlMat);
-    hl.position.set(d.len * 0.5 + 0.02, 0.72, side * d.width * 0.34);
-    body.add(hl);
-
-    // Crisp slim horizontal red taillight bars (no giant pink blobs!)
-    const tlMat = new THREE.MeshStandardMaterial({
-      color: 0x5c1111,
-      emissive: 0xdc2626,
-      emissiveIntensity: 0.18,
-      roughness: 0.22,
-    });
-    taillightMats.push(tlMat);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.38), tlMat);
-    tl.position.set(-d.len * 0.5 - 0.02, 0.72, side * d.width * 0.32);
-    body.add(tl);
-
-    const revMat = new THREE.MeshStandardMaterial({
-      color: 0xd1d5db,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.0,
-      roughness: 0.2,
-    });
-    reverseMats.push(revMat);
-    const rev = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.14), revMat);
-    rev.position.set(-d.len * 0.5 - 0.02, 0.62, side * d.width * 0.2);
-    body.add(rev);
-  }
-
-  // Sculpted seated driver slot inside cabin (populated via setVehicleDriverAppearance)
+  // Seated sculpted driver slot positioned precisely against the bucket seat + steering wheel
   const driverGroup = new THREE.Group();
-  driverGroup.position.set(d.cabBack + 0.14, cabY - 0.09, -0.34);
+  driverGroup.position.set(spec.driverSeatX, spec.driverSeatY, spec.driverSeatZ);
   body.add(driverGroup);
 
-  // 4 separate articulated wheels
-  const axleX = d.len * 0.31;
-  const trackZ = d.width * 0.48;
-  const fl = makeWheel();
-  const fr = makeWheel();
-  const rl = makeWheel();
-  const rr = makeWheel();
-  fl.pivot.position.set(axleX, 0.34, -trackZ);
-  fr.pivot.position.set(axleX, 0.34, trackZ);
-  rl.pivot.position.set(-axleX, 0.34, -trackZ);
-  rr.pivot.position.set(-axleX, 0.34, trackZ);
-  root.add(fl.pivot, fr.pivot, rl.pivot, rr.pivot);
+  // 4 separate articulated wheels with profiled rubber tire, multi-spoke alloy rim & static brake caliper
+  const rimMat = assets.getRimMat(spec.rimHex);
+  const caliperMat = assets.getCaliperMat(spec.caliperHex);
+  const spinPivots: THREE.Group[] = [];
+  const frontSteerPivots: THREE.Group[] = [];
+
+  for (const wp of proto.wheelPositions) {
+    const steerPivot = new THREE.Group();
+    steerPivot.position.set(wp.x, wp.y, wp.z);
+
+    // Non-spinning brake rotor & painted caliper visible through rim spokes
+    const brakeDisc = new THREE.Mesh(proto.brakeDiscGeo, assets.brakeDiscMat);
+    const caliper = new THREE.Mesh(proto.brakeCaliperGeo, caliperMat);
+    if (wp.isLeft) {
+      caliper.rotation.y = Math.PI;
+    }
+    steerPivot.add(brakeDisc, caliper);
+
+    // Spinning tire + alloy rim
+    const spin = new THREE.Group();
+    const tire = new THREE.Mesh(proto.tireGeo, assets.tireMat);
+    tire.castShadow = true;
+    const rim = new THREE.Mesh(proto.rimGeo, rimMat);
+    if (wp.isLeft) {
+      // Orient outer deep-dish face, spokes & lug cap outward on left (-Z) wheels too
+      rim.rotation.y = Math.PI;
+    }
+    spin.add(tire, rim);
+    steerPivot.add(spin);
+    root.add(steerPivot);
+
+    spinPivots.push(spin);
+    if (wp.isFront) {
+      frontSteerPivots.push(steerPivot);
+    }
+  }
 
   return {
     root,
     body,
-    wheels: [fl.spin, fr.spin, rl.spin, rr.spin],
-    frontSteerPivots: [fl.pivot, fr.pivot],
-    headlightMats,
-    taillightMats,
-    reverseMats,
+    modelId,
+    wheels: spinPivots,
+    frontSteerPivots,
+    headlightMats: [hlLeftMat, hlRightMat],
+    taillightMats: [tlLeftMat, tlRightMat],
+    reverseMats: [revLeftMat, revRightMat],
     driverGroup,
     driverAppearanceKey: '',
-    roofMesh: cabGroup,
-    chassisMesh: chassis,
+    roofMesh: roofGroup,
+    chassisMesh: lowerShell,
+    hoodPivot,
+    frontBumperPivot,
+    rearBumperPivot,
+    leftMirrorPivot,
+    rightMirrorPivot,
     bodyPaintMat,
     frontBumperMat,
+    rearBumperMat,
+    scuffLeftMat,
+    scuffRightMat,
+    windshieldCrackMat,
     hoodWorldAnchor: new THREE.Vector3(),
+    ownedVehicleAssets,
   };
+}
+
+/**
+ * Safely disposes per-instance vehicle resources (materials & optional owned driver/vehicle pool)
+ * without touching shared pool buffers or textures marked `userData.shared = true`.
+ */
+export function disposeVehicleRig3D(rig: VehicleRig3D): void {
+  while (rig.driverGroup.children.length > 0) {
+    const child = rig.driverGroup.children[0]!;
+    if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
+      (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
+    }
+    rig.driverGroup.remove(child);
+  }
+  rig.bodyPaintMat.dispose();
+  rig.frontBumperMat.dispose();
+  rig.rearBumperMat.dispose();
+  for (const m of rig.headlightMats) m.dispose();
+  for (const m of rig.taillightMats) m.dispose();
+  for (const m of rig.reverseMats) m.dispose();
+  rig.scuffLeftMat.dispose();
+  rig.scuffRightMat.dispose();
+  rig.windshieldCrackMat.dispose();
+  if (rig.ownedVehicleAssets) {
+    rig.ownedVehicleAssets.dispose();
+    rig.ownedVehicleAssets = undefined;
+  }
 }
 
 /**
@@ -258,11 +409,15 @@ export function setVehicleDriverAppearance(
   rig.driverAppearanceKey = key;
 }
 
+const _tmpBaseColor = new THREE.Color();
+const _tmpScuffColor = new THREE.Color(0x161412);
+
 export function updateVehicleRig3D(
   rig: VehicleRig3D,
   params: {
     x: number;
     y: number;
+    groundY?: number;
     heading: number;
     steeringAngle: number;
     wheelSpinPhase: number;
@@ -275,15 +430,27 @@ export function updateVehicleRig3D(
     hideRoofForCockpit?: boolean;
     carHealth?: number;
     frontHealth?: number;
+    damageZones?: Partial<CarDamageZones>;
   },
 ): void {
-  const pos = tileToWorld3D(params.x, params.y, 0.02);
+  const spec = VEHICLE_SPECS[rig.modelId];
+  const pos = tileToWorld3D(params.x, params.y, params.groundY ?? 0.026);
   rig.root.position.set(pos.x, pos.y, pos.z);
   rig.root.rotation.y = coreHeadingToYaw3D(params.heading);
 
-  // Suspension pitch/roll
+  const zones = params.damageZones;
+  const overallHp = params.carHealth ?? 100;
+  const frontHp = zones?.front ?? params.frontHealth ?? overallHp;
+  const rearHp = zones?.rear ?? overallHp;
+  const leftHp = zones?.left ?? overallHp;
+  const rightHp = zones?.right ?? overallHp;
+  const engineHp = zones?.engine ?? overallHp;
+  const windshieldHp = zones?.windshield ?? overallHp;
+
+  // Suspension pitch/roll + slight permanent tilt when left/right chassis severely damaged
+  const dmgTilt = Math.max(-0.032, Math.min(0.032, ((rightHp - leftHp) / 100) * 0.04));
   rig.body.rotation.z = params.pitch * 0.04;
-  rig.body.rotation.x = params.roll * 0.055;
+  rig.body.rotation.x = params.roll * 0.055 + dmgTilt;
 
   // Steering & wheel spin
   for (const pivot of rig.frontSteerPivots) {
@@ -293,37 +460,106 @@ export function updateVehicleRig3D(
     spin.rotation.z = -params.wheelSpinPhase;
   }
 
-  const frontHp = params.frontHealth ?? params.carHealth ?? 100;
-  const hlFlicker =
-    params.headlightsOn && frontHp < 50
-      ? Math.sin(performance.now() * 0.024) * Math.sin(performance.now() * 0.007) > 0.35
-        ? 0.25
+  // Headlight emissives + realistic single-side crack/flicker on frontal impact
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  const rightFlicker =
+    params.headlightsOn && frontHp < 55
+      ? Math.sin(nowMs * 0.024) * Math.sin(nowMs * 0.007) > 0.35
+        ? 0.18
         : 1.0
       : 1.0;
-  for (const m of rig.headlightMats) {
-    m.emissiveIntensity = params.headlightsOn ? 2.6 * hlFlicker : 0.12;
+  const hlLeftMult = frontHp < 32 ? 0.12 : frontHp < 65 ? 0.72 : 1.0;
+  if (rig.headlightMats[0]) {
+    rig.headlightMats[0].emissiveIntensity = params.headlightsOn ? 2.6 * hlLeftMult : 0.12;
+    rig.headlightMats[0].color.setHex(frontHp < 32 ? 0x3b3d42 : 0xf8fafc);
   }
-  for (const m of rig.taillightMats) {
-    m.emissiveIntensity = params.brakeLightsOn ? 2.4 : params.headlightsOn ? 0.9 : 0.15;
+  if (rig.headlightMats[1]) {
+    rig.headlightMats[1].emissiveIntensity = params.headlightsOn ? 2.6 * rightFlicker : 0.12;
+    rig.headlightMats[1].color.setHex(frontHp < 55 ? 0x9ca3af : 0xf8fafc);
+  }
+
+  // Taillight clusters (left dims/cracks on severe rear hit!)
+  const tlBase = params.brakeLightsOn ? 2.5 : params.headlightsOn ? 0.92 : 0.16;
+  if (rig.taillightMats[0]) {
+    rig.taillightMats[0].emissiveIntensity = rearHp < 38 ? tlBase * 0.25 : tlBase;
+  }
+  if (rig.taillightMats[1]) {
+    rig.taillightMats[1].emissiveIntensity = tlBase;
   }
   for (const m of rig.reverseMats) {
     m.emissiveIntensity = params.reverseLightsOn ? 2.2 : 0.0;
   }
 
+  // Directional exterior damage hooks (zero allocations!)
+  // 1) Hood pops ajar when front or engine integrity drops below 60%
+  const hoodDmg = Math.max(0, 1 - Math.min(frontHp, engineHp) / 60);
+  rig.hoodPivot.rotation.z = hoodDmg > 0 ? Math.min(0.22, hoodDmg * 0.20) : 0;
+
+  // 2) Front & rear bumpers sag/tilt + scuff darken from their base color (zero per-frame allocations)
+  _tmpBaseColor.setHex((rig.frontBumperMat.userData.baseColorHex as number | undefined) ?? 0x22262d);
+  const fDmg = Math.max(0, Math.min(1, 1 - frontHp / 100));
+  rig.frontBumperPivot.rotation.x = fDmg > 0.3 ? (fDmg - 0.3) * 0.14 : 0;
+  rig.frontBumperPivot.position.y =
+    spec.rideHeight + 0.14 - (fDmg > 0.3 ? (fDmg - 0.3) * 0.08 : 0);
+  if (fDmg > 0.3) {
+    rig.frontBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.75, (fDmg - 0.3) * 1.1));
+  } else {
+    rig.frontBumperMat.color.copy(_tmpBaseColor);
+  }
+
+  _tmpBaseColor.setHex((rig.rearBumperMat.userData.baseColorHex as number | undefined) ?? 0x22262d);
+  const rDmg = Math.max(0, Math.min(1, 1 - rearHp / 100));
+  const baseRearY = spec.bodyStyle === 'truck' ? 0.56 : spec.rideHeight + 0.15;
+  rig.rearBumperPivot.rotation.x = rDmg > 0.3 ? -(rDmg - 0.3) * 0.12 : 0;
+  rig.rearBumperPivot.position.y = baseRearY - (rDmg > 0.3 ? (rDmg - 0.3) * 0.07 : 0);
+  if (rDmg > 0.3) {
+    rig.rearBumperMat.color.copy(_tmpBaseColor).lerp(_tmpScuffColor, Math.min(0.75, (rDmg - 0.3) * 1.1));
+  } else {
+    rig.rearBumperMat.color.copy(_tmpBaseColor);
+  }
+
+  // 3) Side door scuffs & drooping wing mirrors
+  const lDmg = Math.max(0, Math.min(1, 1 - leftHp / 100));
+  rig.scuffLeftMat.opacity = lDmg > 0.25 ? Math.min(0.68, (lDmg - 0.25) * 0.9) : 0;
+  rig.scuffLeftMat.visible = rig.scuffLeftMat.opacity > 0.01;
+  rig.leftMirrorPivot.rotation.x = lDmg > 0.45 ? -(lDmg - 0.45) * 0.72 : 0;
+  const leftScuffObj = rig.body.children.find(
+    (c) => c instanceof THREE.Mesh && c.material === rig.scuffLeftMat,
+  );
+  if (leftScuffObj) leftScuffObj.visible = rig.scuffLeftMat.visible;
+
+  const rtDmg = Math.max(0, Math.min(1, 1 - rightHp / 100));
+  rig.scuffRightMat.opacity = rtDmg > 0.25 ? Math.min(0.68, (rtDmg - 0.25) * 0.9) : 0;
+  rig.scuffRightMat.visible = rig.scuffRightMat.opacity > 0.01;
+  rig.rightMirrorPivot.rotation.x = rtDmg > 0.45 ? (rtDmg - 0.45) * 0.72 : 0;
+  const rightScuffObj = rig.body.children.find(
+    (c) => c instanceof THREE.Mesh && c.material === rig.scuffRightMat,
+  );
+  if (rightScuffObj) rightScuffObj.visible = rig.scuffRightMat.visible;
+
+  // 4) Exterior windshield spiderweb crack overlay
+  const wsDmg = Math.max(0, Math.min(1, 1 - windshieldHp / 100));
+  rig.windshieldCrackMat.opacity = wsDmg > 0.18 ? Math.min(0.92, (wsDmg - 0.15) * 1.15) : 0;
+  const crackObj = rig.roofMesh.children.find(
+    (c) => c instanceof THREE.Mesh && c.material === rig.windshieldCrackMat,
+  );
+  if (crackObj) crackObj.visible = rig.windshieldCrackMat.opacity > 0.01;
+
+  // Hide exterior shell cleanly during 1P Cockpit camera so zero exterior triangles clip camera
+  rig.body.visible = !params.hideRoofForCockpit;
   rig.driverGroup.visible = params.hasDriver && !params.hideRoofForCockpit;
   rig.roofMesh.visible = !params.hideRoofForCockpit;
   rig.chassisMesh.visible = !params.hideRoofForCockpit;
 
-  // Visual scuff/darkening on bumper when damaged
-  if (params.carHealth !== undefined) {
-    const dmg = Math.max(0, Math.min(1, 1 - params.carHealth / 100));
-    rig.frontBumperMat.color.setHex(dmg > 0.45 ? 0x161412 : 0x22262d);
-  }
-
   // World-space hood anchor for smoke emission
   const cosH = Math.cos(params.heading);
   const sinH = Math.sin(params.heading);
-  rig.hoodWorldAnchor.set(pos.x + cosH * 1.45, 0.95, pos.z + sinH * 1.45);
+  const hoodDist = spec.len * 0.34;
+  rig.hoodWorldAnchor.set(
+    pos.x + cosH * hoodDist,
+    pos.y + spec.noseY + 0.18,
+    pos.z + sinH * hoodDist,
+  );
 }
 
 /**
@@ -333,6 +569,7 @@ export function updateVehicleRig3D(
 export interface CarCockpitRig3D {
   root: THREE.Group;
   steeringWheel: THREE.Group;
+  setHoodColor: (colorHex: number) => void;
   update: (
     car: CarState,
     carFuel: number,
@@ -351,9 +588,15 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   const dashMat = new THREE.MeshStandardMaterial({ color: 0x1f252e, roughness: 0.72, metalness: 0.14 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x364150, roughness: 0.45, metalness: 0.4 });
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.85 });
-  const hoodMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.32, metalness: 0.58 });
+  const hoodMat = new THREE.MeshPhysicalMaterial({
+    color: 0x2563eb,
+    roughness: 0.28,
+    metalness: 0.36,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
+  });
 
-  // Sculpted visible hood extending out past the windshield
+  // Sculpted visible hood extending out past the windshield (color-synced to player VehicleTierId!)
   const hood = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.12, 1.78), hoodMat);
   hood.position.set(1.42, 0.86, 0);
   hood.rotation.z = -0.04;
@@ -557,6 +800,9 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   return {
     root,
     steeringWheel,
+    setHoodColor(colorHex: number) {
+      hoodMat.color.setHex(colorHex);
+    },
     update(car, carFuel, carHealth, weatherKind, simTime, visible) {
       root.visible = visible;
       if (!visible) return;

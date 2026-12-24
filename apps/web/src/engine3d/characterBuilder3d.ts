@@ -761,6 +761,14 @@ export function buildDriverBust3D(
   torso.position.set(0, -0.18, 0);
   bust.add(torso);
 
+  const widthScale = build === 'slim' ? 0.89 : build === 'broad' ? 1.14 : 1.0;
+  for (const side of [-1, 1] as const) {
+    const hand = new THREE.Mesh(assets.getHandGeo(side, 2), skinMat);
+    hand.position.set(0.3, -0.088, side * 0.138 * widthScale);
+    hand.rotation.set(0, side * 0.18, Math.PI * 0.56);
+    bust.add(hand);
+  }
+
   const neck = new THREE.Mesh(assets.getNeckGeo(build, 2), skinMat);
   neck.position.set(0, -0.44, 0);
   bust.add(neck);
