@@ -39,10 +39,15 @@ import {
 import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
 import {
+  VehicleAssetLibrary3D,
+  createVehicleAssetLibrary3D,
+} from './vehicleAssets3d';
+import {
   CarCockpitRig3D,
   VehicleRig3D,
   createCarCockpitRig3D,
   createVehicleRig3D,
+  disposeVehicleRig3D,
   setVehicleDriverAppearance,
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
@@ -131,6 +136,7 @@ export class ThreeWorldRenderer {
 
   private matLib: WorldMaterialLibrary3D | null = null;
   private charAssets: CharacterAssetLibrary3D | null = null;
+  private vehicleAssets: VehicleAssetLibrary3D | null = null;
   private lighting: LightingAtmosphere3D | null = null;
   private horizonGroup: THREE.Group | null = null;
   private roadSystem: BuiltRoadSystem | null = null;
@@ -221,6 +227,7 @@ export class ThreeWorldRenderer {
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const matLib = createWorldMaterialLibrary3D(maxAniso, isMobile);
     const charAssets = createCharacterAssetLibrary3D();
+    const vehicleAssets = createVehicleAssetLibrary3D();
     const lighting = new LightingAtmosphere3D(scene, isMobile);
     const horizon = buildHorizonValley3D(matLib);
     scene.add(horizon);
@@ -240,10 +247,14 @@ export class ThreeWorldRenderer {
     const chunkGroup = new THREE.Group();
     scene.add(chunkGroup);
 
-    const playerCarRig = createVehicleRig3D('sedan', 0x2563eb);
+    const starterTier = getVehicleTierDef('compact_sedan');
+    const playerCarRig = createVehicleRig3D(starterTier.id, starterTier.colorHex, vehicleAssets, {
+      plateSeed: 0,
+    });
     scene.add(playerCarRig.root);
 
     const carCockpitRig = createCarCockpitRig3D(matLib);
+    carCockpitRig.setHoodColor(starterTier.colorHex);
     playerCarRig.root.add(carCockpitRig.root);
 
     // Pooled asphalt tire skid/scuff marks
@@ -279,6 +290,7 @@ export class ThreeWorldRenderer {
     this.vmAmbientLight = vmAmbientLight;
     this.matLib = matLib;
     this.charAssets = charAssets;
+    this.vehicleAssets = vehicleAssets;
     this.lighting = lighting;
     this.horizonGroup = horizon;
     this.roadSystem = roadSystem;
@@ -583,10 +595,28 @@ export class ThreeWorldRenderer {
       this.npcRigs.clear();
       for (const entry of this.trafficRigs.values()) {
         this.scene.remove(entry.rig.root);
-        disposeGroup(entry.rig.root);
+        disposeVehicleRig3D(entry.rig);
       }
       this.trafficRigs.clear();
     }
+  }
+
+  private getVehicleGroundY(tx: number, ty: number): number {
+    const itx = Math.floor(tx + 0.5);
+    const ity = Math.floor(ty + 0.5);
+    const cx = Math.floor(itx / CHUNK_SIZE);
+    const cy = Math.floor(ity / CHUNK_SIZE);
+    const chunk = this.loadedChunksByKey.get(chunkKey(cx, cy));
+    if (!chunk) return 0.026;
+    const lx = itx - cx * CHUNK_SIZE;
+    const ly = ity - cy * CHUNK_SIZE;
+    const tileKind =
+      lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
+        ? chunk.tiles[ly * CHUNK_SIZE + lx]
+        : undefined;
+    if (tileKind === 'road') return 0.026;
+    if (tileKind === 'bridge') return 0.10;
+    return getTileTopY(tileKind);
   }
 
   private getGroundElevation(
@@ -689,10 +719,24 @@ export class ThreeWorldRenderer {
 
       const parkedCars: VehicleRig3D[] = [];
       for (const pv of chunk.parkedVehicles) {
-        const rig = createVehicleRig3D(pv.kind, pv.color);
+        const rig = createVehicleRig3D(
+          pv.kind,
+          pv.color,
+          this.vehicleAssets ?? undefined,
+          { plateSeed: pv.tx * 73 + pv.ty * 31 },
+        );
+        const lx = pv.tx - chunk.cx * CHUNK_SIZE;
+        const ly = pv.ty - chunk.cy * CHUNK_SIZE;
+        const pvTile =
+          lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
+            ? chunk.tiles[ly * CHUNK_SIZE + lx]
+            : undefined;
+        const pvGroundY =
+          pvTile === 'road' ? 0.026 : pvTile === 'bridge' ? 0.10 : getTileTopY(pvTile);
         updateVehicleRig3D(rig, {
           x: pv.tx,
           y: pv.ty,
+          groundY: pvGroundY,
           heading: cardinalToHeading(pv.facing),
           steeringAngle: 0,
           wheelSpinPhase: 0,
@@ -714,6 +758,9 @@ export class ThreeWorldRenderer {
     // Evict out-of-range chunks cleanly
     for (const [key, entry] of this.chunkCache.entries()) {
       if (!needed.has(key)) {
+        for (const car of entry.parkedCars) {
+          disposeVehicleRig3D(car);
+        }
         this.chunkGroup.remove(entry.group);
         disposeGroup(entry.group);
         this.chunkCache.delete(key);
@@ -839,7 +886,7 @@ export class ThreeWorldRenderer {
       isFpFoot && snapshot.status === 'alive',
     );
 
-    // Update player car & cockpit rig (swap model/color when vehicleTierId upgrades)
+    // Update player car & cockpit rig (swap sculpted model/color when vehicleTierId upgrades)
     if (
       this.scene &&
       this.playerCarRig &&
@@ -851,9 +898,12 @@ export class ThreeWorldRenderer {
         this.playerCarRig.root.remove(this.carCockpitRig.root);
       }
       this.scene.remove(this.playerCarRig.root);
-      disposeGroup(this.playerCarRig.root);
-      const nextRig = createVehicleRig3D(tier.visualKind, tier.colorHex);
+      disposeVehicleRig3D(this.playerCarRig);
+      const nextRig = createVehicleRig3D(tier.id, tier.colorHex, this.vehicleAssets ?? undefined, {
+        plateSeed: 0,
+      });
       if (this.carCockpitRig) {
+        this.carCockpitRig.setHoodColor(tier.colorHex);
         nextRig.root.add(this.carCockpitRig.root);
       }
       this.scene.add(nextRig.root);
@@ -873,6 +923,7 @@ export class ThreeWorldRenderer {
       updateVehicleRig3D(this.playerCarRig, {
         x: snapshot.car.x,
         y: snapshot.car.y,
+        groundY: this.getVehicleGroundY(snapshot.car.x, snapshot.car.y),
         heading: snapshot.car.heading,
         steeringAngle: snapshot.car.steeringAngle,
         wheelSpinPhase: snapshot.car.wheelSpinPhase,
@@ -885,6 +936,7 @@ export class ThreeWorldRenderer {
         hideRoofForCockpit: isFpCar,
         carHealth: snapshot.carHealth,
         frontHealth: snapshot.car.damageZones?.front,
+        damageZones: snapshot.car.damageZones,
       });
 
       // Emit hood smoke when damaged (< 55% carHealth)
@@ -993,9 +1045,15 @@ export class ThreeWorldRenderer {
       if (!entry || entry.kind !== tv.kind) {
         if (entry) {
           this.scene.remove(entry.rig.root);
-          disposeGroup(entry.rig.root);
+          disposeVehicleRig3D(entry.rig);
         }
-        const rig = createVehicleRig3D(tv.kind, tv.color);
+        let seed = 0;
+        for (let i = 0; i < tv.id.length; i += 1) {
+          seed = (seed * 31 + tv.id.charCodeAt(i)) | 0;
+        }
+        const rig = createVehicleRig3D(tv.kind, tv.color, this.vehicleAssets ?? undefined, {
+          plateSeed: seed,
+        });
         entry = { kind: tv.kind, rig };
         this.trafficRigs.set(tv.id, entry);
         this.scene.add(rig.root);
@@ -1015,6 +1073,7 @@ export class ThreeWorldRenderer {
       updateVehicleRig3D(entry.rig, {
         x: tv.x,
         y: tv.y,
+        groundY: this.getVehicleGroundY(tv.x, tv.y),
         heading: tv.heading,
         steeringAngle: tv.steeringAngle,
         wheelSpinPhase: tv.wheelSpinPhase,
@@ -1029,7 +1088,7 @@ export class ThreeWorldRenderer {
     for (const [id, entry] of this.trafficRigs.entries()) {
       if (!activeTrafficIds.has(id)) {
         this.scene.remove(entry.rig.root);
-        disposeGroup(entry.rig.root);
+        disposeVehicleRig3D(entry.rig);
         this.trafficRigs.delete(id);
       }
     }
@@ -1229,7 +1288,7 @@ export class ThreeWorldRenderer {
     this.npcRigs.clear();
     for (const entry of this.trafficRigs.values()) {
       this.scene?.remove(entry.rig.root);
-      disposeGroup(entry.rig.root);
+      disposeVehicleRig3D(entry.rig);
     }
     this.trafficRigs.clear();
     if (this.playerCarRig) {
@@ -1237,12 +1296,15 @@ export class ThreeWorldRenderer {
         this.playerCarRig.root.remove(this.carCockpitRig.root);
       }
       this.scene?.remove(this.playerCarRig.root);
-      disposeGroup(this.playerCarRig.root);
+      disposeVehicleRig3D(this.playerCarRig);
       this.playerCarRig = null;
     }
     this.carCockpitRig?.dispose();
     this.carCockpitRig = null;
     for (const entry of this.chunkCache.values()) {
+      for (const car of entry.parkedCars) {
+        disposeVehicleRig3D(car);
+      }
       this.chunkGroup?.remove(entry.group);
       disposeGroup(entry.group);
     }
@@ -1273,6 +1335,8 @@ export class ThreeWorldRenderer {
     this.matLib?.dispose();
     this.charAssets?.dispose();
     this.charAssets = null;
+    this.vehicleAssets?.dispose();
+    this.vehicleAssets = null;
     this.viewmodelScene = null;
     this.viewmodelCamera = null;
     this.vmSunLight = null;

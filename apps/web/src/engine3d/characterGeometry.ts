@@ -1671,14 +1671,129 @@ export function buildFirstPersonForearmParts(side: -1 | 1): {
 }
 
 /**
- * Compact sculpted upper torso shoulders for seated car drivers.
+ * Builds a single watertight tapered arm sleeve along a cubic Bezier curve
+ * using a smooth parallel-transport frame (zero ball-stumps or elbow seams).
+ */
+function buildBentSleeveLoft(
+  p0: THREE.Vector3,
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  p3: THREE.Vector3,
+  radii: ReadonlyArray<number>,
+  radialSegs = 10,
+): THREE.BufferGeometry {
+  const curve = new THREE.CubicBezierCurve3(p0, p1, p2, p3);
+  const segs = radii.length - 1;
+  const pts = curve.getPoints(segs);
+  const tangents: THREE.Vector3[] = [];
+  for (let i = 0; i <= segs; i += 1) {
+    tangents.push(curve.getTangent(i / segs).normalize());
+  }
+
+  // Initial stable normal frame perpendicular to start tangent
+  const ref = Math.abs(tangents[0]!.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const normal = new THREE.Vector3().crossVectors(tangents[0]!, ref).normalize();
+  const binormal = new THREE.Vector3().crossVectors(tangents[0]!, normal).normalize();
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const qRot = new THREE.Quaternion();
+  for (let i = 0; i <= segs; i += 1) {
+    const t = i / segs;
+    const tang = tangents[i]!;
+    if (i > 0) {
+      qRot.setFromUnitVectors(tangents[i - 1]!, tang);
+      normal.applyQuaternion(qRot).normalize();
+      binormal.crossVectors(tang, normal).normalize();
+    }
+    const r = radii[i]!;
+    const p = pts[i]!;
+    for (let j = 0; j <= radialSegs; j += 1) {
+      const u = j / radialSegs;
+      const angle = u * Math.PI * 2;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const ox = (normal.x * cosA + binormal.x * sinA) * r;
+      const oy = (normal.y * cosA + binormal.y * sinA) * r;
+      const oz = (normal.z * cosA + binormal.z * sinA) * r;
+      positions.push(p.x + ox, p.y + oy, p.z + oz);
+      uvs.push(u, t);
+    }
+  }
+
+  const cols = radialSegs + 1;
+  for (let i = 0; i < segs; i += 1) {
+    for (let j = 0; j < radialSegs; j += 1) {
+      const a = i * cols + j;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      // Tangent x (N*cos + B*sin) points along +angle -> outward winding (a, b, c) / (b, d, c)
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  // Close wrist endcap cleanly so sleeves look solid from cabin view
+  const endCenterIdx = positions.length / 3;
+  const endPt = pts[segs]!;
+  positions.push(endPt.x, endPt.y, endPt.z);
+  uvs.push(0.5, 1.0);
+  const lastRingStart = segs * cols;
+  for (let j = 0; j < radialSegs; j += 1) {
+    indices.push(lastRingStart + j, lastRingStart + j + 1, endCenterIdx);
+  }
+
+  const startCenterIdx = positions.length / 3;
+  const startPt = pts[0]!;
+  positions.push(startPt.x, startPt.y, startPt.z);
+  uvs.push(0.5, 0.0);
+  for (let j = 0; j < radialSegs; j += 1) {
+    indices.push(j + 1, j, startCenterIdx);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sculpted seated driver torso with integrated sloped shoulders, collar rim,
+ * and continuous sleeved upper arms + forearms reaching forward toward the steering wheel.
  */
 export function buildDriverTorsoGeometry(build: BodyBuild): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const g = buildTorsoLoft(build, 0.006, 0, -0.14, 0.24, 12, 6);
-  const sL = new THREE.SphereGeometry(0.055 * (0.9 + ws * 0.1), 8, 6);
-  sL.translate(0, 0.17, -0.19 * ws);
-  const sR = new THREE.SphereGeometry(0.055 * (0.9 + ws * 0.1), 8, 6);
-  sR.translate(0, 0.17, 0.19 * ws);
-  return mergeNormalizedGeometries([g, sL, sR]);
+  const armScale = 0.92 + ws * 0.08;
+  const torso = buildTorsoLoft(build, 0.006, 0, -0.14, 0.24, 14, 8);
+  const collar = new THREE.TorusGeometry(0.068 * (0.94 + ws * 0.06), 0.011, 6, 16);
+  collar.rotateX(Math.PI / 2);
+  collar.translate(0.004, 0.236, 0);
+
+  const parts: THREE.BufferGeometry[] = [torso, collar];
+  const radii = [
+    0.052 * armScale,
+    0.049 * armScale,
+    0.046 * armScale,
+    0.043 * armScale,
+    0.041 * armScale,
+    0.039 * armScale,
+    0.036 * armScale,
+    0.032 * armScale,
+    0.028 * armScale,
+  ];
+
+  for (const side of [-1, 1] as const) {
+    // Anchor tucked deep inside shoulder loft (no floating ball ridge!)
+    const p0 = new THREE.Vector3(-0.005, 0.148, side * 0.128 * ws);
+    const p1 = new THREE.Vector3(0.022, 0.136, side * 0.186 * ws);
+    const p2 = new THREE.Vector3(0.148, 0.026, side * 0.194 * ws);
+    const p3 = new THREE.Vector3(0.305, 0.094, side * 0.138 * ws);
+    parts.push(buildBentSleeveLoft(p0, p1, p2, p3, radii, 10));
+  }
+
+  return mergeNormalizedGeometries(parts);
 }
