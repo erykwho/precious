@@ -194,6 +194,63 @@ class TerrainMeshBuilder {
     this.idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
   }
 
+  public addTopTriangle(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    y: number,
+    uvScale: number,
+  ): void {
+    // Ensure CCW winding viewed from +Y above: ((b-a) x (c-a)).y > 0
+    const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    const p1x = crossY >= 0 ? bx : cx;
+    const p1z = crossY >= 0 ? bz : cz;
+    const p2x = crossY >= 0 ? cx : bx;
+    const p2z = crossY >= 0 ? cz : bz;
+    const base = this.pos.length / 3;
+    this.pos.push(ax, y, az, p1x, y, p1z, p2x, y, p2z);
+    this.nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    this.uv.push(
+      ax * uvScale, az * uvScale,
+      p1x * uvScale, p1z * uvScale,
+      p2x * uvScale, p2z * uvScale,
+    );
+    this.idx.push(base, base + 1, base + 2);
+  }
+
+  public addTopPolygon(
+    pts: ReadonlyArray<readonly [number, number]>,
+    y: number,
+    uvScale: number,
+  ): void {
+    if (pts.length < 3) return;
+    const p0 = pts[0]!;
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const p1 = pts[i]!;
+      const p2 = pts[i + 1]!;
+      this.addTopTriangle(p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], y, uvScale);
+    }
+  }
+
+  public addTopQuadPts(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    dx: number,
+    dz: number,
+    y: number,
+    uvScale: number,
+  ): void {
+    this.addTopTriangle(ax, az, bx, bz, cx, cz, y, uvScale);
+    this.addTopTriangle(ax, az, cx, cz, dx, dz, y, uvScale);
+  }
+
   public build(): THREE.BufferGeometry | null {
     if (this.idx.length === 0) return null;
     const geo = new THREE.BufferGeometry();
@@ -355,15 +412,160 @@ export function buildChunkTerrain3D(
       const uvScale = getWorldUvScale(kind);
       const b = getBuilder(kind);
 
+      const x0 = cx - half;
+      const x1 = cx + half;
+      const z0 = cz - half;
+      const z1 = cz + half;
+
+      // Check orthogonal convex road corners on sidewalk tiles to emit clean 45-deg chamfers
+      // (eliminates sawtooth stair-stepping next to diagonal spline roads without touching straight curbs)
+      let chamferCorner: 'nw' | 'ne' | 'sw' | 'se' | null = null;
+      if (kind === 'sidewalk' && topY > 0.0) {
+        const nbInfo = (dx: number, dy: number): { raw: TileKind; y: number } => {
+          const nlx = lx + dx;
+          const nly = ly + dy;
+          if (nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE) {
+            return {
+              raw: rawKinds[nly * CHUNK_SIZE + nlx]!,
+              y: tileYs[nly * CHUNK_SIZE + nlx]!,
+            };
+          }
+          const nr = sampleRawWorld(tx + dx, ty + dy);
+          const ny =
+            nr === 'road'
+              ? 0.008
+              : nr === 'bridge'
+                ? -0.45
+                : nr === 'water'
+                  ? -0.44
+                  : nr === 'building'
+                    ? 0.06
+                    : (TILE_TOP_Y[nr] ?? 0.06);
+          return { raw: nr, y: ny };
+        };
+        const rN = nbInfo(0, -1);
+        const rS = nbInfo(0, 1);
+        const rW = nbInfo(-1, 0);
+        const rE = nbInfo(1, 0);
+        const isRoadDropN = rN.raw === 'road' && topY - rN.y > 0.03;
+        const isRoadDropS = rS.raw === 'road' && topY - rS.y > 0.03;
+        const isRoadDropW = rW.raw === 'road' && topY - rW.y > 0.03;
+        const isRoadDropE = rE.raw === 'road' && topY - rE.y > 0.03;
+        if (isRoadDropN && isRoadDropW && !isRoadDropS && !isRoadDropE) chamferCorner = 'nw';
+        else if (isRoadDropN && isRoadDropE && !isRoadDropS && !isRoadDropW) chamferCorner = 'ne';
+        else if (isRoadDropS && isRoadDropW && !isRoadDropN && !isRoadDropE) chamferCorner = 'sw';
+        else if (isRoadDropS && isRoadDropE && !isRoadDropN && !isRoadDropW) chamferCorner = 'se';
+      }
+
+      if (chamferCorner) {
+        const c = TILE_WORLD_SIZE * 0.7; // 1.4m chamfer preserves tile center inside sidewalk
+        const roadBuilder = getBuilder('road');
+        const roadY = 0.008;
+        const inOffset = curbLipW * Math.SQRT1_2;
+        if (chamferCorner === 'nw') {
+          b.addTopPolygon([[x0 + c, z0], [x0, z0 + c], [x0, z1], [x1, z1], [x1, z0]], topY, uvScale);
+          roadBuilder.addTopTriangle(x0, z0, x0, z0 + c, x0 + c, z0, roadY, uvScale);
+          curbBuilder.addSideWall(x0 + c, z0, x0, z0 + c, roadY, topY, -Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+          curbBuilder.addTopQuadPts(
+            x0 + c, z0,
+            x0, z0 + c,
+            x0 + inOffset, z0 + c + inOffset,
+            x0 + c + inOffset, z0 + inOffset,
+            curbCapY, uvScale,
+          );
+          curbBuilder.addSideWall(x1, z0, x0 + c, z0, roadY, topY, 0, -1, uvScale);
+          curbBuilder.addTopRect(x0 + c, x1, z0, z0 + curbLipW, curbCapY, uvScale);
+          curbBuilder.addSideWall(x0, z0 + c, x0, z1, roadY, topY, -1, 0, uvScale);
+          curbBuilder.addTopRect(x0, x0 + curbLipW, z0 + c, z1, curbCapY, uvScale);
+        } else if (chamferCorner === 'ne') {
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1, z1], [x1, z0 + c], [x1 - c, z0]], topY, uvScale);
+          roadBuilder.addTopTriangle(x1, z0, x1 - c, z0, x1, z0 + c, roadY, uvScale);
+          curbBuilder.addSideWall(x1, z0 + c, x1 - c, z0, roadY, topY, Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+          curbBuilder.addTopQuadPts(
+            x1 - c, z0,
+            x1 - c - inOffset, z0 + inOffset,
+            x1 - inOffset, z0 + c + inOffset,
+            x1, z0 + c,
+            curbCapY, uvScale,
+          );
+          curbBuilder.addSideWall(x1 - c, z0, x0, z0, roadY, topY, 0, -1, uvScale);
+          curbBuilder.addTopRect(x0, x1 - c, z0, z0 + curbLipW, curbCapY, uvScale);
+          curbBuilder.addSideWall(x1, z1, x1, z0 + c, roadY, topY, 1, 0, uvScale);
+          curbBuilder.addTopRect(x1 - curbLipW, x1, z0 + c, z1, curbCapY, uvScale);
+        } else if (chamferCorner === 'sw') {
+          b.addTopPolygon([[x0, z0], [x0, z1 - c], [x0 + c, z1], [x1, z1], [x1, z0]], topY, uvScale);
+          roadBuilder.addTopTriangle(x0, z1, x0 + c, z1, x0, z1 - c, roadY, uvScale);
+          curbBuilder.addSideWall(x0, z1 - c, x0 + c, z1, roadY, topY, -Math.SQRT1_2, Math.SQRT1_2, uvScale);
+          curbBuilder.addTopQuadPts(
+            x0, z1 - c,
+            x0 + c, z1,
+            x0 + c + inOffset, z1 - inOffset,
+            x0 + inOffset, z1 - c - inOffset,
+            curbCapY, uvScale,
+          );
+          curbBuilder.addSideWall(x0 + c, z1, x1, z1, roadY, topY, 0, 1, uvScale);
+          curbBuilder.addTopRect(x0 + c, x1, z1 - curbLipW, z1, curbCapY, uvScale);
+          curbBuilder.addSideWall(x0, z0, x0, z1 - c, roadY, topY, -1, 0, uvScale);
+          curbBuilder.addTopRect(x0, x0 + curbLipW, z0, z1 - c, curbCapY, uvScale);
+        } else {
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1 - c, z1], [x1, z1 - c], [x1, z0]], topY, uvScale);
+          roadBuilder.addTopTriangle(x1, z1, x1, z1 - c, x1 - c, z1, roadY, uvScale);
+          curbBuilder.addSideWall(x1 - c, z1, x1, z1 - c, roadY, topY, Math.SQRT1_2, Math.SQRT1_2, uvScale);
+          curbBuilder.addTopQuadPts(
+            x1 - c, z1,
+            x1, z1 - c,
+            x1 - inOffset, z1 - c - inOffset,
+            x1 - c - inOffset, z1 - inOffset,
+            curbCapY, uvScale,
+          );
+          curbBuilder.addSideWall(x0, z1, x1 - c, z1, roadY, topY, 0, 1, uvScale);
+          curbBuilder.addTopRect(x0, x1 - c, z1 - curbLipW, z1, curbCapY, uvScale);
+          curbBuilder.addSideWall(x1, z1 - c, x1, z0, roadY, topY, 1, 0, uvScale);
+          curbBuilder.addTopRect(x1 - curbLipW, x1, z0, z1 - c, curbCapY, uvScale);
+        }
+        // Still emit vertical side lips on the two non-road edges if they drop down
+        const remainingEdges: Array<{
+          dx: number;
+          dy: number;
+          x0: number;
+          z0: number;
+          x1: number;
+          z1: number;
+          nx: number;
+          nz: number;
+        }> = [];
+        if (chamferCorner === 'nw') {
+          remainingEdges.push({ dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1 });
+          remainingEdges.push({ dx: 1, dy: 0, x0: x1, z0: z1, x1, z1: z0, nx: 1, nz: 0 });
+        } else if (chamferCorner === 'ne') {
+          remainingEdges.push({ dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1 });
+          remainingEdges.push({ dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0 });
+        } else if (chamferCorner === 'sw') {
+          remainingEdges.push({ dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1 });
+          remainingEdges.push({ dx: 1, dy: 0, x0: x1, z0: z1, x1, z1: z0, nx: 1, nz: 0 });
+        } else {
+          remainingEdges.push({ dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1 });
+          remainingEdges.push({ dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0 });
+        }
+        for (const nb of remainingEdges) {
+          const nlx = lx + nb.dx;
+          const nly = ly + nb.dy;
+          const ny =
+            nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE
+              ? tileYs[nly * CHUNK_SIZE + nlx]!
+              : (TILE_TOP_Y[sampleRawWorld(tx + nb.dx, ty + nb.dy)] ?? 0.06);
+          if (topY - ny > 0.03) {
+            b.addSideWall(nb.x0, nb.z0, nb.x1, nb.z1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, uvScale);
+          }
+        }
+        continue;
+      }
+
       b.addTopQuad(cx, cz, half, topY, uvScale);
 
       // Add vertical side lips where this tile sits noticeably higher than its neighbor
       // (sidewalks, interior floor slabs, grass edges) and flush granite curbs on sidewalk-to-road seams
       if (topY > 0.0) {
-        const x0 = cx - half;
-        const x1 = cx + half;
-        const z0 = cz - half;
-        const z1 = cz + half;
         const lipNeighbors: Array<{
           dx: number;
           dy: number;

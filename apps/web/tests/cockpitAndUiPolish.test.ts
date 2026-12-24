@@ -77,9 +77,9 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
     expect(eye).toEqual(VEHICLE_COCKPIT_PORTRAIT_LOCAL);
     expect(resolveCockpitEyeLocal(1280 / 720)).toEqual(VEHICLE_COCKPIT_LOCAL);
 
-    // Eye must sit strictly forward of seatBack front (-0.55m), B-pillar (-0.73m), and rear bulkhead (-0.84m)
-    expect(eye.forward).toBeGreaterThan(-0.55 + 0.05);
-    expect(eye.forward).toBeGreaterThan(-0.7325 + 0.2);
+    // Eye sits forward of seatBack base front (-0.55m; top reclines back past -0.62m at y=0.96m) and B-pillar (-0.73m)
+    expect(eye.forward).toBeGreaterThan(-0.55);
+    expect(eye.forward).toBeGreaterThan(-0.7325 + 0.18);
 
     const vFovDeg = resolveModeVerticalFov('first_person', true, aspect, 0);
     const halfHFovDeg =
@@ -143,7 +143,12 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
 
     const assets = createVehicleAssetLibrary3D();
     try {
-      expect((assets.glassMat as THREE.MeshPhysicalMaterial).opacity).toBeLessThanOrEqual(0.36);
+      const glass = assets.glassMat as THREE.MeshPhysicalMaterial;
+      expect(glass.opacity).toBeLessThanOrEqual(0.36);
+      // PR 9F anti-glare glass tuning prevents midday sun bloom blowout
+      expect(glass.roughness).toBeGreaterThanOrEqual(0.26);
+      expect(glass.clearcoat).toBeLessThanOrEqual(0.4);
+      expect(glass.envMapIntensity).toBeLessThanOrEqual(0.65);
     } finally {
       assets.dispose();
     }

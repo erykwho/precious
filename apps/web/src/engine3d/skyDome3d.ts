@@ -153,8 +153,8 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
   },
   {
     hour: 17.5,
-    zenith: 0x264e96,
-    horizon: 0xffba7a,
+    zenith: 0x2258ad,
+    horizon: 0xffb36b,
     sunLight: 0xffca88,
     sunIntensity: 1.72,
     hemiSky: 0xffe2c2,
@@ -162,9 +162,9 @@ const SKY_KEYFRAMES: ReadonlyArray<SkyKeyframe> = [
     hemiIntensity: 0.48,
     ambientIntensity: 0.16,
     cloudLit: 0xffd2a0,
-    cloudShadow: 0x63587a,
+    cloudShadow: 0x566482,
     mie: 0xffa85c,
-    mieStrength: 0.92,
+    mieStrength: 0.62,
   },
   {
     hour: 18.75,

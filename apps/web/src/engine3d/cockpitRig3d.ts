@@ -1435,8 +1435,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   cabinGroup.add(gaugePlane);
 
   // --- Center Stack + Mini Infotainment Screen + HVAC Dials + Tunnel + Shifter + Handbrake ---
-  const centerStack = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)), cowlMat);
-  centerStack.position.set(0.355, 0.80, 0);
+  const centerStack = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.11, 0.272, 0.24)), cowlMat);
+  centerStack.position.set(0.355, 0.826, 0);
   staticTrimGroup.add(centerStack);
 
   const infoCanvasRes = safeCreateCanvas(256, 128);
@@ -1453,7 +1453,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     }),
   );
   const infoPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.184, 0.092)), infoMat);
-  infoPlane.position.set(0.298, 0.822, 0);
+  infoPlane.position.set(0.298, 0.875, 0);
   infoPlane.rotation.y = -Math.PI / 2;
   cabinGroup.add(infoPlane);
 
@@ -1572,7 +1572,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   spokeV.position.set(0, -0.066, 0);
   steeringWheel.add(spokeV);
 
-  // Sculpted 10-and-2 driver hands gripping wheel rim + exact wrist anchor coordinates
+  // Continuous sculpted 10-and-2 driver hands (beveled palm arch + knuckle bridge + 4 wrapped fingers + thenar thumb)
   const gripAngle = 0.96; // ±55° from top
   const wristLocalTargets: Record<'left' | 'right', THREE.Vector3> = {
     left: new THREE.Vector3(),
@@ -1585,19 +1585,74 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     handAnchor.position.set(0.006, hy, hz);
     handAnchor.rotation.x = -side * gripAngle * 0.35;
 
-    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.029, 12, 10)), handSkinMat);
-    palm.scale.set(0.92, 0.80, 0.62);
-    palm.position.set(-0.014, 0, side * 0.004);
-    handAnchor.add(palm);
+    // Tapered beveled palm arch spanning seamlessly from wrist heel to knuckle ridge (no ball-joint pinch)
+    const palmShape = new THREE.Shape();
+    palmShape.moveTo(-0.032, -0.020);
+    palmShape.quadraticCurveTo(-0.012, -0.026, 0.010, -0.025);
+    palmShape.quadraticCurveTo(0.018, 0.0, 0.010, 0.025);
+    palmShape.quadraticCurveTo(-0.012, 0.026, -0.032, 0.019);
+    palmShape.quadraticCurveTo(-0.038, 0.0, -0.032, -0.020);
+    const palmGeo = trackGeo(
+      new THREE.ExtrudeGeometry(palmShape, {
+        depth: 0.014,
+        bevelEnabled: true,
+        bevelThickness: 0.0065,
+        bevelSize: 0.0045,
+        bevelSegments: 3,
+        curveSegments: 8,
+      }),
+    );
+    palmGeo.center();
+    const palmMesh = new THREE.Mesh(palmGeo, handSkinMat);
+    palmMesh.rotation.x = side * 0.14;
+    palmMesh.position.set(-0.014, 0.0, side * 0.003);
+    handAnchor.add(palmMesh);
 
-    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.0125, 0.030, 5, 8)), handSkinMat);
-    fingers.rotation.z = Math.PI * 0.5;
-    fingers.position.set(0.016, 0.002, side * -0.004);
-    handAnchor.add(fingers);
+    // Subtle metacarpal knuckle bridge blending palm seamlessly into wrapped fingers
+    const knuckleGeo = trackGeo(new THREE.CapsuleGeometry(0.011, 0.040, 5, 10));
+    const knuckle = new THREE.Mesh(knuckleGeo, handSkinMat);
+    knuckle.position.set(0.006, 0.0, side * -0.002);
+    knuckle.scale.set(0.86, 1.0, 0.82);
+    handAnchor.add(knuckle);
 
-    const thumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.008, 0.020, 4, 6)), handSkinMat);
-    thumb.rotation.x = side * 0.72;
-    thumb.position.set(-0.009, 0.011, side * -0.022);
+    // 4 sculpted fanned fingers curving smoothly over & behind the wheel rim
+    const fingerSpecs = [
+      { yOff: 0.018, r: 0.0086, len: 0.022, fan: 0.06 },
+      { yOff: 0.006, r: 0.0088, len: 0.024, fan: 0.01 },
+      { yOff: -0.006, r: 0.0082, len: 0.022, fan: -0.03 },
+      { yOff: -0.018, r: 0.0072, len: 0.018, fan: -0.08 },
+    ];
+    for (const fs of fingerSpecs) {
+      const prox = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(fs.r, fs.len, 5, 8)),
+        handSkinMat,
+      );
+      prox.rotation.z = Math.PI * 0.5 - 0.18;
+      prox.rotation.x = fs.fan;
+      prox.position.set(0.019, fs.yOff, side * -0.006);
+      handAnchor.add(prox);
+
+      const dist = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(fs.r * 0.88, fs.len * 0.72, 4, 8)),
+        handSkinMat,
+      );
+      dist.rotation.y = side * -0.82;
+      dist.rotation.x = fs.fan * 0.5;
+      dist.position.set(0.026, fs.yOff, side * -0.019);
+      handAnchor.add(dist);
+    }
+
+    // Smooth thenar pad + angled thumb resting naturally along the inner rim curve
+    const thenar = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.0105, 0.014, 4, 8)), handSkinMat);
+    thenar.rotation.x = side * 0.48;
+    thenar.rotation.z = 0.25;
+    thenar.position.set(-0.016, 0.011, side * -0.011);
+    handAnchor.add(thenar);
+
+    const thumb = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.0076, 0.022, 5, 8)), handSkinMat);
+    thumb.rotation.x = side * 0.62;
+    thumb.rotation.z = -0.22;
+    thumb.position.set(-0.005, 0.016, side * -0.022);
     handAnchor.add(thumb);
 
     steeringWheel.add(handAnchor);
@@ -1648,16 +1703,21 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6, metalness: 0.14 }),
   );
   const WRIST_CAP_BASE_H = 0.04 + 2 * 0.0235;
-  const makeDynamicArm = (shoulderPos: THREE.Vector3, hasWatch: boolean) => {
+  const makeDynamicArm = (shoulderPos: THREE.Vector3, sideSign: -1 | 1, hasWatch: boolean) => {
     const wristGeo = trackGeo(new THREE.CapsuleGeometry(0.0235, 0.04, 6, 12));
     const wristMesh = new THREE.Mesh(wristGeo, handSkinMat);
     // Beveled torus sleeve cuff collar aligned perpendicular to forearm axis (+Y)
     const cuffGeo = trackGeo(new THREE.TorusGeometry(0.031, 0.0115, 8, 16));
     cuffGeo.rotateX(Math.PI / 2);
     const cuffMesh = new THREE.Mesh(cuffGeo, armCuffMat);
-    const sleeveGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.05, 1, 14));
-    const sleeveMesh = new THREE.Mesh(sleeveGeo, handSleeveMat);
-    cabinGroup.add(wristMesh, cuffMesh, sleeveMesh);
+    // 2-segment bent sleeve: forearm (cuff -> elbow) + smooth elbow cap + upper arm (elbow -> shoulder)
+    const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.041, 1, 14));
+    const forearmMesh = new THREE.Mesh(forearmGeo, handSleeveMat);
+    const elbowCapGeo = trackGeo(new THREE.SphereGeometry(0.041, 12, 10));
+    const elbowCapMesh = new THREE.Mesh(elbowCapGeo, handSleeveMat);
+    const upperGeo = trackGeo(new THREE.CylinderGeometry(0.041, 0.052, 1, 14));
+    const upperMesh = new THREE.Mesh(upperGeo, handSleeveMat);
+    cabinGroup.add(wristMesh, cuffMesh, forearmMesh, elbowCapMesh, upperMesh);
 
     let watchGroup: THREE.Group | null = null;
     if (hasWatch) {
@@ -1671,58 +1731,92 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       watchGroup.add(strap, bezel);
       cabinGroup.add(watchGroup);
     }
-    return { shoulderPos, wristMesh, cuffMesh, sleeveMesh, watchGroup, gapM: 0, sleeveLenM: 0 };
+    return {
+      shoulderPos,
+      sideSign,
+      wristMesh,
+      cuffMesh,
+      forearmMesh,
+      elbowCapMesh,
+      upperMesh,
+      watchGroup,
+      gapM: 0,
+      sleeveLenM: 0,
+    };
   };
-  // Ergonomic tucked elbow/shoulder anchors keep sleeves continuous without cutting across mobile pedals
-  const leftArm = makeDynamicArm(new THREE.Vector3(-0.26, 0.65, -0.62), true);
-  const rightArm = makeDynamicArm(new THREE.Vector3(-0.26, 0.65, -0.04), false);
+  // Tucked shoulder anchors keep sleeves ergonomically bent & cleanly clear of the mobile pedal dock
+  const leftArm = makeDynamicArm(new THREE.Vector3(-0.34, 0.68, -0.50), -1, true);
+  const rightArm = makeDynamicArm(new THREE.Vector3(-0.34, 0.68, -0.18), 1, false);
 
   const _armWristPos = new THREE.Vector3();
-  const _armDir = new THREE.Vector3();
-  const _shoulderToWristDir = new THREE.Vector3();
+  const _armElbowPos = new THREE.Vector3();
+  const _forearmDir = new THREE.Vector3();
+  const _elbowToWristDir = new THREE.Vector3();
+  const _upperDir = new THREE.Vector3();
+  const _shoulderToElbowDir = new THREE.Vector3();
   const _armCuffPos = new THREE.Vector3();
   const _expectedEnd = new THREE.Vector3();
   const _sleeveTopEnd = new THREE.Vector3();
+  const _elbowJoinCheck = new THREE.Vector3();
   const _armQuat = new THREE.Quaternion();
+  const _upperQuat = new THREE.Quaternion();
   const _sleeveColorTmp = new THREE.Color();
   const syncDynamicArm = (
     arm: ReturnType<typeof makeDynamicArm>,
     localWristOnWheel: THREE.Vector3,
   ) => {
     _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
-    _armDir.subVectors(arm.shoulderPos, _armWristPos);
-    const totalLen = Math.max(0.08, _armDir.length());
-    _armDir.divideScalar(totalLen);
-    const wristToShoulderDir = _armDir;
-    _shoulderToWristDir.copy(wristToShoulderDir).negate();
-    _armQuat.setFromUnitVectors(unitUp, _shoulderToWristDir);
+    // Bent elbow joint sits low/midway between wrist and shoulder without jutting into mobile pedals
+    _armElbowPos.lerpVectors(_armWristPos, arm.shoulderPos, 0.54);
+    _armElbowPos.y -= 0.045;
+    _armElbowPos.z += arm.sideSign === -1 ? -0.028 : 0.012;
 
-    const wristSegLen = Math.min(0.062, totalLen * 0.24);
-    arm.wristMesh.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.42);
+    _forearmDir.subVectors(_armElbowPos, _armWristPos);
+    const forearmTotalLen = Math.max(0.08, _forearmDir.length());
+    _forearmDir.divideScalar(forearmTotalLen);
+    _elbowToWristDir.copy(_forearmDir).negate();
+    _armQuat.setFromUnitVectors(unitUp, _elbowToWristDir);
+
+    const wristSegLen = Math.min(0.062, forearmTotalLen * 0.34);
+    arm.wristMesh.position.copy(_armWristPos).addScaledVector(_forearmDir, wristSegLen * 0.42);
     arm.wristMesh.quaternion.copy(_armQuat);
     arm.wristMesh.scale.set(1, wristSegLen / WRIST_CAP_BASE_H, 0.88);
 
     if (arm.watchGroup) {
-      arm.watchGroup.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.48);
+      arm.watchGroup.position.copy(_armWristPos).addScaledVector(_forearmDir, wristSegLen * 0.48);
       arm.watchGroup.quaternion.copy(_armQuat);
     }
 
-    _armCuffPos.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
+    _armCuffPos.copy(_armWristPos).addScaledVector(_forearmDir, wristSegLen * 0.92);
     arm.cuffMesh.position.copy(_armCuffPos);
     arm.cuffMesh.quaternion.copy(_armQuat);
 
     const sleeveStart = wristSegLen * 0.92 - 0.008;
-    const sleeveLen = Math.max(0.06, totalLen - sleeveStart);
-    arm.sleeveMesh.position
+    const forearmLen = Math.max(0.06, forearmTotalLen - sleeveStart);
+    arm.forearmMesh.position
       .copy(_armWristPos)
-      .addScaledVector(wristToShoulderDir, sleeveStart + sleeveLen * 0.5);
-    arm.sleeveMesh.quaternion.copy(_armQuat);
-    arm.sleeveMesh.scale.set(1, sleeveLen, 1);
+      .addScaledVector(_forearmDir, sleeveStart + forearmLen * 0.5);
+    arm.forearmMesh.quaternion.copy(_armQuat);
+    arm.forearmMesh.scale.set(1, forearmLen, 1);
 
-    _expectedEnd.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
-    _sleeveTopEnd.copy(arm.sleeveMesh.position).addScaledVector(_shoulderToWristDir, sleeveLen * 0.5);
-    arm.gapM = Math.max(0, _expectedEnd.distanceTo(_sleeveTopEnd) - 0.012);
-    arm.sleeveLenM = sleeveLen;
+    arm.elbowCapMesh.position.copy(_armElbowPos);
+
+    _upperDir.subVectors(arm.shoulderPos, _armElbowPos);
+    const upperLen = Math.max(0.06, _upperDir.length());
+    _upperDir.divideScalar(upperLen);
+    _shoulderToElbowDir.copy(_upperDir).negate();
+    _upperQuat.setFromUnitVectors(unitUp, _shoulderToElbowDir);
+    arm.upperMesh.position.copy(_armElbowPos).addScaledVector(_upperDir, upperLen * 0.5);
+    arm.upperMesh.quaternion.copy(_upperQuat);
+    arm.upperMesh.scale.set(1, upperLen, 1);
+
+    _expectedEnd.copy(_armWristPos).addScaledVector(_forearmDir, wristSegLen * 0.92);
+    _sleeveTopEnd.copy(arm.forearmMesh.position).addScaledVector(_elbowToWristDir, forearmLen * 0.5);
+    _elbowJoinCheck.copy(arm.upperMesh.position).addScaledVector(_shoulderToElbowDir, upperLen * 0.5);
+    const cuffGap = Math.max(0, _expectedEnd.distanceTo(_sleeveTopEnd) - 0.012);
+    const elbowGap = Math.max(0, _elbowJoinCheck.distanceTo(_armElbowPos) - 0.012);
+    arm.gapM = Math.max(cuffGap, elbowGap);
+    arm.sleeveLenM = forearmLen + upperLen;
   };
   steeringWheel.updateMatrix();
   syncDynamicArm(leftArm, wristLocalTargets.left);

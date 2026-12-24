@@ -55,7 +55,8 @@ describe('engine3d — PR 3B Sky Dome, PMREM Bucket, Bloom/Viewmodel Pass, Wet W
     evaluateSkyMood(mood, 17, 30, 'clear', 0, 0);
     expect(mood.goldenFactor).toBeGreaterThan(0.8);
     expect(mood.horizonColor.r).toBeGreaterThan(mood.horizonColor.b); // warm amber/peach golden hour
-    expect(mood.mieStrength).toBeGreaterThan(0.75);
+    expect(mood.mieStrength).toBeGreaterThan(0.55);
+    expect(mood.mieStrength).toBeLessThan(0.75); // prevents murky taupe haze (PR 9F)
 
     evaluateSkyMood(mood, 23, 15, 'clear', 0, 0);
     expect(mood.nightFactor).toBe(1);

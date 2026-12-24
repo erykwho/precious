@@ -67,6 +67,9 @@ const TRAFFIC_EMERGENCY_DECEL = 16.0;
 const TRAFFIC_DEADLOCK_SECONDS = 12.0;
 const TRAFFIC_TURN_BLEND_SECONDS = 0.25;
 const TRAFFIC_RECOVERY_BLEND_SECONDS = 0.8;
+const TRAFFIC_TURN_HIGH_CURVATURE = 0.14;
+const TRAFFIC_TURN_MIN_LANE_OFFSET = 0.72;
+const TRAFFIC_TURN_EXIT_LEAD_TILES = 2.6;
 const TRAFFIC_JUNCTION_OCCUPANCY_RADIUS = 3.5;
 const TRAFFIC_SIGNAL_LOOKAHEAD_S = 8.0;
 
@@ -179,6 +182,17 @@ interface InternalTrafficVehicle {
   turnBlendDuration: number;
   blendOffsetX: number;
   blendOffsetY: number;
+  turnArcActive: boolean;
+  turnArcP0X: number;
+  turnArcP0Y: number;
+  turnArcP1X: number;
+  turnArcP1Y: number;
+  turnArcP2X: number;
+  turnArcP2Y: number;
+  turnArcStartS: number;
+  turnArcEndS: number;
+  turnArcLength: number;
+  turnArcT: number;
   bypassOffset: number;
   accidentTimer?: number;
   knockVx?: number;
@@ -189,6 +203,188 @@ interface InternalTrafficVehicle {
   hazardLightsOn: boolean;
   turnSignal: 'none' | 'left' | 'right';
   skidIntensity: number;
+}
+
+/**
+ * Clamps urban lane lateral offset slightly inward (±0.72) on high-curvature turns
+ * (|dθ/ds| > 0.14) so outer rear corners never swing over sidewalk curbs while keeping
+ * opposing traffic clearance (1.44 tiles = 2.88m > 2.18m truck width).
+ */
+export function computeEffectiveLaneOffset(
+  roadClass: RoadSplineSpec['roadClass'],
+  curvature: number,
+): number {
+  if (roadClass !== 'urban') {
+    return TRAFFIC_LANE_OFFSET;
+  }
+  const absCurv = Math.abs(curvature);
+  if (absCurv <= TRAFFIC_TURN_HIGH_CURVATURE) {
+    return TRAFFIC_LANE_OFFSET;
+  }
+  const t = clamp((absCurv - TRAFFIC_TURN_HIGH_CURVATURE) / 0.16, 0, 1);
+  return TRAFFIC_LANE_OFFSET + (TRAFFIC_TURN_MIN_LANE_OFFSET - TRAFFIC_LANE_OFFSET) * t;
+}
+
+export interface QuadraticTurnArc {
+  p0x: number;
+  p0y: number;
+  p1x: number;
+  p1y: number;
+  p2x: number;
+  p2y: number;
+  endS: number;
+  length: number;
+  drivableScore: number;
+  totalChecks: number;
+}
+
+export function evaluateQuadBezier(
+  p0: number,
+  p1: number,
+  p2: number,
+  t: number,
+): number {
+  const mt = 1 - t;
+  return mt * mt * p0 + 2 * mt * t * p1 + t * t * p2;
+}
+
+export function evaluateQuadBezierDeriv(
+  p0: number,
+  p1: number,
+  p2: number,
+  t: number,
+): number {
+  return 2 * (1 - t) * (p1 - p0) + 2 * t * (p2 - p1);
+}
+
+/**
+ * Constructs a deterministic 3-point quadratic Bezier turn arc routed through the
+ * asphalt intersection center and validated against drivable road tiles (plus lateral
+ * hull margin) so outer rear wheels never cut across sidewalk/grass corners.
+ */
+export function buildValidatedTurnArc(
+  world: WorldMap,
+  p0x: number,
+  p0y: number,
+  inFx: number,
+  inFy: number,
+  centerX: number,
+  centerY: number,
+  targetSpline: RoadLaneSpline,
+  toS: number,
+  toDir: 1 | -1,
+): QuadraticTurnArc {
+  const availableDist = toDir === 1 ? targetSpline.totalLength - 0.5 - toS : toS - 0.5;
+  const exitLead = Math.max(0.4, Math.min(TRAFFIC_TURN_EXIT_LEAD_TILES, availableDist));
+  const endS = clamp(toS + toDir * exitLead, 0.5, targetSpline.totalLength - 0.5);
+  const endSample = evaluateRoadSplineAtS(targetSpline, endS);
+  const outFx = endSample.tx * toDir;
+  const outFy = endSample.ty * toDir;
+  const outRx = -outFy;
+  const outRy = outFx;
+  const exitLaneOffset = computeEffectiveLaneOffset(targetSpline.roadClass, endSample.curvature);
+  const p2x = clamp(endSample.x + outRx * exitLaneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
+  const p2y = clamp(endSample.y + outRy * exitLaneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
+
+  const candidates: Array<[number, number]> = [];
+
+  // Candidate 1: exact asphalt intersection center (guaranteed road interior anchor)
+  const clampedCenterX = clamp(centerX, 1.0, WORLD_SIZE_TILES - 2.0);
+  const clampedCenterY = clamp(centerY, 1.0, WORLD_SIZE_TILES - 2.0);
+  candidates.push([clampedCenterX, clampedCenterY]);
+
+  // Candidate 2: intersection center nudged subtly toward outer turn chord for wider right turns
+  const chordMidX = (p0x + p2x) * 0.5;
+  const chordMidY = (p0y + p2y) * 0.5;
+  candidates.push([
+    clamp(clampedCenterX * 0.72 + chordMidX * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+    clamp(clampedCenterY * 0.72 + chordMidY * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+  ]);
+
+  // Candidate 3: ray intersection of incoming & outgoing lanes (when turning crisply)
+  const rayCross = inFx * outFy - inFy * outFx;
+  if (Math.abs(rayCross) > 0.2) {
+    const a = ((p2x - p0x) * outFy - (p2y - p0y) * outFx) / rayCross;
+    const b = ((p2x - p0x) * inFy - (p2y - p0y) * inFx) / rayCross;
+    if (a >= 0 && b >= 0 && a <= 6.5 && b <= 6.5) {
+      candidates.push([
+        clamp(p0x + inFx * a, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(p0y + inFy * a, 1.0, WORLD_SIZE_TILES - 2.0),
+      ]);
+    }
+  }
+
+  // Candidate 4: blended midpoint biased strongly toward asphalt center
+  candidates.push([
+    clamp(clampedCenterX * 0.5 + chordMidX * 0.5, 1.0, WORLD_SIZE_TILES - 2.0),
+    clamp(clampedCenterY * 0.5 + chordMidY * 0.5, 1.0, WORLD_SIZE_TILES - 2.0),
+  ]);
+
+  // Candidate 5: pure straight-chord midpoint fallback (for straight-through links)
+  candidates.push([
+    clamp(chordMidX, 1.0, WORLD_SIZE_TILES - 2.0),
+    clamp(chordMidY, 1.0, WORLD_SIZE_TILES - 2.0),
+  ]);
+
+  const SAMPLE_STEPS = 8;
+  const totalChecks = (SAMPLE_STEPS + 1) * 3;
+  let bestP1X = clampedCenterX;
+  let bestP1Y = clampedCenterY;
+  let bestScore = -1;
+
+  for (let c = 0; c < candidates.length; c += 1) {
+    const [cpX, cpY] = candidates[c]!;
+    let score = 0;
+    for (let k = 0; k <= SAMPLE_STEPS; k += 1) {
+      const t = k / SAMPLE_STEPS;
+      const bx = evaluateQuadBezier(p0x, cpX, p2x, t);
+      const by = evaluateQuadBezier(p0y, cpY, p2y, t);
+      if (isDrivableRoadTile(world.getTile(Math.round(bx), Math.round(by)))) {
+        score += 1;
+      }
+      const dx = evaluateQuadBezierDeriv(p0x, cpX, p2x, t);
+      const dy = evaluateQuadBezierDeriv(p0y, cpY, p2y, t);
+      const dLen = Math.hypot(dx, dy);
+      const nx = dLen > 1e-4 ? -dy / dLen : outRx;
+      const ny = dLen > 1e-4 ? dx / dLen : outRy;
+      // Validate outer & inner wheel edge margin (0.36 tile ~ 0.72m half-track)
+      if (
+        isDrivableRoadTile(world.getTile(Math.round(bx + nx * 0.36), Math.round(by + ny * 0.36)))
+      ) {
+        score += 1;
+      }
+      if (
+        isDrivableRoadTile(world.getTile(Math.round(bx - nx * 0.36), Math.round(by - ny * 0.36)))
+      ) {
+        score += 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestP1X = cpX;
+      bestP1Y = cpY;
+      if (score === totalChecks) {
+        break;
+      }
+    }
+  }
+
+  const polyLen = Math.hypot(bestP1X - p0x, bestP1Y - p0y) + Math.hypot(p2x - bestP1X, p2y - bestP1Y);
+  const chordLen = Math.hypot(p2x - p0x, p2y - p0y);
+  const length = Math.max(0.5, 0.5 * (polyLen + chordLen));
+
+  return {
+    p0x,
+    p0y,
+    p1x: bestP1X,
+    p1y: bestP1Y,
+    p2x,
+    p2y,
+    endS,
+    length,
+    drivableScore: bestScore,
+    totalChecks,
+  };
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -909,6 +1105,7 @@ export class TrafficManager {
                 WORLD_SIZE_TILES - 2.0,
               );
               v.s = bestSample.s;
+              v.turnArcActive = false;
               v.blendOffsetX = v.x - recTargetX;
               v.blendOffsetY = v.y - recTargetY;
               v.turnBlendDuration = TRAFFIC_RECOVERY_BLEND_SECONDS;
@@ -1264,12 +1461,14 @@ export class TrafficManager {
         v.stoppedTimer = 0;
       }
 
-      // Advance arc-length position
+      // Advance arc-length position (paused along spline when riding a quadratic Bezier turn arc)
       const prevS = v.s;
-      v.s += v.direction * v.speed * dt;
+      if (!v.turnArcActive) {
+        v.s += v.direction * v.speed * dt;
+      }
 
-      // Smoothly update lateral bypass offset around stopped/parked obstacles (deferred during 0.25s junction turn blends)
-      if (v.turnBlendTimer > 0) {
+      // Smoothly update lateral bypass offset around stopped/parked obstacles (deferred during junction turn arcs/blends)
+      if (v.turnArcActive || v.turnBlendTimer > 0) {
         v.bypassOffset = 0;
       } else {
         const bypassAlpha = 1 - Math.exp(-3.6 * dt);
@@ -1311,7 +1510,7 @@ export class TrafficManager {
 
       // Check spline junction transitions with target-lane occupancy check
       let transitioned = false;
-      if (v.junctionCooldown <= 0 && spline.junctions.length > 0) {
+      if (!v.turnArcActive && v.junctionCooldown <= 0 && spline.junctions.length > 0) {
         for (let jIdx = 0; jIdx < spline.junctions.length; jIdx += 1) {
           const link = spline.junctions[jIdx]!;
           const crossed =
@@ -1352,14 +1551,37 @@ export class TrafficManager {
             if (this.isLanePointOccupied(newTargetX, newTargetY, i)) {
               continue;
             }
+            const arc = buildValidatedTurnArc(
+              world,
+              v.x,
+              v.y,
+              fx,
+              fy,
+              (sample.x + this.linkSampleScratch.x) * 0.5,
+              (sample.y + this.linkSampleScratch.y) * 0.5,
+              targetSpline,
+              link.toS,
+              link.toDir,
+            );
             v.splineIndex = link.toSplineIndex;
             v.direction = link.toDir;
             v.s = link.toS;
             v.junctionCooldown = 2.5;
-            v.blendOffsetX = v.x - newTargetX;
-            v.blendOffsetY = v.y - newTargetY;
+            v.blendOffsetX = 0;
+            v.blendOffsetY = 0;
             v.turnBlendDuration = TRAFFIC_TURN_BLEND_SECONDS;
-            v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
+            v.turnBlendTimer = 0;
+            v.turnArcActive = true;
+            v.turnArcP0X = arc.p0x;
+            v.turnArcP0Y = arc.p0y;
+            v.turnArcP1X = arc.p1x;
+            v.turnArcP1Y = arc.p1y;
+            v.turnArcP2X = arc.p2x;
+            v.turnArcP2Y = arc.p2y;
+            v.turnArcStartS = link.toS;
+            v.turnArcEndS = arc.endS;
+            v.turnArcLength = arc.length;
+            v.turnArcT = 0;
             v.bypassOffset = 0;
             transitioned = true;
             break;
@@ -1369,11 +1591,9 @@ export class TrafficManager {
 
       // Handle spline endpoints cleanly with alignment, proximity, and occupancy filtering
       const activeSpline = network[v.splineIndex]!;
-      if (!transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
+      if (!v.turnArcActive && !transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
         let bestEndLink: SplineJunctionLink | null = null;
         let bestAlignDot = -Infinity;
-        let bestEndTargetX = v.x;
-        let bestEndTargetY = v.y;
         let sawOccupiedLink = false;
         for (let jIdx = 0; jIdx < activeSpline.junctions.length; jIdx += 1) {
           const l = activeSpline.junctions[jIdx]!;
@@ -1415,19 +1635,42 @@ export class TrafficManager {
           if (alignDot > bestAlignDot) {
             bestAlignDot = alignDot;
             bestEndLink = l;
-            bestEndTargetX = endTargetX;
-            bestEndTargetY = endTargetY;
           }
         }
         if (bestEndLink) {
+          const targetSpline = network[bestEndLink.toSplineIndex]!;
+          evaluateRoadSplineInto(targetSpline, bestEndLink.toS, this.linkSampleScratch);
+          const arc = buildValidatedTurnArc(
+            world,
+            v.x,
+            v.y,
+            fx,
+            fy,
+            (sample.x + this.linkSampleScratch.x) * 0.5,
+            (sample.y + this.linkSampleScratch.y) * 0.5,
+            targetSpline,
+            bestEndLink.toS,
+            bestEndLink.toDir,
+          );
           v.splineIndex = bestEndLink.toSplineIndex;
           v.direction = bestEndLink.toDir;
           v.s = bestEndLink.toS;
           v.junctionCooldown = 2.5;
-          v.blendOffsetX = v.x - bestEndTargetX;
-          v.blendOffsetY = v.y - bestEndTargetY;
+          v.blendOffsetX = 0;
+          v.blendOffsetY = 0;
           v.turnBlendDuration = TRAFFIC_TURN_BLEND_SECONDS;
-          v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
+          v.turnBlendTimer = 0;
+          v.turnArcActive = true;
+          v.turnArcP0X = arc.p0x;
+          v.turnArcP0Y = arc.p0y;
+          v.turnArcP1X = arc.p1x;
+          v.turnArcP1Y = arc.p1y;
+          v.turnArcP2X = arc.p2x;
+          v.turnArcP2Y = arc.p2y;
+          v.turnArcStartS = bestEndLink.toS;
+          v.turnArcEndS = arc.endS;
+          v.turnArcLength = arc.length;
+          v.turnArcT = 0;
           v.bypassOffset = 0;
           transitioned = true;
         } else if (sawOccupiedLink) {
@@ -1444,48 +1687,73 @@ export class TrafficManager {
 
       // Update world position & visual kinematics
       const finalSpline = network[v.splineIndex]!;
-      evaluateRoadSplineInto(finalSpline, v.s, sample);
-      const nextFx = sample.tx * v.direction;
-      const nextFy = sample.ty * v.direction;
-      const nextRx = -nextFy;
-      const nextRy = nextFx;
-
-      const laneOffset = TRAFFIC_LANE_OFFSET + v.bypassOffset;
-      const targetX = clamp(sample.x + nextRx * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
-      const targetY = clamp(sample.y + nextRy * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
-
-      // Monotonically decay junction/recovery offset superimposed on exact spline lane position
-      if (v.turnBlendTimer > 0 || v.blendOffsetX !== 0 || v.blendOffsetY !== 0) {
-        const offLen = Math.hypot(v.blendOffsetX, v.blendOffsetY);
-        const activeDuration = v.turnBlendDuration || TRAFFIC_TURN_BLEND_SECONDS;
-        if (dt >= activeDuration || offLen <= 1e-4) {
-          v.blendOffsetX = 0;
-          v.blendOffsetY = 0;
-          v.turnBlendTimer = 0;
+      let desiredHeading = v.heading;
+      if (v.turnArcActive) {
+        const arcStep = (Math.max(0, v.speed) * dt) / Math.max(0.5, v.turnArcLength);
+        v.turnArcT = Math.min(1, v.turnArcT + arcStep);
+        const t = v.turnArcT;
+        v.x = clamp(evaluateQuadBezier(v.turnArcP0X, v.turnArcP1X, v.turnArcP2X, t), 1.0, WORLD_SIZE_TILES - 2.0);
+        v.y = clamp(evaluateQuadBezier(v.turnArcP0Y, v.turnArcP1Y, v.turnArcP2Y, t), 1.0, WORLD_SIZE_TILES - 2.0);
+        v.s = v.turnArcStartS + (v.turnArcEndS - v.turnArcStartS) * t;
+        evaluateRoadSplineInto(finalSpline, v.s, sample);
+        const tx = evaluateQuadBezierDeriv(v.turnArcP0X, v.turnArcP1X, v.turnArcP2X, t);
+        const ty = evaluateQuadBezierDeriv(v.turnArcP0Y, v.turnArcP1Y, v.turnArcP2Y, t);
+        if (tx * tx + ty * ty > 1e-6) {
+          desiredHeading = Math.atan2(ty, tx);
         } else {
-          const maxOffsetStep = Math.min(0.65, 16.0 * dt);
-          const desiredReduce = v.turnBlendTimer > dt ? offLen * (dt / v.turnBlendTimer) : offLen;
-          const reduceLen = Math.min(offLen, desiredReduce, maxOffsetStep);
-          if (offLen - reduceLen <= 1e-4) {
+          desiredHeading = Math.atan2(sample.ty * v.direction, sample.tx * v.direction);
+        }
+        if (t >= 1.0 - 1e-4) {
+          v.turnArcActive = false;
+          v.s = v.turnArcEndS;
+          v.x = v.turnArcP2X;
+          v.y = v.turnArcP2Y;
+        }
+      } else {
+        evaluateRoadSplineInto(finalSpline, v.s, sample);
+        const nextFx = sample.tx * v.direction;
+        const nextFy = sample.ty * v.direction;
+        const nextRx = -nextFy;
+        const nextRy = nextFx;
+
+        const baseLaneOffset = computeEffectiveLaneOffset(finalSpline.roadClass, sample.curvature);
+        const laneOffset = baseLaneOffset + v.bypassOffset;
+        const targetX = clamp(sample.x + nextRx * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
+        const targetY = clamp(sample.y + nextRy * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
+
+        // Monotonically decay post-recovery offset superimposed on exact spline lane position
+        if (v.turnBlendTimer > 0 || v.blendOffsetX !== 0 || v.blendOffsetY !== 0) {
+          const offLen = Math.hypot(v.blendOffsetX, v.blendOffsetY);
+          const activeDuration = v.turnBlendDuration || TRAFFIC_TURN_BLEND_SECONDS;
+          if (dt >= activeDuration || offLen <= 1e-4) {
             v.blendOffsetX = 0;
             v.blendOffsetY = 0;
             v.turnBlendTimer = 0;
           } else {
-            const remainScale = (offLen - reduceLen) / offLen;
-            v.blendOffsetX *= remainScale;
-            v.blendOffsetY *= remainScale;
-            v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
+            const maxOffsetStep = Math.min(0.65, 16.0 * dt);
+            const desiredReduce = v.turnBlendTimer > dt ? offLen * (dt / v.turnBlendTimer) : offLen;
+            const reduceLen = Math.min(offLen, desiredReduce, maxOffsetStep);
+            if (offLen - reduceLen <= 1e-4) {
+              v.blendOffsetX = 0;
+              v.blendOffsetY = 0;
+              v.turnBlendTimer = 0;
+            } else {
+              const remainScale = (offLen - reduceLen) / offLen;
+              v.blendOffsetX *= remainScale;
+              v.blendOffsetY *= remainScale;
+              v.turnBlendTimer = Math.max(0, v.turnBlendTimer - dt);
+            }
           }
+          v.x = clamp(targetX + v.blendOffsetX, 1.0, WORLD_SIZE_TILES - 2.0);
+          v.y = clamp(targetY + v.blendOffsetY, 1.0, WORLD_SIZE_TILES - 2.0);
+        } else {
+          v.x = targetX;
+          v.y = targetY;
         }
-        v.x = clamp(targetX + v.blendOffsetX, 1.0, WORLD_SIZE_TILES - 2.0);
-        v.y = clamp(targetY + v.blendOffsetY, 1.0, WORLD_SIZE_TILES - 2.0);
-      } else {
-        v.x = targetX;
-        v.y = targetY;
+        desiredHeading = Math.atan2(nextFy, nextFx);
       }
 
       const prevHeading = v.heading;
-      const desiredHeading = Math.atan2(nextFy, nextFx);
       const headingDiff = wrapVehicleAngle(desiredHeading - v.heading);
       const headingAlpha = 1 - Math.exp(-10 * dt);
       v.heading = wrapVehicleAngle(v.heading + headingDiff * headingAlpha);
@@ -1769,6 +2037,17 @@ export class TrafficManager {
       turnBlendDuration: TRAFFIC_TURN_BLEND_SECONDS,
       blendOffsetX: 0,
       blendOffsetY: 0,
+      turnArcActive: false,
+      turnArcP0X: 0,
+      turnArcP0Y: 0,
+      turnArcP1X: 0,
+      turnArcP1Y: 0,
+      turnArcP2X: 0,
+      turnArcP2Y: 0,
+      turnArcStartS: 0,
+      turnArcEndS: 0,
+      turnArcLength: 1,
+      turnArcT: 0,
       bypassOffset: 0,
       health: 100,
       damageZones: createDefaultCarDamageZones(100),
