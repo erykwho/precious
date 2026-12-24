@@ -101,35 +101,35 @@ export class LightingAtmosphere3D {
     this.fog = new THREE.FogExp2(0x94c6e8, 0.0022);
     scene.fog = this.fog;
 
-    // Pooled warm streetlights kept visible=true (intensity=0 when off) so NUM_POINT_LIGHTS never triggers mid-drive shader recompiles
-    for (let i = 0; i < 6; i += 1) {
+    // Two pre-compiled lighting regimes:
+    //   Regime A (Daytime clear, no lit interior, headlights off): 0 PointLights, 0 SpotLights
+    //   Regime B (Night/Rain/Storm/Lit Interior/Headlights ON): 4 street + 1 interior (2+1 mobile) + 2 SpotLights
+    const maxStreetLights = isMobile ? 2 : 4;
+    for (let i = 0; i < maxStreetLights; i += 1) {
       const pl = new THREE.PointLight(0xffd9a0, 0, 20, 1.6);
       pl.castShadow = false;
-      pl.visible = true;
+      pl.visible = false;
       scene.add(pl);
       this.streetLightPool.push(pl);
     }
 
-    // Fixed pool of 3 interior PointLights kept visible=true (intensity=0 when off) for constant NUM_POINT_LIGHTS
-    for (let i = 0; i < 3; i += 1) {
-      const il = new THREE.PointLight(0xffd280, 0, 18, 0.95);
-      il.castShadow = false;
-      il.visible = true;
-      scene.add(il);
-      this.interiorLightPool.push(il);
-    }
+    const il = new THREE.PointLight(0xffd280, 0, 18, 0.95);
+    il.castShadow = false;
+    il.visible = false;
+    scene.add(il);
+    this.interiorLightPool.push(il);
 
-    // Dual player car headlight spotlights kept visible=true (intensity=0 when off) so NUM_SPOT_LIGHTS never changes mid-drive
+    // Dual player car headlight spotlights (toggled together with dynamic lighting regime)
     this.headlightLeft = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightLeftTarget = new THREE.Object3D();
     this.headlightLeft.target = this.headlightLeftTarget;
-    this.headlightLeft.visible = true;
+    this.headlightLeft.visible = false;
     scene.add(this.headlightLeft, this.headlightLeftTarget);
 
     this.headlightRight = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightRightTarget = new THREE.Object3D();
     this.headlightRight.target = this.headlightRightTarget;
-    this.headlightRight.visible = true;
+    this.headlightRight.visible = false;
     scene.add(this.headlightRight, this.headlightRightTarget);
 
     // GPU-driven wet weather (2-layer rain ribbons, puddles w/ ripples, splashes)
@@ -179,6 +179,27 @@ export class LightingAtmosphere3D {
       if (il.visible && il.intensity > 0.001) count += 1;
     }
     return count;
+  }
+
+  /**
+   * Temporarily flips all pooled dynamic lights ON or OFF for boot shader pre-compilation
+   * across both pre-compiled lighting regimes (Day 0/0 vs Night N/2), returning restore fn.
+   */
+  public setPrewarmLightingRegime(nightRegime: boolean): () => void {
+    const prevVis: Array<{ light: THREE.Light; vis: boolean }> = [];
+    const allLights: THREE.Light[] = [
+      ...this.streetLightPool,
+      ...this.interiorLightPool,
+      this.headlightLeft,
+      this.headlightRight,
+    ];
+    for (const l of allLights) {
+      prevVis.push({ light: l, vis: l.visible });
+      l.visible = nightRegime;
+    }
+    return () => {
+      for (const p of prevVis) p.light.visible = p.vis;
+    };
   }
 
   public syncChunkPuddles(chunks: ReadonlyArray<Chunk>): void {
@@ -327,8 +348,20 @@ export class LightingAtmosphere3D {
       this.lastSunShadowKey = `${fx.toFixed(2)}:${fz.toFixed(2)}:${Math.round(sunX * 2)}:${Math.round(sunY * 2)}:${Math.round(sunZ * 2)}`;
     }
 
-    // Update player car headlight spotlights (anchored at front sculpted lamp positions)
+    // Resolve binary lighting regime: Day clear = 0/0 (zero unrolled PBR light loops!),
+    // Night/Rain/Storm/LitInterior/Headlights = capped N+1 PointLights + 2 SpotLights.
     const hl = params.carHeadlights;
+    const lightsOn =
+      mood.nightFactor > 0.25 ||
+      mood.duskFactor > 0.25 ||
+      mood.dawnFactor > 0.35 ||
+      weatherKind === 'storm' ||
+      weatherKind === 'rain';
+    const interiorCandidates = params.activeInteriorLights ?? [];
+    const hasLitInterior = interiorCandidates.some((c) => c.intensity > 0.001);
+    const dynamicRegime = lightsOn || hasLitInterior || Boolean(hl?.on);
+
+    // Update player car headlight spotlights
     if (hl && hl.on) {
       const cosH = Math.cos(hl.heading);
       const sinH = Math.sin(hl.heading);
@@ -352,24 +385,18 @@ export class LightingAtmosphere3D {
       this.headlightLeftTarget.updateMatrixWorld();
       this.headlightRightTarget.updateMatrixWorld();
     } else {
-      this.headlightLeft.visible = true;
-      this.headlightRight.visible = true;
+      this.headlightLeft.visible = dynamicRegime;
+      this.headlightRight.visible = dynamicRegime;
       this.headlightLeft.intensity = 0;
       this.headlightRight.intensity = 0;
     }
 
-    // Update pooled warm streetlights (constant NUM_POINT_LIGHTS: zero intensity when inactive)
-    const lightsOn =
-      mood.nightFactor > 0.25 ||
-      mood.duskFactor > 0.25 ||
-      mood.dawnFactor > 0.35 ||
-      weatherKind === 'storm' ||
-      weatherKind === 'rain';
+    // Update pooled warm streetlights
     const candidates = params.nearestStreetLights ?? [];
     for (let i = 0; i < this.streetLightPool.length; i += 1) {
       const pl = this.streetLightPool[i]!;
       const c = candidates[i];
-      pl.visible = true;
+      pl.visible = dynamicRegime;
       if (lightsOn && c) {
         pl.position.set(c.x, c.y, c.z);
         pl.intensity = mood.nightFactor > 0.45 ? 4.2 : weatherKind === 'storm' ? 3.8 : 3.0;
@@ -378,12 +405,11 @@ export class LightingAtmosphere3D {
       }
     }
 
-    // Update fixed pool of interior PointLights (constant NUM_POINT_LIGHTS: zero intensity when inactive)
-    const interiorCandidates = params.activeInteriorLights ?? [];
+    // Update capped pool of interior PointLights (1 active)
     for (let i = 0; i < this.interiorLightPool.length; i += 1) {
       const il = this.interiorLightPool[i]!;
       const c = interiorCandidates[i];
-      il.visible = true;
+      il.visible = dynamicRegime;
       if (c && c.intensity > 0.001) {
         il.position.set(c.x, c.y, c.z);
         il.distance = c.distance;

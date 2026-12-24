@@ -105,10 +105,9 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
 }
 
 const geoPool = new Map<string, THREE.BufferGeometry>();
-let sharedBusStopGlassMat: THREE.MeshStandardMaterial | null = null;
 let sharedHydrantCoreGeo: THREE.LatheGeometry | null = null;
 
-/** Disposes shared streetscape pooled geometries, materials, and spill assets (lazily rebuilt on next use). */
+/** Disposes shared streetscape pooled geometries and spill assets (lazily rebuilt on next use). */
 export function disposeStreetscapeSharedCaches(): void {
   for (const g of geoPool.values()) {
     g.dispose();
@@ -118,10 +117,6 @@ export function disposeStreetscapeSharedCaches(): void {
     sharedHydrantCoreGeo.dispose();
     sharedHydrantCoreGeo = null;
   }
-  if (sharedBusStopGlassMat) {
-    sharedBusStopGlassMat.dispose();
-    sharedBusStopGlassMat = null;
-  }
   if (sharedStreetSpillGeo) {
     sharedStreetSpillGeo.dispose();
     sharedStreetSpillGeo = null;
@@ -130,20 +125,6 @@ export function disposeStreetscapeSharedCaches(): void {
     sharedStreetSpillTex.dispose();
     sharedStreetSpillTex = null;
   }
-}
-
-function getBusStopGlassMat(): THREE.MeshStandardMaterial {
-  if (!sharedBusStopGlassMat) {
-    sharedBusStopGlassMat = new THREE.MeshStandardMaterial({
-      color: 0xc2e2f8,
-      transparent: true,
-      opacity: 0.36,
-      roughness: 0.08,
-      metalness: 0.2,
-    });
-    sharedBusStopGlassMat.userData.shared = true;
-  }
-  return sharedBusStopGlassMat;
 }
 
 function pBox(w: number, h: number, d: number): THREE.BoxGeometry {
@@ -252,25 +233,89 @@ function emitInstancedParts(
   group: THREE.Group,
   bases: ReadonlyArray<THREE.Matrix4>,
   parts: ReadonlyArray<InstancedPartSpec>,
+  untexturedVertexColorMat?: THREE.MeshStandardMaterial,
 ): THREE.InstancedMesh[] {
   if (bases.length === 0) return [];
   const created: THREE.InstancedMesh[] = [];
-  const tmp = new THREE.Matrix4();
-  for (const part of parts) {
-    const inst = new THREE.InstancedMesh(part.geo, part.mat, bases.length);
-    for (let i = 0; i < bases.length; i += 1) {
-      tmp.multiplyMatrices(bases[i]!, part.localMatrix);
-      inst.setMatrixAt(i, tmp);
+
+  // Merge parts sharing identical render-state bucket (castShadow, receiveShadow, visible, renderOrder)
+  const buckets = new Map<
+    string,
+    {
+      batcher: MaterialGeometryBatcher;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      visible?: boolean;
+      renderOrder?: number;
     }
-    inst.castShadow = part.castShadow ?? false;
-    inst.receiveShadow = part.receiveShadow ?? true;
-    if (part.visible !== undefined) inst.visible = part.visible;
-    if (part.renderOrder !== undefined) inst.renderOrder = part.renderOrder;
-    inst.instanceMatrix.needsUpdate = true;
-    group.add(inst);
-    created.push(inst);
+  >();
+  for (const part of parts) {
+    const cast = part.castShadow ?? false;
+    const recv = part.receiveShadow ?? true;
+    const visKey = part.visible === undefined ? 'd' : part.visible ? '1' : '0';
+    const roKey = part.renderOrder ?? 0;
+    const key = `${cast ? 1 : 0}:${recv ? 1 : 0}:${visKey}:${roKey}`;
+    let b = buckets.get(key);
+    if (!b) {
+      const batcher = new MaterialGeometryBatcher();
+      if (untexturedVertexColorMat) {
+        batcher.enableUntexturedVertexColorBatching(untexturedVertexColorMat);
+      }
+      b = { batcher, castShadow: cast, receiveShadow: recv, visible: part.visible, renderOrder: part.renderOrder };
+      buckets.set(key, b);
+    }
+    b.batcher.appendGeometry({
+      geometry: part.geo,
+      material: part.mat,
+      matrix: part.localMatrix,
+      cutaway: false,
+      castShadow: cast,
+      receiveShadow: recv,
+    });
+  }
+
+  for (const b of buckets.values()) {
+    for (const fl of b.batcher.flush()) {
+      const geo = fl.mesh.geometry;
+      const inst = new THREE.InstancedMesh(geo, fl.mesh.material, bases.length);
+      for (let i = 0; i < bases.length; i += 1) {
+        inst.setMatrixAt(i, bases[i]!);
+      }
+      inst.castShadow = b.castShadow;
+      inst.receiveShadow = b.receiveShadow;
+      if (b.visible !== undefined) inst.visible = b.visible;
+      if (b.renderOrder !== undefined) inst.renderOrder = b.renderOrder;
+      inst.instanceMatrix.needsUpdate = true;
+      group.add(inst);
+      created.push(inst);
+    }
   }
   return created;
+}
+
+function appendRigidPropsToBatcher(
+  batcher: MaterialGeometryBatcher,
+  bases: ReadonlyArray<THREE.Matrix4>,
+  parts: ReadonlyArray<InstancedPartSpec>,
+): void {
+  if (bases.length === 0) return;
+  const combined = new THREE.Matrix4();
+  for (let i = 0; i < bases.length; i += 1) {
+    const base = bases[i]!;
+    for (let p = 0; p < parts.length; p += 1) {
+      const part = parts[p]!;
+      if (part.visible === false) continue;
+      combined.multiplyMatrices(base, part.localMatrix);
+      batcher.appendGeometry({
+        geometry: part.geo,
+        material: part.mat,
+        matrix: combined,
+        cutaway: false,
+        castShadow: part.castShadow ?? false,
+        receiveShadow: part.receiveShadow ?? true,
+      });
+    }
+  }
 }
 
 function addM(
@@ -339,28 +384,12 @@ export function buildChunkStreetscape3D(
   let streetLightBulbMat: THREE.MeshStandardMaterial | null = null;
   let streetLightSpillMat: THREE.MeshBasicMaterial | null = null;
 
+  const rigidPropBatcher = new MaterialGeometryBatcher();
+  rigidPropBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
+
   const ensureChunkStreetLightMats = () => {
-    if (!streetLightBulbMat) {
-      streetLightBulbMat = new THREE.MeshStandardMaterial({
-        color: 0xfde2a8,
-        emissive: 0xffaa44,
-        emissiveIntensity: 0.1,
-        roughness: 0.32,
-      });
-    }
-    if (!streetLightSpillMat) {
-      const spillAssets = getStreetSpillAssets();
-      streetLightSpillMat = new THREE.MeshBasicMaterial({
-        map: spillAssets.tex,
-        color: 0xffd28a,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-      });
-    }
+    streetLightBulbMat = lib.streetLightBulb;
+    streetLightSpillMat = lib.streetLightSpill;
     return { bulbMat: streetLightBulbMat, spillMat: streetLightSpillMat };
   };
 
@@ -596,7 +625,7 @@ export function buildChunkStreetscape3D(
           { geo: pBox(0.54, 0.04, 0.04), mat: lib.ironDark, localMatrix: mkLocalMat(0.24, h - 0.24, 0, 0, 0, 0.72) },
         );
       }
-      emitInstancedParts(group, entries.map((e) => e.mat), parts);
+      appendRigidPropsToBatcher(rigidPropBatcher, entries.map((e) => e.mat), parts);
       for (const e of entries) {
         allSpillMatrices.push(e.spillMat);
         streetLights.push({ x: e.tipX, y: e.tipY, z: e.tipZ, bulbMat, spillMat });
@@ -624,7 +653,7 @@ export function buildChunkStreetscape3D(
     }
   }
 
-  // Emit instanced benches
+  // Emit batched benches
   if (benchBases.length > 0) {
     const slatMatA = cMat(0x8a5630, 0.8);
     const slatMatB = cMat(0x7c4b27, 0.82);
@@ -643,10 +672,10 @@ export function buildChunkStreetscape3D(
     for (let i = 0; i < 3; i += 1) {
       parts.push({ geo: pBox(0.04, 0.11, 1.48), mat: slatMatB, localMatrix: mkLocalMat(-0.22, 0.62 + i * 0.14, 0), castShadow: true });
     }
-    emitInstancedParts(group, benchBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, benchBases, parts);
   }
 
-  // Emit instanced power poles
+  // Emit batched power poles
   if (powerPoleBases.length > 0) {
     const insMat = cMat(0xdbe2ea, 0.25, 0.2);
     const parts: InstancedPartSpec[] = [
@@ -659,10 +688,10 @@ export function buildChunkStreetscape3D(
       { geo: pCyl(0.055, 0.065, 0.16, 7), mat: insMat, localMatrix: mkLocalMat(0, 5.52, 0.78) },
       { geo: pCyl(0.24, 0.24, 0.62, 10), mat: cMat(0x64748b, 0.55, 0.45), localMatrix: mkLocalMat(0.28, 4.45, 0), castShadow: true },
     ];
-    emitInstancedParts(group, powerPoleBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, powerPoleBases, parts);
   }
 
-  // Emit instanced dumpsters
+  // Emit batched dumpsters
   if (dumpsterBases.length > 0) {
     const lidMat = cMat(0x1f2937, 0.55);
     const parts: InstancedPartSpec[] = [
@@ -675,10 +704,10 @@ export function buildChunkStreetscape3D(
     for (const [cx, cz] of [[-0.36, -0.58], [0.36, -0.58], [-0.36, 0.58], [0.36, 0.58]] as const) {
       parts.push({ geo: pCyl(0.06, 0.06, 0.06, 8), mat: lib.ironDark, localMatrix: mkLocalMat(cx, 0.06, cz, Math.PI / 2, 0, 0) });
     }
-    emitInstancedParts(group, dumpsterBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, dumpsterBases, parts);
   }
 
-  // Emit instanced bike racks
+  // Emit batched bike racks
   if (bikeRackBases.length > 0) {
     const parts: InstancedPartSpec[] = [
       { geo: pBox(0.48, 0.04, 1.18), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 0.02, 0) },
@@ -690,10 +719,10 @@ export function buildChunkStreetscape3D(
         { geo: pCyl(0.025, 0.025, 0.34, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.7, oz, 0, 0, Math.PI / 2) },
       );
     }
-    emitInstancedParts(group, bikeRackBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, bikeRackBases, parts);
   }
 
-  // Emit instanced planters
+  // Emit batched planters (low-poly detail=0 lobes preserve lush silhouette at 1/4 triangles)
   if (planterBases.length > 0) {
     const leafMat = cMat(0x3d7d38, 0.85);
     const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
@@ -705,28 +734,28 @@ export function buildChunkStreetscape3D(
     for (let i = 0; i < 4; i += 1) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
       parts.push(
-        { geo: pIco(0.24, 1), mat: leafMat, localMatrix: mkLocalMat(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2) },
-        { geo: pSphere(0.06, 6, 5), mat: cMat(flowerColors[i]!, 0.75), localMatrix: mkLocalMat(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24) },
+        { geo: pIco(0.24, 0), mat: leafMat, localMatrix: mkLocalMat(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2) },
+        { geo: pSphere(0.06, 5, 4), mat: cMat(flowerColors[i]!, 0.75), localMatrix: mkLocalMat(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24) },
       );
     }
-    emitInstancedParts(group, planterBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, planterBases, parts);
   }
 
-  // Emit instanced water fountains
+  // Emit batched water fountains
   if (waterFountainBases.length > 0) {
     const parts: InstancedPartSpec[] = [
       { geo: pCyl(0.16, 0.2, 0.85, 10), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.425, 0), castShadow: true },
       { geo: pCyl(0.24, 0.18, 0.12, 12), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.88, 0) },
       { geo: pCyl(0.02, 0.02, 0.12, 6), mat: lib.brushedMetal, localMatrix: mkLocalMat(0.12, 0.98, 0, 0, 0, -0.5) },
     ];
-    emitInstancedParts(group, waterFountainBases, parts);
+    appendRigidPropsToBatcher(rigidPropBatcher, waterFountainBases, parts);
   }
 
-  // Emit batched instanced brick walls & iron fences (with matching end piers on open terminations)
+  // Emit batched brick walls & iron fences into chunk rigidPropBatcher (with matching end piers on open terminations)
   if (brickFenceMats.length > 0) {
-    const baseWall = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 1.02, 0.24), lib.brickBase, brickFenceMats.length);
-    const coping = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 1.0, 0.1, 0.32), lib.stoneTrim, brickFenceMats.length);
-    const pierTransforms: THREE.Matrix4[] = [];
+    const wallGeo = pBox(TILE_WORLD_SIZE * 0.98, 1.02, 0.24);
+    const copingGeo = pBox(TILE_WORLD_SIZE * 1.0, 0.1, 0.32);
+    const pierGeo = pBox(0.32, 1.18, 0.34);
     const m = new THREE.Matrix4();
     const offWall = new THREE.Matrix4().makeTranslation(0, 0.51, 0);
     const offCoping = new THREE.Matrix4().makeTranslation(0, 1.06, 0);
@@ -734,58 +763,42 @@ export function buildChunkStreetscape3D(
     const offPierRight = new THREE.Matrix4().makeTranslation(TILE_WORLD_SIZE * 0.44, 0.59, 0);
     for (let i = 0; i < brickFenceMats.length; i += 1) {
       const bm = brickFenceMats[i]!;
-      baseWall.setMatrixAt(i, m.copy(bm).multiply(offWall));
-      coping.setMatrixAt(i, m.copy(bm).multiply(offCoping));
-      pierTransforms.push(bm.clone().multiply(offPierLeft));
+      rigidPropBatcher.appendGeometry({ geometry: wallGeo, material: lib.brickBase, matrix: m.copy(bm).multiply(offWall), cutaway: false, castShadow: true, receiveShadow: true });
+      rigidPropBatcher.appendGeometry({ geometry: copingGeo, material: lib.stoneTrim, matrix: m.copy(bm).multiply(offCoping), cutaway: false, castShadow: false, receiveShadow: true });
+      rigidPropBatcher.appendGeometry({ geometry: pierGeo, material: lib.brickBase, matrix: m.copy(bm).multiply(offPierLeft), cutaway: false, castShadow: true, receiveShadow: true });
       const item = brickWallItems[i]!;
       const stepX = Math.round(Math.cos(item.yaw));
       const stepY = Math.round(-Math.sin(item.yaw));
       if (!brickWallCoords.has(`${item.tx + stepX},${item.ty + stepY}`)) {
-        pierTransforms.push(bm.clone().multiply(offPierRight));
+        rigidPropBatcher.appendGeometry({ geometry: pierGeo, material: lib.brickBase, matrix: m.copy(bm).multiply(offPierRight), cutaway: false, castShadow: true, receiveShadow: true });
       }
     }
-    const pier = new THREE.InstancedMesh(pBox(0.32, 1.18, 0.34), lib.brickBase, pierTransforms.length);
-    for (let i = 0; i < pierTransforms.length; i += 1) {
-      pier.setMatrixAt(i, pierTransforms[i]!);
-    }
-    baseWall.castShadow = true;
-    baseWall.receiveShadow = true;
-    baseWall.instanceMatrix.needsUpdate = true;
-    coping.instanceMatrix.needsUpdate = true;
-    pier.castShadow = true;
-    pier.receiveShadow = true;
-    pier.instanceMatrix.needsUpdate = true;
-    group.add(baseWall, coping, pier);
   }
 
   if (ironFenceMats.length > 0) {
-    const plinth = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.26, 0.2), lib.stoneTrim, ironFenceMats.length);
-    const topRail = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.05, 0.06), lib.ironDark, ironFenceMats.length);
-    const botRail = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.04, 0.06), lib.ironDark, ironFenceMats.length);
-    const pickets = new THREE.InstancedMesh(pBox(0.04, 0.86, 0.04), lib.ironDark, ironFenceMats.length * 5);
+    const plinthGeo = pBox(TILE_WORLD_SIZE * 0.98, 0.26, 0.2);
+    const topRailGeo = pBox(TILE_WORLD_SIZE * 0.98, 0.05, 0.06);
+    const botRailGeo = pBox(TILE_WORLD_SIZE * 0.98, 0.04, 0.06);
+    const picketGeo = pBox(0.04, 0.86, 0.04);
     const m = new THREE.Matrix4();
     const offP = new THREE.Matrix4().makeTranslation(0, 0.13, 0);
     const offTR = new THREE.Matrix4().makeTranslation(0, 1.08, 0);
     const offBR = new THREE.Matrix4().makeTranslation(0, 0.36, 0);
+    const offPicket = new THREE.Matrix4();
     for (let i = 0; i < ironFenceMats.length; i += 1) {
       const bm = ironFenceMats[i]!;
-      plinth.setMatrixAt(i, m.copy(bm).multiply(offP));
-      topRail.setMatrixAt(i, m.copy(bm).multiply(offTR));
-      botRail.setMatrixAt(i, m.copy(bm).multiply(offBR));
+      rigidPropBatcher.appendGeometry({ geometry: plinthGeo, material: lib.stoneTrim, matrix: m.copy(bm).multiply(offP), cutaway: false, castShadow: false, receiveShadow: true });
+      rigidPropBatcher.appendGeometry({ geometry: topRailGeo, material: lib.ironDark, matrix: m.copy(bm).multiply(offTR), cutaway: false, castShadow: false, receiveShadow: true });
+      rigidPropBatcher.appendGeometry({ geometry: botRailGeo, material: lib.ironDark, matrix: m.copy(bm).multiply(offBR), cutaway: false, castShadow: false, receiveShadow: true });
       for (let b = 0; b < 5; b += 1) {
         const bx = -0.76 + b * 0.38;
-        pickets.setMatrixAt(i * 5 + b, m.copy(bm).multiply(new THREE.Matrix4().makeTranslation(bx, 0.68, 0)));
+        offPicket.makeTranslation(bx, 0.68, 0);
+        rigidPropBatcher.appendGeometry({ geometry: picketGeo, material: lib.ironDark, matrix: m.copy(bm).multiply(offPicket), cutaway: false, castShadow: true, receiveShadow: true });
       }
     }
-    pickets.castShadow = true;
-    plinth.instanceMatrix.needsUpdate = true;
-    topRail.instanceMatrix.needsUpdate = true;
-    botRail.instanceMatrix.needsUpdate = true;
-    pickets.instanceMatrix.needsUpdate = true;
-    group.add(plinth, topRail, botRail, pickets);
   }
 
-  // Emit instanced knockable props with lightweight sentinel handles in propMeshMap
+  // Emit instanced knockable props merged by (material, castShadow, receiveShadow) with sentinel handles in propMeshMap
   const registerInstancedKnockables = (
     kind: StreetProp['kind'],
     entries: ReadonlyArray<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number; targetGroup?: THREE.Group }>,
@@ -793,7 +806,12 @@ export function buildChunkStreetscape3D(
     extra?: Record<string, unknown>,
   ) => {
     if (entries.length === 0) return;
-    const instMeshes = emitInstancedParts(group, entries.map((e) => e.mat), parts);
+    const instMeshes = emitInstancedParts(
+      group,
+      entries.map((e) => e.mat),
+      parts,
+      lib.untexturedVertexColor,
+    );
     for (let i = 0; i < entries.length; i += 1) {
       const e = entries[i]!;
       const handle = e.targetGroup ?? new THREE.Group();
@@ -831,50 +849,51 @@ export function buildChunkStreetscape3D(
   }
 
   if (hydrantEntries.length > 0) {
+    const hydrantBodyMat = cMat(0xc82333, 0.42, 0.32);
     registerInstancedKnockables('fire_hydrant', hydrantEntries, [
-      { geo: pCyl(0.19, 0.21, 0.08, 8), mat: cMat(0x991b1b, 0.45, 0.45), localMatrix: mkLocalMat(0, 0.04, 0) },
-      { geo: pCyl(0.13, 0.15, 0.54, 10), mat: cMat(0xc82333, 0.42, 0.35), localMatrix: mkLocalMat(0, 0.32, 0), castShadow: true },
-      { geo: pCyl(0.17, 0.17, 0.06, 10), mat: cMat(0xdc2626, 0.4, 0.4), localMatrix: mkLocalMat(0, 0.58, 0) },
-      { geo: pSphere(0.135, 10, 8), mat: cMat(0xdc2626, 0.38, 0.4), localMatrix: mkLocalMat(0, 0.62, 0) },
+      { geo: pCyl(0.19, 0.21, 0.08, 8), mat: cMat(0x991b1b, 0.45, 0.3), localMatrix: mkLocalMat(0, 0.04, 0) },
+      { geo: pCyl(0.13, 0.15, 0.54, 10), mat: hydrantBodyMat, localMatrix: mkLocalMat(0, 0.32, 0), castShadow: true },
+      { geo: pCyl(0.17, 0.17, 0.06, 10), mat: cMat(0xdc2626, 0.4, 0.3), localMatrix: mkLocalMat(0, 0.58, 0) },
+      { geo: pSphere(0.135, 10, 8), mat: cMat(0xdc2626, 0.4, 0.3), localMatrix: mkLocalMat(0, 0.62, 0) },
       { geo: pCyl(0.04, 0.04, 0.07, 5), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.76, 0) },
       { geo: pCyl(0.055, 0.055, 0.1, 8), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.42, -0.15, Math.PI / 2, 0, 0) },
       { geo: pCyl(0.055, 0.055, 0.1, 8), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.42, 0.15, Math.PI / 2, 0, 0) },
-    ]);
+    ], { bodyMat: hydrantBodyMat });
   }
 
   if (mailboxEntries.length > 0) {
     registerInstancedKnockables('mailbox', mailboxEntries, [
       { geo: pBox(0.09, 0.88, 0.09), mat: lib.woodTrim, localMatrix: mkLocalMat(0, 0.44, 0), castShadow: true },
-      { geo: pBox(0.46, 0.22, 0.28), mat: cMat(0x1d4ed8, 0.42, 0.35), localMatrix: mkLocalMat(0.04, 0.96, 0), castShadow: false },
-      { geo: pCyl(0.14, 0.14, 0.46, 10), mat: cMat(0x1d4ed8, 0.42, 0.35), localMatrix: mkLocalMat(0.04, 1.07, 0, 0, 0, Math.PI / 2) },
-      { geo: pBox(0.03, 0.18, 0.24), mat: cMat(0x1e40af, 0.4, 0.4), localMatrix: mkLocalMat(0.28, 0.96, 0) },
+      { geo: pBox(0.46, 0.22, 0.28), mat: cMat(0x1d4ed8, 0.42, 0.3), localMatrix: mkLocalMat(0.04, 0.96, 0), castShadow: false },
+      { geo: pCyl(0.14, 0.14, 0.46, 10), mat: cMat(0x1d4ed8, 0.42, 0.3), localMatrix: mkLocalMat(0.04, 1.07, 0, 0, 0, Math.PI / 2) },
+      { geo: pBox(0.03, 0.18, 0.24), mat: cMat(0x1e40af, 0.4, 0.3), localMatrix: mkLocalMat(0.28, 0.96, 0) },
       { geo: pBox(0.03, 0.18, 0.06), mat: cMat(0xdc2626, 0.45), localMatrix: mkLocalMat(0.12, 1.15, 0.16) },
     ]);
   }
 
   if (trashBinEntries.length > 0) {
     registerInstancedKnockables('trash_bin', trashBinEntries, [
-      { geo: pCyl(0.24, 0.2, 0.62, 10), mat: cMat(0x3f4854, 0.62, 0.42), localMatrix: mkLocalMat(0, 0.31, 0), castShadow: true },
+      { geo: pCyl(0.24, 0.2, 0.62, 10), mat: cMat(0x3f4854, 0.62, 0.32), localMatrix: mkLocalMat(0, 0.31, 0), castShadow: true },
       { geo: pCyl(0.25, 0.25, 0.06, 10), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.63, 0) },
-      { geo: pSphere(0.22, 10, 6, Math.PI * 2, Math.PI * 0.5), mat: cMat(0x4b5563, 0.58, 0.42), localMatrix: mkLocalMat(0, 0.65, 0) },
+      { geo: pSphere(0.22, 10, 6, Math.PI * 2, Math.PI * 0.5), mat: cMat(0x4b5563, 0.58, 0.32), localMatrix: mkLocalMat(0, 0.65, 0) },
     ]);
   }
 
   if (bollardEntries.length > 0) {
     registerInstancedKnockables('bollard', bollardEntries, [
       { geo: pCyl(0.09, 0.11, 0.68, 10), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.34, 0), castShadow: true },
-      { geo: pCyl(0.095, 0.095, 0.08, 10), mat: cMat(0xfacc15, 0.35), localMatrix: mkLocalMat(0, 0.56, 0) },
+      { geo: pCyl(0.095, 0.095, 0.08, 10), mat: cMat(0xfacc15, 0.4), localMatrix: mkLocalMat(0, 0.56, 0) },
       { geo: pSphere(0.09, 10, 6), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.68, 0) },
     ]);
   }
 
   const emitTrafficSigns = (entries: typeof trafficSignStopEntries, isStop: boolean) => {
     if (entries.length === 0) return;
-    const signMat = new THREE.MeshStandardMaterial({ map: lib.getTrafficSignTexture(isStop), transparent: true, alphaTest: 0.25, roughness: 0.35 });
+    const signMat = lib.getTrafficSignMaterial(isStop);
     registerInstancedKnockables('traffic_sign', entries, [
       { geo: pCyl(0.036, 0.045, 2.35, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 1.175, 0), castShadow: true },
       { geo: pPlane(0.66, 0.66), mat: signMat, localMatrix: mkLocalMat(0.04, 2.35, 0, 0, Math.PI / 2, 0), receiveShadow: false },
-      { geo: pPlane(0.66, 0.66), mat: cMat(0xdbe2ea, 0.4, 0.5), localMatrix: mkLocalMat(0.015, 2.35, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
+      { geo: pPlane(0.66, 0.66), mat: cMat(0xdbe2ea, 0.45, 0.3), localMatrix: mkLocalMat(0.015, 2.35, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
     ], { isStop, signMat });
   };
   emitTrafficSigns(trafficSignStopEntries, true);
@@ -887,13 +906,12 @@ export function buildChunkStreetscape3D(
   }
 
   if (busStopBases.length > 0) {
-    const busTex = lib.getBusStopSignTexture();
-    const signMat = new THREE.MeshStandardMaterial({ map: busTex, emissive: 0xffffff, emissiveMap: busTex, emissiveIntensity: 0.12, roughness: 0.35 });
+    const signMat = lib.getBusStopSignMaterial();
     emissiveSigns.push({ mat: signMat, dayIntensity: 0.12, nightIntensity: 1.18 });
-    const windMat = getBusStopGlassMat();
-    const roofBlue = cMat(0x1d4ed8, 0.38, 0.35);
+    const windMat = lib.busStopGlass;
+    const roofBlue = cMat(0x1d4ed8, 0.4, 0.3);
     const woodSlat = cMat(0x8a5630, 0.78);
-    emitInstancedParts(group, busStopBases, [
+    appendRigidPropsToBatcher(rigidPropBatcher, busStopBases, [
       { geo: pBox(1.18, 0.06, 1.98), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.03, 0) },
       { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(-0.48, 1.18, -0.84), castShadow: true },
       { geo: pBox(0.08, 2.34, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(-0.48, 1.18, 0.84), castShadow: true },
@@ -913,27 +931,25 @@ export function buildChunkStreetscape3D(
   }
 
   if (atmBases.length > 0) {
-    const scrTex = lib.getAtmScreenTexture();
-    const scrMat = new THREE.MeshStandardMaterial({ map: scrTex, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 0.14, roughness: 0.18 });
+    const scrMat = lib.getAtmScreenMaterial();
     emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.24 });
-    emitInstancedParts(group, atmBases, [
-      { geo: pBox(0.62, 1.82, 0.92), mat: cMat(0x1e3a5f, 0.42, 0.38), localMatrix: mkLocalMat(0, 0.91, 0), castShadow: true },
+    appendRigidPropsToBatcher(rigidPropBatcher, atmBases, [
+      { geo: pBox(0.62, 1.82, 0.92), mat: cMat(0x1e3a5f, 0.42, 0.32), localMatrix: mkLocalMat(0, 0.91, 0), castShadow: true },
       { geo: pBox(0.86, 0.12, 0.98), mat: lib.darkTrim, localMatrix: mkLocalMat(0.12, 1.8, 0) },
       { geo: pBox(0.06, 0.96, 0.78), mat: cMat(0x0f172a, 0.6, 0.3), localMatrix: mkLocalMat(0.32, 1.18, 0) },
       { geo: pPlane(0.5, 0.5), mat: scrMat, localMatrix: mkLocalMat(0.355, 1.32, -0.06, 0, Math.PI / 2, 0), receiveShadow: false },
       { geo: pBox(0.18, 0.04, 0.36), mat: lib.brushedMetal, localMatrix: mkLocalMat(0.39, 0.94, -0.06, 0, 0, -0.32) },
-      { geo: pBox(0.05, 0.08, 0.1), mat: cMat(0x22c55e, 0.35), localMatrix: mkLocalMat(0.34, 1.24, 0.28) },
+      { geo: pBox(0.05, 0.08, 0.1), mat: cMat(0x22c55e, 0.4), localMatrix: mkLocalMat(0.34, 1.24, 0.28) },
       { geo: pBox(0.04, 0.08, 0.34), mat: lib.ironDark, localMatrix: mkLocalMat(0.34, 0.78, -0.04) },
       { geo: pBox(0.04, 0.04, 0.1), mat: lib.ironDark, localMatrix: mkLocalMat(0.34, 1.06, 0.28) },
     ]);
   }
 
   if (vendingBases.length > 0) {
-    const vfTex = lib.getVendingFrontTexture();
-    const vfMat = new THREE.MeshStandardMaterial({ map: vfTex, emissive: 0xffffff, emissiveMap: vfTex, emissiveIntensity: 0.14, roughness: 0.16 });
+    const vfMat = lib.getVendingFrontMaterial();
     emissiveSigns.push({ mat: vfMat, dayIntensity: 0.14, nightIntensity: 1.26 });
-    emitInstancedParts(group, vendingBases, [
-      { geo: pBox(0.68, 1.88, 0.96), mat: cMat(0x991b1b, 0.38, 0.35), localMatrix: mkLocalMat(0, 0.94, 0), castShadow: true },
+    appendRigidPropsToBatcher(rigidPropBatcher, vendingBases, [
+      { geo: pBox(0.68, 1.88, 0.96), mat: cMat(0x991b1b, 0.4, 0.32), localMatrix: mkLocalMat(0, 0.94, 0), castShadow: true },
       { geo: pBox(0.72, 0.08, 1.0), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 1.9, 0) },
       { geo: pPlane(0.64, 1.18), mat: vfMat, localMatrix: mkLocalMat(0.345, 1.2, -0.09, 0, Math.PI / 2, 0), receiveShadow: false },
       { geo: pBox(0.04, 0.42, 0.16), mat: lib.ironDark, localMatrix: mkLocalMat(0.35, 1.2, 0.35) },
@@ -942,12 +958,11 @@ export function buildChunkStreetscape3D(
   }
 
   if (fuelPumpBases.length > 0) {
-    const scrTex = lib.getFuelPumpScreenTexture();
-    const scrMat = new THREE.MeshStandardMaterial({ map: scrTex, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 0.14, roughness: 0.2 });
+    const scrMat = lib.getFuelPumpScreenMaterial();
     emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.15 });
-    emitInstancedParts(group, fuelPumpBases, [
+    appendRigidPropsToBatcher(rigidPropBatcher, fuelPumpBases, [
       { geo: pBox(0.56, 0.14, 0.96), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.07, 0) },
-      { geo: pBox(0.46, 1.48, 0.78), mat: cMat(0xdc2626, 0.38, 0.25), localMatrix: mkLocalMat(0, 0.88, 0), castShadow: true },
+      { geo: pBox(0.46, 1.48, 0.78), mat: cMat(0xdc2626, 0.4, 0.25), localMatrix: mkLocalMat(0, 0.88, 0), castShadow: true },
       { geo: pBox(0.5, 0.26, 0.82), mat: lib.whiteTrim, localMatrix: mkLocalMat(0, 1.56, 0) },
       { geo: pPlane(0.56, 0.34), mat: scrMat, localMatrix: mkLocalMat(0.236, 1.2, 0, 0, Math.PI / 2, 0), receiveShadow: false },
       { geo: pPlane(0.56, 0.34), mat: scrMat, localMatrix: mkLocalMat(-0.236, 1.2, 0, 0, -Math.PI / 2, 0), receiveShadow: false },
@@ -957,14 +972,19 @@ export function buildChunkStreetscape3D(
   }
 
   if (trafficLightBases.length > 0) {
-    emitInstancedParts(group, trafficLightBases, [
+    appendRigidPropsToBatcher(rigidPropBatcher, trafficLightBases, [
       { geo: pCyl(0.06, 0.09, 3.85, 8), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 1.92, 0), castShadow: true },
       { geo: pBox(0.45, 0.08, 0.08), mat: lib.darkTrim, localMatrix: mkLocalMat(0.2, 3.65, 0) },
-      { geo: pBox(0.28, 0.88, 0.28), mat: cMat(0xd99b26, 0.45, 0.35), localMatrix: mkLocalMat(0.32, 3.55, 0), castShadow: true },
+      { geo: pBox(0.28, 0.88, 0.28), mat: cMat(0xd99b26, 0.45, 0.32), localMatrix: mkLocalMat(0.32, 3.55, 0), castShadow: true },
       { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.9, 0) },
       { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.63, 0) },
       { geo: pBox(0.16, 0.03, 0.18), mat: lib.ironDark, localMatrix: mkLocalMat(0.5, 3.36, 0) },
     ]);
+  }
+
+  // Flush chunk-level rigid urban props into 1 mesh per shared material bucket
+  for (const fl of rigidPropBatcher.flush()) {
+    group.add(fl.mesh);
   }
 
   return {
@@ -1183,6 +1203,7 @@ export function syncBrokenProps3D(
                 picketMat?: THREE.Material;
                 woodMat?: THREE.Material;
                 signMat?: THREE.Material;
+                bodyMat?: THREE.Material;
               }
             | undefined;
           if (instInfo) {
@@ -1212,7 +1233,7 @@ export function syncBrokenProps3D(
                 for (const ry of [0.3, 0.78]) addM(knocked, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), instInfo.woodMat, 0, ry, 0);
                 for (let pi = -3; pi <= 3; pi += 1) addM(knocked, pBox(0.14, 0.98, 0.04), instInfo.picketMat, pi * 0.24, 0.52, 0.04);
               } else if (kKind === 'fire_hydrant') {
-                addM(knocked, pCyl(0.13, 0.15, 0.58, 8), pickMat(instInfo.meshes[1], 0xc82333), 0, 0.3, 0);
+                addM(knocked, pCyl(0.13, 0.15, 0.58, 8), instInfo.bodyMat ?? pickMat(instInfo.meshes[1], 0xc82333), 0, 0.3, 0);
               } else if (kKind === 'mailbox' || kKind === 'trash_bin' || kKind === 'bollard') {
                 addM(knocked, pCyl(0.12, 0.14, 0.65, 8), pickMat(instInfo.meshes[0], 0x3f4854), 0, 0.32, 0);
               } else if (kKind === 'traffic_sign') {
@@ -1456,7 +1477,7 @@ function buildPropMesh(
       for (const [px, pz] of [[-0.48, -0.84], [-0.48, 0.84], [0.48, -0.84], [0.48, 0.84]] as const) {
         addB(0.08, 2.34, 0.08, lib.darkTrim, px, 1.18, pz, true);
       }
-      const windMat = getBusStopGlassMat();
+      const windMat = lib.busStopGlass;
       addB(0.04, 1.88, 1.64, windMat, -0.48, 1.14, 0);
       addB(0.92, 1.88, 0.04, windMat, 0, 1.14, -0.84);
       addB(0.92, 1.88, 0.04, windMat, 0, 1.14, 0.84);
@@ -1468,14 +1489,7 @@ function buildPropMesh(
       for (const flushed of batch.flush()) {
         g.add(flushed.mesh);
       }
-      const busTex = lib.getBusStopSignTexture();
-      const signMat = new THREE.MeshStandardMaterial({
-        map: busTex,
-        emissive: 0xffffff,
-        emissiveMap: busTex,
-        emissiveIntensity: 0.12,
-        roughness: 0.35,
-      });
+      const signMat = lib.getBusStopSignMaterial();
       emissiveSigns.push({ mat: signMat, dayIntensity: 0.12, nightIntensity: 1.18 });
       const sFront = new THREE.Mesh(pPlane(0.88, 0.3), signMat);
       sFront.position.set(0.575, 2.58, 0);

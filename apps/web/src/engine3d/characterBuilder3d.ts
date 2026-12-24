@@ -44,6 +44,8 @@ export interface CharacterRig3D {
   shadowDisc: THREE.Mesh;
   appearanceKey: string;
   lod: CharacterLod;
+  lod1Group: THREE.Group;
+  lod2Group: THREE.Group;
   detailMeshes: THREE.Object3D[];
   detailShadowMeshes: THREE.Object3D[];
   phaseSeed: number;
@@ -278,10 +280,14 @@ export function createCharacterRig3D(
   bodyPivot.scale.set(hScale, hScale, hScale);
   root.add(bodyPivot);
 
+  const lod1Group = new THREE.Group();
+  lod1Group.name = 'CharacterLOD1';
+  bodyPivot.add(lod1Group);
+
   // Pelvis at hip height (0.90m)
   const pelvis = new THREE.Group();
   pelvis.position.set(0, RIG_DIMS.pelvisY, 0);
-  bodyPivot.add(pelvis);
+  lod1Group.add(pelvis);
 
   const pelvisMesh = new THREE.Mesh(assets.getPelvisGeo(build, lod), pantsMat);
   pelvisMesh.castShadow = true;
@@ -446,6 +452,50 @@ export function createCharacterRig3D(
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
+  // True low-poly LOD2 proxy (3 draw calls: skin, vertex-colored clothing, hair; ~550 tris!)
+  const lod2Group = new THREE.Group();
+  lod2Group.name = 'CharacterLOD2';
+  const lod2SkinMesh = new THREE.Mesh(assets.getLod2SkinGeo(build), skinMat);
+  lod2SkinMesh.receiveShadow = true;
+  lod2Group.add(lod2SkinMesh);
+
+  const clothTemplate = assets.getLod2ClothingGeo(build, hasDistinctJacket);
+  const clothGeo = new THREE.BufferGeometry();
+  clothGeo.setAttribute('position', (clothTemplate.getAttribute('position') as THREE.BufferAttribute).clone());
+  clothGeo.setAttribute('normal', (clothTemplate.getAttribute('normal') as THREE.BufferAttribute).clone());
+  clothGeo.setAttribute('uv', (clothTemplate.getAttribute('uv') as THREE.BufferAttribute).clone());
+  const slots = clothTemplate.userData.lodSlots as Float32Array;
+  const colArr = new Float32Array(slots.length * 3);
+  const upperCol = new THREE.Color(hasDistinctJacket ? appearance.jacketHex : appearance.shirtHex);
+  const pantsCol = new THREE.Color(appearance.pantsHex);
+  const shoeCol = new THREE.Color(appearance.shoeHex);
+  for (let i = 0; i < slots.length; i += 1) {
+    const c = slots[i] === 0 ? upperCol : slots[i] === 1 ? pantsCol : shoeCol;
+    colArr[i * 3] = c.r;
+    colArr[i * 3 + 1] = c.g;
+    colArr[i * 3 + 2] = c.b;
+  }
+  clothGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  clothGeo.computeBoundingSphere();
+  const lod2ClothMesh = new THREE.Mesh(clothGeo, assets.lod2BodyMat);
+  lod2ClothMesh.receiveShadow = true;
+  lod2Group.add(lod2ClothMesh);
+
+  const lod2HairGeo = assets.getHairGeo(appearance.hairStyle, build, 2);
+  if (lod2HairGeo) {
+    const hairMat2 = assets.getHairMat(appearance.hairHex, appearance.hairStyle === 'buzz');
+    const lod2HairMesh = new THREE.Mesh(lod2HairGeo, hairMat2);
+    lod2HairMesh.position.set(
+      RIG_DIMS.headOffsetX,
+      RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.headOffsetY,
+      0,
+    );
+    lod2Group.add(lod2HairMesh);
+  }
+  lod1Group.visible = lod === 1;
+  lod2Group.visible = lod === 2;
+  bodyPivot.add(lod2Group);
+
   const appearanceKey = getAppearanceKey(appearance);
 
   return {
@@ -473,6 +523,8 @@ export function createCharacterRig3D(
     shadowDisc,
     appearanceKey,
     lod,
+    lod1Group,
+    lod2Group,
     detailMeshes,
     detailShadowMeshes,
     phaseSeed: hashKeyToSeed(appearanceKey),
@@ -483,12 +535,14 @@ export function createCharacterRig3D(
 
 /**
  * Switches character rig detail level IN-PLACE (zero dispose/recreate thrashing mid-frame!).
- * Toggles fine facial/accessory sub-meshes and hand shadow casters cleanly.
+ * Swaps articulated LOD1 rig with the 3-draw-call ~550-tri LOD2 silhouette proxy.
  */
 export function setCharacterRigLod(rig: CharacterRig3D, targetLod: CharacterLod): void {
   if (rig.lod === targetLod) return;
   rig.lod = targetLod;
   const highDetail = targetLod === 1;
+  rig.lod1Group.visible = highDetail;
+  rig.lod2Group.visible = !highDetail;
   for (let i = 0; i < rig.detailMeshes.length; i += 1) {
     rig.detailMeshes[i]!.visible = highDetail;
   }
@@ -519,6 +573,19 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   const limp = Math.max(0, Math.min(1, pose.limpFactor ?? 0));
   const hScale = rig.bodyPivot.scale.y || 1;
   const assets = (rig.root.userData.assetsRef as CharacterAssetLibrary3D | undefined) ?? rig.ownedAssets;
+
+  // Lightweight LOD2 proxy animation (keeps distant NPCs lively at ~550 tris / 3 calls)
+  if (rig.lod === 2 && pose.posture === 'standing') {
+    rig.lod1Group.visible = false;
+    rig.lod2Group.visible = true;
+    rig.bodyPivot.rotation.set(0, 0, 0);
+    rig.bodyPivot.position.set(0, 0, 0);
+    rig.lod2Group.position.set(0, Math.abs(Math.sin(phase)) * 0.03 * amp, 0);
+    rig.lod2Group.rotation.set(0, Math.sin(phase) * 0.08 * amp, -pose.bodyLean * 0.14);
+    return;
+  }
+  rig.lod1Group.visible = true;
+  rig.lod2Group.visible = false;
 
   // Periodic natural eyelid blink (150ms blink every 3.4..5.2s per rig; skipped in far LOD2)
   if (rig.lod === 1) {

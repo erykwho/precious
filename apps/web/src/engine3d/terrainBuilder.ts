@@ -400,6 +400,22 @@ export function buildChunkTerrain3D(
     }
   }
 
+  const cornerLeg = TILE_WORLD_SIZE * 0.5; // 1.0m matched convex/concave leg forms seamless 45-deg curb lines
+  const curbMiterShift = curbLipW * (Math.SQRT2 - 1);
+  const swUv = getWorldUvScale('sidewalk');
+  const getRoadConcaveCorner = (rtx: number, rty: number): 'nw' | 'ne' | 'sw' | 'se' | null => {
+    if (sampleRawWorld(rtx, rty) !== 'road') return null;
+    const sN = sampleRawWorld(rtx, rty - 1) === 'sidewalk';
+    const sS = sampleRawWorld(rtx, rty + 1) === 'sidewalk';
+    const sW = sampleRawWorld(rtx - 1, rty) === 'sidewalk';
+    const sE = sampleRawWorld(rtx + 1, rty) === 'sidewalk';
+    if (sN && sW && !sS && !sE && sampleRawWorld(rtx - 1, rty - 1) === 'sidewalk') return 'nw';
+    if (sN && sE && !sS && !sW && sampleRawWorld(rtx + 1, rty - 1) === 'sidewalk') return 'ne';
+    if (sS && sW && !sN && !sE && sampleRawWorld(rtx - 1, rty + 1) === 'sidewalk') return 'sw';
+    if (sS && sE && !sN && !sW && sampleRawWorld(rtx + 1, rty + 1) === 'sidewalk') return 'se';
+    return null;
+  };
+
   for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
     for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
       const idx = ly * CHUNK_SIZE + lx;
@@ -458,71 +474,72 @@ export function buildChunkTerrain3D(
       }
 
       if (chamferCorner) {
-        const c = TILE_WORLD_SIZE * 0.7; // 1.4m chamfer preserves tile center inside sidewalk
+        const c = cornerLeg;
         const roadBuilder = getBuilder('road');
         const roadY = 0.008;
-        const inOffset = curbLipW * Math.SQRT1_2;
+        const dOff = curbLipW + curbMiterShift;
         if (chamferCorner === 'nw') {
-          b.addTopPolygon([[x0 + c, z0], [x0, z0 + c], [x0, z1], [x1, z1], [x1, z0]], topY, uvScale);
+          b.addTopPolygon([[x0 + c, z0], [x0, z0 + c], [x0, z1], [x1, z1], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x0, z0, x0, z0 + c, x0 + c, z0, roadY, uvScale);
-          curbBuilder.addSideWall(x0 + c, z0, x0, z0 + c, roadY, topY, -Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+          curbBuilder.addSideWall(x0 + c, z0, x0, z0 + c, roadY, topY, -Math.SQRT1_2, -Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x0 + c, z0,
             x0, z0 + c,
-            x0 + inOffset, z0 + c + inOffset,
-            x0 + c + inOffset, z0 + inOffset,
-            curbCapY, uvScale,
+            x0 + curbLipW, z0 + c + curbMiterShift,
+            x0 + c + curbMiterShift, z0 + curbLipW,
+            curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x1, z0, x0 + c, z0, roadY, topY, 0, -1, uvScale);
-          curbBuilder.addTopRect(x0 + c, x1, z0, z0 + curbLipW, curbCapY, uvScale);
-          curbBuilder.addSideWall(x0, z0 + c, x0, z1, roadY, topY, -1, 0, uvScale);
-          curbBuilder.addTopRect(x0, x0 + curbLipW, z0 + c, z1, curbCapY, uvScale);
+          curbBuilder.addSideWall(x1, z0, x0 + c, z0, roadY, topY, 0, -1, swUv);
+          curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z0, z0 + curbLipW, curbCapY, swUv);
+          curbBuilder.addSideWall(x0, z0 + c, x0, z1, roadY, topY, -1, 0, swUv);
+          curbBuilder.addTopRect(x0, x0 + curbLipW, z0 + c + curbMiterShift, z1, curbCapY, swUv);
         } else if (chamferCorner === 'ne') {
-          b.addTopPolygon([[x0, z0], [x0, z1], [x1, z1], [x1, z0 + c], [x1 - c, z0]], topY, uvScale);
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1, z1], [x1, z0 + c], [x1 - c, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x1, z0, x1 - c, z0, x1, z0 + c, roadY, uvScale);
-          curbBuilder.addSideWall(x1, z0 + c, x1 - c, z0, roadY, topY, Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+          curbBuilder.addSideWall(x1, z0 + c, x1 - c, z0, roadY, topY, Math.SQRT1_2, -Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x1 - c, z0,
-            x1 - c - inOffset, z0 + inOffset,
-            x1 - inOffset, z0 + c + inOffset,
+            x1 - c - curbMiterShift, z0 + curbLipW,
+            x1 - curbLipW, z0 + c + curbMiterShift,
             x1, z0 + c,
-            curbCapY, uvScale,
+            curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x1 - c, z0, x0, z0, roadY, topY, 0, -1, uvScale);
-          curbBuilder.addTopRect(x0, x1 - c, z0, z0 + curbLipW, curbCapY, uvScale);
-          curbBuilder.addSideWall(x1, z1, x1, z0 + c, roadY, topY, 1, 0, uvScale);
-          curbBuilder.addTopRect(x1 - curbLipW, x1, z0 + c, z1, curbCapY, uvScale);
+          curbBuilder.addSideWall(x1 - c, z0, x0, z0, roadY, topY, 0, -1, swUv);
+          curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z0, z0 + curbLipW, curbCapY, swUv);
+          curbBuilder.addSideWall(x1, z1, x1, z0 + c, roadY, topY, 1, 0, swUv);
+          curbBuilder.addTopRect(x1 - curbLipW, x1, z0 + c + curbMiterShift, z1, curbCapY, swUv);
         } else if (chamferCorner === 'sw') {
-          b.addTopPolygon([[x0, z0], [x0, z1 - c], [x0 + c, z1], [x1, z1], [x1, z0]], topY, uvScale);
+          b.addTopPolygon([[x0, z0], [x0, z1 - c], [x0 + c, z1], [x1, z1], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x0, z1, x0 + c, z1, x0, z1 - c, roadY, uvScale);
-          curbBuilder.addSideWall(x0, z1 - c, x0 + c, z1, roadY, topY, -Math.SQRT1_2, Math.SQRT1_2, uvScale);
+          curbBuilder.addSideWall(x0, z1 - c, x0 + c, z1, roadY, topY, -Math.SQRT1_2, Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x0, z1 - c,
             x0 + c, z1,
-            x0 + c + inOffset, z1 - inOffset,
-            x0 + inOffset, z1 - c - inOffset,
-            curbCapY, uvScale,
+            x0 + c + curbMiterShift, z1 - curbLipW,
+            x0 + curbLipW, z1 - c - curbMiterShift,
+            curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x0 + c, z1, x1, z1, roadY, topY, 0, 1, uvScale);
-          curbBuilder.addTopRect(x0 + c, x1, z1 - curbLipW, z1, curbCapY, uvScale);
-          curbBuilder.addSideWall(x0, z0, x0, z1 - c, roadY, topY, -1, 0, uvScale);
-          curbBuilder.addTopRect(x0, x0 + curbLipW, z0, z1 - c, curbCapY, uvScale);
+          curbBuilder.addSideWall(x0 + c, z1, x1, z1, roadY, topY, 0, 1, swUv);
+          curbBuilder.addTopRect(x0 + c + curbMiterShift, x1, z1 - curbLipW, z1, curbCapY, swUv);
+          curbBuilder.addSideWall(x0, z0, x0, z1 - c, roadY, topY, -1, 0, swUv);
+          curbBuilder.addTopRect(x0, x0 + curbLipW, z0, z1 - c - curbMiterShift, curbCapY, swUv);
         } else {
-          b.addTopPolygon([[x0, z0], [x0, z1], [x1 - c, z1], [x1, z1 - c], [x1, z0]], topY, uvScale);
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1 - c, z1], [x1, z1 - c], [x1, z0]], topY, swUv);
           roadBuilder.addTopTriangle(x1, z1, x1, z1 - c, x1 - c, z1, roadY, uvScale);
-          curbBuilder.addSideWall(x1 - c, z1, x1, z1 - c, roadY, topY, Math.SQRT1_2, Math.SQRT1_2, uvScale);
+          curbBuilder.addSideWall(x1 - c, z1, x1, z1 - c, roadY, topY, Math.SQRT1_2, Math.SQRT1_2, swUv);
           curbBuilder.addTopQuadPts(
             x1 - c, z1,
             x1, z1 - c,
-            x1 - inOffset, z1 - c - inOffset,
-            x1 - c - inOffset, z1 - inOffset,
-            curbCapY, uvScale,
+            x1 - curbLipW, z1 - c - curbMiterShift,
+            x1 - c - curbMiterShift, z1 - curbLipW,
+            curbCapY, swUv,
           );
-          curbBuilder.addSideWall(x0, z1, x1 - c, z1, roadY, topY, 0, 1, uvScale);
-          curbBuilder.addTopRect(x0, x1 - c, z1 - curbLipW, z1, curbCapY, uvScale);
-          curbBuilder.addSideWall(x1, z1 - c, x1, z0, roadY, topY, 1, 0, uvScale);
-          curbBuilder.addTopRect(x1 - curbLipW, x1, z0, z1 - c, curbCapY, uvScale);
+          curbBuilder.addSideWall(x0, z1, x1 - c, z1, roadY, topY, 0, 1, swUv);
+          curbBuilder.addTopRect(x0, x1 - c - curbMiterShift, z1 - curbLipW, z1, curbCapY, swUv);
+          curbBuilder.addSideWall(x1, z1 - c, x1, z0, roadY, topY, 1, 0, swUv);
+          curbBuilder.addTopRect(x1 - curbLipW, x1, z0, z1 - c - curbMiterShift, curbCapY, swUv);
         }
+        void dOff;
         // Still emit vertical side lips on the two non-road edges if they drop down
         const remainingEdges: Array<{
           dx: number;
@@ -566,69 +583,51 @@ export function buildChunkTerrain3D(
       // Emit concave diagonal corner fillets on road tiles bordering 2 perpendicular sidewalks
       // (eliminates inner 1-tile stairsteps at diagonal street junctions without encroaching on lane centerlines)
       if (kind === 'road') {
-        const nbRaw = (dx: number, dy: number): TileKind => {
-          const nlx = lx + dx;
-          const nly = ly + dy;
-          if (nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE) {
-            return rawKinds[nly * CHUNK_SIZE + nlx]!;
-          }
-          return sampleRawWorld(tx + dx, ty + dy);
-        };
-        const sN = nbRaw(0, -1) === 'sidewalk';
-        const sS = nbRaw(0, 1) === 'sidewalk';
-        const sW = nbRaw(-1, 0) === 'sidewalk';
-        const sE = nbRaw(1, 0) === 'sidewalk';
-        let concaveCorner: 'nw' | 'ne' | 'sw' | 'se' | null = null;
-        if (sN && sW && !sS && !sE && nbRaw(-1, -1) === 'sidewalk') concaveCorner = 'nw';
-        else if (sN && sE && !sS && !sW && nbRaw(1, -1) === 'sidewalk') concaveCorner = 'ne';
-        else if (sS && sW && !sN && !sE && nbRaw(-1, 1) === 'sidewalk') concaveCorner = 'sw';
-        else if (sS && sE && !sN && !sW && nbRaw(1, 1) === 'sidewalk') concaveCorner = 'se';
-
+        const concaveCorner = getRoadConcaveCorner(tx, ty);
         if (concaveCorner) {
-          const f = TILE_WORLD_SIZE * 0.45; // 0.9m leg fillet tucked cleanly into inner corner
+          const f = cornerLeg;
           const dOff = Math.min(f - 0.02, curbLipW * Math.SQRT2);
           const swY = TILE_TOP_Y.sidewalk ?? 0.14;
           const swBuilder = getBuilder('sidewalk');
-          const swUv = getWorldUvScale('sidewalk');
           if (concaveCorner === 'nw') {
             swBuilder.addTopTriangle(x0, z0, x0, z0 + f, x0 + f, z0, swY, swUv);
-            curbBuilder.addSideWall(x0, z0 + f, x0 + f, z0, topY, swY, Math.SQRT1_2, Math.SQRT1_2, uvScale);
+            curbBuilder.addSideWall(x0, z0 + f, x0 + f, z0, topY, swY, Math.SQRT1_2, Math.SQRT1_2, swUv);
             curbBuilder.addTopQuadPts(
               x0, z0 + f,
               x0 + f, z0,
               x0 + f - dOff, z0,
               x0, z0 + f - dOff,
-              curbCapY, uvScale,
+              curbCapY, swUv,
             );
           } else if (concaveCorner === 'ne') {
             swBuilder.addTopTriangle(x1, z0, x1 - f, z0, x1, z0 + f, swY, swUv);
-            curbBuilder.addSideWall(x1 - f, z0, x1, z0 + f, topY, swY, -Math.SQRT1_2, Math.SQRT1_2, uvScale);
+            curbBuilder.addSideWall(x1 - f, z0, x1, z0 + f, topY, swY, -Math.SQRT1_2, Math.SQRT1_2, swUv);
             curbBuilder.addTopQuadPts(
               x1 - f, z0,
               x1, z0 + f,
               x1, z0 + f - dOff,
               x1 - f + dOff, z0,
-              curbCapY, uvScale,
+              curbCapY, swUv,
             );
           } else if (concaveCorner === 'sw') {
             swBuilder.addTopTriangle(x0, z1, x0 + f, z1, x0, z1 - f, swY, swUv);
-            curbBuilder.addSideWall(x0 + f, z1, x0, z1 - f, topY, swY, Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+            curbBuilder.addSideWall(x0 + f, z1, x0, z1 - f, topY, swY, Math.SQRT1_2, -Math.SQRT1_2, swUv);
             curbBuilder.addTopQuadPts(
               x0 + f, z1,
               x0, z1 - f,
               x0, z1 - f + dOff,
               x0 + f - dOff, z1,
-              curbCapY, uvScale,
+              curbCapY, swUv,
             );
           } else {
             swBuilder.addTopTriangle(x1, z1, x1, z1 - f, x1 - f, z1, swY, swUv);
-            curbBuilder.addSideWall(x1, z1 - f, x1 - f, z1, topY, swY, -Math.SQRT1_2, -Math.SQRT1_2, uvScale);
+            curbBuilder.addSideWall(x1, z1 - f, x1 - f, z1, topY, swY, -Math.SQRT1_2, -Math.SQRT1_2, swUv);
             curbBuilder.addTopQuadPts(
               x1, z1 - f,
               x1 - f, z1,
               x1 - f + dOff, z1,
               x1, z1 - f + dOff,
-              curbCapY, uvScale,
+              curbCapY, swUv,
             );
           }
         }
@@ -680,30 +679,85 @@ export function buildChunkTerrain3D(
               continue;
             }
             if (kind === 'sidewalk' && neighborRaw === 'road') {
-              curbBuilder.addSideWall(
-                nb.x0,
-                nb.z0,
-                nb.x1,
-                nb.z1,
-                Math.max(-0.08, neighborY),
-                topY,
-                nb.nx,
-                nb.nz,
-                uvScale,
-              );
+              const rc = getRoadConcaveCorner(tx + nb.dx, ty + nb.dy);
+              let sx0 = nb.x0;
+              let sz0 = nb.z0;
+              let sx1 = nb.x1;
+              let sz1 = nb.z1;
               let cx0 = nb.cap[0];
               let cx1 = nb.cap[1];
               let cz0 = nb.cap[2];
               let cz1 = nb.cap[3];
-              if (nb.dy !== 0) {
-                if (sampleRawWorld(tx - 1, ty) === 'road') cx0 += curbLipW;
-                if (sampleRawWorld(tx + 1, ty) === 'road') cx1 -= curbLipW;
-              } else if (nb.dx !== 0) {
-                if (sampleRawWorld(tx, ty - 1) === 'road') cz0 += curbLipW;
-                if (sampleRawWorld(tx, ty + 1) === 'road') cz1 -= curbLipW;
+              let trimmedStart = false;
+              let trimmedEnd = false;
+              if (nb.dy === -1) {
+                if (rc === 'sw') {
+                  sx1 += cornerLeg;
+                  cx0 += cornerLeg;
+                  trimmedStart = true;
+                }
+                if (rc === 'se') {
+                  sx0 -= cornerLeg;
+                  cx1 -= cornerLeg;
+                  trimmedEnd = true;
+                }
+                if (!trimmedStart && sampleRawWorld(tx - 1, ty) === 'road') cx0 += curbLipW;
+                if (!trimmedEnd && sampleRawWorld(tx + 1, ty) === 'road') cx1 -= curbLipW;
+              } else if (nb.dy === 1) {
+                if (rc === 'nw') {
+                  sx0 += cornerLeg;
+                  cx0 += cornerLeg;
+                  trimmedStart = true;
+                }
+                if (rc === 'ne') {
+                  sx1 -= cornerLeg;
+                  cx1 -= cornerLeg;
+                  trimmedEnd = true;
+                }
+                if (!trimmedStart && sampleRawWorld(tx - 1, ty) === 'road') cx0 += curbLipW;
+                if (!trimmedEnd && sampleRawWorld(tx + 1, ty) === 'road') cx1 -= curbLipW;
+              } else if (nb.dx === -1) {
+                if (rc === 'ne') {
+                  sz0 += cornerLeg;
+                  cz0 += cornerLeg;
+                  trimmedStart = true;
+                }
+                if (rc === 'se') {
+                  sz1 -= cornerLeg;
+                  cz1 -= cornerLeg;
+                  trimmedEnd = true;
+                }
+                if (!trimmedStart && sampleRawWorld(tx, ty - 1) === 'road') cz0 += curbLipW;
+                if (!trimmedEnd && sampleRawWorld(tx, ty + 1) === 'road') cz1 -= curbLipW;
+              } else if (nb.dx === 1) {
+                if (rc === 'nw') {
+                  sz1 += cornerLeg;
+                  cz0 += cornerLeg;
+                  trimmedStart = true;
+                }
+                if (rc === 'sw') {
+                  sz0 -= cornerLeg;
+                  cz1 -= cornerLeg;
+                  trimmedEnd = true;
+                }
+                if (!trimmedStart && sampleRawWorld(tx, ty - 1) === 'road') cz0 += curbLipW;
+                if (!trimmedEnd && sampleRawWorld(tx, ty + 1) === 'road') cz1 -= curbLipW;
+              }
+              if (Math.hypot(sx1 - sx0, sz1 - sz0) > 0.02) {
+                curbBuilder.addSideWall(
+                  sx0,
+                  sz0,
+                  sx1,
+                  sz1,
+                  Math.max(-0.08, neighborY),
+                  topY,
+                  nb.nx,
+                  nb.nz,
+                  swUv,
+                );
               }
               if (cx1 > cx0 && cz1 > cz0) {
-                curbBuilder.addTopRect(cx0, cx1, cz0, cz1, curbCapY, uvScale);
+                curbBuilder.addTopRect(cx0, cx1, cz0, cz1, curbCapY, swUv);
               }
             } else {
               b.addSideWall(
@@ -861,7 +915,7 @@ function buildMountainRidgeRing(params: {
     midColor,
     peakColor,
     seed,
-    segments = 96,
+    segments = 64,
     name,
     bayMask,
     collectFoothillTrees,

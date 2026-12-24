@@ -132,7 +132,7 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
     const mobile = computeMenuShowcasePose(0, 390 / 844);
     expect(desktop.pitch).toBeLessThanOrEqual(0.1);
     expect(mobile.pitch).toBeLessThanOrEqual(0.12);
-    expect(desktop.target.y).toBeGreaterThanOrEqual(2.5);
+    expect(desktop.target.y).toBeGreaterThanOrEqual(2.2);
     expect(mobile.target.y).toBeLessThanOrEqual(1.0);
   });
 

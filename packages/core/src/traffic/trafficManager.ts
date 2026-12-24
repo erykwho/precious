@@ -1201,7 +1201,7 @@ export class TrafficManager {
           if (bypass !== null) {
             desiredBypassOffset = bypass;
             targetSpeed = Math.min(targetSpeed, 3.6);
-            if (Math.abs(v.bypassOffset - bypass) > 0.55 && forward < standoff + 0.85) {
+            if (Math.abs(v.bypassOffset - bypass) > 0.25 && forward < standoff + 0.85) {
               const gap = forward - standoff;
               if (gap <= 0) {
                 mustStopDist = 0;

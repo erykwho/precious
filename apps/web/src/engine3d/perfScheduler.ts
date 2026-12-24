@@ -31,6 +31,14 @@ export interface MaxFrameDebugInfo {
   phases: PerfPhaseTimingMs;
 }
 
+export interface SceneBreakdownEntry {
+  category: string;
+  calls: number;
+  tris: number;
+  instMeshes: number;
+  uniqueMats: number;
+}
+
 export interface PerfDebugInfo {
   calls: number;
   mainCalls: number;
@@ -43,6 +51,7 @@ export interface PerfDebugInfo {
   shadowUpdated: boolean;
   geometries: number;
   textures: number;
+  programCount?: number;
   shadowUpdatesPerSec: number;
   renderPassesPerFrame: number;
   mirrorUpdatesPerSec: number;
@@ -60,6 +69,7 @@ export interface PerfDebugInfo {
   phases: PerfPhaseTimingMs;
   frameMs: FrameMsStats;
   rendererMode: string;
+  breakdown?: SceneBreakdownEntry[];
 }
 
 export const MAX_CACHED_CHUNKS = 40;

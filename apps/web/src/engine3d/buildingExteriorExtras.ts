@@ -1138,15 +1138,15 @@ export function appendWindowFrameAndFlowerBox(params: {
 
     const leafPal = [0x3d6938, 0x4a7842, 0x34592e];
     const petalPal = [0xf5efe2, 0xc6b6d8, 0xe2927d, 0xc86b51];
-    for (let fi = 0; fi < 6; fi += 1) {
+    for (let fi = 0; fi < 3; fi += 1) {
       const h = Math.abs(Math.imul(tx * 17 + ty * 31 + fi * 13, 2654435761)) % 100;
-      const fx = -winW * 0.34 + (fi / 5) * winW * 0.68 + ((h % 9) - 4) * 0.012;
-      const fz = boxZ + (((h >> 2) % 7) - 3) * 0.014;
-      const foliageGeo = new THREE.DodecahedronGeometry(0.068 + (h % 5) * 0.008, 0);
+      const fx = -winW * 0.28 + (fi / 2) * winW * 0.56 + ((h % 7) - 3) * 0.012;
+      const fz = boxZ + (((h >> 2) % 5) - 2) * 0.014;
+      const foliageGeo = new THREE.IcosahedronGeometry(0.088 + (h % 4) * 0.009, 0);
       tmpPos.set(fx, -winH * 0.5 + 0.025 + (h % 3) * 0.01, fz);
       tmpEuler.set(h * 0.07, h * 0.13, h * 0.05, 'XYZ');
       tmpQuat.setFromEuler(tmpEuler);
-      tmpScale.set(1.25, 0.82, 0.95);
+      tmpScale.set(1.38, 0.82, 0.96);
       matLocal.compose(tmpPos, tmpQuat, tmpScale);
       matCombined.multiplyMatrices(matParent, matLocal);
       rootBatcher.appendGeometry({
@@ -1159,31 +1159,28 @@ export function appendWindowFrameAndFlowerBox(params: {
         disposeSource: true,
       });
 
-      if (fi % 2 === 0 || h % 3 === 0) {
-        const pColor = petalPal[(tx + fi + (h % 4)) % petalPal.length]!;
-        const blossomMat = lib.getColorMaterial(pColor, 0.78);
-        for (let bp = 0; bp < 2; bp += 1) {
-          const budGeo = new THREE.SphereGeometry(0.028 + bp * 0.005, 5, 4);
-          tmpPos.set(
-            fx + (bp === 0 ? -0.028 : 0.026),
-            -winH * 0.5 + 0.068 + bp * 0.014,
-            fz + (bp === 0 ? 0.02 : -0.018),
-          );
-          tmpQuat.identity();
-          tmpScale.set(1, 1, 1);
-          matLocal.compose(tmpPos, tmpQuat, tmpScale);
-          matCombined.multiplyMatrices(matParent, matLocal);
-          rootBatcher.appendGeometry({
-            geometry: budGeo,
-            material: blossomMat,
-            matrix: matCombined,
-            cutaway: isExteriorSouthOrEast,
-            castShadow: false,
-            receiveShadow: false,
-            disposeSource: true,
-          });
-        }
-      }
+      const pColor = petalPal[(tx + fi + (h % 4)) % petalPal.length]!;
+      const blossomMat = lib.getColorMaterial(pColor, 0.78);
+      const budGeo = new THREE.TetrahedronGeometry(0.038, 0);
+      tmpPos.set(
+        fx + (fi === 1 ? 0.022 : -0.018),
+        -winH * 0.5 + 0.078 + (fi % 2) * 0.012,
+        fz + (fi === 0 ? 0.022 : -0.014),
+      );
+      tmpEuler.set(h * 0.11, h * 0.19, 0.4, 'XYZ');
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.set(1, 1, 1);
+      matLocal.compose(tmpPos, tmpQuat, tmpScale);
+      matCombined.multiplyMatrices(matParent, matLocal);
+      rootBatcher.appendGeometry({
+        geometry: budGeo,
+        material: blossomMat,
+        matrix: matCombined,
+        cutaway: isExteriorSouthOrEast,
+        castShadow: false,
+        receiveShadow: false,
+        disposeSource: true,
+      });
     }
   }
 

@@ -32,7 +32,7 @@ export function computeMenuShowcasePose(
 
   // Smooth orbit keeping streetlamp:88 & neighbor_house:3,21 strictly behind the lens
   const yaw = isPortrait
-    ? 1.57 + Math.sin(safeTime * 0.13) * 0.08
+    ? 1.48 + Math.sin(safeTime * 0.13) * 0.06
     : 1.62 + Math.sin(safeTime * 0.13) * 0.10;
   const pitch = isPortrait ? 0.11 : 0.09;
   const dist = isPortrait ? 17.5 : 12.6;
@@ -53,7 +53,7 @@ export function computeMenuShowcasePose(
   const desktopShiftLeft = isPortrait ? 0 : -3.6;
   const targetX = hero.x + rightX * desktopShiftLeft;
   const targetZ = hero.z + rightZ * desktopShiftLeft;
-  const targetY = isPortrait ? 0.9 : 2.5;
+  const targetY = isPortrait ? 0.9 : 2.25;
 
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);

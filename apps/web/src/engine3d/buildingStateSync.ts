@@ -39,6 +39,7 @@ export interface BuiltBuilding3D {
   footprint: BuildingFootprint;
   root: THREE.Group;
   roofGroup: THREE.Group;
+  ceilingGroup?: THREE.Group;
   interiorGroup: THREE.Group;
   cutawayWalls: THREE.Object3D[];
   fullWalls: THREE.Object3D[];
@@ -95,6 +96,9 @@ export function updateBuildingsState(
     const cutaway = isIsometric && isPlayerInside;
     b.roofGroup.visible = !cutaway;
     b.interiorGroup.visible = cutaway || isPlayerInside;
+    if (b.ceilingGroup) {
+      b.ceilingGroup.visible = isPlayerInside && !cutaway;
+    }
     for (const w of b.cutawayWalls) {
       w.visible = !cutaway;
     }

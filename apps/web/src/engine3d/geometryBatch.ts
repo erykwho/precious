@@ -9,7 +9,37 @@ export interface GeometryBucketEntry {
   normals: number[];
   uvs: number[];
   uv1s: number[];
+  colors: number[];
+  hasColor: boolean;
   indices: number[];
+}
+
+function isEligibleUntexturedMat(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return false;
+  if (mat.userData?.noVertexColorBatch === true) return false;
+  if (
+    mat.map ||
+    mat.normalMap ||
+    mat.roughnessMap ||
+    mat.aoMap ||
+    mat.alphaMap ||
+    mat.emissiveMap ||
+    mat.metalnessMap ||
+    mat.bumpMap ||
+    mat.transparent ||
+    mat.vertexColors ||
+    mat.side !== THREE.FrontSide ||
+    mat.alphaTest > 0
+  ) {
+    return false;
+  }
+  const hasEmissive =
+    mat.emissiveIntensity > 0.001 &&
+    (mat.emissive.r > 0.001 || mat.emissive.g > 0.001 || mat.emissive.b > 0.001);
+  if (hasEmissive) return false;
+  // Preserve shiny metals (e.g. brushedMetal, ironDark, brass) in their own metallic bucket
+  if (mat.metalness >= 0.35 || mat.roughness < 0.38) return false;
+  return true;
 }
 
 export class MaterialGeometryBatcher {
@@ -17,9 +47,37 @@ export class MaterialGeometryBatcher {
   private readonly matIds = new WeakMap<THREE.Material, number>();
   private nextMatId = 1;
   private nonCutawayTarget: MaterialGeometryBatcher | null = null;
+  private untexturedVertexColorMat: THREE.MeshStandardMaterial | null = null;
 
   public setNonCutawayTarget(target: MaterialGeometryBatcher | null): void {
     this.nonCutawayTarget = target === this ? null : target;
+  }
+
+  /**
+   * Routes solid opaque untextured matte MeshStandardMaterials into a single shared
+   * `vertexColors: true` bucket, collapsing dozens of color-only draw calls into 1.
+   */
+  public enableUntexturedVertexColorBatching(mat: THREE.MeshStandardMaterial | null): void {
+    this.untexturedVertexColorMat = mat;
+  }
+
+  private resolveMaterialRedirect(material: THREE.Material): {
+    targetMat: THREE.Material;
+    tintR: number;
+    tintG: number;
+    tintB: number;
+    redirected: boolean;
+  } {
+    if (this.untexturedVertexColorMat && isEligibleUntexturedMat(material)) {
+      return {
+        targetMat: this.untexturedVertexColorMat,
+        tintR: material.color.r,
+        tintG: material.color.g,
+        tintB: material.color.b,
+        redirected: true,
+      };
+    }
+    return { targetMat: material, tintR: 1, tintG: 1, tintB: 1, redirected: false };
   }
 
   private readonly tmpPos = new THREE.Vector3();
@@ -49,11 +107,22 @@ export class MaterialGeometryBatcher {
         normals: [],
         uvs: [],
         uv1s: [],
+        colors: [],
+        hasColor: false,
         indices: [],
       };
       this.buckets.set(key, entry);
     }
     return entry;
+  }
+
+  private ensureBucketColorsBackfilled(bucket: GeometryBucketEntry): void {
+    if (bucket.hasColor) return;
+    const vertCount = bucket.positions.length / 3;
+    for (let i = 0; i < vertCount; i += 1) {
+      bucket.colors.push(1, 1, 1);
+    }
+    bucket.hasColor = true;
   }
 
   /**
@@ -189,8 +258,12 @@ export class MaterialGeometryBatcher {
 
     for (let f = 0; f < 6; f += 1) {
       const face = faces[f]!;
-      const bucket = this.getBucket(face.mat, cutaway, castShadow, receiveShadow);
+      const resolved = this.resolveMaterialRedirect(face.mat);
+      const bucket = this.getBucket(resolved.targetMat, cutaway, castShadow, receiveShadow);
       const baseIndex = bucket.positions.length / 3;
+      if (resolved.redirected) {
+        this.ensureBucketColorsBackfilled(bucket);
+      }
 
       this.tmpNrm.set(face.n[0], face.n[1], face.n[2]).applyMatrix3(this.tmpNormalMat).normalize();
       for (let v = 0; v < 4; v += 1) {
@@ -202,6 +275,9 @@ export class MaterialGeometryBatcher {
         const vv = v0 * face.fh * uvScale + uvOffsetV;
         bucket.uvs.push(u, vv);
         bucket.uv1s.push(u, vv);
+        if (bucket.hasColor) {
+          bucket.colors.push(resolved.tintR, resolved.tintG, resolved.tintB);
+        }
       }
 
       bucket.indices.push(
@@ -254,10 +330,15 @@ export class MaterialGeometryBatcher {
     }
     const uvAttr = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
     const uv1Attr = geometry.getAttribute('uv1') as THREE.BufferAttribute | undefined;
+    const colorAttr = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
     const idxAttr = geometry.getIndex();
 
-    const bucket = this.getBucket(material, cutaway, castShadow, receiveShadow);
+    const resolved = this.resolveMaterialRedirect(material);
+    const bucket = this.getBucket(resolved.targetMat, cutaway, castShadow, receiveShadow);
     const baseIndex = bucket.positions.length / 3;
+    if (resolved.redirected || colorAttr) {
+      this.ensureBucketColorsBackfilled(bucket);
+    }
 
     if (matrix) {
       this.tmpNormalMat.getNormalMatrix(matrix);
@@ -280,6 +361,18 @@ export class MaterialGeometryBatcher {
       const v = uvAttr ? uvAttr.getY(i) : 0;
       bucket.uvs.push(u, v);
       bucket.uv1s.push(uv1Attr ? uv1Attr.getX(i) : u, uv1Attr ? uv1Attr.getY(i) : v);
+
+      if (bucket.hasColor) {
+        if (colorAttr) {
+          bucket.colors.push(
+            colorAttr.getX(i) * resolved.tintR,
+            colorAttr.getY(i) * resolved.tintG,
+            colorAttr.getZ(i) * resolved.tintB,
+          );
+        } else {
+          bucket.colors.push(resolved.tintR, resolved.tintG, resolved.tintB);
+        }
+      }
     }
 
     if (idxAttr) {
@@ -309,6 +402,9 @@ export class MaterialGeometryBatcher {
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.normals, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uvs, 2));
       geo.setAttribute('uv1', new THREE.Float32BufferAttribute(b.uv1s, 2));
+      if (b.hasColor) {
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(b.colors, 3));
+      }
       geo.setIndex(b.indices);
       geo.computeBoundingBox();
       geo.computeBoundingSphere();

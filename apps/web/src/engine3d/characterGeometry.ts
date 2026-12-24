@@ -286,8 +286,8 @@ function buildSkullPatchGeometry(options: {
  * Builds sculpted full head (cranium + nose bridge/tip/nostrils + curved ears L/R) in 1 draw call.
  */
 export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
-  const phiSegs = lod === 1 ? 20 : 12;
-  const thetaSegs = lod === 1 ? 24 : 16;
+  const phiSegs = lod === 1 ? 12 : 8;
+  const thetaSegs = lod === 1 ? 16 : 10;
   const parts: THREE.BufferGeometry[] = [];
 
   // Main cranium shell
@@ -306,20 +306,20 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
   const [sx, sy, sz] = BUILD_HEAD_SCALE[build];
 
   // Sculpted nose bridge + tip + nostril wings
-  const bridge = new THREE.CylinderGeometry(0.011 * sz, 0.016 * sz, 0.058 * sy, lod === 1 ? 8 : 6);
+  const bridge = new THREE.CylinderGeometry(0.011 * sz, 0.016 * sz, 0.058 * sy, lod === 1 ? 6 : 5);
   bridge.scale(1.15, 1, 0.85);
   bridge.rotateZ(0.32); // Tilted outward toward +X at bottom
   bridge.translate(0.104 * sx, -0.008 * sy, 0);
   parts.push(bridge);
 
-  const noseTip = new THREE.SphereGeometry(0.0155 * sz, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
+  const noseTip = new THREE.SphereGeometry(0.0155 * sz, lod === 1 ? 7 : 5, lod === 1 ? 5 : 4);
   noseTip.scale(1.12, 0.88, 0.96);
   noseTip.translate(0.118 * sx, -0.028 * sy, 0);
   parts.push(noseTip);
 
   if (lod === 1) {
     for (const side of [-1, 1]) {
-      const nostril = new THREE.SphereGeometry(0.0095 * sz, 7, 6);
+      const nostril = new THREE.SphereGeometry(0.0095 * sz, 5, 4);
       nostril.scale(0.95, 0.72, 0.9);
       nostril.translate(0.108 * sx, -0.032 * sy, side * 0.0125 * sz);
       parts.push(nostril);
@@ -329,14 +329,14 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
   // Sculpted outer ears L/R with curved helix rim recessed flush against skull
   for (const side of [-1, 1]) {
     const earZ = side * (HEAD_RADIUS_Z * sz - 0.003);
-    const ear = new THREE.SphereGeometry(0.02, lod === 1 ? 8 : 6, lod === 1 ? 8 : 6);
+    const ear = new THREE.SphereGeometry(0.02, lod === 1 ? 6 : 5, lod === 1 ? 5 : 4);
     ear.scale(0.58, 1.24, 0.28);
     ear.rotateY(side * -0.18);
     ear.rotateX(side * 0.1);
     ear.translate(-0.008 * sx, -0.002 * sy, earZ);
     parts.push(ear);
 
-    const helix = new THREE.TorusGeometry(0.0155, 0.0042, 5, lod === 1 ? 10 : 7, Math.PI * 1.18);
+    const helix = new THREE.TorusGeometry(0.0155, 0.0042, 4, lod === 1 ? 7 : 5, Math.PI * 1.18);
     helix.rotateZ(Math.PI * 0.38);
     helix.scale(0.76, 1.18, 0.65);
     helix.rotateY(side * -0.16);
@@ -361,7 +361,7 @@ export function getEyePositions(build: BodyBuild): { left: THREE.Vector3; right:
  */
 export function buildEyeballGeometry(lod: CharacterLod): THREE.BufferGeometry {
   const r = 0.0155;
-  const g = new THREE.SphereGeometry(r, lod === 1 ? 14 : 9, lod === 1 ? 10 : 7);
+  const g = new THREE.SphereGeometry(r, lod === 1 ? 8 : 6, lod === 1 ? 6 : 5);
   const pos = g.getAttribute('position');
   const uv = g.getAttribute('uv');
   for (let i = 0; i < pos.count; i += 1) {
@@ -380,7 +380,7 @@ export function buildEyeballGeometry(lod: CharacterLod): THREE.BufferGeometry {
 
 export function buildEyelidGeometry(): THREE.BufferGeometry {
   // Upper hemisphere lid oriented over +X front of eyeball; rotating z downward closes eye.
-  const g = new THREE.SphereGeometry(0.0169, 10, 6, Math.PI * 0.55, Math.PI * 0.9, 0, Math.PI * 0.5);
+  const g = new THREE.SphereGeometry(0.0169, 7, 4, Math.PI * 0.55, Math.PI * 0.9, 0, Math.PI * 0.5);
   return g;
 }
 
@@ -396,7 +396,7 @@ export function buildEyebrowsGeometry(build: BodyBuild): THREE.BufferGeometry {
       pts.push(skullSurfacePoint(phi, theta, 0.0045, build));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    parts.push(new THREE.TubeGeometry(curve, 8, 0.0046, 5, false));
+    parts.push(new THREE.TubeGeometry(curve, 5, 0.0046, 4, false));
   }
   return mergeNormalizedGeometries(parts);
 }
@@ -413,8 +413,8 @@ export function buildLipsGeometry(build: BodyBuild): THREE.BufferGeometry {
     upperPts.push(skullSurfacePoint(Math.PI * 0.655, theta, 0.0042, build).add(new THREE.Vector3(0, cupidsBow, 0)));
     lowerPts.push(skullSurfacePoint(Math.PI * 0.688, theta, 0.0038, build));
   }
-  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 8, 0.0042, 5, false));
-  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 8, 0.0052, 5, false));
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 5, 0.0042, 4, false));
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 5, 0.0052, 4, false));
   return mergeNormalizedGeometries(parts);
 }
 
@@ -442,8 +442,8 @@ export function buildHairGeometry(
 ): THREE.BufferGeometry | null {
   if (style === 'bald') return null;
 
-  const phiSegs = lod === 1 ? 14 : 9;
-  const thetaSegs = lod === 1 ? 20 : 12;
+  const phiSegs = lod === 1 ? 9 : 7;
+  const thetaSegs = lod === 1 ? 12 : 9;
   const [sx, sy, sz] = BUILD_HEAD_SCALE[build];
 
   // Helper hairline boundary (higher on forehead +X, lower on nape -X, carved around ears ±PI/2)
@@ -621,11 +621,11 @@ export function buildHairGeometry(
       }),
     );
     // Twisted sculpted chignon bun at occiput
-    const bunCore = new THREE.SphereGeometry(0.052, lod === 1 ? 12 : 8, lod === 1 ? 10 : 7);
+    const bunCore = new THREE.SphereGeometry(0.052, lod === 1 ? 8 : 6, lod === 1 ? 6 : 5);
     bunCore.scale(0.95, 0.92, 1.02);
     bunCore.translate(-0.118 * sx, 0.044 * sy, 0);
     parts.push(bunCore);
-    const bunTwist = new THREE.TorusGeometry(0.036, 0.014, 6, 12);
+    const bunTwist = new THREE.TorusGeometry(0.036, 0.014, 5, 8);
     bunTwist.rotateY(Math.PI / 2);
     bunTwist.translate(-0.104 * sx, 0.044 * sy, 0);
     parts.push(bunTwist);
@@ -641,15 +641,15 @@ export function buildHairGeometry(
         phiMax: Math.PI * 0.72,
         thetaMin: -Math.PI,
         thetaMax: Math.PI,
-        phiSegs: lod === 1 ? 14 : 10,
-        thetaSegs: lod === 1 ? 18 : 12,
+        phiSegs: lod === 1 ? 9 : 7,
+        thetaSegs: lod === 1 ? 12 : 9,
         build,
         offsetFn: (phi, theta) => 0.018 + 0.008 * Math.sin(phi * 9) * Math.cos(theta * 11),
         maskFn: (phi, theta) => isInsideHairline(phi, theta, Math.PI * 0.29, Math.PI * 0.67, 0.14),
       }),
     );
     const rng = seededRand(13379);
-    const curlCount = lod === 1 ? 12 : 8;
+    const curlCount = lod === 1 ? 8 : 6;
     const p = new THREE.Vector3();
     for (let i = 0; i < curlCount; i += 1) {
       const frac = (i + 0.5) / curlCount;
@@ -658,7 +658,7 @@ export function buildHairGeometry(
       if (!isInsideHairline(phi, theta, Math.PI * 0.31, Math.PI * 0.68, 0.18)) continue;
       skullSurfacePoint(phi, theta, 0.010 + rng() * 0.004, build, p);
       const r = 0.026 + rng() * 0.009;
-      const curl = new THREE.SphereGeometry(r, lod === 1 ? 7 : 5, lod === 1 ? 5 : 4);
+      const curl = new THREE.SphereGeometry(r, lod === 1 ? 5 : 4, lod === 1 ? 4 : 3);
       curl.scale(0.95 + rng() * 0.18, 0.62, 0.95 + rng() * 0.18);
       curl.translate(p.x, p.y, p.z);
       parts.push(curl);
@@ -823,12 +823,12 @@ export function buildGlassesGeometries(
   for (const side of [-1, 1]) {
     const zCenter = side * rimZ;
     if (style === 'round') {
-      const rim = new THREE.TorusGeometry(0.0215, 0.0026, 6, 18);
+      const rim = new THREE.TorusGeometry(0.0215, 0.0026, 4, 10);
       rim.rotateY(Math.PI / 2);
       rim.translate(frameX, eyeY, zCenter);
       frameParts.push(rim);
 
-      const lens = new THREE.CircleGeometry(0.0205, 16);
+      const lens = new THREE.CircleGeometry(0.0205, 8);
       lens.rotateY(Math.PI / 2);
       lens.translate(frameX, eyeY, zCenter);
       lensParts.push(lens);
@@ -845,13 +845,13 @@ export function buildGlassesGeometries(
         [hw - cr, -(hh - cr), Math.PI * 1.5],
       ];
       for (const [cy, cz, a0] of corners) {
-        for (let k = 0; k <= 3; k += 1) {
-          const a = a0 + (k / 3) * (Math.PI * 0.5);
+        for (let k = 0; k <= 2; k += 1) {
+          const a = a0 + (k / 2) * (Math.PI * 0.5);
           pts.push(new THREE.Vector3(frameX, eyeY + cz + Math.sin(a) * cr, zCenter + cy + Math.cos(a) * cr));
         }
       }
       const curve = new THREE.CatmullRomCurve3(pts, true);
-      frameParts.push(new THREE.TubeGeometry(curve, 24, 0.0026, 5, true));
+      frameParts.push(new THREE.TubeGeometry(curve, 12, 0.0026, 4, true));
 
       const shape = new THREE.Shape();
       shape.moveTo(-hw + cr, -hh);
@@ -863,7 +863,7 @@ export function buildGlassesGeometries(
       shape.quadraticCurveTo(-hw, hh, -hw, hh - cr);
       shape.lineTo(-hw, -hh + cr);
       shape.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
-      const lens = new THREE.ShapeGeometry(shape, 4);
+      const lens = new THREE.ShapeGeometry(shape, 2);
       lens.rotateY(Math.PI / 2);
       lens.translate(frameX, eyeY, zCenter);
       lensParts.push(lens);
@@ -876,7 +876,7 @@ export function buildGlassesGeometries(
       new THREE.Vector3(-0.004, eyeY + 0.005, side * (HEAD_RADIUS_Z * sz + 0.002)),
       new THREE.Vector3(-0.012, eyeY - 0.012, side * (HEAD_RADIUS_Z * sz + 0.001)),
     ];
-    frameParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(templePts), 8, 0.0022, 4, false));
+    frameParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(templePts), 5, 0.0022, 4, false));
   }
 
   // Curved nose bridge
@@ -885,7 +885,7 @@ export function buildGlassesGeometries(
     new THREE.Vector3(frameX + 0.005, eyeY + 0.009, 0),
     new THREE.Vector3(frameX, eyeY + 0.004, rimZ - 0.021),
   ];
-  frameParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bridgePts), 8, 0.0024, 4, false));
+  frameParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bridgePts), 4, 0.0024, 4, false));
 
   return {
     frame: mergeNormalizedGeometries(frameParts),
@@ -985,12 +985,12 @@ function buildTorsoLoft(
  * Builds inner shirt torso shell + closed crew collar rim (no flat box piercing!).
  */
 export function buildShirtTorsoGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
-  const radSegs = lod === 1 ? 20 : 12;
-  const hSegs = lod === 1 ? 10 : 7;
+  const radSegs = lod === 1 ? 12 : 9;
+  const hSegs = lod === 1 ? 7 : 5;
   const parts: THREE.BufferGeometry[] = [];
   parts.push(buildTorsoLoft(build, 0, 0, -0.02, 0.455, radSegs, hSegs));
   // Collar hem ring
-  const collar = new THREE.TorusGeometry(0.068 * (0.94 + BUILD_WIDTH_SCALE[build] * 0.06), 0.011, 6, 16);
+  const collar = new THREE.TorusGeometry(0.068 * (0.94 + BUILD_WIDTH_SCALE[build] * 0.06), 0.011, 5, 10);
   collar.rotateX(Math.PI / 2);
   collar.translate(0.004, 0.452, 0);
   parts.push(collar);
@@ -1003,8 +1003,8 @@ export function buildShirtTorsoGeometry(build: BodyBuild, lod: CharacterLod): TH
  */
 export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const radSegs = lod === 1 ? 20 : 12;
-  const hSegs = lod === 1 ? 10 : 7;
+  const radSegs = lod === 1 ? 12 : 9;
+  const hSegs = lod === 1 ? 7 : 5;
   const parts: THREE.BufferGeometry[] = [];
 
   // Open-front jacket shell with clear +0.013m thickness offset over inner shirt
@@ -1023,7 +1023,7 @@ export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): T
   parts.push(outer, inner);
 
   // Waist hem rib band wrapping around jacket bottom (gap centered at front +X)
-  const hem = new THREE.TorusGeometry(0.14 * ws, 0.014, 6, 18, Math.PI * 2 - 0.68);
+  const hem = new THREE.TorusGeometry(0.14 * ws, 0.014, 4, 12, Math.PI * 2 - 0.68);
   hem.rotateX(Math.PI / 2);
   hem.rotateY(-0.34);
   hem.scale(0.84, 1, 1.04);
@@ -1032,8 +1032,8 @@ export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): T
 
   // Stand-up back collar curving cleanly around neck
   const backCollarPts: THREE.Vector3[] = [];
-  for (let i = 0; i <= 8; i += 1) {
-    const t = i / 8;
+  for (let i = 0; i <= 6; i += 1) {
+    const t = i / 6;
     const ang = 0.68 + t * (Math.PI * 2 - 1.36);
     backCollarPts.push(
       new THREE.Vector3(
@@ -1043,7 +1043,7 @@ export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): T
       ),
     );
   }
-  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backCollarPts), 14, 0.016, 6, false));
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backCollarPts), 9, 0.016, 4, false));
 
   // Left & Right tailored angled lapels framing the open shirt V-neck
   for (const side of [-1, 1]) {
@@ -1054,7 +1054,7 @@ export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): T
       new THREE.Vector3(0.122, 0.045, side * 0.046 * ws),
       new THREE.Vector3(0.114, -0.02, side * 0.048 * ws),
     ];
-    parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lapelPts), 12, 0.016, 6, false));
+    parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lapelPts), 8, 0.016, 4, false));
 
     // Subtle chest pocket welt flap (rotate before translate so it sits flush on chest)
     const pocket = new THREE.BoxGeometry(0.014, 0.024, 0.068 * ws);
@@ -1105,7 +1105,7 @@ export function buildTorsoAccentGeometry(
 
 export function buildPelvisGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const radSegs = lod === 1 ? 18 : 12;
+  const radSegs = lod === 1 ? 10 : 8;
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.04, -0.095),
     new THREE.Vector2(0.115, -0.078),
@@ -1135,7 +1135,7 @@ export function buildBeltGeometry(build: BodyBuild): {
   buckle: THREE.BufferGeometry;
 } {
   const ws = BUILD_WIDTH_SCALE[build];
-  const strap = new THREE.TorusGeometry(0.136 * ws, 0.016, 6, 20);
+  const strap = new THREE.TorusGeometry(0.136 * ws, 0.016, 4, 12);
   strap.rotateX(Math.PI / 2);
   strap.scale(0.78, 1.0, 1.04);
   strap.translate(0.0, 0.065, 0);
@@ -1153,7 +1153,7 @@ export function buildNeckGeometry(build: BodyBuild, lod: CharacterLod): THREE.Bu
     new THREE.Vector2(0.049 * (0.92 + ws * 0.08), 0.085),
     new THREE.Vector2(0.056 * (0.92 + ws * 0.08), 0.13),
   ];
-  const g = new THREE.LatheGeometry(pts, lod === 1 ? 12 : 8);
+  const g = new THREE.LatheGeometry(pts, lod === 1 ? 8 : 6);
   g.rotateZ(-0.08); // Subtle natural forward cervical posture
   g.translate(0.006, 0.455, 0);
   return g;
@@ -1164,10 +1164,10 @@ export function buildNeckGeometry(build: BodyBuild, lod: CharacterLod): THREE.Bu
  */
 export function buildUpperArmGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const rs = lod === 1 ? 12 : 8;
+  const rs = lod === 1 ? 8 : 6;
   const parts: THREE.BufferGeometry[] = [];
   // Tapered shoulder deltoid cap seated beneath sloped trapezius (zero football-pad bulge!)
-  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
+  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(5, rs - 2));
   delt.scale(0.92, 0.86, 0.84);
   delt.translate(0, -0.014, 0);
   parts.push(delt);
@@ -1190,9 +1190,9 @@ export function buildShortSleeveUpperArmParts(
   lod: CharacterLod,
 ): { sleeve: THREE.BufferGeometry; skin: THREE.BufferGeometry } {
   const ws = BUILD_WIDTH_SCALE[build];
-  const rs = lod === 1 ? 12 : 8;
+  const rs = lod === 1 ? 8 : 6;
   const sParts: THREE.BufferGeometry[] = [];
-  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
+  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(5, rs - 2));
   delt.scale(0.92, 0.86, 0.84);
   delt.translate(0, -0.014, 0);
   sParts.push(delt);
@@ -1224,9 +1224,9 @@ export function buildForearmGeometry(
   sleeved: boolean,
 ): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const rs = lod === 1 ? 12 : 8;
+  const rs = lod === 1 ? 8 : 6;
   const parts: THREE.BufferGeometry[] = [];
-  const elbowBall = new THREE.SphereGeometry((sleeved ? 0.044 : 0.04) * (0.9 + ws * 0.1), rs - 2, 6);
+  const elbowBall = new THREE.SphereGeometry((sleeved ? 0.044 : 0.04) * (0.9 + ws * 0.1), rs - 1, 5);
   parts.push(elbowBall);
   const k = (sleeved ? 1.06 : 1.0) * (0.9 + ws * 0.1);
   const pts = [
@@ -1251,7 +1251,7 @@ export function buildForearmGeometry(
 export function buildBareWristGeometry(build: BodyBuild): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
   const k = 0.9 + ws * 0.1;
-  const g = new THREE.CylinderGeometry(0.026 * k, 0.023 * k, 0.055, 10);
+  const g = new THREE.CylinderGeometry(0.026 * k, 0.023 * k, 0.055, 7);
   g.scale(1.04, 1.0, 0.82);
   g.translate(0, -0.232, 0);
   return g;
@@ -1260,7 +1260,7 @@ export function buildBareWristGeometry(build: BodyBuild): THREE.BufferGeometry {
 export function buildShirtCuffPeekGeometry(build: BodyBuild): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
   const k = 0.9 + ws * 0.1;
-  const g = new THREE.CylinderGeometry(0.032 * k, 0.031 * k, 0.018, 10);
+  const g = new THREE.CylinderGeometry(0.032 * k, 0.031 * k, 0.018, 7);
   g.scale(1.04, 1.0, 0.86);
   g.translate(0, -0.228, 0);
   return g;
@@ -1273,13 +1273,13 @@ export function buildShirtCuffPeekGeometry(build: BodyBuild): THREE.BufferGeomet
 export function buildHandGeometry(side: -1 | 1, lod: CharacterLod): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   // Curved palm
-  const palm = new THREE.SphereGeometry(0.036, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
+  const palm = new THREE.SphereGeometry(0.036, lod === 1 ? 7 : 6, lod === 1 ? 5 : 4);
   palm.scale(0.84, 1.15, 0.48);
   palm.translate(0.002, -0.038, 0);
   parts.push(palm);
 
   // Opposable thumb on +X front edge, slightly inward toward body (-side * Z)
-  const thumb = new THREE.CapsuleGeometry(0.0095, 0.028, 4, 6);
+  const thumb = new THREE.CapsuleGeometry(0.0095, 0.028, 2, 5);
   thumb.rotateZ(0.45);
   thumb.rotateX(side * 0.28);
   thumb.translate(0.024, -0.032, side * -0.012);
@@ -1293,13 +1293,13 @@ export function buildHandGeometry(side: -1 | 1, lod: CharacterLod): THREE.Buffer
       { x: -0.017, len: 0.028, r: 0.0062, curl: 0.32 },
     ];
     for (const f of fingerSpecs) {
-      const fg = new THREE.CapsuleGeometry(f.r, f.len, 3, 5);
+      const fg = new THREE.CapsuleGeometry(f.r, f.len, 2, 4);
       fg.rotateX(side * -f.curl);
       fg.translate(f.x, -0.072 - f.len * 0.34, side * -0.004);
       parts.push(fg);
     }
   } else {
-    const mitten = new THREE.CapsuleGeometry(0.02, 0.032, 3, 6);
+    const mitten = new THREE.CapsuleGeometry(0.02, 0.032, 2, 5);
     mitten.scale(1.18, 1.0, 0.56);
     mitten.rotateX(side * -0.22);
     mitten.translate(0.002, -0.084, side * -0.004);
@@ -1310,9 +1310,9 @@ export function buildHandGeometry(side: -1 | 1, lod: CharacterLod): THREE.Buffer
 
 export function buildThighGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const rs = lod === 1 ? 12 : 8;
+  const rs = lod === 1 ? 8 : 6;
   const parts: THREE.BufferGeometry[] = [];
-  const hipBall = new THREE.SphereGeometry(0.068 * (0.92 + ws * 0.08), rs, 6);
+  const hipBall = new THREE.SphereGeometry(0.068 * (0.92 + ws * 0.08), rs, 5);
   parts.push(hipBall);
   const pts = [
     new THREE.Vector2(0.056 * (0.92 + ws * 0.08), -0.4),
@@ -1329,9 +1329,9 @@ export function buildThighGeometry(build: BodyBuild, lod: CharacterLod): THREE.B
 
 export function buildShinGeometry(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
   const ws = BUILD_WIDTH_SCALE[build];
-  const rs = lod === 1 ? 12 : 8;
+  const rs = lod === 1 ? 8 : 6;
   const parts: THREE.BufferGeometry[] = [];
-  const kneeBall = new THREE.SphereGeometry(0.054 * (0.92 + ws * 0.08), rs - 2, 6);
+  const kneeBall = new THREE.SphereGeometry(0.054 * (0.92 + ws * 0.08), rs - 1, 5);
   parts.push(kneeBall);
   const pts = [
     new THREE.Vector2(0.044 * (0.92 + ws * 0.08), -0.388),
