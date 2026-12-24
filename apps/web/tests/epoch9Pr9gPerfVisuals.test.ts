@@ -87,7 +87,11 @@ describe('Epoch 9 PR 9G — batching, shadow casters, keyed pass telemetry, shad
     const fs = (await import(/* @vite-ignore */ fsModuleName)) as {
       readFileSync: (path: URL, enc: string) => string;
     };
-    const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    const appSource = [
+      fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+      fs.readFileSync(new URL('../src/hooks/useGameLoop.ts', import.meta.url), 'utf8'),
+      fs.readFileSync(new URL('../src/ui/GameplayModalLayer.tsx', import.meta.url), 'utf8'),
+    ].join('\n');
     expect(appSource).not.toContain('crashBlurPx');
     expect(appSource).not.toContain('filter: `blur(');
     expect(appSource).toContain('crash-daze-overlay');

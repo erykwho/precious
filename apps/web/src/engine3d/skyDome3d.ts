@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeatherKind } from '@precious/core';
+import { smoothstep } from './mathUtils';
 
 export interface SkyMood {
   tHour: number;
@@ -235,10 +236,7 @@ const _rainZenith = new THREE.Color(0x4b5c70);
 const _rainHorizon = new THREE.Color(0x748599);
 const _flashColor = new THREE.Color(0xdbeafe);
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
+// smoothstep imported from ./mathUtils
 
 function lerpHex(out: THREE.Color, aHex: number, bHex: number, t: number): void {
   out.setHex(aHex);

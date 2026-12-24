@@ -1,0 +1,925 @@
+/* --- Mobile-First Contextual Action Bar (M4) --- */
+.context-action-bar {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left, 0px));
+  right: max(66px, calc(env(safe-area-inset-right, 0px) + 56px));
+  bottom: max(108px, calc(env(safe-area-inset-bottom, 0px) + 100px));
+  z-index: 23;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.context-action-bar.driving-offset {
+  bottom: max(148px, calc(env(safe-area-inset-bottom, 0px) + 140px));
+}
+
+/* --- Mobile-First Touch Driving Controls (M1 v1.6.0) --- */
+.driving-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.driving-steer-group {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left, 0px));
+  bottom: max(106px, calc(env(safe-area-inset-bottom, 0px) + 98px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.driving-pedal-group {
+  position: absolute;
+  right: max(62px, calc(env(safe-area-inset-right, 0px) + 54px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.driving-speed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(26, 28, 36, 0.92), rgba(16, 18, 23, 0.90));
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.driving-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(232, 178, 92, 0.24);
+  color: #f0cf91;
+}
+
+.driving-gear.gear-r {
+  background: rgba(245, 158, 11, 0.32);
+  color: var(--accent-amber);
+}
+
+.driving-gear.gear-p {
+  background: rgba(239, 68, 68, 0.34);
+  color: #efb4b4;
+}
+
+.driving-pedal-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.driving-btn {
+  pointer-events: auto;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  border: 1px solid rgba(242, 232, 214, 0.28);
+  background: linear-gradient(180deg, rgba(28, 30, 38, 0.92), rgba(16, 18, 23, 0.90));
+  color: var(--ink-primary);
+  font-size: 1.15rem;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(6, 7, 10, 0.46), inset 0 1px 0 rgba(244, 239, 230, 0.10);
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.08s ease, border-color 0.08s ease;
+}
+
+.driving-steer-btn {
+  width: 50px;
+  height: 50px;
+}
+
+.driving-gas-btn {
+  width: 52px;
+  height: 52px;
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.34);
+}
+
+.driving-brake-btn {
+  width: 48px;
+  height: 48px;
+  border-color: rgba(251, 146, 60, 0.65);
+  background: rgba(234, 88, 12, 0.32);
+}
+
+.driving-handbrake-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 0.92rem;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(220, 38, 38, 0.28);
+}
+
+.driving-btn.active {
+  transform: scale(0.93);
+  border-color: rgba(244, 239, 230, 0.85);
+  background: var(--border-accent);
+}
+
+.driving-gas-btn.active {
+  background: rgba(16, 185, 129, 0.68);
+}
+
+.driving-brake-btn.active {
+  background: rgba(234, 88, 12, 0.68);
+}
+
+.driving-handbrake-btn.active {
+  background: rgba(220, 38, 38, 0.68);
+}
+
+.driving-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.driving-lights-btn,
+.driving-horn-btn,
+.driving-seatbelt-btn {
+  width: 48px;
+  height: 48px;
+  font-size: 1.05rem;
+}
+
+.driving-lights-btn {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: var(--surface-glass);
+}
+
+.driving-lights-btn.active {
+  border-color: rgba(253, 224, 71, 0.92);
+  background: rgba(234, 179, 8, 0.42);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.45);
+}
+
+.driving-horn-btn {
+  border-color: var(--border-accent);
+  background: rgba(106, 169, 201, 0.20);
+}
+
+.driving-horn-btn.active {
+  border-color: var(--accent-slate);
+  background: rgba(184, 130, 49, 0.68);
+}
+
+.driving-btn.disabled,
+.driving-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.context-action-scroll {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  padding: 2px 4px;
+}
+
+.context-action-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.context-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, rgba(26, 28, 36, 0.94), rgba(16, 18, 23, 0.92));
+  color: var(--ink-primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(6, 7, 10, 0.42), inset 0 1px 0 rgba(244, 239, 230, 0.08);
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .context-action-bar {
+    justify-content: center;
+  }
+
+  .context-action-scroll {
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow-x: visible;
+    gap: 6px;
+    row-gap: 6px;
+  }
+
+  .context-pill {
+    padding: 0 11px;
+    font-size: 0.77rem;
+  }
+}
+
+.context-pill:active:not(:disabled) {
+  transform: scale(0.95);
+  background: rgba(36, 38, 46, 0.95);
+}
+
+.context-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* --- Non-Blocking City-Entry Banner (M4) --- */
+.city-entry-banner {
+  position: absolute;
+  top: max(112px, calc(env(safe-area-inset-top) + 108px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: min(calc(100vw - 120px), 340px);
+  padding: 8px 18px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(26, 28, 35, 0.94), rgba(16, 18, 23, 0.92));
+  border: 1px solid rgba(232, 178, 92, 0.36);
+  text-align: center;
+  animation: city-banner-fade 3.2s ease forwards;
+}
+
+.city-entry-title {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-primary);
+}
+
+.city-entry-sub {
+  font-size: 0.72rem;
+  color: var(--ink-secondary);
+}
+
+@keyframes city-banner-fade {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  12%,
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+
+/* --- Notice Board Modal Cards (M4) --- */
+.notice-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.notice-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-card);
+  border-left: 3px solid var(--accent-amber);
+  color: var(--ink-primary);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+/* --- Bottom-Right Minimal Action Dock --- */
+.hud-action-dock {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 22;
+}
+
+.dock-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 232, 214, 0.14);
+  background: var(--surface-hud);
+  color: var(--ink-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(6, 7, 10, 0.30), inset 0 1px 0 rgba(244, 239, 230, 0.07);
+}
+
+.dock-btn:active {
+  transform: scale(0.94);
+  background: rgba(34, 36, 44, 0.90);
+}
+
+.dock-btn.active {
+  background: rgba(184, 130, 49, 0.88);
+  border-color: var(--border-accent);
+  color: #141518;
+}
+
+.dock-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-amber);
+  color: #141518;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* --- Shared small icon button (used inside modals) --- */
+.icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-glass);
+  color: var(--ink-primary);
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn.small-icon {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  font-size: 0.95rem;
+}
+
+.modal-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.modal-header-row h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+/* --- Settings Modal --- */
+.settings-modal {
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.settings-section-title {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  padding: 0 4px;
+}
+
+.settings-row {
+  width: 100%;
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(242, 232, 214, 0.11);
+  background: rgba(30, 32, 40, 0.66);
+  color: var(--ink-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.settings-row:active {
+  background: rgba(51, 65, 85, 0.85);
+}
+
+.settings-row:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.settings-row-danger {
+  color: #efb4b4;
+  border-color: rgba(248, 113, 113, 0.22);
+}
+
+.settings-row-accent {
+  color: #f0cf91;
+  border-color: rgba(232, 178, 92, 0.32);
+}
+
+.settings-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.settings-pill.on {
+  background: rgba(16, 185, 129, 0.22);
+  color: #95cfa8;
+}
+
+.settings-pill.off {
+  background: rgba(242, 232, 214, 0.12);
+  color: var(--ink-muted);
+}
+
+.settings-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.settings-chevron {
+  font-size: 1.1rem;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+
+/* --- Modals (Permadeath & Memorial) --- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(2, 6, 23, 0.76);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 392px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  box-shadow: var(--shadow-modal);
+  backdrop-filter: var(--glass-blur);
+  text-align: center;
+}
+
+.modal-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(217, 107, 107, 0.2);
+  color: #f0b2b8;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  margin-bottom: 10px;
+}
+
+.modal-card h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-primary);
+}
+
+.modal-subtitle {
+  margin: 0 0 18px;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.summary-stat {
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.summary-seed {
+  margin: 0 0 18px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.primary-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(244, 212, 152, 0.45);
+  background: linear-gradient(180deg, #ecc071 0%, var(--accent-amber-deep) 100%);
+  color: #141518;
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.primary-btn:active {
+  transform: scale(0.985);
+  filter: brightness(0.94);
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.secondary-btn {
+  width: 100%;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-glass);
+  color: var(--ink-primary);
+  font-size: 0.96rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.secondary-btn:active {
+  transform: scale(0.98);
+  background: rgba(36, 38, 46, 0.96);
+}
+
+.memorial-card {
+  text-align: left;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.memorial-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.memorial-header h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.memorial-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+}
+
+.memorial-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 18, 22, 0.68);
+  border: 1px solid rgba(242, 232, 214, 0.12);
+  font-size: 0.86rem;
+}
+
+.memorial-meta {
+  margin-top: 3px;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+/* --- Random Event Modal --- */
+.event-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #efb4b4;
+}
+
+.event-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.choice-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(242, 232, 214, 0.24);
+  background: rgba(19, 21, 26, 0.86);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.choice-btn:active {
+  transform: scale(0.98);
+  background: rgba(36, 38, 46, 0.96);
+  border-color: var(--accent-amber);
+}
+
+.choice-label {
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.choice-desc {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+/* --- Inventory & Food Shop Modals --- */
+.inv-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.inv-money,
+.inv-capacity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+}
+
+.inv-label {
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+}
+
+.inv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+}
+
+.inv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(16, 18, 22, 0.70);
+  border: 1px solid rgba(242, 232, 214, 0.12);
+}
+
+.inv-item-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.inv-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: rgba(232, 178, 92, 0.10);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-amber);
+  flex-shrink: 0;
+}
+
+.inv-item-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.inv-qty {
+  font-weight: 600;
+  color: var(--accent-amber);
+  margin-left: 2px;
+}
+
+.inv-item-stats {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.inv-action-btn {
+  min-width: 72px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(232, 178, 92, 0.40);
+  background: rgba(232, 178, 92, 0.16);
+  color: var(--ink-primary);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inv-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+  background: rgba(232, 178, 92, 0.34);
+}
+
+.inv-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  border-color: rgba(242, 232, 214, 0.19);
+  background: rgba(28, 30, 38, 0.54);
+  color: var(--ink-muted);
+}
+
+.trunk-store-label {
+  margin-top: 10px;
+  margin-bottom: 6px;
+}
+
+/* --- NPC Dialogue Modal --- */
+.dialogue-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dialogue-badge {
+  background: rgba(232, 178, 92, 0.16);
+  color: #f0cf91;
+  margin-bottom: 6px;
+}
+
+.dialogue-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.dialogue-meta {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.dialogue-bubble {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--surface-glass);
+  border: 1px solid rgba(242, 232, 214, 0.18);
+}
+
+.dialogue-text {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.dialogue-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dialogue-choice {
+  min-height: 46px;
+  justify-content: center;
+}
+
+.dialogue-tone-farewell {
+  border-color: var(--border-subtle);
+  background: rgba(16, 18, 22, 0.60);
+  color: var(--ink-secondary);
+}
+

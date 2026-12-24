@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WORLD_SIZE_TILES } from '@precious/core';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE } from './worldCoords';
+import { createLcgRng as makeRng } from './mathUtils';
 
 export interface FloraInstanceTransform {
   x: number;
@@ -26,13 +27,7 @@ interface SpeciesPrototypes {
   foliageGeo: THREE.BufferGeometry;
 }
 
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
+// makeRng imported from ./mathUtils
 
 /**
  * Merges multiple non-indexed BufferGeometries carrying position, normal, uv, and optional color.

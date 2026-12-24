@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { VehicleSpec } from './vehicleAssets3d';
+import type { VehicleSpec } from './vehicleSpecs3d';
 
 export interface VehicleLod1Geos {
   bodyPaint: THREE.BufferGeometry;

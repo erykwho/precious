@@ -1,28 +1,14 @@
 import * as THREE from 'three';
+import { createCanvas2D, createLcgRng } from './mathUtils';
 
-export function makeRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-function makeCanvas(w: number, h: number): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return c;
-}
+export const makeRng = createLcgRng;
 
 export function makeSandTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null {
-  const c = makeCanvas(256, 256);
-  const b = makeCanvas(256, 256);
-  if (!c || !b) return null;
-  const ctx = c.getContext('2d');
-  const bCtx = b.getContext('2d');
-  if (!ctx || !bCtx) return null;
+  const s = createCanvas2D(256, 256);
+  const bs = createCanvas2D(256, 256);
+  if (!s || !bs) return null;
+  const { canvas: c, ctx } = s;
+  const { canvas: b, ctx: bCtx } = bs;
 
   const rng = makeRng(31201);
   ctx.fillStyle = '#e7d9bc';
@@ -72,12 +58,11 @@ export function makeSandTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.C
 }
 
 export function makePierPlankTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null {
-  const c = makeCanvas(256, 256);
-  const b = makeCanvas(256, 256);
-  if (!c || !b) return null;
-  const ctx = c.getContext('2d');
-  const bCtx = b.getContext('2d');
-  if (!ctx || !bCtx) return null;
+  const s = createCanvas2D(256, 256);
+  const bs = createCanvas2D(256, 256);
+  if (!s || !bs) return null;
+  const { canvas: c, ctx } = s;
+  const { canvas: b, ctx: bCtx } = bs;
 
   const rng = makeRng(82411);
   const plankCount = 8;
@@ -128,10 +113,9 @@ export function makePierPlankTextures(): { map: THREE.CanvasTexture; bumpMap: TH
 }
 
 export function makePierSignTexture(): THREE.CanvasTexture | null {
-  const c = makeCanvas(512, 128);
-  if (!c) return null;
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
+  const s = createCanvas2D(512, 128);
+  if (!s) return null;
+  const { canvas: c, ctx } = s;
 
   ctx.fillStyle = '#1d3247';
   ctx.fillRect(0, 0, 512, 128);
@@ -158,10 +142,9 @@ export function makePierSignTexture(): THREE.CanvasTexture | null {
 }
 
 export function makeLighthouseStripeTexture(): THREE.CanvasTexture | null {
-  const c = makeCanvas(128, 256);
-  if (!c) return null;
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
+  const s = createCanvas2D(128, 256);
+  if (!s) return null;
+  const { canvas: c, ctx } = s;
 
   const stripes = 5;
   const sh = 256 / stripes;
@@ -183,10 +166,9 @@ export function makeLighthouseStripeTexture(): THREE.CanvasTexture | null {
 }
 
 export function makeUmbrellaStripeTexture(hexA: string, hexB: string): THREE.CanvasTexture | null {
-  const c = makeCanvas(256, 64);
-  if (!c) return null;
-  const ctx = c.getContext('2d');
-  if (!ctx) return null;
+  const s = createCanvas2D(256, 64);
+  if (!s) return null;
+  const { canvas: c, ctx } = s;
   const segs = 8;
   const sw = 256 / segs;
   for (let i = 0; i < segs; i += 1) {

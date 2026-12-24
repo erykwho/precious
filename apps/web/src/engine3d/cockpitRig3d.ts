@@ -9,6 +9,10 @@ import {
 import { MaterialGeometryBatcher } from './geometryBatch';
 import { resolveMirrorUpdateInterval } from './perfScheduler';
 import { VEHICLE_SPECS } from './vehicleAssets3d';
+import {
+  createCanvas2D as safeCreateCanvas,
+  createSeededRng as createMulberry32,
+} from './mathUtils';
 
 export { resolveMirrorUpdateInterval };
 
@@ -292,35 +296,7 @@ export function computeWiperClearMask(
   return Math.max(0.08, Math.min(1, 1 - cleared * 0.92));
 }
 
-/**
- * Deterministic PRNG for procedural cockpit textures (zero Math.random()).
- */
-function createMulberry32(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function safeCreateCanvas(
-  width: number,
-  height: number,
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (typeof document === 'undefined') return null;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    return { canvas, ctx };
-  } catch {
-    return null;
-  }
-}
+// safeCreateCanvas & createMulberry32 imported from ./mathUtils
 
 /**
  * Creates a custom GLSL windshield raindrop bead + rivulet ShaderMaterial
