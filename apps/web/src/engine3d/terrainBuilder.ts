@@ -17,7 +17,7 @@ SHARED_RAIL_POST.userData.shared = true;
 const SHARED_RAIL_BAR = new THREE.BoxGeometry(TILE_WORLD_SIZE, 0.12, 0.12);
 SHARED_RAIL_BAR.userData.shared = true;
 
-const TILE_TOP_Y: Partial<Record<TileKind, number>> = {
+export const TILE_TOP_Y: Partial<Record<TileKind, number>> = {
   road: 0.0,
   bridge: 0.06,
   sidewalk: 0.14,
@@ -32,6 +32,11 @@ const TILE_TOP_Y: Partial<Record<TileKind, number>> = {
   floor_carpet: 0.17,
   floor_concrete: 0.17,
 };
+
+export function getTileTopY(kind: TileKind | undefined): number {
+  if (!kind) return 0.06;
+  return TILE_TOP_Y[kind] ?? 0.06;
+}
 
 function pickMaterial(kind: TileKind, lib: MaterialLibrary3D): THREE.Material {
   switch (kind) {

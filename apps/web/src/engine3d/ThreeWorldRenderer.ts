@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
+  CHUNK_SIZE,
   Chunk,
   GameSnapshot,
   ParkedVehicleKind,
+  PlayerPosture,
   VehicleTierId,
   chunkKey,
   deriveNpcCharacterAppearance,
@@ -14,10 +16,16 @@ import {
   cameraForwardRightToTileVector,
 } from './cameraController';
 import {
+  CharacterAssetLibrary3D,
+  createCharacterAssetLibrary3D,
+} from './characterAssets';
+import {
   CharacterRig3D,
   FirstPersonHandsRig,
   createCharacterRig3D,
   createFirstPersonHandsRig,
+  disposeCharacterRig3D,
+  getAppearanceKey,
   updateCharacterRig3D,
 } from './characterBuilder3d';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
@@ -28,18 +36,21 @@ import {
   syncBrokenProps3D,
   updateStreetscapeAtmosphere,
 } from './streetscapeBuilder3d';
-import { buildChunkTerrain3D, buildHorizonValley3D } from './terrainBuilder';
+import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
 import {
   CarCockpitRig3D,
   VehicleRig3D,
   createCarCockpitRig3D,
   createVehicleRig3D,
+  setVehicleDriverAppearance,
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
 import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
 
 const SKID_POOL_SIZE = 120;
+const NPC_LOD1_ENTER_M = 13.0;
+const NPC_LOD2_ENTER_M = 15.0;
 
 interface CachedChunk3D {
   key: string;
@@ -88,12 +99,23 @@ export class ThreeWorldRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  private viewmodelScene: THREE.Scene | null = null;
+  private viewmodelCamera: THREE.PerspectiveCamera | null = null;
+  private vmSunLight: THREE.DirectionalLight | null = null;
+  private vmHemiLight: THREE.HemisphereLight | null = null;
+  private vmAmbientLight: THREE.AmbientLight | null = null;
+  private vmSunDir = new THREE.Vector3();
+  private vmInvCamQuat = new THREE.Quaternion();
+
   private matLib: MaterialLibrary3D | null = null;
+  private charAssets: CharacterAssetLibrary3D | null = null;
   private lighting: LightingAtmosphere3D | null = null;
+  private horizonGroup: THREE.Group | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
   private chunkGroup: THREE.Group | null = null;
   private chunkCache = new Map<string, CachedChunk3D>();
+  private loadedChunksByKey = new Map<string, Chunk>();
 
   private playerRig: CharacterRig3D | null = null;
   private playerFpHands: FirstPersonHandsRig | null = null;
@@ -172,9 +194,20 @@ export class ThreeWorldRenderer {
     scene.add(camera);
 
     const matLib = createMaterialLibrary3D();
+    const charAssets = createCharacterAssetLibrary3D();
     const lighting = new LightingAtmosphere3D(scene, isMobile);
     const horizon = buildHorizonValley3D(matLib);
     scene.add(horizon);
+
+    // Dedicated viewmodel pass prevents 1P hands/weapons from clipping through closed doors/walls
+    const viewmodelScene = new THREE.Scene();
+    const viewmodelCamera = new THREE.PerspectiveCamera(72, aspect, 0.05, 8);
+    viewmodelScene.add(viewmodelCamera);
+    const vmHemiLight = new THREE.HemisphereLight(0xdceeff, 0x4b6043, 0.72);
+    const vmAmbientLight = new THREE.AmbientLight(0x1f2d47, 0.32);
+    const vmSunLight = new THREE.DirectionalLight(0xfff5e0, 1.45);
+    vmSunLight.position.set(1.2, 2.2, 1.5);
+    viewmodelScene.add(vmHemiLight, vmAmbientLight, vmSunLight);
 
     const chunkGroup = new THREE.Group();
     scene.add(chunkGroup);
@@ -211,8 +244,15 @@ export class ThreeWorldRenderer {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this.viewmodelScene = viewmodelScene;
+    this.viewmodelCamera = viewmodelCamera;
+    this.vmSunLight = vmSunLight;
+    this.vmHemiLight = vmHemiLight;
+    this.vmAmbientLight = vmAmbientLight;
     this.matLib = matLib;
+    this.charAssets = charAssets;
     this.lighting = lighting;
+    this.horizonGroup = horizon;
     this.chunkGroup = chunkGroup;
     this.playerCarRig = playerCarRig;
     this.carCockpitRig = carCockpitRig;
@@ -224,8 +264,13 @@ export class ThreeWorldRenderer {
       if (!this.host || !this.renderer || !this.camera) return;
       const w = Math.max(1, this.host.clientWidth);
       const h = Math.max(1, this.host.clientHeight);
-      this.camera.aspect = w / h;
+      const nextAspect = w / h;
+      this.camera.aspect = nextAspect;
       this.camera.updateProjectionMatrix();
+      if (this.viewmodelCamera) {
+        this.viewmodelCamera.aspect = nextAspect;
+        this.viewmodelCamera.updateProjectionMatrix();
+      }
       this.renderer.setSize(w, h);
     });
     this.resizeObserver.observe(host);
@@ -477,11 +522,123 @@ export class ThreeWorldRenderer {
     }
   }
 
+  /**
+   * Resets transient life visuals (skid marks, impact IDs, smoke timer, cached character/NPC/traffic rigs)
+   * when starting a new life so zero stale visuals carry over.
+   */
+  public resetLifeVisuals(): void {
+    this.seenCollisionIds.clear();
+    this.smokeTimer = 0;
+    this.lastCarHealth = null;
+    this.skidCooldown = 0;
+    this.skidCursor = 0;
+    if (this.skidMesh) {
+      this.skidDummy.position.set(0, -100, 0);
+      this.skidDummy.scale.set(0, 0, 0);
+      this.skidDummy.updateMatrix();
+      for (let i = 0; i < SKID_POOL_SIZE; i += 1) {
+        this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+      }
+      this.skidMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.scene && this.playerRig) {
+      this.scene.remove(this.playerRig.root);
+      disposeCharacterRig3D(this.playerRig);
+      this.playerRig = null;
+    }
+    if (this.scene) {
+      for (const rig of this.npcRigs.values()) {
+        this.scene.remove(rig.root);
+        disposeCharacterRig3D(rig);
+      }
+      this.npcRigs.clear();
+      for (const entry of this.trafficRigs.values()) {
+        this.scene.remove(entry.rig.root);
+        disposeGroup(entry.rig.root);
+      }
+      this.trafficRigs.clear();
+    }
+  }
+
+  private getGroundElevation(
+    tx: number,
+    ty: number,
+    posture: PlayerPosture,
+  ): { groundY: number; seatTopY: number; lyingSurfaceY: number } {
+    const itx = Math.floor(tx + 0.5);
+    const ity = Math.floor(ty + 0.5);
+    const cx = Math.floor(itx / CHUNK_SIZE);
+    const cy = Math.floor(ity / CHUNK_SIZE);
+    const chunk = this.loadedChunksByKey.get(chunkKey(cx, cy));
+    if (!chunk) {
+      return { groundY: 0.14, seatTopY: 0.65, lyingSurfaceY: 0.14 };
+    }
+    const lx = itx - cx * CHUNK_SIZE;
+    const ly = ity - cy * CHUNK_SIZE;
+    const tileKind =
+      lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
+        ? chunk.tiles[ly * CHUNK_SIZE + lx]
+        : undefined;
+    let groundY = getTileTopY(tileKind);
+
+    // Check player_home concrete porch top (0.14 + 0.16/2 = 0.22m)
+    for (const b of chunk.buildings) {
+      if (b.kind === 'player_home') {
+        if (
+          Math.abs(tx - b.doorTile.tx) <= 0.55 &&
+          ty >= b.maxTy + 0.48 &&
+          ty <= b.maxTy + 0.96
+        ) {
+          groundY = Math.max(groundY, 0.22);
+        }
+      }
+    }
+
+    let seatTopY = 0.65;
+    let lyingSurfaceY = groundY;
+
+    if (posture === 'lying') {
+      for (const furn of chunk.furniture) {
+        if (
+          (furn.kind === 'bed' || furn.kind === 'medical_bed') &&
+          Math.hypot(furn.tx - tx, furn.ty - ty) < 1.15
+        ) {
+          lyingSurfaceY = 0.73;
+          break;
+        }
+      }
+    } else if (posture === 'seated') {
+      let foundSeat = false;
+      for (const furn of chunk.furniture) {
+        if (
+          (furn.kind === 'sofa' || furn.kind === 'chair') &&
+          Math.hypot(furn.tx - tx, furn.ty - ty) < 1.05
+        ) {
+          seatTopY = furn.kind === 'chair' ? 0.665 : 0.64;
+          foundSeat = true;
+          break;
+        }
+      }
+      if (!foundSeat) {
+        for (const prop of chunk.streetProps) {
+          if (prop.kind === 'bench' && Math.hypot(prop.tx - tx, prop.ty - ty) < 1.1) {
+            seatTopY = 0.65;
+            break;
+          }
+        }
+      }
+    }
+
+    return { groundY, seatTopY, lyingSurfaceY };
+  }
+
   private syncChunks(chunks: Chunk[]): void {
     if (!this.chunkGroup || !this.matLib) return;
+    this.loadedChunksByKey.clear();
     const needed = new Set<string>();
     for (const chunk of chunks) {
       const key = chunkKey(chunk.cx, chunk.cy);
+      this.loadedChunksByKey.set(key, chunk);
       needed.add(key);
       if (this.chunkCache.has(key)) continue;
 
@@ -563,14 +720,26 @@ export class ThreeWorldRenderer {
       this.callbacks.onCameraModeChange?.(effectiveMode, snapshot.car.inCar);
     }
 
-    // Ensure player 3D rig & 1P hands exist
-    if (!this.playerRig) {
-      this.playerRig = createCharacterRig3D(snapshot.player.appearance);
+    // Ensure player 3D rig & 1P hands exist and ALWAYS match active 14-field appearance (fixes portrait≠avatar!)
+    const playerAppKey = getAppearanceKey(snapshot.player.appearance);
+    if (!this.playerRig || this.playerRig.appearanceKey !== playerAppKey) {
+      if (this.playerRig) {
+        this.scene.remove(this.playerRig.root);
+        disposeCharacterRig3D(this.playerRig);
+      }
+      this.playerRig = createCharacterRig3D(snapshot.player.appearance, this.charAssets ?? undefined, 1);
       this.scene.add(this.playerRig.root);
     }
     if (!this.playerFpHands) {
-      this.playerFpHands = createFirstPersonHandsRig(snapshot.player.appearance);
-      this.camera.add(this.playerFpHands.root);
+      this.playerFpHands = createFirstPersonHandsRig(
+        snapshot.player.appearance,
+        this.charAssets ?? undefined,
+      );
+      if (this.viewmodelCamera) {
+        this.viewmodelCamera.add(this.playerFpHands.root);
+      } else {
+        this.camera.add(this.playerFpHands.root);
+      }
     }
 
     // Update camera rig
@@ -601,18 +770,25 @@ export class ThreeWorldRenderer {
     // Update player character mesh & 1P viewmodel
     const isFpFoot = !snapshot.car.inCar && effectiveMode === 'first_person';
     const isRaining = snapshot.weather.kind === 'rain' || snapshot.weather.kind === 'storm';
+    this.charAssets?.setUmbrellaWetness(isRaining);
+
+    const playerPosture: PlayerPosture = snapshot.player.posture ?? 'standing';
     this.playerRig.root.visible = !snapshot.car.inCar;
     if (!snapshot.car.inCar) {
+      const elev = this.getGroundElevation(snapshot.player.x, snapshot.player.y, playerPosture);
       updateCharacterRig3D(this.playerRig, {
         x: snapshot.player.x,
         y: snapshot.player.y,
+        groundY: elev.groundY,
+        seatTopY: elev.seatTopY,
+        lyingSurfaceY: elev.lyingSurfaceY,
         facingAngle: snapshot.player.facingAngle,
         lookAngle: snapshot.player.lookAngle,
         stridePhase: snapshot.player.stridePhase,
         strideAmplitude: snapshot.player.strideAmplitude,
         bodyLean: snapshot.player.bodyLean,
         lateralLean: snapshot.player.lateralLean,
-        posture: snapshot.player.posture ?? 'standing',
+        posture: playerPosture,
         limpFactor: snapshot.player.limpFactor,
         hasUmbrella: isRaining && snapshot.player.currentBuildingId === null && !isFpFoot,
         equippedWeaponId: snapshot.player.equippedWeaponId,
@@ -654,6 +830,13 @@ export class ThreeWorldRenderer {
 
     const isFpCar = snapshot.car.inCar && effectiveMode === 'first_person';
     if (this.playerCarRig) {
+      if (snapshot.car.inCar) {
+        setVehicleDriverAppearance(
+          this.playerCarRig,
+          snapshot.player.appearance,
+          this.charAssets ?? undefined,
+        );
+      }
       updateVehicleRig3D(this.playerCarRig, {
         x: snapshot.car.x,
         y: snapshot.car.y,
@@ -679,9 +862,9 @@ export class ThreeWorldRenderer {
           this.smokeTimer = interval;
           const a = this.playerCarRig.hoodWorldAnchor;
           this.lighting.spawnParticle(
-            a.x + (Math.sin(this.simTime * 11) * 0.2),
+            a.x + Math.sin(this.simTime * 11) * 0.2,
             a.y,
-            a.z + (Math.cos(this.simTime * 13) * 0.2),
+            a.z + Math.cos(this.simTime * 13) * 0.2,
             0,
             1.4,
             0,
@@ -703,33 +886,59 @@ export class ThreeWorldRenderer {
       );
     }
 
-    // Update active NPCs (skipping residents who are at_home)
+    // Update active NPCs (skipping residents who are at_home) with full appearanceKey sync + LOD hysteresis
     const activeNpcIds = new Set<string>();
+    const camPos = this.camera.position;
     for (const npc of snapshot.npcs) {
       if (npc.activity === 'at_home') continue;
       activeNpcIds.add(npc.id);
+      const npcApp = deriveNpcCharacterAppearance(npc.personaId, npc.appearance, npc.age);
+      const npcKey = getAppearanceKey(npcApp);
+      const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
+      const camDist = Math.hypot(npcWorld.x - camPos.x, npcWorld.z - camPos.z);
+
       let rig = this.npcRigs.get(npc.id);
-      if (!rig) {
-        const app = deriveNpcCharacterAppearance(npc.personaId, npc.appearance, npc.age);
-        rig = createCharacterRig3D(app);
+      const desiredLod: 1 | 2 = rig
+        ? rig.lod === 1 && camDist > NPC_LOD2_ENTER_M
+          ? 2
+          : rig.lod === 2 && camDist < NPC_LOD1_ENTER_M
+            ? 1
+            : rig.lod
+        : camDist < 14.0
+          ? 1
+          : 2;
+
+      if (!rig || rig.appearanceKey !== npcKey || rig.lod !== desiredLod) {
+        if (rig) {
+          this.scene.remove(rig.root);
+          disposeCharacterRig3D(rig);
+        }
+        rig = createCharacterRig3D(npcApp, this.charAssets ?? undefined, desiredLod);
         this.npcRigs.set(npc.id, rig);
         this.scene.add(rig.root);
       }
+
+      const npcPosture: PlayerPosture =
+        npc.combatState === 'incapacitated'
+          ? 'lying'
+          : npc.activity === 'sitting'
+            ? 'seated'
+            : 'standing';
+      const npcElev = this.getGroundElevation(npc.x, npc.y, npcPosture);
+
       updateCharacterRig3D(rig, {
         x: npc.x,
         y: npc.y,
+        groundY: npcElev.groundY,
+        seatTopY: npcElev.seatTopY,
+        lyingSurfaceY: npcElev.lyingSurfaceY,
         facingAngle: npc.facingAngle,
         lookAngle: npc.lookAngle,
         stridePhase: npc.stridePhase,
         strideAmplitude: npc.strideAmplitude,
         bodyLean: npc.bodyLean,
         lateralLean: npc.lateralLean,
-        posture:
-          npc.combatState === 'incapacitated'
-            ? 'lying'
-            : npc.activity === 'sitting'
-              ? 'seated'
-              : 'standing',
+        posture: npcPosture,
         hasUmbrella: isRaining && npc.activity !== 'talking',
         socialCue: npc.socialCue,
         simTime: this.simTime,
@@ -738,11 +947,12 @@ export class ThreeWorldRenderer {
     for (const [id, rig] of this.npcRigs.entries()) {
       if (!activeNpcIds.has(id)) {
         this.scene.remove(rig.root);
+        disposeCharacterRig3D(rig);
         this.npcRigs.delete(id);
       }
     }
 
-    // Update dynamic NPC traffic vehicles
+    // Update dynamic NPC traffic vehicles with sculpted driver busts & clean GPU disposal on eviction
     const activeTrafficIds = new Set<string>();
     for (const tv of snapshot.trafficVehicles) {
       activeTrafficIds.add(tv.id);
@@ -750,12 +960,25 @@ export class ThreeWorldRenderer {
       if (!entry || entry.kind !== tv.kind) {
         if (entry) {
           this.scene.remove(entry.rig.root);
+          disposeGroup(entry.rig.root);
         }
         const rig = createVehicleRig3D(tv.kind, tv.color);
         entry = { kind: tv.kind, rig };
         this.trafficRigs.set(tv.id, entry);
         this.scene.add(rig.root);
       }
+      const driverApp = deriveNpcCharacterAppearance(
+        tv.driverPersonaId,
+        {
+          skinHex: tv.driverAppearance.skinHex,
+          hairHex: tv.driverAppearance.hairHex,
+          shirtHex: tv.driverAppearance.shirtHex,
+          pantsHex: 0x334155,
+          accentHex: 0xe2e8f0,
+        },
+        30,
+      );
+      setVehicleDriverAppearance(entry.rig, driverApp, this.charAssets ?? undefined);
       updateVehicleRig3D(entry.rig, {
         x: tv.x,
         y: tv.y,
@@ -773,6 +996,7 @@ export class ThreeWorldRenderer {
     for (const [id, entry] of this.trafficRigs.entries()) {
       if (!activeTrafficIds.has(id)) {
         this.scene.remove(entry.rig.root);
+        disposeGroup(entry.rig.root);
         this.trafficRigs.delete(id);
       }
     }
@@ -900,24 +1124,115 @@ export class ThreeWorldRenderer {
       this.matLib.water.map.offset.y = (this.simTime * 0.08) % 1;
     }
 
-    this.renderer.render(this.scene, this.camera);
+    // Main world pass + dedicated clearDepth() viewmodel pass for 1P hands (zero door/wall clipping!)
+    if (
+      this.viewmodelScene &&
+      this.viewmodelCamera &&
+      this.playerFpHands?.root.visible
+    ) {
+      if (Math.abs(this.viewmodelCamera.fov - this.camera.fov) > 0.05) {
+        this.viewmodelCamera.fov = this.camera.fov;
+        this.viewmodelCamera.updateProjectionMatrix();
+      }
+      if (this.vmHemiLight && this.vmAmbientLight && this.vmSunLight) {
+        this.vmHemiLight.color.copy(this.lighting.hemiLight.color);
+        this.vmHemiLight.groundColor.copy(this.lighting.hemiLight.groundColor);
+        this.vmHemiLight.intensity = this.lighting.hemiLight.intensity;
+        this.vmAmbientLight.color.copy(this.lighting.ambientFloor.color);
+        this.vmAmbientLight.intensity = this.lighting.ambientFloor.intensity + 0.08;
+        this.vmSunLight.color.copy(this.lighting.sunLight.color);
+        this.vmSunLight.intensity = Math.max(0.35, this.lighting.sunLight.intensity * 0.85);
+        this.vmSunDir
+          .copy(this.lighting.sunLight.position)
+          .sub(this.lighting.sunLight.target.position)
+          .normalize();
+        this.vmInvCamQuat.copy(this.camera.quaternion).invert();
+        this.vmSunDir.applyQuaternion(this.vmInvCamQuat);
+        // Keep slight front-3/4 key floor so hands always read clearly even in dim interiors
+        this.vmSunLight.position.set(
+          this.vmSunDir.x * 2 + 0.6,
+          Math.max(0.5, this.vmSunDir.y * 2 + 1.0),
+          this.vmSunDir.z * 2 + 1.2,
+        );
+      }
+
+      this.renderer.autoClear = false;
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.clearDepth();
+      this.renderer.render(this.viewmodelScene, this.viewmodelCamera);
+      this.renderer.autoClear = true;
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public destroy(): void {
     this.mounted = false;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    if (this.playerRig) {
+      this.scene?.remove(this.playerRig.root);
+      disposeCharacterRig3D(this.playerRig);
+      this.playerRig = null;
+    }
+    if (this.playerFpHands) {
+      this.viewmodelCamera?.remove(this.playerFpHands.root);
+      this.camera?.remove(this.playerFpHands.root);
+      this.playerFpHands.dispose();
+      this.playerFpHands = null;
+    }
+    for (const rig of this.npcRigs.values()) {
+      this.scene?.remove(rig.root);
+      disposeCharacterRig3D(rig);
+    }
+    this.npcRigs.clear();
+    for (const entry of this.trafficRigs.values()) {
+      this.scene?.remove(entry.rig.root);
+      disposeGroup(entry.rig.root);
+    }
+    this.trafficRigs.clear();
+    if (this.playerCarRig) {
+      if (this.carCockpitRig) {
+        this.playerCarRig.root.remove(this.carCockpitRig.root);
+      }
+      this.scene?.remove(this.playerCarRig.root);
+      disposeGroup(this.playerCarRig.root);
+      this.playerCarRig = null;
+    }
+    this.carCockpitRig?.dispose();
+    this.carCockpitRig = null;
+    for (const entry of this.chunkCache.values()) {
+      this.chunkGroup?.remove(entry.group);
+      disposeGroup(entry.group);
+    }
+    this.chunkCache.clear();
+    this.loadedChunksByKey.clear();
+    if (this.horizonGroup) {
+      this.scene?.remove(this.horizonGroup);
+      disposeGroup(this.horizonGroup);
+      this.horizonGroup = null;
+    }
+    if (this.skidMesh) {
+      this.scene?.remove(this.skidMesh);
+      this.skidMesh.geometry.dispose();
+      (this.skidMesh.material as THREE.Material).dispose();
+      this.skidMesh = null;
+    }
     if (this.renderer) {
       this.unbindEvents(this.renderer.domElement);
       this.renderer.dispose();
       this.renderer = null;
     }
-    this.carCockpitRig?.dispose();
     this.lighting?.dispose();
     this.matLib?.dispose();
-    this.chunkCache.clear();
-    this.npcRigs.clear();
-    this.trafficRigs.clear();
+    this.charAssets?.dispose();
+    this.charAssets = null;
+    this.viewmodelScene = null;
+    this.viewmodelCamera = null;
+    this.vmSunLight = null;
+    this.vmHemiLight = null;
+    this.vmAmbientLight = null;
     this.scene = null;
     this.camera = null;
   }

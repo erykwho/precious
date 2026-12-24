@@ -154,7 +154,13 @@ export function MainMenu({
                       <span className="trait-chip">Óculos</span>
                     )}
                     {candidateAppearance.facialHair !== 'none' && (
-                      <span className="trait-chip">Barba</span>
+                      <span className="trait-chip">
+                        {candidateAppearance.facialHair === 'mustache'
+                          ? 'Bigode'
+                          : candidateAppearance.facialHair === 'stubble'
+                            ? 'Barba por fazer'
+                            : 'Barba'}
+                      </span>
                     )}
                   </div>
                   <label className="new-life-seed-label">

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { CarState, ParkedVehicleKind, WeatherKind } from '@precious/core';
+import type { CarState, ParkedVehicleKind, PlayerAppearance, WeatherKind } from '@precious/core';
+import type { CharacterAssetLibrary3D } from './characterAssets';
+import { buildDriverBust3D, getAppearanceKey } from './characterBuilder3d';
 import type { MaterialLibrary3D } from './proceduralTextures';
 import { coreHeadingToYaw3D, tileToWorld3D } from './worldCoords';
 
@@ -12,6 +14,7 @@ export interface VehicleRig3D {
   taillightMats: THREE.MeshStandardMaterial[];
   reverseMats: THREE.MeshStandardMaterial[];
   driverGroup: THREE.Group;
+  driverAppearanceKey: string;
   roofMesh: THREE.Object3D;
   chassisMesh: THREE.Object3D;
   bodyPaintMat: THREE.MeshStandardMaterial;
@@ -195,19 +198,9 @@ export function createVehicleRig3D(kind: ParkedVehicleKind, colorHex: number): V
     body.add(rev);
   }
 
-  // Visible seated driver inside cabin
+  // Sculpted seated driver slot inside cabin (populated via setVehicleDriverAppearance)
   const driverGroup = new THREE.Group();
-  const dHead = new THREE.Mesh(
-    new THREE.SphereGeometry(0.14, 10, 10),
-    new THREE.MeshStandardMaterial({ color: 0xe6b896, roughness: 0.7 }),
-  );
-  dHead.position.set(d.cabBack + 0.18, cabY + 0.05, -0.34);
-  const dTorso = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.32, 0.32),
-    new THREE.MeshStandardMaterial({ color: 0x2b4c7e, roughness: 0.85 }),
-  );
-  dTorso.position.set(d.cabBack + 0.12, cabY - 0.22, -0.34);
-  driverGroup.add(dHead, dTorso);
+  driverGroup.position.set(d.cabBack + 0.14, cabY - 0.09, -0.34);
   body.add(driverGroup);
 
   // 4 separate articulated wheels
@@ -232,12 +225,37 @@ export function createVehicleRig3D(kind: ParkedVehicleKind, colorHex: number): V
     taillightMats,
     reverseMats,
     driverGroup,
+    driverAppearanceKey: '',
     roofMesh: cabGroup,
     chassisMesh: chassis,
     bodyPaintMat,
     frontBumperMat,
     hoodWorldAnchor: new THREE.Vector3(),
   };
+}
+
+/**
+ * Syncs the vehicle cabin driver bust to the exact player or NPC traffic appearance.
+ */
+export function setVehicleDriverAppearance(
+  rig: VehicleRig3D,
+  appearance: PlayerAppearance,
+  sharedAssets?: CharacterAssetLibrary3D,
+): void {
+  const key = getAppearanceKey(appearance);
+  if (rig.driverAppearanceKey === key && rig.driverGroup.children.length > 0) {
+    return;
+  }
+  while (rig.driverGroup.children.length > 0) {
+    const child = rig.driverGroup.children[0]!;
+    if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
+      (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
+    }
+    rig.driverGroup.remove(child);
+  }
+  const bust = buildDriverBust3D(appearance, sharedAssets);
+  rig.driverGroup.add(bust);
+  rig.driverAppearanceKey = key;
 }
 
 export function updateVehicleRig3D(
