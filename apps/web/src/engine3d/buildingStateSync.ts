@@ -171,7 +171,8 @@ export function updateBuildingsState(
       for (const c of win.curtains) {
         c.visible = showCurtains;
         if (showCurtains) {
-          const targetSx = isClosed ? 1.05 : 0.32;
+          const baseW = (c.userData.baseCurtainW as number | undefined) ?? 1;
+          const targetSx = (isClosed ? 1.05 : 0.32) * baseW;
           c.scale.x += (targetSx - c.scale.x) * Math.min(1, dt * 10);
         }
       }

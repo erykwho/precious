@@ -250,7 +250,7 @@ describe('Epoch 9 PR 9A — lossless GPU draw-call batching, culling, shadow cad
       }),
     ).toBe(false);
 
-    // MainMenu showcase drift: 5 Hz (200ms interval)
+    // MainMenu showcase drift: <= 1 Hz (1000ms interval)
     expect(
       shouldUpdateShadowMap({
         paused: false,
@@ -347,7 +347,7 @@ describe('Epoch 9 PR 9A — lossless GPU draw-call batching, culling, shadow cad
         quality: 'medium',
         isFpCar: true,
         paused: false,
-        frameIndex: 5,
+        frameIndex: 6,
         dirty: false,
         stationary: false,
       }),
@@ -434,6 +434,9 @@ describe('Epoch 9 PR 9A — lossless GPU draw-call batching, culling, shadow cad
     const info = renderer.getPerfDebugInfo();
     expect(info).toEqual({
       calls: 0,
+      mainCalls: 0,
+      mirrorCalls: 0,
+      shadowCalls: 0,
       triangles: 0,
       geometries: 0,
       textures: 0,
@@ -448,6 +451,16 @@ describe('Epoch 9 PR 9A — lossless GPU draw-call batching, culling, shadow cad
       pmremBakes: 0,
       oceanCulled: false,
       targetFps: 60,
+      slowFrameCount: 0,
+      trueMaxFrameMs: 0,
+      phases: {
+        simStepMs: 0,
+        chunksQueryMs: 0,
+        syncChunksMs: 0,
+        updateMs: 0,
+        mirrorMs: 0,
+        mainRenderMs: 0,
+      },
       frameMs: { samples: 0, min: 0, med: 0, avg: 0, max: 0 },
       rendererMode: 'unmounted',
     });

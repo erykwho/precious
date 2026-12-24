@@ -79,14 +79,28 @@ import {
   syncChunkStreamPool,
 } from './chunkStreamPool3d';
 import {
+  DETAIL_RENDER_LAYER,
   PARKED_CAR_SHADOW_DIST_SQ,
   PerfDebugInfo,
+  PerfPhaseTimingMs,
   PerfRingBuffer,
   RIG_CULL_DIST_SQ,
   RollingRateCounter,
+  numericHashStep,
+  resolveVehicleLod,
+  setObjectLayerRecursive,
   shouldCullCoastalOcean,
+  shouldEmitCameraChange,
+  shouldSkipPausedRender,
   shouldUpdateShadowMap,
 } from './perfScheduler';
+import {
+  RearMirrorPassState,
+  createRearMirrorPassState,
+  disposeRearMirrorTarget,
+  ensureRearMirrorTarget,
+  executeRearMirrorPass,
+} from './rearMirrorPass3d';
 import { buildHorizonValley3D } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
 
@@ -109,6 +123,7 @@ import {
   createVehicleRig3D,
   disposeVehicleRig3D,
   setVehicleDriverAppearance,
+  setVehicleRigLod,
   setVehicleShadowCasting,
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
@@ -159,15 +174,10 @@ export class ThreeWorldRenderer {
   private playerCarRig: VehicleRig3D | null = null;
   private carCockpitRig: CarCockpitRig3D | null = null;
   private currentVehicleTierId: VehicleTierId = 'compact_sedan';
-  private mirrorRT: THREE.WebGLRenderTarget | null = null;
-  private mirrorCam: THREE.PerspectiveCamera | null = null;
+  private readonly mirrorState: RearMirrorPassState = createRearMirrorPassState();
   private mirrorFrameCounter = 0;
   private mirrorDirty = true;
   private mirrorWasFpCar = false;
-  private readonly mirrorOriginLocal = new THREE.Vector3(0.42, 1.548, 0);
-  private readonly mirrorLookLocal = new THREE.Vector3(-14, 1.48, 0);
-  private readonly mirrorWorldOrigin = new THREE.Vector3();
-  private readonly mirrorWorldLook = new THREE.Vector3();
 
   private skidPool: SkidMarkRibbonPool | null = null;
   private prevPlayerCarPose = { x: 0, y: 0, heading: 0, active: false };
@@ -243,14 +253,33 @@ export class ThreeWorldRenderer {
   private lastShadowCarX = NaN;
   private lastShadowCarY = NaN;
   private lastShadowCarH = NaN;
-  private lastShadowNpcHash = '';
-  private lastShadowTrafficHash = '';
+  private lastShadowNpcHash = 0;
+  private lastShadowTrafficHash = 0;
+  private framesSinceLastShadow = 0;
   private lastMirrorKey = '';
+  private lastEmittedCamYaw = NaN;
+  private lastEmittedCamPitch = NaN;
+  private lastVisualStateSig = '';
+  private lastCamSig = '';
+  private resizeDirty = true;
+  private warmupDone = false;
+  private lastMainCalls = 0;
+  private lastMirrorCalls = 0;
+  private lastShadowCalls = 0;
+  private lastPureMainCalls = 0;
   private lastRenderPassesPerFrame = 0;
   private lastVisibleChunks = 0;
   private lastCulledRigs = 0;
   private lastOceanCulled = false;
   private currentTargetFps = 60;
+  private readonly phaseTimings: PerfPhaseTimingMs = {
+    simStepMs: 0,
+    chunksQueryMs: 0,
+    syncChunksMs: 0,
+    updateMs: 0,
+    mirrorMs: 0,
+    mainRenderMs: 0,
+  };
 
   // Reusable per-frame scratch buffers to avoid young-gen GC churn
   private readonly raycastNdcScratch = new THREE.Vector2();
@@ -324,13 +353,18 @@ export class ThreeWorldRenderer {
 
     const aspect = (host.clientWidth || window.innerWidth) / Math.max(1, host.clientHeight || window.innerHeight);
     const camera = new THREE.PerspectiveCamera(34, aspect, 0.12, 1200);
+    // Main camera renders base layer (0) + detail layer (1: rain, particles, puddles, interiors, spills)
+    camera.layers.enable(DETAIL_RENDER_LAYER);
     scene.add(camera);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const matLib = createWorldMaterialLibrary3D(maxAniso, isMobile);
     const charAssets = createCharacterAssetLibrary3D();
     const vehicleAssets = createVehicleAssetLibrary3D();
+    vehicleAssets.prewarmAll();
     const lighting = new LightingAtmosphere3D(scene, isMobile);
+    setObjectLayerRecursive(lighting.wetWeather.group, DETAIL_RENDER_LAYER);
+    setObjectLayerRecursive(lighting.particles.group, DETAIL_RENDER_LAYER);
     const horizon = buildHorizonValley3D(matLib);
     scene.add(horizon);
     const roadSystem = buildRoadRibbons3D(matLib);
@@ -423,9 +457,12 @@ export class ThreeWorldRenderer {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextCfg.pixelRatioCap));
       this.renderer.setSize(w, h);
       this.postProcessing?.setSize(w, h, this.renderer.getPixelRatio());
+      this.resizeDirty = true;
     });
     this.resizeObserver.observe(host);
 
+    this.resizeDirty = true;
+    this.warmupDone = false;
     this.mounted = true;
   }
 
@@ -471,9 +508,12 @@ export class ThreeWorldRenderer {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.shadowForceDirty = true;
+    this.resizeDirty = true;
+    this.warmupDone = false;
     this.lastSunShadowKey = '';
     this.lastCutawayKey = '';
     this.lastMirrorKey = '';
+    this.lastVisualStateSig = '';
     this.lastActiveChunkKeysSig = '';
     for (const c of this.chunkCache.values()) {
       c.group.visible = c.inActiveWindow;
@@ -745,10 +785,16 @@ export class ThreeWorldRenderer {
       this.mirrorDirty = true;
     }
     this.shadowForceDirty = true;
+    this.resizeDirty = true;
   }
 
   public setTargetFps(targetFps: number): void {
     this.currentTargetFps = Number.isFinite(targetFps) && targetFps >= 0 ? targetFps : 0;
+  }
+
+  public setSimPhaseTimings(simStepMs: number, chunksQueryMs: number): void {
+    this.phaseTimings.simStepMs = Number(simStepMs.toFixed(2));
+    this.phaseTimings.chunksQueryMs = Number(chunksQueryMs.toFixed(2));
   }
 
   public getPerfDebugInfo(): PerfDebugInfo {
@@ -763,6 +809,9 @@ export class ThreeWorldRenderer {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     return {
       calls: info?.render.calls ?? 0,
+      mainCalls: this.lastMainCalls,
+      mirrorCalls: this.lastMirrorCalls,
+      shadowCalls: this.lastShadowCalls,
       triangles: info?.render.triangles ?? 0,
       geometries: info?.memory.geometries ?? 0,
       textures: info?.memory.textures ?? 0,
@@ -777,37 +826,21 @@ export class ThreeWorldRenderer {
       pmremBakes: this.lighting?.getPmremBakeCount() ?? 0,
       oceanCulled: this.lastOceanCulled,
       targetFps: this.currentTargetFps,
+      slowFrameCount: this.frameMsRing.getSlowFrameCount(),
+      trueMaxFrameMs: this.frameMsRing.getTrueMaxFrameMs(),
+      phases: { ...this.phaseTimings },
       frameMs: this.frameMsRing.getStats(),
       rendererMode: mode,
     };
   }
 
   private ensureMirrorTarget(): boolean {
-    if (this.graphicsQuality === 'low' || !this.renderer) return false;
-    if (this.mirrorRT && this.mirrorCam) return true;
-    try {
-      this.mirrorRT = new THREE.WebGLRenderTarget(256, 64, {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        format: THREE.RGBAFormat,
-        depthBuffer: true,
-        stencilBuffer: false,
-      });
-      this.mirrorCam = new THREE.PerspectiveCamera(36, 256 / 64, 0.35, 190);
-      return true;
-    } catch {
-      this.disposeMirrorTarget();
-      return false;
-    }
+    return ensureRearMirrorTarget(this.mirrorState, this.renderer, this.graphicsQuality);
   }
 
   private disposeMirrorTarget(): void {
     this.carCockpitRig?.setLiveMirrorTexture(null);
-    if (this.mirrorRT) {
-      this.mirrorRT.dispose();
-      this.mirrorRT = null;
-    }
-    this.mirrorCam = null;
+    disposeRearMirrorTarget(this.mirrorState);
     this.mirrorDirty = true;
   }
 
@@ -927,6 +960,9 @@ export class ThreeWorldRenderer {
       this.trafficRigs.clear();
     }
     this.npcAppearanceCache.clear();
+    this.lastVisualStateSig = '';
+    this.lastEmittedCamYaw = NaN;
+    this.lastEmittedCamPitch = NaN;
   }
 
   private getCachedNpcAppearance(
@@ -1009,7 +1045,9 @@ export class ThreeWorldRenderer {
       cachedChunkKeysScratch: this.cachedChunkKeysScratch,
       lruEntriesScratch: this.lruEntriesScratch,
       onSyncPuddles: (activeChunks) => {
-        this.lighting?.syncChunkPuddles(activeChunks);
+        if (!this.lighting) return;
+        this.lighting.syncChunkPuddles(activeChunks);
+        setObjectLayerRecursive(this.lighting.wetWeather.group, DETAIL_RENDER_LAYER);
       },
     });
     this.lastActiveChunkKeysSig = res.activeSig;
@@ -1037,16 +1075,17 @@ export class ThreeWorldRenderer {
       this.seenCollisionIdQueue.length = 0;
       this.shadowForceDirty = true;
       this.mirrorDirty = true;
+      this.lastVisualStateSig = '';
     }
     const frameNowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     if (this.lastFrameTimestampMs >= 0) {
       const frameDelta = frameNowMs - this.lastFrameTimestampMs;
-      if (frameDelta >= 0 && frameDelta < 5000) {
+      // Never silently discard multi-second stalls; PerfRingBuffer tracks slowFrameCount & trueMaxFrameMs
+      if (frameDelta >= 0) {
         this.frameMsRing.push(frameDelta);
       }
     }
     this.lastFrameTimestampMs = frameNowMs;
-    this.renderer.info.reset();
 
     this.lastSnapshot = snapshot;
     const isShowcase = this.menuShowcaseMode;
@@ -1076,7 +1115,10 @@ export class ThreeWorldRenderer {
       : snapshot.car.inCar
         ? snapshot.car.y
         : snapshot.player.y;
+    const syncT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     this.syncChunks(chunks, streamFocusTx, streamFocusTy);
+    const syncChunksMs = (typeof performance !== 'undefined' ? performance.now() : 0) - syncT0;
+    this.phaseTimings.syncChunksMs = Number(syncChunksMs.toFixed(2));
 
     // Update camera mode notification when entering/exiting car enforces the strict lock
     const effectiveMode = this.cameraController.getEffectiveMode(snapshot.car.inCar);
@@ -1157,17 +1199,24 @@ export class ThreeWorldRenderer {
     );
     this.frustum.setFromProjectionMatrix(this.frustumProjScreen);
 
-    const nowPerf = performance.now();
-    if (!isShowcase && this.callbacks.onCameraChange && nowPerf - this.lastCamUiEmit > 110) {
-      this.lastCamUiEmit = nowPerf;
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (!isShowcase && this.callbacks.onCameraChange) {
       const iso = this.cameraController.getIsoAngles();
-      this.callbacks.onCameraChange(
-        effectiveMode === 'isometric' ? iso.yaw : ('lookHeading' in pose ? pose.lookHeading : iso.yaw),
-        iso.pitch,
-      );
+      const emitYaw =
+        effectiveMode === 'isometric' ? iso.yaw : ('lookHeading' in pose ? pose.lookHeading : iso.yaw);
+      const emitPitch = iso.pitch;
+      if (
+        shouldEmitCameraChange(this.lastEmittedCamYaw, this.lastEmittedCamPitch, emitYaw, emitPitch) &&
+        nowPerf - this.lastCamUiEmit > 110
+      ) {
+        this.lastCamUiEmit = nowPerf;
+        this.lastEmittedCamYaw = emitYaw;
+        this.lastEmittedCamPitch = emitPitch;
+        this.callbacks.onCameraChange(emitYaw, emitPitch);
+      }
     }
 
-    // Collect nearest street lights & update sky/IBL/lighting BEFORE vehicle beams so night factor is exact
+    // Zero-alloc numeric hashes for nearby NPCs & traffic + dirty-flag pause skip (0 GPU calls when paused & unchanged!)
     const focus = isShowcase
       ? tileToWorld3D(MENU_SHOWCASE_CENTER_TX, MENU_SHOWCASE_CENTER_TY, 0)
       : tileToWorld3D(
@@ -1175,6 +1224,59 @@ export class ThreeWorldRenderer {
           snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
           0,
         );
+    const focusTxHash = focus.x / TILE_WORLD_SIZE;
+    const focusTyHash = focus.z / TILE_WORLD_SIZE;
+    let npcHash = 2166136261 | 0;
+    for (let ni = 0; ni < snapshot.npcs.length; ni += 1) {
+      const npc = snapshot.npcs[ni]!;
+      if (npc.activity === 'at_home') continue;
+      if ((npc.x - focusTxHash) ** 2 + (npc.y - focusTyHash) ** 2 > 484) continue;
+      npcHash = numericHashStep(npcHash, npc.x, npc.y);
+    }
+    let trafficHash = 2166136261 | 0;
+    for (let ti = 0; ti < snapshot.trafficVehicles.length; ti += 1) {
+      const tv = snapshot.trafficVehicles[ti]!;
+      if ((tv.x - focusTxHash) ** 2 + (tv.y - focusTyHash) ** 2 > 625) continue;
+      trafficHash = numericHashStep(trafficHash, tv.x, tv.y);
+    }
+
+    const camSig = `${pose.position.x.toFixed(3)},${pose.position.y.toFixed(3)},${pose.position.z.toFixed(3)},${pose.target.x.toFixed(3)},${pose.target.y.toFixed(3)},${pose.target.z.toFixed(3)},${this.camera.fov.toFixed(2)}`;
+    const renderHourPre = isShowcase ? MENU_SHOWCASE_HOUR : snapshot.clock.hour;
+    const renderMinutePre = isShowcase ? MENU_SHOWCASE_MINUTE : snapshot.clock.minute;
+    const renderWeatherPre = isShowcase ? MENU_SHOWCASE_WEATHER : snapshot.weather.kind;
+    const renderWeatherIntPre = isShowcase
+      ? MENU_SHOWCASE_WEATHER_INTENSITY
+      : snapshot.weather.intensity;
+    const isFpCarPre = !isShowcase && snapshot.car.inCar && effectiveMode === 'first_person';
+    const visualStateSig = `${snapshot.seed}|${renderHourPre}:${renderMinutePre}|${renderWeatherPre}:${renderWeatherIntPre.toFixed(2)}|${this.graphicsQuality}|${effectiveMode}|${snapshot.player.x.toFixed(2)},${snapshot.player.y.toFixed(2)},${snapshot.player.facingAngle.toFixed(2)},${snapshot.player.posture ?? 'standing'},${snapshot.player.currentBuildingId ?? ''}|${snapshot.car.inCar ? 1 : 0},${snapshot.car.x.toFixed(2)},${snapshot.car.y.toFixed(2)},${snapshot.car.heading.toFixed(2)},${snapshot.car.headlightsOn ? 1 : 0},${Math.round(snapshot.carHealth)}|${snapshot.openDoors.length}:${snapshot.lockedDoors.length}:${snapshot.litRooms.length}:${snapshot.openWindows.length}:${snapshot.closedCurtains.length}:${snapshot.brokenProps.length}|${npcHash}|${trafficHash}`;
+
+    const cameraMoved = camSig !== this.lastCamSig;
+    const visualStateChanged = visualStateSig !== this.lastVisualStateSig;
+    if (
+      shouldSkipPausedRender({
+        paused,
+        shadowForceDirty: this.shadowForceDirty,
+        mirrorDirty: this.mirrorDirty && isFpCarPre,
+        cameraMoved,
+        resizeDirty: this.resizeDirty,
+        visualStateChanged,
+      })
+    ) {
+      this.renderer.info.reset();
+      this.lastMainCalls = 0;
+      this.lastMirrorCalls = 0;
+      this.lastShadowCalls = 0;
+      this.lastRenderPassesPerFrame = 0;
+      this.phaseTimings.updateMs = 0;
+      this.phaseTimings.mirrorMs = 0;
+      this.phaseTimings.mainRenderMs = 0;
+      return;
+    }
+
+    const updateT0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    this.renderer.info.reset();
+
+    // Collect nearest street lights & update sky/IBL/lighting BEFORE vehicle beams so night factor is exact
     const streetLightCandidates = this.streetLightCandidatesScratch;
     streetLightCandidates.length = 0;
     const interiorLightCandidates = this.interiorLightCandidatesScratch;
@@ -1707,6 +1809,10 @@ export class ThreeWorldRenderer {
         this.scene.add(rig.root);
       }
       entry.rig.root.visible = true;
+      setVehicleRigLod(
+        entry.rig,
+        resolveVehicleLod(entry.rig.lod, Math.sqrt(tvDistSq), false, tv.health ?? 100),
+      );
       setVehicleShadowCasting(entry.rig, tvDistSq <= PARKED_CAR_SHADOW_DIST_SQ);
 
       const driverApp = this.getCachedNpcAppearance(
@@ -1984,7 +2090,18 @@ export class ThreeWorldRenderer {
           const pv = c.parkedCars[pi]!;
           const pdx = pv.root.position.x - camX;
           const pdz = pv.root.position.z - camZ;
-          setVehicleShadowCasting(pv, pdx * pdx + pdz * pdz <= PARKED_CAR_SHADOW_DIST_SQ);
+          const pDistSq = pdx * pdx + pdz * pdz;
+          this.rigSphereScratch.center.set(pv.root.position.x, 1.0, pv.root.position.z);
+          this.rigSphereScratch.radius = 3.8;
+          const pvVisible =
+            pDistSq <= RIG_CULL_DIST_SQ &&
+            (pDistSq < 324 || this.frustum.intersectsSphere(this.rigSphereScratch));
+          pv.root.visible = pvVisible;
+          if (pvVisible) {
+            setVehicleShadowCasting(pv, pDistSq <= PARKED_CAR_SHADOW_DIST_SQ);
+          } else {
+            culledRigs += 1;
+          }
         }
       } else {
         culledRigs += c.parkedCars.length;
@@ -2015,26 +2132,13 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Demand-driven controlled shadow map cadence (0 Hz idle/paused, 5 Hz menu, 20-30 Hz moving)
+    // Demand-driven controlled shadow map cadence (0 Hz idle/paused, <=1 Hz + >=8 frames menu, 20-30 Hz moving)
     const sunKey = this.lighting.getSunShadowKey();
     const sunBucketChanged = sunKey !== this.lastSunShadowKey;
     const cutawayKey = `${activeBuildingId ?? ''}:${effectiveMode}:${snapshot.openDoors.length}:${snapshot.lockedDoors.length}`;
     if (cutawayKey !== this.lastCutawayKey) {
       this.lastCutawayKey = cutawayKey;
       this.shadowForceDirty = true;
-    }
-    const focusTx = focus.x / TILE_WORLD_SIZE;
-    const focusTy = focus.z / TILE_WORLD_SIZE;
-    let npcHash = '';
-    for (const npc of snapshot.npcs) {
-      if (npc.activity === 'at_home') continue;
-      if ((npc.x - focusTx) ** 2 + (npc.y - focusTy) ** 2 > 484) continue;
-      npcHash += `${Math.round(npc.x * 4)},${Math.round(npc.y * 4)};`;
-    }
-    let trafficHash = '';
-    for (const tv of snapshot.trafficVehicles) {
-      if ((tv.x - focusTx) ** 2 + (tv.y - focusTy) ** 2 > 625) continue;
-      trafficHash += `${Math.round(tv.x * 4)},${Math.round(tv.y * 4)};`;
     }
     const entityMoved =
       !Number.isFinite(this.lastShadowPlayerX) ||
@@ -2052,10 +2156,12 @@ export class ThreeWorldRenderer {
       forceDirty: this.shadowForceDirty,
       sunBucketChanged,
       timeSinceLastShadowMs: frameNowMs - this.lastShadowTimeMs,
+      framesSinceLastShadow: this.framesSinceLastShadow,
     });
     if (shadowUpdated) {
       this.renderer.shadowMap.needsUpdate = true;
       this.lastShadowTimeMs = frameNowMs;
+      this.framesSinceLastShadow = 0;
       this.shadowForceDirty = false;
       this.lastSunShadowKey = sunKey;
       this.lastShadowPlayerX = snapshot.player.x;
@@ -2066,6 +2172,8 @@ export class ThreeWorldRenderer {
       this.lastShadowNpcHash = npcHash;
       this.lastShadowTrafficHash = trafficHash;
       this.shadowRate.record(frameNowMs);
+    } else {
+      this.framesSinceLastShadow += 1;
     }
 
     // Sync viewmodel lighting + FOV and render via EffectComposer (selective bloom + ACES + 1P hands)
@@ -2101,8 +2209,23 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Render live throttled 256x64 rear-view mirror reflection on medium/high (skip when stationary & unchanged!)
+    // Pre-compile scene shaders once after initial chunks/rigs hydrate (off mid-drive path!)
+    if (!this.warmupDone && typeof this.renderer.compile === 'function') {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Ignore headless/stub renderer compile failures
+      }
+      this.warmupDone = true;
+    }
+
+    const updateMs = (typeof performance !== 'undefined' ? performance.now() : 0) - updateT0;
+    this.phaseTimings.updateMs = Number(updateMs.toFixed(2));
+
+    // Render live throttled 256x64 rear-view mirror reflection on medium/high (70m far, layer 0, LOD1 vehicles!)
     let mirrorUpdated = false;
+    let mirrorCalls = 0;
+    const mirrorT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     if (isFpCar && !this.mirrorWasFpCar) {
       this.mirrorDirty = true;
     }
@@ -2120,46 +2243,28 @@ export class ThreeWorldRenderer {
         stationary: mirrorStationary,
       });
       this.mirrorFrameCounter += 1;
-      if (shouldUpdateMirror && this.ensureMirrorTarget() && this.mirrorRT && this.mirrorCam) {
-        const seatDeltaY = this.carCockpitRig.getSeatDeltaY();
-        this.playerCarRig.root.updateMatrixWorld(true);
-        this.mirrorOriginLocal.set(0.42, 1.548 + seatDeltaY, 0);
-        this.mirrorLookLocal.set(-14, 1.48 + seatDeltaY, 0);
-        this.mirrorWorldOrigin.copy(this.mirrorOriginLocal).applyMatrix4(this.playerCarRig.root.matrixWorld);
-        this.mirrorWorldLook.copy(this.mirrorLookLocal).applyMatrix4(this.playerCarRig.root.matrixWorld);
-        this.mirrorCam.position.copy(this.mirrorWorldOrigin);
-        this.mirrorCam.up.set(0, 1, 0);
-        this.mirrorCam.lookAt(this.mirrorWorldLook);
-
-        const prevRT = this.renderer.getRenderTarget();
-        const prevAutoShadow = this.renderer.shadowMap.autoUpdate;
-        const prevNeedsShadow = this.renderer.shadowMap.needsUpdate;
-        const prevCarVis = this.playerCarRig.root.visible;
-        const prevCockpitVis = this.carCockpitRig.root.visible;
-        try {
-          this.renderer.shadowMap.autoUpdate = false;
-          this.renderer.shadowMap.needsUpdate = false;
-          this.playerCarRig.root.visible = false;
-          this.carCockpitRig.root.visible = false;
-          this.renderer.setRenderTarget(this.mirrorRT);
-          this.renderer.clear();
-          this.renderer.render(this.scene, this.mirrorCam);
-          this.carCockpitRig.setLiveMirrorTexture(this.mirrorRT.texture);
+      if (shouldUpdateMirror && this.ensureMirrorTarget()) {
+        const res = executeRearMirrorPass({
+          state: this.mirrorState,
+          renderer: this.renderer,
+          scene: this.scene,
+          playerCarRig: this.playerCarRig,
+          carCockpitRig: this.carCockpitRig,
+          chunkCache: this.chunkCache,
+          trafficRigs: this.trafficRigs,
+        });
+        mirrorUpdated = res.updated;
+        mirrorCalls = res.mirrorCalls;
+        if (res.updated) {
           this.mirrorDirty = false;
           this.lastMirrorKey = mirrorKey;
           this.mirrorRate.record(frameNowMs);
-          mirrorUpdated = true;
-        } catch {
-          this.carCockpitRig.setLiveMirrorTexture(null);
-        } finally {
-          this.playerCarRig.root.visible = prevCarVis;
-          this.carCockpitRig.root.visible = prevCockpitVis;
-          this.renderer.shadowMap.autoUpdate = prevAutoShadow;
-          this.renderer.shadowMap.needsUpdate = prevNeedsShadow;
-          this.renderer.setRenderTarget(prevRT);
         }
       }
     }
+    const mirrorMs = (typeof performance !== 'undefined' ? performance.now() : 0) - mirrorT0;
+    this.phaseTimings.mirrorMs = Number(mirrorMs.toFixed(2));
+    this.lastMirrorCalls = mirrorCalls;
 
     const usingComposer = Boolean(this.postProcessing?.isUsingComposer());
     this.lastRenderPassesPerFrame =
@@ -2169,6 +2274,8 @@ export class ThreeWorldRenderer {
       (hasFpHands ? 1 : 0) +
       (usingComposer ? 1 : 0);
 
+    const mainT0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    const beforeMainCalls = this.renderer.info.render.calls;
     if (this.postProcessing) {
       this.postProcessing.render(hasFpHands);
     } else if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
@@ -2181,6 +2288,22 @@ export class ThreeWorldRenderer {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    const mainRenderMs = (typeof performance !== 'undefined' ? performance.now() : 0) - mainT0;
+    this.phaseTimings.mainRenderMs = Number(mainRenderMs.toFixed(2));
+    const mainAndShadowCalls = Math.max(0, this.renderer.info.render.calls - beforeMainCalls);
+    if (shadowUpdated) {
+      this.lastShadowCalls =
+        this.lastPureMainCalls > 0 ? Math.max(0, mainAndShadowCalls - this.lastPureMainCalls) : 0;
+      this.lastMainCalls = Math.max(0, mainAndShadowCalls - this.lastShadowCalls);
+    } else {
+      this.lastPureMainCalls = mainAndShadowCalls;
+      this.lastShadowCalls = 0;
+      this.lastMainCalls = mainAndShadowCalls;
+    }
+
+    this.resizeDirty = false;
+    this.lastVisualStateSig = visualStateSig;
+    this.lastCamSig = camSig;
   }
 
   public destroy(): void {

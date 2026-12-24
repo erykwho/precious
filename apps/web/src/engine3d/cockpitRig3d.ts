@@ -6,7 +6,11 @@ import {
   type WeatherKind,
   deriveCarGearLabel,
 } from '@precious/core';
+import { MaterialGeometryBatcher } from './geometryBatch';
+import { resolveMirrorUpdateInterval } from './perfScheduler';
 import { VEHICLE_SPECS } from './vehicleAssets3d';
+
+export { resolveMirrorUpdateInterval };
 
 /**
  * Single source of truth for compact_sedan-referenced cockpit metric dimensions (meters).
@@ -187,17 +191,7 @@ export type CockpitMirrorQuality = 'low' | 'medium' | 'high';
 /** Shared wiper pivot lateral offsets along the lower windshield cowl (meters). */
 export const WIPER_PIVOTS_Z = [-0.58, 0.06] as const;
 
-/**
- * Throttled rear-view mirror RT cadence by graphics quality:
- * - high: every 3 frames
- * - medium: every 5 frames
- * - low: 0 (RT disabled, uses enhanced dynamic sky/horizon/road canvas fallback)
- */
-export function resolveMirrorUpdateInterval(quality: CockpitMirrorQuality): number {
-  if (quality === 'high') return 3;
-  if (quality === 'medium') return 5;
-  return 0;
-}
+/** Shared mirror update interval helper is imported and re-exported from `perfScheduler.ts` (4 high / 6 medium / 0 low). */
 
 /**
  * Pure scheduler for the live 256x64 WebGLRenderTarget rear-view mirror pass.
@@ -1163,6 +1157,15 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const chromeMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xd8e1eb, roughness: 0.22, metalness: 0.8 }),
   );
+  // Satin brushed aluminum prevents bloom glare bars on door handles/latches near streetlamps
+  const brushedTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7c8a9e,
+      roughness: 0.48,
+      metalness: 0.45,
+      envMapIntensity: 0.35,
+    }),
+  );
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x364152,
@@ -1232,21 +1235,29 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const hoodMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1, 1, 1)), hoodMat);
   hoodPivot.add(hoodMesh);
 
-  // --- Cabin floorwell & rear bulkhead (seals side/bottom/rear daylight leaks) ---
-  const floorWell = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.76, 0.08, 1.76)), pillarMat);
-  floorWell.position.set(0.0, 0.38, 0);
-  cabinGroup.add(floorWell);
+  // Temporary static trim container merged by material into cabinGroup (~73 -> ~15 draw calls!)
+  const staticTrimGroup = new THREE.Group();
+  const staticSrcGeos: THREE.BufferGeometry[] = [];
+  const trackStaticGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    staticSrcGeos.push(g);
+    return g;
+  };
 
-  const rearBulkhead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 1.28, 1.78)), pillarMat);
+  // --- Cabin floorwell & rear bulkhead (seals side/bottom/rear daylight leaks) ---
+  const floorWell = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(1.76, 0.08, 1.76)), pillarMat);
+  floorWell.position.set(0.0, 0.38, 0);
+  staticTrimGroup.add(floorWell);
+
+  const rearBulkhead = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.08, 1.28, 1.78)), pillarMat);
   rearBulkhead.position.set(COCKPIT_METRICS.rearBulkheadX, 0.98, 0);
-  cabinGroup.add(rearBulkhead);
+  staticTrimGroup.add(rearBulkhead);
 
   // Low driver/passenger seatbacks tucked behind camera eye
   for (const sz of [-0.35, 0.35]) {
-    const seatBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.56, 0.48)), seatMat);
+    const seatBack = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.14, 0.56, 0.48)), seatMat);
     seatBack.position.set(-0.62, 0.68, sz);
     seatBack.rotation.z = 0.14;
-    cabinGroup.add(seatBack);
+    staticTrimGroup.add(seatBack);
   }
 
   // --- Sculpted curved/beveled lower dashMain (top flush at y = 0.94m) ---
@@ -1257,7 +1268,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   dashShape.lineTo(0.40, 0.928);
   dashShape.quadraticCurveTo(0.34, 0.928, 0.345, 0.85);
   dashShape.quadraticCurveTo(0.35, 0.72, 0.36, 0.65);
-  const dashGeo = trackGeo(
+  const dashGeo = trackStaticGeo(
     new THREE.ExtrudeGeometry(dashShape, {
       depth: 1.72,
       bevelEnabled: true,
@@ -1268,27 +1279,27 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   );
   dashGeo.translate(0, 0, -0.86);
   const dashMain = new THREE.Mesh(dashGeo, dashMat);
-  cabinGroup.add(dashMain);
+  staticTrimGroup.add(dashMain);
 
   // Upper matte anti-glare dash cowl meeting windshield base (y = 0.94..0.97m)
-  const dashCowl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.032, 1.76)), cowlMat);
+  const dashCowl = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.36, 0.032, 1.76)), cowlMat);
   dashCowl.position.set(0.68, 0.955, 0);
-  cabinGroup.add(dashCowl);
+  staticTrimGroup.add(dashCowl);
 
-  // Glovebox panel seam + chrome latch on passenger dash
-  const gloveDoor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.18, 0.56)), cowlMat);
+  // Glovebox panel seam + satin brushed latch on passenger dash
+  const gloveDoor = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.016, 0.18, 0.56)), cowlMat);
   gloveDoor.position.set(0.338, 0.78, 0.49);
-  cabinGroup.add(gloveDoor);
-  const gloveHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.018, 0.09)), chromeMat);
+  staticTrimGroup.add(gloveDoor);
+  const gloveHandle = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.022, 0.018, 0.09)), brushedTrimMat);
   gloveHandle.position.set(0.328, 0.84, 0.36);
-  cabinGroup.add(gloveHandle);
+  staticTrimGroup.add(gloveHandle);
 
   // Stitched dashboard brow trim catching soft interior bounce highlight
-  const dashStitchLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.008, 0.52)), stitchMat);
+  const dashStitchLeft = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.012, 0.008, 0.52)), stitchMat);
   dashStitchLeft.position.set(0.352, 0.935, -0.58);
-  const dashStitchRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.012, 0.008, 0.78)), stitchMat);
+  const dashStitchRight = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.012, 0.008, 0.78)), stitchMat);
   dashStitchRight.position.set(0.352, 0.935, 0.44);
-  cabinGroup.add(dashStitchLeft, dashStitchRight);
+  staticTrimGroup.add(dashStitchLeft, dashStitchRight);
 
   // 4 recessed slatted air vents with crisp brushed chrome bezel rings
   const ventPositions: Array<[number, number, number, number]> = [
@@ -1298,23 +1309,23 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     [0.328, 0.905, 0.056, 0.092],
   ];
   for (const [vx, vy, vz, vw] of ventPositions) {
-    const bezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.044, vw)), cowlMat);
+    const bezel = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.02, 0.044, vw)), cowlMat);
     bezel.position.set(vx, vy, vz);
-    cabinGroup.add(bezel);
+    staticTrimGroup.add(bezel);
     // Chrome surround frame (top/bottom/left/right hairline bars)
-    const rimTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
+    const rimTop = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
     rimTop.position.set(vx - 0.003, vy + 0.022, vz);
-    const rimBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
+    const rimBot = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.023, 0.004, vw + 0.008)), chromeMat);
     rimBot.position.set(vx - 0.003, vy - 0.022, vz);
-    const rimL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
+    const rimL = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
     rimL.position.set(vx - 0.003, vy, vz - vw * 0.5 - 0.002);
-    const rimR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
+    const rimR = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.023, 0.048, 0.004)), chromeMat);
     rimR.position.set(vx - 0.003, vy, vz + vw * 0.5 + 0.002);
-    cabinGroup.add(rimTop, rimBot, rimL, rimR);
+    staticTrimGroup.add(rimTop, rimBot, rimL, rimR);
     for (const sy of [-0.01, 0.01]) {
-      const slat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.006, vw - 0.016)), trimMat);
+      const slat = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.024, 0.006, vw - 0.016)), trimMat);
       slat.position.set(vx - 0.002, vy + sy, vz);
-      cabinGroup.add(slat);
+      staticTrimGroup.add(slat);
     }
   }
 
@@ -1363,37 +1374,37 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   cabinGroup.add(binnacleArch);
 
   const bBackShroud = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.028, bHeightY - 0.026, bWidthZ - 0.036)),
+    trackStaticGeo(new THREE.BoxGeometry(0.028, bHeightY - 0.026, bWidthZ - 0.036)),
     cowlMat,
   );
   bBackShroud.position.set(b.maxX - 0.014, b.floorY + (bHeightY - 0.026) * 0.5, bCenterZ);
-  cabinGroup.add(bBackShroud);
+  staticTrimGroup.add(bBackShroud);
 
   const bFloorLip = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ - 0.024)),
+    trackStaticGeo(new THREE.BoxGeometry(bLenX + 0.01, 0.022, bWidthZ - 0.024)),
     cowlMat,
   );
   bFloorLip.position.set(bCenterX - 0.004, b.floorY + 0.011, bCenterZ);
-  cabinGroup.add(bFloorLip);
+  staticTrimGroup.add(bFloorLip);
 
   // Matte graphite inner bevel trim ring framing the gauge recess
   const bevelMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x3b4658, roughness: 0.62, metalness: 0.24 }),
   );
   const browBevel = new THREE.Mesh(
-    trackGeo(new THREE.CapsuleGeometry(0.006, bWidthZ - browCornerR * 2.4, 4, 8)),
+    trackStaticGeo(new THREE.CapsuleGeometry(0.006, bWidthZ - browCornerR * 2.4, 4, 8)),
     bevelMat,
   );
   browBevel.rotation.x = Math.PI * 0.5;
   browBevel.position.set(b.minX - 0.006, b.maxY - 0.012, bCenterZ);
-  cabinGroup.add(browBevel);
+  staticTrimGroup.add(browBevel);
 
   const bEyebrowStitch = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.008, 0.004, bWidthZ - browCornerR * 2.2)),
+    trackStaticGeo(new THREE.BoxGeometry(0.008, 0.004, bWidthZ - browCornerR * 2.2)),
     stitchMat,
   );
   bEyebrowStitch.position.set(b.minX + 0.004, b.maxY + 0.006, bCenterZ);
-  cabinGroup.add(bEyebrowStitch);
+  staticTrimGroup.add(bEyebrowStitch);
 
   // --- Live 512x208 Gauge Cluster (0.26% aspect stretch, non-bloom linear RGB) ---
   const gaugeCanvasRes = safeCreateCanvas(COCKPIT_METRICS.gauge.canvasW, COCKPIT_METRICS.gauge.canvasH);
@@ -1424,9 +1435,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   cabinGroup.add(gaugePlane);
 
   // --- Center Stack + Mini Infotainment Screen + HVAC Dials + Tunnel + Shifter + Handbrake ---
-  const centerStack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)), cowlMat);
+  const centerStack = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)), cowlMat);
   centerStack.position.set(0.355, 0.80, 0);
-  cabinGroup.add(centerStack);
+  staticTrimGroup.add(centerStack);
 
   const infoCanvasRes = safeCreateCanvas(256, 128);
   const infoTex = trackTex(infoCanvasRes ? new THREE.CanvasTexture(infoCanvasRes.canvas) : null);
@@ -1447,20 +1458,20 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   cabinGroup.add(infoPlane);
 
   for (const dz of [-0.06, 0, 0.06]) {
-    const dial = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.018, 12)), trimMat);
+    const dial = new THREE.Mesh(trackStaticGeo(new THREE.CylinderGeometry(0.016, 0.018, 0.018, 12)), trimMat);
     dial.rotation.z = Math.PI / 2;
     dial.position.set(0.295, 0.725, dz);
-    cabinGroup.add(dial);
+    staticTrimGroup.add(dial);
   }
 
-  const consoleBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 0.28, 0.26)), dashMat);
+  const consoleBox = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.9, 0.28, 0.26)), dashMat);
   consoleBox.position.set(-0.11, 0.52, 0);
-  cabinGroup.add(consoleBox);
+  staticTrimGroup.add(consoleBox);
 
   // Shifter boot + knob
-  const shifterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.03, 0.11)), cowlMat);
+  const shifterBase = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.13, 0.03, 0.11)), cowlMat);
   shifterBase.position.set(0.18, 0.67, -0.02);
-  cabinGroup.add(shifterBase);
+  staticTrimGroup.add(shifterBase);
   const shifterPivot = new THREE.Group();
   shifterPivot.position.set(0.18, 0.68, -0.02);
   const shifterRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.01, 0.12, 8)), chromeMat);
@@ -1475,7 +1486,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   handbrakePivot.position.set(-0.08, 0.665, 0.055);
   const hbArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.022, 0.024)), leatherMat);
   hbArm.position.set(0.075, 0.012, 0);
-  const hbButton = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.02, 8)), chromeMat);
+  const hbButton = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.02, 8)), brushedTrimMat);
   hbButton.rotation.z = Math.PI / 2;
   hbButton.position.set(0.16, 0.012, 0);
   handbrakePivot.add(hbArm, hbButton);
@@ -1483,26 +1494,26 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   // Twin cupholders + armrest lid
   for (const cz of [-0.055, 0.055]) {
-    const cup = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.038, 0.034, 0.014, 14)), cowlMat);
+    const cup = new THREE.Mesh(trackStaticGeo(new THREE.CylinderGeometry(0.038, 0.034, 0.014, 14)), cowlMat);
     cup.position.set(-0.24, 0.662, cz);
-    cabinGroup.add(cup);
+    staticTrimGroup.add(cup);
   }
-  const armrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.05, 0.2)), leatherMat);
+  const armrest = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.28, 0.05, 0.2)), leatherMat);
   armrest.position.set(-0.44, 0.68, 0);
-  cabinGroup.add(armrest);
+  staticTrimGroup.add(armrest);
 
   // --- Steering Column, Turn-Signal & Wiper Stalks, Wheel & 10-and-2 Driver Hands ---
   const wCfg = COCKPIT_METRICS.wheel;
-  const colShroud = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.056, 0.068, 0.22, 14)), cowlMat);
+  const colShroud = new THREE.Mesh(trackStaticGeo(new THREE.CylinderGeometry(0.056, 0.068, 0.22, 14)), cowlMat);
   colShroud.rotation.z = Math.PI / 2 - 0.12;
   colShroud.position.set(0.265, 0.89, wCfg.hubZ);
-  cabinGroup.add(colShroud);
+  staticTrimGroup.add(colShroud);
 
   // Left turn-signal stalk & right wiper stalk
-  const turnStalk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.12, 8)), trimMat);
+  const turnStalk = new THREE.Mesh(trackStaticGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.12, 8)), trimMat);
   turnStalk.rotation.x = Math.PI / 2;
   turnStalk.position.set(0.24, 0.905, wCfg.hubZ - 0.095);
-  cabinGroup.add(turnStalk);
+  staticTrimGroup.add(turnStalk);
 
   const wiperStalk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.011, 0.115, 8)), trimMat);
   wiperStalk.rotation.x = Math.PI / 2;
@@ -1591,6 +1602,39 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
     steeringWheel.add(handAnchor);
     wristLocalTargets[side === -1 ? 'left' : 'right'].set(0.006 - 0.026, hy - 0.006, hz + side * 0.01);
+  }
+
+  // Merge rigid same-material sub-meshes inside steeringWheel (13 -> 6 draw calls, exact spin & geometry!)
+  const wheelSrcGroup = new THREE.Group();
+  while (steeringWheel.children.length > 0) {
+    wheelSrcGroup.add(steeringWheel.children[0]!);
+  }
+  wheelSrcGroup.updateMatrixWorld(true);
+  const wheelBatcher = new MaterialGeometryBatcher();
+  const wheelSrcGeos: THREE.BufferGeometry[] = [];
+  wheelSrcGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const mat = Array.isArray(obj.material) ? obj.material[0]! : obj.material;
+      wheelBatcher.appendGeometry({
+        geometry: obj.geometry,
+        material: mat,
+        matrix: obj.matrixWorld,
+        cutaway: false,
+        castShadow: false,
+        receiveShadow: false,
+        disposeSource: false,
+      });
+      wheelSrcGeos.push(obj.geometry);
+    }
+  });
+  for (const flushed of wheelBatcher.flush()) {
+    trackGeo(flushed.mesh.geometry);
+    steeringWheel.add(flushed.mesh);
+  }
+  for (const g of wheelSrcGeos) {
+    const idx = ownedGeos.indexOf(g);
+    if (idx >= 0) ownedGeos.splice(idx, 1);
+    g.dispose();
   }
 
   cabinGroup.add(steeringWheel);
@@ -1696,70 +1740,94 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       COCKPIT_METRICS.aPillarTop.y + 0.015,
       side * COCKPIT_METRICS.aPillarTop.zAbs,
     );
-    cabinGroup.add(makeStrut(aBot, aTop, 0.068, 0.068, pillarMat, ownedGeos));
+    staticTrimGroup.add(makeStrut(aBot, aTop, 0.068, 0.068, pillarMat, staticSrcGeos));
     // Slender inner bevel highlight strip catching interior bounce along A-pillar
     const aTrimBot = new THREE.Vector3(aBot.x - 0.032, aBot.y + 0.02, aBot.z - side * 0.028);
     const aTrimTop = new THREE.Vector3(aTop.x - 0.032, aTop.y - 0.02, aTop.z - side * 0.028);
-    cabinGroup.add(makeStrut(aTrimBot, aTrimTop, 0.01, 0.012, trimMat, ownedGeos));
+    staticTrimGroup.add(makeStrut(aTrimBot, aTrimTop, 0.01, 0.012, trimMat, staticSrcGeos));
 
     // B-pillar
-    const bPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.78, 0.068)), pillarMat);
+    const bPillar = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.095, 0.78, 0.068)), pillarMat);
     bPillar.position.set(COCKPIT_METRICS.bPillarX, 1.28, side * 0.85);
-    cabinGroup.add(bPillar);
+    staticTrimGroup.add(bPillar);
 
     // Upper window frame rail tying A-pillar top to B-pillar top
-    cabinGroup.add(
+    staticTrimGroup.add(
       makeStrut(
         aTop,
         new THREE.Vector3(COCKPIT_METRICS.bPillarX, COCKPIT_METRICS.headlinerMinY, side * 0.83),
         0.056,
         0.068,
         pillarMat,
-        ownedGeos,
+        staticSrcGeos,
       ),
     );
 
     // Interior door card sealing Y = 0.36..0.95 at Z = ±0.87
-    const doorCard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.68, 0.59, 0.055)), doorCardMat);
+    const doorCard = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(1.68, 0.59, 0.055)), doorCardMat);
     doorCard.position.set(-0.02, 0.655, side * COCKPIT_METRICS.doorCardZAbs);
-    cabinGroup.add(doorCard);
+    staticTrimGroup.add(doorCard);
 
     // Window sill rubber beltline molding
-    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.66, 0.032, 0.068)), cowlMat);
+    const sill = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(1.66, 0.032, 0.068)), cowlMat);
     sill.position.set(-0.02, 0.952, side * (COCKPIT_METRICS.doorCardZAbs - 0.015));
-    cabinGroup.add(sill);
+    staticTrimGroup.add(sill);
 
-    // Armrest ledge + brushed handle + power window switches
-    const doorArmrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.055, 0.085)), leatherMat);
+    // Armrest ledge + satin brushed handle (kills bloom glare bar) + power window switches
+    const doorArmrest = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.68, 0.055, 0.085)), leatherMat);
     doorArmrest.position.set(-0.08, 0.76, side * (COCKPIT_METRICS.doorCardZAbs - 0.052));
-    cabinGroup.add(doorArmrest);
+    staticTrimGroup.add(doorArmrest);
 
-    const doorHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.022, 0.028)), chromeMat);
+    const doorHandle = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.095, 0.022, 0.028)), brushedTrimMat);
     doorHandle.position.set(0.18, 0.87, side * (COCKPIT_METRICS.doorCardZAbs - 0.034));
-    cabinGroup.add(doorHandle);
+    staticTrimGroup.add(doorHandle);
 
-    const switchPod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 0.018, 0.036)), trimMat);
+    const switchPod = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.09, 0.018, 0.036)), trimMat);
     switchPod.position.set(0.1, 0.792, side * (COCKPIT_METRICS.doorCardZAbs - 0.058));
-    cabinGroup.add(switchPod);
+    staticTrimGroup.add(switchPod);
   }
 
   // Windshield upper header bar & full fabric headliner roof (Y = 1.66..1.71)
-  const topBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.068, 1.72)), pillarMat);
+  const topBar = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.12, 0.068, 1.72)), pillarMat);
   topBar.position.set(0.45, 1.675, 0);
-  cabinGroup.add(topBar);
+  staticTrimGroup.add(topBar);
 
-  const headliner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.38, 0.05, 1.74)), headlinerMat);
+  const headliner = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(1.38, 0.05, 1.74)), headlinerMat);
   headliner.position.set(-0.19, 1.685, 0);
-  cabinGroup.add(headliner);
+  staticTrimGroup.add(headliner);
 
   // --- Hybrid Rear-View Mirror (live 256x64 RT on medium/high + night-legible dynamic canvas fallback on low/headless) ---
-  const mirrorStem = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.095, 0.022)), pillarMat);
+  const mirrorStem = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.022, 0.095, 0.022)), pillarMat);
   mirrorStem.position.set(0.455, 1.605, 0);
-  cabinGroup.add(mirrorStem);
+  staticTrimGroup.add(mirrorStem);
 
-  const mirrorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.064, 0.224)), cowlMat);
+  const mirrorFrame = new THREE.Mesh(trackStaticGeo(new THREE.BoxGeometry(0.026, 0.064, 0.224)), cowlMat);
   mirrorFrame.position.set(0.445, 1.548, 0);
-  cabinGroup.add(mirrorFrame);
+  staticTrimGroup.add(mirrorFrame);
+
+  // Flush static cabin trim into ~10-12 single-material meshes and free temporary source buffers immediately
+  staticTrimGroup.updateMatrixWorld(true);
+  const staticBatcher = new MaterialGeometryBatcher();
+  staticTrimGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const mat = Array.isArray(obj.material) ? obj.material[0]! : obj.material;
+      staticBatcher.appendGeometry({
+        geometry: obj.geometry,
+        material: mat,
+        matrix: obj.matrixWorld,
+        cutaway: false,
+        castShadow: false,
+        receiveShadow: false,
+        disposeSource: false,
+      });
+    }
+  });
+  for (const flushed of staticBatcher.flush()) {
+    trackGeo(flushed.mesh.geometry);
+    cabinGroup.add(flushed.mesh);
+  }
+  for (const g of staticSrcGeos) g.dispose();
+  staticSrcGeos.length = 0;
 
   const mirrorCanvasRes = safeCreateCanvas(256, 64);
   const mirrorFallbackTex = trackTex(mirrorCanvasRes ? new THREE.CanvasTexture(mirrorCanvasRes.canvas) : null);
@@ -1908,6 +1976,36 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.011, 0.012)), leatherMat);
     blade.position.set(0.355, 0.024, 0.009);
     armPivot.add(blade);
+
+    // Batch each rigid rotating wiper armPivot by material (6 -> 4 draw calls per wiper)
+    armPivot.updateMatrixWorld(true);
+    const wiperSrcGeos: THREE.BufferGeometry[] = [];
+    const wiperBatcher = new MaterialGeometryBatcher();
+    armPivot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = Array.isArray(obj.material) ? obj.material[0]! : obj.material;
+        wiperBatcher.appendGeometry({
+          geometry: obj.geometry,
+          material: mat,
+          matrix: obj.matrixWorld,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: false,
+        });
+        wiperSrcGeos.push(obj.geometry);
+      }
+    });
+    armPivot.clear();
+    for (const flushed of wiperBatcher.flush()) {
+      trackGeo(flushed.mesh.geometry);
+      armPivot.add(flushed.mesh);
+    }
+    for (const g of wiperSrcGeos) {
+      const idx = ownedGeos.indexOf(g);
+      if (idx >= 0) ownedGeos.splice(idx, 1);
+      g.dispose();
+    }
 
     wiperBase.add(armPivot);
     cabinGroup.add(wiperBase);

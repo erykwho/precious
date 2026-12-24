@@ -748,6 +748,16 @@ export interface VehiclePrototypeGeos {
   brakeDiscGeo: THREE.BufferGeometry;
   brakeCaliperGeo: THREE.BufferGeometry;
   wheelPositions: Array<{ x: number; y: number; z: number; isFront: boolean; isLeft: boolean }>;
+  lod1: VehicleLod1Geos;
+}
+
+export interface VehicleLod1Geos {
+  bodyPaint: THREE.BufferGeometry;
+  glass: THREE.BufferGeometry;
+  dark: THREE.BufferGeometry;
+  chrome: THREE.BufferGeometry;
+  lights: THREE.BufferGeometry;
+  cargo?: THREE.BufferGeometry;
 }
 
 /**
@@ -1888,6 +1898,13 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     brakeDiscGeo,
     brakeCaliperGeo,
     wheelPositions,
+    lod1: {
+      bodyPaint: new THREE.BufferGeometry(),
+      glass: new THREE.BufferGeometry(),
+      dark: new THREE.BufferGeometry(),
+      chrome: new THREE.BufferGeometry(),
+      lights: new THREE.BufferGeometry(),
+    },
   };
 
   // Delivery truck corrugated cargo box + rear roll-up door + side DOT reflectors
@@ -1975,8 +1992,157 @@ function buildPrototype(spec: VehicleSpec): VehiclePrototypeGeos {
     proto.taxiChecker = mergeNormalized([sL, sR]);
   }
 
-  // Tag every geometry in prototype as shared
+  // Build cached LOD1 merged-geometry proxy (5-6 draw calls preserving exact silhouette, colors & rims)
+  const cloneAt = (
+    src: THREE.BufferGeometry,
+    tx = 0,
+    ty = 0,
+    tz = 0,
+    rotY = 0,
+  ): THREE.BufferGeometry => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const cnt = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+    }
+    if (rotY !== 0) g.rotateY(rotY);
+    if (tx !== 0 || ty !== 0 || tz !== 0) g.translate(tx, ty, tz);
+    return g;
+  };
+  const mergeColoredLights = (
+    parts: Array<{ geo: THREE.BufferGeometry; hex: number }>,
+  ): THREE.BufferGeometry => {
+    const colored: THREE.BufferGeometry[] = [];
+    const tmpColor = new THREE.Color();
+    for (const p of parts) {
+      const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      const cnt = g.getAttribute('position').count;
+      if (!g.getAttribute('uv')) {
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+      }
+      tmpColor.setHex(p.hex);
+      const colors = new Float32Array(cnt * 3);
+      for (let i = 0; i < cnt; i += 1) {
+        colors[i * 3] = tmpColor.r;
+        colors[i * 3 + 1] = tmpColor.g;
+        colors[i * 3 + 2] = tmpColor.b;
+      }
+      for (const key of Object.keys(g.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+          g.deleteAttribute(key);
+        }
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      colored.push(g);
+    }
+    let totalVerts = 0;
+    for (const g of colored) totalVerts += g.getAttribute('position').count;
+    const pos = new Float32Array(totalVerts * 3);
+    const nrm = new Float32Array(totalVerts * 3);
+    const uv = new Float32Array(totalVerts * 2);
+    const col = new Float32Array(totalVerts * 3);
+    let offset = 0;
+    for (const g of colored) {
+      const pAttr = g.getAttribute('position') as THREE.BufferAttribute;
+      const nAttr = g.getAttribute('normal') as THREE.BufferAttribute;
+      const uAttr = g.getAttribute('uv') as THREE.BufferAttribute;
+      const cAttr = g.getAttribute('color') as THREE.BufferAttribute;
+      pos.set(pAttr.array as Float32Array, offset * 3);
+      nrm.set(nAttr.array as Float32Array, offset * 3);
+      uv.set(uAttr.array as Float32Array, offset * 2);
+      col.set(cAttr.array as Float32Array, offset * 3);
+      offset += pAttr.count;
+      g.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    merged.computeBoundingSphere();
+    return merged;
+  };
+
+  const isPassenger =
+    spec.bodyStyle !== 'truck' && spec.bodyStyle !== 'van' && spec.bodyStyle !== 'pickup';
+  const fBumpY = spec.rideHeight + 0.14;
+  const rBumpY = isTruck ? 0.56 : spec.rideHeight + 0.15;
+  const mirrorX = spec.windshieldBotX - (isTruck ? 0.14 : 0.24);
+  const mirrorY = isTruck ? spec.beltY + 0.04 : spec.beltY - 0.035;
+  const mirrorZ = halfW - 0.04;
+
+  const bodyParts: THREE.BufferGeometry[] = [
+    cloneAt(lowerShell),
+    cloneAt(hoodGeo, hoodPivotPos.x, hoodPivotPos.y, hoodPivotPos.z),
+    cloneAt(roofPillars),
+  ];
+  if (trunkGeo && trunkPivotPos) {
+    bodyParts.push(cloneAt(trunkGeo, trunkPivotPos.x, trunkPivotPos.y, trunkPivotPos.z));
+  }
+  const darkParts: THREE.BufferGeometry[] = [
+    cloneAt(interior),
+    cloneAt(trim),
+    cloneAt(leftMirror, mirrorX, mirrorY, -mirrorZ),
+    cloneAt(rightMirror, mirrorX, mirrorY, mirrorZ),
+  ];
+  if (isPassenger) {
+    bodyParts.push(cloneAt(frontBumper, halfL, fBumpY, 0));
+    bodyParts.push(cloneAt(rearBumper, -halfL, rBumpY, 0));
+  } else {
+    darkParts.push(cloneAt(frontBumper, halfL, fBumpY, 0));
+    darkParts.push(cloneAt(rearBumper, -halfL, rBumpY, 0));
+  }
+  const chromeParts: THREE.BufferGeometry[] = [cloneAt(chrome)];
+  for (const wp of wheelPositions) {
+    darkParts.push(cloneAt(tireGeo, wp.x, wp.y, wp.z));
+    chromeParts.push(cloneAt(rimGeo, wp.x, wp.y, wp.z, wp.isLeft ? Math.PI : 0));
+    chromeParts.push(cloneAt(brakeDiscGeo, wp.x, wp.y, wp.z));
+  }
+  if (proto.cargoTrim) chromeParts.push(cloneAt(proto.cargoTrim));
+  if (proto.cargoShutter) chromeParts.push(cloneAt(proto.cargoShutter));
+
+  const lightParts: Array<{ geo: THREE.BufferGeometry; hex: number }> = [
+    { geo: headlightLeft, hex: 0xf1f5f9 },
+    { geo: headlightRight, hex: 0xf1f5f9 },
+    { geo: taillightLeft, hex: 0x8a0c12 },
+    { geo: taillightRight, hex: 0x8a0c12 },
+    { geo: turnSignalFrontLeft, hex: 0xd97706 },
+    { geo: turnSignalFrontRight, hex: 0xd97706 },
+    { geo: turnSignalRearLeft, hex: 0xd97706 },
+    { geo: turnSignalRearRight, hex: 0xd97706 },
+    { geo: reverseLeft, hex: 0xd1d5db },
+    { geo: reverseRight, hex: 0xd1d5db },
+  ];
+  if (proto.taxiSignBox) {
+    lightParts.push({ geo: proto.taxiSignBox, hex: 0xfbbf24 });
+  }
+  if (proto.cargoReflectors) {
+    lightParts.push({ geo: proto.cargoReflectors, hex: 0xf59e0b });
+  }
+
+  proto.lod1.bodyPaint.dispose();
+  proto.lod1.glass.dispose();
+  proto.lod1.dark.dispose();
+  proto.lod1.chrome.dispose();
+  proto.lod1.lights.dispose();
+  proto.lod1 = {
+    bodyPaint: mergeNormalized(bodyParts),
+    glass: mergeNormalized([cloneAt(glassSideRear), cloneAt(windshieldGlass)]),
+    dark: mergeNormalized(darkParts),
+    chrome: mergeNormalized(chromeParts),
+    lights: mergeColoredLights(lightParts),
+    ...(proto.cargoBox ? { cargo: proto.cargoBox } : {}),
+  };
+
+  // Tag every geometry in prototype (including LOD1 merged buffers) as shared
   for (const val of Object.values(proto)) {
+    if (val instanceof THREE.BufferGeometry) {
+      tagShared(val);
+    }
+  }
+  for (const val of Object.values(proto.lod1)) {
     if (val instanceof THREE.BufferGeometry) {
       tagShared(val);
     }
@@ -2000,6 +2166,8 @@ export class VehicleAssetLibrary3D {
   public readonly chromeMat: THREE.MeshStandardMaterial;
   public readonly interiorMat: THREE.MeshStandardMaterial;
   public readonly glassMat: THREE.MeshPhysicalMaterial;
+  public readonly lod1DarkMat: THREE.MeshStandardMaterial;
+  public readonly lod1LightsMat: THREE.MeshStandardMaterial;
   public readonly brakeDiscMat: THREE.MeshStandardMaterial;
   public readonly turnSignalMat: THREE.MeshStandardMaterial;
   public readonly cargoMat: THREE.MeshStandardMaterial;
@@ -2020,6 +2188,7 @@ export class VehicleAssetLibrary3D {
 
   private readonly rimMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly caliperMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly sharedBodyPaintMats = new Map<string, THREE.MeshPhysicalMaterial>();
   private readonly plateMats: THREE.MeshStandardMaterial[] = [];
   private disposed = false;
 
@@ -2079,6 +2248,24 @@ export class VehicleAssetLibrary3D {
         opacity: 0.34,
         side: THREE.DoubleSide,
         depthWrite: false,
+      }),
+    );
+
+    this.lod1DarkMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1f242b,
+        roughness: 0.78,
+        metalness: 0.14,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    this.lod1LightsMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.22,
+        metalness: 0.12,
       }),
     );
 
@@ -2371,8 +2558,46 @@ export class VehicleAssetLibrary3D {
         this.sharedGeos.push(val);
       }
     }
+    for (const val of Object.values(built.lod1)) {
+      if (val instanceof THREE.BufferGeometry && !this.sharedGeos.includes(val)) {
+        this.sharedGeos.push(val);
+      }
+    }
     this.protos.set(id, built);
     return built;
+  }
+
+  /** Pre-warms every VehicleModelId prototype & LOD1 merged proxy upfront (off mid-drive path). */
+  public prewarmAll(): void {
+    const keys = Object.keys(VEHICLE_SPECS) as VehicleModelId[];
+    for (let i = 0; i < keys.length; i += 1) {
+      this.getPrototype(keys[i]!);
+    }
+  }
+
+  /** Shared body paint material for undamaged static parked cars (zero per-car material clone churn). */
+  public getSharedBodyPaintMat(
+    colorHex: number,
+    bodyStyle: VehicleSpec['bodyStyle'],
+  ): THREE.MeshPhysicalMaterial {
+    const isCommercial = bodyStyle === 'truck' || bodyStyle === 'van';
+    const isLuxuryOrSport = bodyStyle === 'coupe' || bodyStyle === 'executive';
+    const bucket = isCommercial ? 'C' : isLuxuryOrSport ? 'L' : 'S';
+    const key = `${bucket}:${colorHex}`;
+    const hit = this.sharedBodyPaintMats.get(key);
+    if (hit) return hit;
+    const mat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        roughness: isCommercial ? 0.5 : isLuxuryOrSport ? 0.36 : 0.44,
+        metalness: isCommercial ? 0.2 : isLuxuryOrSport ? 0.36 : 0.28,
+        clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
+        clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
+        envMapIntensity: 0.72,
+      }),
+    );
+    this.sharedBodyPaintMats.set(key, mat);
+    return mat;
   }
 
   public getRimMat(colorHex: number): THREE.MeshStandardMaterial {
@@ -2404,7 +2629,7 @@ export class VehicleAssetLibrary3D {
   }
 
   private readonly plateMatByText = new Map<string, THREE.MeshStandardMaterial>();
-  private readonly maxDynamicPlates = 96;
+  private readonly maxDynamicPlates = 24;
 
   public getPlateMat(seed = 0): THREE.MeshStandardMaterial {
     if (seed === 0) {
@@ -2454,6 +2679,7 @@ export class VehicleAssetLibrary3D {
     this.protos.clear();
     this.rimMats.clear();
     this.caliperMats.clear();
+    this.sharedBodyPaintMats.clear();
     this.plateMatByText.clear();
   }
 }

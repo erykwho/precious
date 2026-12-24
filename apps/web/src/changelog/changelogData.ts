@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.20.0';
+export const APP_VERSION = '3.21.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.21.0',
+    date: '24/12/2026',
+    title: 'Otimização do Cockpit, Retrovisor, Proxy LOD1 de Veículos e Fim dos Travamentos de Streaming',
+    highlights: [
+      'Cockpit e retrovisor muito mais leves sem perda visual: o acabamento interno estático da cabine foi mesclado por material (maçanetas passam a usar alumínio escovado acetinado) e o retrovisor ao vivo ganhou alcance calibrado (70 m), frustum traseiro próprio, camada 0 exclusiva (sem re-renderizar chuva, partículas, poças ou mobília interna), troca temporária para veículos LOD1 e cadência de 4 quadros (Alta) / 6 quadros (Média).',
+      'Proxy LOD1 compartilhado e streaming suave: todos os modelos de veículos passam a contar com versão mesclada LOD1 (5 a 6 chamadas de desenho com silhueta, cores, rodas e faróis preservados), carros estacionados intactos usam LOD1 com culling por distância (85 m) e frustum, placas dinâmicas ficam limitadas a 24 e a criação de carros estacionados fora do bloco imediato é distribuída em até 2 por quadro.',
+      'Menos geometria duplicada em prédios e ruas: janelas, cortinas, arandelas, travas, tetos, luminárias e letreiros compartilham geometrias unitárias, edificações trancadas são agrupadas em lote único por chunk, cercas de madeira usam instancing (mantendo intacta a quebra em colisões) e poças só são sincronizadas quando um chunk é realmente criado ou removido.',
+      'Agendamento térmico, pausa limpa e telemetria honesta: quadros pausados sem alterações pulam o pós-processamento (0 draw calls), apenas gestos reais acordam o modo 15 FPS (camera change exige variação acima do limiar), sombras do Menu Principal respeitam intervalo mínimo de 1 s e 8 quadros, o cache de chunks visíveis usa coordenadas de bloco, o autosave periódico aguarda o carro desacelerar e window.__preciousPerfDebug() passa a detalhar chamadas, travamentos reais (> 5 s incluídos) e tempo por fase.',
+    ],
+  },
   {
     version: '3.20.0',
     date: '24/12/2026',

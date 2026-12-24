@@ -24,6 +24,10 @@ import { coreHeadingToYaw3D, tileToWorld3D } from './worldCoords';
 export interface VehicleRig3D {
   root: THREE.Group;
   body: THREE.Group;
+  lod0Group: THREE.Group;
+  lod1Group: THREE.Group;
+  lod: 0 | 1;
+  isStaticParked: boolean;
   modelId: VehicleModelId;
   wheels: THREE.Group[]; // [FL, FR, RL, RR] spin pivots
   frontSteerPivots: THREE.Group[]; // [FL, FR] steer pivots
@@ -84,6 +88,44 @@ export interface CreateVehicleRigOptions {
   plateKey?: string | number;
   isPlayer?: boolean;
   cityPrefix?: MercosulCityPrefix;
+  /** Undamaged static parked car: uses shared bodyPaintMat + merged LOD1 proxy (5-6 draw calls, 0 beam/scuff/crack/driver clones). */
+  staticParked?: boolean;
+}
+
+function buildLod1Group(
+  proto: ReturnType<VehicleAssetLibrary3D['getPrototype']>,
+  bodyPaintMat: THREE.Material,
+  assets: VehicleAssetLibrary3D,
+): THREE.Group {
+  const lod1Group = new THREE.Group();
+  lod1Group.name = 'VehicleLOD1';
+
+  const paintMesh = new THREE.Mesh(proto.lod1.bodyPaint, bodyPaintMat);
+  paintMesh.castShadow = true;
+  paintMesh.receiveShadow = true;
+  lod1Group.add(paintMesh);
+
+  const glassMesh = new THREE.Mesh(proto.lod1.glass, assets.glassMat);
+  lod1Group.add(glassMesh);
+
+  const darkMesh = new THREE.Mesh(proto.lod1.dark, assets.lod1DarkMat);
+  darkMesh.castShadow = true;
+  darkMesh.receiveShadow = true;
+  lod1Group.add(darkMesh);
+
+  const chromeMesh = new THREE.Mesh(proto.lod1.chrome, assets.chromeMat);
+  lod1Group.add(chromeMesh);
+
+  const lightsMesh = new THREE.Mesh(proto.lod1.lights, assets.lod1LightsMat);
+  lod1Group.add(lightsMesh);
+
+  if (proto.lod1.cargo) {
+    const cargoMesh = new THREE.Mesh(proto.lod1.cargo, assets.cargoMat);
+    cargoMesh.castShadow = true;
+    cargoMesh.receiveShadow = true;
+    lod1Group.add(cargoMesh);
+  }
+  return lod1Group;
 }
 
 /**
@@ -105,8 +147,96 @@ export function createVehicleRig3D(
 
   const root = new THREE.Group();
   root.userData.modelId = modelId;
+  const lod0Group = new THREE.Group();
+  lod0Group.name = 'VehicleLOD0';
   const body = new THREE.Group();
-  root.add(body);
+  lod0Group.add(body);
+  root.add(lod0Group);
+
+  if (options?.staticParked) {
+    const sharedPaint = assets.getSharedBodyPaintMat(colorHex, spec.bodyStyle);
+    const lod1Group = buildLod1Group(proto, sharedPaint, assets);
+    lod0Group.visible = false;
+    lod1Group.visible = true;
+    root.add(lod1Group);
+    const shadowCasterMeshes: THREE.Object3D[] = [];
+    lod1Group.traverse((obj) => {
+      if (obj.castShadow) shadowCasterMeshes.push(obj);
+    });
+    const dummyMesh = new THREE.Mesh();
+    const dummyMat = assets.lod1DarkMat;
+    const dummyBasic = new THREE.MeshBasicMaterial();
+    dummyBasic.userData.shared = true;
+    const dummyGroup = new THREE.Group();
+    const dummyDamageRefs: DamageableMeshRefs = {
+      lowerShellMesh: dummyMesh,
+      hoodMesh: dummyMesh,
+      trunkMesh: null,
+      frontBumperMesh: dummyMesh,
+      rearBumperMesh: dummyMesh,
+    };
+    return {
+      root,
+      body,
+      lod0Group,
+      lod1Group,
+      lod: 1,
+      isStaticParked: true,
+      modelId,
+      wheels: [],
+      frontSteerPivots: [],
+      wheelSteerPivots: [],
+      tireMeshes: [],
+      headlightMats: [],
+      taillightMats: [],
+      reverseMats: [],
+      turnSignalLeftMat: dummyMat,
+      turnSignalRightMat: dummyMat,
+      driverGroup: dummyGroup,
+      driverAppearanceKey: '',
+      roofMesh: dummyGroup,
+      chassisMesh: dummyMesh,
+      hoodPivot: dummyGroup,
+      trunkPivot: null,
+      trunkIsTailgate: proto.trunkIsTailgate,
+      frontBumperPivot: dummyGroup,
+      rearBumperPivot: dummyGroup,
+      plateFrontMesh: dummyMesh,
+      plateRearMesh: dummyMesh,
+      leftMirrorPivot: dummyGroup,
+      rightMirrorPivot: dummyGroup,
+      bodyPaintMat: sharedPaint,
+      frontBumperMat: dummyMat,
+      rearBumperMat: dummyMat,
+      scuffLeftMat: dummyMat,
+      scuffRightMat: dummyMat,
+      scuffFrontMat: dummyMat,
+      scuffRearMat: dummyMat,
+      scuffHoodMat: dummyMat,
+      scuffRoofMat: dummyMat,
+      scuffLeftMesh: dummyMesh,
+      scuffRightMesh: dummyMesh,
+      scuffFrontMesh: dummyMesh,
+      scuffRearMesh: dummyMesh,
+      scuffHoodMesh: dummyMesh,
+      scuffRoofMesh: dummyMesh,
+      crackMesh: dummyMesh,
+      windshieldCrackMat: dummyBasic,
+      headlightBeamGroup: dummyGroup,
+      headlightBeamLeft: dummyMesh,
+      headlightBeamRight: dummyMesh,
+      headlightPoolMesh: dummyMesh,
+      beamLeftMat: assets.headlightBeamMat,
+      beamRightMat: assets.headlightBeamMat,
+      beamPoolMat: assets.headlightPoolMat,
+      hoodWorldAnchor: new THREE.Vector3(),
+      damageRefs: dummyDamageRefs,
+      damageDentState: createVehicleDamageDentState(dummyDamageRefs),
+      shadowCasterMeshes,
+      shadowCastingEnabled: true,
+      ownedVehicleAssets,
+    };
+  }
 
   // Per-instance paint material (satin clearcoat prevents blinding overhead streetlamp ovals at night)
   const isCommercial = spec.bodyStyle === 'truck' || spec.bodyStyle === 'van';
@@ -419,7 +549,7 @@ export function createVehicleRig3D(
     }
     spin.add(tire, rim);
     steerPivot.add(spin);
-    root.add(steerPivot);
+    lod0Group.add(steerPivot);
 
     spinPivots.push(spin);
     wheelSteerPivots.push(steerPivot);
@@ -460,7 +590,12 @@ export function createVehicleRig3D(
   headlightPoolMesh.position.set(spec.len * 0.5 - 0.25, 0, 0);
   headlightPoolMesh.renderOrder = 4;
   headlightBeamGroup.add(headlightBeamLeft, headlightBeamRight, headlightPoolMesh);
-  root.add(headlightBeamGroup);
+  lod0Group.add(headlightBeamGroup);
+
+  // Cached merged LOD1 proxy sharing this rig's bodyPaintMat (swapped in-place for >32m traffic & mirror pass!)
+  const lod1Group = buildLod1Group(proto, bodyPaintMat, assets);
+  lod1Group.visible = false;
+  root.add(lod1Group);
 
   const damageRefs: DamageableMeshRefs = {
     lowerShellMesh: lowerShell,
@@ -480,6 +615,10 @@ export function createVehicleRig3D(
   return {
     root,
     body,
+    lod0Group,
+    lod1Group,
+    lod: 0,
+    isStaticParked: false,
     modelId,
     wheels: spinPivots,
     frontSteerPivots,
@@ -536,6 +675,15 @@ export function createVehicleRig3D(
   };
 }
 
+/** Switches a vehicle rig between full articulated LOD0 and merged 5-6 draw-call LOD1 in-place. */
+export function setVehicleRigLod(rig: VehicleRig3D, lod: 0 | 1): void {
+  const target: 0 | 1 = rig.isStaticParked ? 1 : lod;
+  if (rig.lod === target) return;
+  rig.lod = target;
+  rig.lod0Group.visible = target === 0;
+  rig.lod1Group.visible = target === 1;
+}
+
 /** Toggles castShadow on a vehicle rig in O(1) when distant (>48m), preserving crisp nearby shadows. */
 export function setVehicleShadowCasting(rig: VehicleRig3D, enabled: boolean): void {
   if (rig.shadowCastingEnabled === enabled) return;
@@ -545,37 +693,45 @@ export function setVehicleShadowCasting(rig: VehicleRig3D, enabled: boolean): vo
   }
 }
 
+const disposeIfOwned = (m: THREE.Material | undefined | null): void => {
+  if (m && m.userData?.shared !== true) {
+    m.dispose();
+  }
+};
+
 /**
  * Safely disposes per-instance vehicle resources (materials, lazily-cloned damage geos & optional owned pools)
  * without touching shared pool buffers or textures marked `userData.shared = true`.
  */
 export function disposeVehicleRig3D(rig: VehicleRig3D): void {
-  disposeClonedDamageGeos(rig.damageDentState, rig.damageRefs);
-  while (rig.driverGroup.children.length > 0) {
-    const child = rig.driverGroup.children[0]!;
-    if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
-      (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
+  if (!rig.isStaticParked) {
+    disposeClonedDamageGeos(rig.damageDentState, rig.damageRefs);
+    while (rig.driverGroup.children.length > 0) {
+      const child = rig.driverGroup.children[0]!;
+      if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
+        (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
+      }
+      rig.driverGroup.remove(child);
     }
-    rig.driverGroup.remove(child);
+    disposeIfOwned(rig.bodyPaintMat);
+    disposeIfOwned(rig.frontBumperMat);
+    disposeIfOwned(rig.rearBumperMat);
+    for (const m of rig.headlightMats) disposeIfOwned(m);
+    for (const m of rig.taillightMats) disposeIfOwned(m);
+    for (const m of rig.reverseMats) disposeIfOwned(m);
+    disposeIfOwned(rig.turnSignalLeftMat);
+    disposeIfOwned(rig.turnSignalRightMat);
+    disposeIfOwned(rig.scuffLeftMat);
+    disposeIfOwned(rig.scuffRightMat);
+    disposeIfOwned(rig.scuffFrontMat);
+    disposeIfOwned(rig.scuffRearMat);
+    disposeIfOwned(rig.scuffHoodMat);
+    disposeIfOwned(rig.scuffRoofMat);
+    disposeIfOwned(rig.windshieldCrackMat);
+    disposeIfOwned(rig.beamLeftMat);
+    disposeIfOwned(rig.beamRightMat);
+    disposeIfOwned(rig.beamPoolMat);
   }
-  rig.bodyPaintMat.dispose();
-  rig.frontBumperMat.dispose();
-  rig.rearBumperMat.dispose();
-  for (const m of rig.headlightMats) m.dispose();
-  for (const m of rig.taillightMats) m.dispose();
-  for (const m of rig.reverseMats) m.dispose();
-  rig.turnSignalLeftMat.dispose();
-  rig.turnSignalRightMat.dispose();
-  rig.scuffLeftMat.dispose();
-  rig.scuffRightMat.dispose();
-  rig.scuffFrontMat.dispose();
-  rig.scuffRearMat.dispose();
-  rig.scuffHoodMat.dispose();
-  rig.scuffRoofMat.dispose();
-  rig.windshieldCrackMat.dispose();
-  rig.beamLeftMat.dispose();
-  rig.beamRightMat.dispose();
-  rig.beamPoolMat.dispose();
   if (rig.ownedVehicleAssets) {
     rig.ownedVehicleAssets.dispose();
     rig.ownedVehicleAssets = undefined;
@@ -660,6 +816,13 @@ export function updateVehicleRig3D(
   const pos = tileToWorld3D(params.x, params.y, params.groundY ?? 0.026);
   rig.root.position.set(pos.x, pos.y, pos.z);
   rig.root.rotation.y = coreHeadingToYaw3D(params.heading);
+  if (rig.isStaticParked) {
+    const cosH = Math.cos(params.heading);
+    const sinH = Math.sin(params.heading);
+    const hoodDist = spec.len * 0.34;
+    rig.hoodWorldAnchor.set(pos.x + cosH * hoodDist, pos.y + spec.noseY + 0.18, pos.z + sinH * hoodDist);
+    return;
+  }
 
   const zones = params.damageZones;
   const overallHp = params.carHealth ?? 100;
@@ -885,6 +1048,12 @@ export function updateVehicleRig3D(
   rig.driverGroup.visible = params.hasDriver && !params.hideRoofForCockpit;
   rig.roofMesh.visible = !params.hideRoofForCockpit;
   rig.chassisMesh.visible = !params.hideRoofForCockpit;
+  if (params.hideRoofForCockpit) {
+    rig.lod1Group.visible = false;
+  } else {
+    rig.lod0Group.visible = rig.lod === 0;
+    rig.lod1Group.visible = rig.lod === 1;
+  }
 
   // World-space hood anchor for smoke emission
   const cosH = Math.cos(params.heading);

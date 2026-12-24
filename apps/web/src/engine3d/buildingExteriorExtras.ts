@@ -783,7 +783,8 @@ export function buildBuildingRoofAndExtras(params: {
       });
       canopyLedMats.push(ledMat);
       for (const sx of [-2.4, 0, 2.4]) {
-        const led = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.06, 0.45), ledMat);
+        const led = new THREE.Mesh(getSharedUnitBoxGeo(), ledMat);
+        led.scale.set(1.4, 0.06, 0.45);
         led.position.set(centerWorldX + sx, canY - 0.26, canZ);
         root.add(led);
       }
@@ -847,7 +848,8 @@ export function buildBuildingRoofAndExtras(params: {
       roughness: 0.38,
     });
     shopSignMats.push(signFaceMat);
-    const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, 0.82), signFaceMat);
+    const signFace = new THREE.Mesh(getSharedUnitPlaneGeo(), signFaceMat);
+    signFace.scale.set(signW, 0.82, 1);
     signFace.position.set(centerWorldX, signY, maxZ + 0.275);
     root.add(signFace);
 
@@ -864,6 +866,49 @@ export function buildBuildingRoofAndExtras(params: {
         disposeSource: true,
       });
     }
+  }
+}
+
+let sharedUnitBoxGeo: THREE.BoxGeometry | null = null;
+let sharedUnitPlaneGeo: THREE.PlaneGeometry | null = null;
+let sharedDiffuserGeo: THREE.CylinderGeometry | null = null;
+
+export function getSharedUnitBoxGeo(): THREE.BoxGeometry {
+  if (!sharedUnitBoxGeo) {
+    sharedUnitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    sharedUnitBoxGeo.userData.shared = true;
+  }
+  return sharedUnitBoxGeo;
+}
+
+export function getSharedUnitPlaneGeo(): THREE.PlaneGeometry {
+  if (!sharedUnitPlaneGeo) {
+    sharedUnitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    sharedUnitPlaneGeo.userData.shared = true;
+  }
+  return sharedUnitPlaneGeo;
+}
+
+export function getSharedCeilingDiffuserGeo(): THREE.CylinderGeometry {
+  if (!sharedDiffuserGeo) {
+    sharedDiffuserGeo = new THREE.CylinderGeometry(0.2, 0.21, 0.03, 14);
+    sharedDiffuserGeo.userData.shared = true;
+  }
+  return sharedDiffuserGeo;
+}
+
+export function disposeBuildingExtraSharedGeos(): void {
+  if (sharedUnitBoxGeo) {
+    sharedUnitBoxGeo.dispose();
+    sharedUnitBoxGeo = null;
+  }
+  if (sharedUnitPlaneGeo) {
+    sharedUnitPlaneGeo.dispose();
+    sharedUnitPlaneGeo = null;
+  }
+  if (sharedDiffuserGeo) {
+    sharedDiffuserGeo.dispose();
+    sharedDiffuserGeo = null;
   }
 }
 

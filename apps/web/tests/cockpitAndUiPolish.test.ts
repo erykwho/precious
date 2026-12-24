@@ -150,8 +150,8 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
   });
 
   it('throttles rear-view mirror RT by quality, enforces INV-SIM-01 pause freeze, mirrors horizontally, and avoids double-disposal', () => {
-    expect(resolveMirrorUpdateInterval('high')).toBe(3);
-    expect(resolveMirrorUpdateInterval('medium')).toBe(5);
+    expect(resolveMirrorUpdateInterval('high')).toBe(4);
+    expect(resolveMirrorUpdateInterval('medium')).toBe(6);
     expect(resolveMirrorUpdateInterval('low')).toBe(0);
 
     // Disabled on low quality or outside FP car
@@ -160,16 +160,16 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
 
     // Dirty initial capture still renders once when paused; subsequent paused frames stay strictly frozen
     expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: true, frameIndex: 0, dirty: true })).toBe(true);
-    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: true, frameIndex: 3, dirty: false })).toBe(false);
-    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: true, frameIndex: 5, dirty: false })).toBe(false);
+    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: true, frameIndex: 4, dirty: false })).toBe(false);
+    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: true, frameIndex: 6, dirty: false })).toBe(false);
 
     // Unpaused throttle cadence
     expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 0, dirty: false })).toBe(true);
     expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 1, dirty: false })).toBe(false);
-    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 2, dirty: false })).toBe(false);
-    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 3, dirty: false })).toBe(true);
-    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: false, frameIndex: 4, dirty: false })).toBe(false);
-    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: false, frameIndex: 5, dirty: false })).toBe(true);
+    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 3, dirty: false })).toBe(false);
+    expect(shouldRenderRearMirrorPass({ quality: 'high', isFpCar: true, paused: false, frameIndex: 4, dirty: false })).toBe(true);
+    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: false, frameIndex: 5, dirty: false })).toBe(false);
+    expect(shouldRenderRearMirrorPass({ quality: 'medium', isFpCar: true, paused: false, frameIndex: 6, dirty: false })).toBe(true);
 
     // Verify mirror texture switching flips UVs horizontally and cockpit dispose does not dispose external RT texture
     const rig = createCarCockpitRig3D();

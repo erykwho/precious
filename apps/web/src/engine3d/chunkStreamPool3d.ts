@@ -10,6 +10,7 @@ import {
 import { BuiltBuilding3D, buildChunkBuildings3D } from './buildingBuilder';
 import {
   MAX_CACHED_CHUNKS,
+  PARKED_CARS_PER_FRAME_BUDGET,
   selectChunksToBuildThisFrame,
   selectLruChunksToEvict,
 } from './perfScheduler';
@@ -34,6 +35,11 @@ const MATERIAL_MAP_KEYS = [
   'emissiveMap',
 ] as const;
 
+export interface PendingParkedCar {
+  pv: Chunk['parkedVehicles'][number];
+  pvGroundY: number;
+}
+
 export interface CachedChunk3D {
   key: string;
   group: THREE.Group;
@@ -45,6 +51,7 @@ export interface CachedChunk3D {
   buildings: BuiltBuilding3D[];
   streetscape: BuiltChunkStreetscape;
   parkedCars: VehicleRig3D[];
+  pendingParkedCars: PendingParkedCar[];
 }
 
 export function disposeSingleMaterial(m: THREE.Material): void {
@@ -277,6 +284,36 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
     1,
   );
 
+  const materializeParkedCar = (
+    entryGroup: THREE.Group,
+    parkedCars: VehicleRig3D[],
+    item: PendingParkedCar,
+  ) => {
+    const pv = item.pv;
+    const pvCityPrefix = cityIdToPlatePrefix(getCityAtTile(pv.tx, pv.ty).id);
+    const rig = createVehicleRig3D(pv.kind, pv.color, vehicleAssets ?? undefined, {
+      plateKey: `parked:${pv.tx},${pv.ty}`,
+      cityPrefix: pvCityPrefix,
+      staticParked: true,
+    });
+    updateVehicleRig3D(rig, {
+      x: pv.tx,
+      y: pv.ty,
+      groundY: item.pvGroundY,
+      heading: cardinalToHeading(pv.facing),
+      steeringAngle: 0,
+      wheelSpinPhase: 0,
+      pitch: 0,
+      roll: 0,
+      headlightsOn: false,
+      brakeLightsOn: false,
+      reverseLightsOn: false,
+      hasDriver: false,
+    });
+    entryGroup.add(rig.root);
+    parkedCars.push(rig);
+  };
+
   let builtCount = 0;
   let shadowDirty = false;
   for (let bi = 0; bi < toBuild.length; bi += 1) {
@@ -295,12 +332,9 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
     group.add(streetscape.group);
 
     const parkedCars: VehicleRig3D[] = [];
+    const pendingParkedCars: PendingParkedCar[] = [];
+    const isImmediate = key === immediateKey;
     for (const pv of chunk.parkedVehicles) {
-      const pvCityPrefix = cityIdToPlatePrefix(getCityAtTile(pv.tx, pv.ty).id);
-      const rig = createVehicleRig3D(pv.kind, pv.color, vehicleAssets ?? undefined, {
-        plateKey: `parked:${pv.tx},${pv.ty}`,
-        cityPrefix: pvCityPrefix,
-      });
       const lx = pv.tx - chunk.cx * CHUNK_SIZE;
       const ly = pv.ty - chunk.cy * CHUNK_SIZE;
       const pvTile =
@@ -309,22 +343,12 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
           : undefined;
       const pvGroundY =
         pvTile === 'road' ? 0.026 : pvTile === 'bridge' ? 0.10 : getTileTopY(pvTile);
-      updateVehicleRig3D(rig, {
-        x: pv.tx,
-        y: pv.ty,
-        groundY: pvGroundY,
-        heading: cardinalToHeading(pv.facing),
-        steeringAngle: 0,
-        wheelSpinPhase: 0,
-        pitch: 0,
-        roll: 0,
-        headlightsOn: false,
-        brakeLightsOn: false,
-        reverseLightsOn: false,
-        hasDriver: false,
-      });
-      group.add(rig.root);
-      parkedCars.push(rig);
+      const item: PendingParkedCar = { pv, pvGroundY };
+      if (isImmediate) {
+        materializeParkedCar(group, parkedCars, item);
+      } else {
+        pendingParkedCars.push(item);
+      }
     }
 
     const minX = chunk.cx * CHUNK_SIZE * TILE_WORLD_SIZE - 4;
@@ -348,9 +372,25 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
       buildings,
       streetscape,
       parkedCars,
+      pendingParkedCars,
     });
     shadowDirty = true;
     builtCount += 1;
+  }
+
+  // Time-slice non-immediate parked car instantiation (<= 2 rigs/frame across active chunks)
+  let parkedBudget = PARKED_CARS_PER_FRAME_BUDGET;
+  if (parkedBudget > 0) {
+    for (const entry of chunkCache.values()) {
+      if (!entry.inActiveWindow || entry.pendingParkedCars.length === 0) continue;
+      while (parkedBudget > 0 && entry.pendingParkedCars.length > 0) {
+        const nextItem = entry.pendingParkedCars.shift()!;
+        materializeParkedCar(entry.group, entry.parkedCars, nextItem);
+        parkedBudget -= 1;
+        shadowDirty = true;
+      }
+      if (parkedBudget <= 0) break;
+    }
   }
 
   lruEntries.length = 0;
@@ -367,6 +407,7 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
     const key = evictKeys[i]!;
     const entry = chunkCache.get(key);
     if (!entry) continue;
+    entry.pendingParkedCars.length = 0;
     for (const car of entry.parkedCars) {
       entry.group.remove(car.root);
       disposeVehicleRig3D(car);
@@ -378,9 +419,11 @@ export function syncChunkStreamPool(params: SyncChunkStreamParams): SyncChunkStr
     evictedCount += 1;
   }
 
-  if (builtCount > 0 || evictedCount > 0 || activeSig !== lastActiveChunkKeysSig) {
+  // Rebuild puddle planes ONLY when chunks are actually built or evicted (not on mere window reorder)
+  if (builtCount > 0 || evictedCount > 0) {
     onSyncPuddles(chunks);
   }
 
+  void lastActiveChunkKeysSig;
   return { activeSig, shadowDirty };
 }

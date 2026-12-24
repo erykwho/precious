@@ -17,6 +17,7 @@ import {
   pickFloraColor,
 } from './treeBuilder3d';
 import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
+import { DETAIL_RENDER_LAYER } from './perfScheduler';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 
@@ -104,13 +105,23 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
 }
 
 const geoPool = new Map<string, THREE.BufferGeometry>();
+let sharedBusStopGlassMat: THREE.MeshStandardMaterial | null = null;
+let sharedHydrantCoreGeo: THREE.LatheGeometry | null = null;
 
-/** Disposes shared streetscape pooled geometries and spill assets (lazily rebuilt on next use). */
+/** Disposes shared streetscape pooled geometries, materials, and spill assets (lazily rebuilt on next use). */
 export function disposeStreetscapeSharedCaches(): void {
   for (const g of geoPool.values()) {
     g.dispose();
   }
   geoPool.clear();
+  if (sharedHydrantCoreGeo) {
+    sharedHydrantCoreGeo.dispose();
+    sharedHydrantCoreGeo = null;
+  }
+  if (sharedBusStopGlassMat) {
+    sharedBusStopGlassMat.dispose();
+    sharedBusStopGlassMat = null;
+  }
   if (sharedStreetSpillGeo) {
     sharedStreetSpillGeo.dispose();
     sharedStreetSpillGeo = null;
@@ -119,6 +130,20 @@ export function disposeStreetscapeSharedCaches(): void {
     sharedStreetSpillTex.dispose();
     sharedStreetSpillTex = null;
   }
+}
+
+function getBusStopGlassMat(): THREE.MeshStandardMaterial {
+  if (!sharedBusStopGlassMat) {
+    sharedBusStopGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xc2e2f8,
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.08,
+      metalness: 0.2,
+    });
+    sharedBusStopGlassMat.userData.shared = true;
+  }
+  return sharedBusStopGlassMat;
 }
 
 function pBox(w: number, h: number, d: number): THREE.BoxGeometry {
@@ -182,6 +207,26 @@ function pPlane(w: number, h: number): THREE.PlaneGeometry {
   let g = geoPool.get(k) as THREE.PlaneGeometry | undefined;
   if (!g) {
     g = new THREE.PlaneGeometry(w, h);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pRing(innerR: number, outerR: number, seg = 24): THREE.RingGeometry {
+  const k = `rg:${innerR.toFixed(3)}:${outerR.toFixed(3)}:${seg}`;
+  let g = geoPool.get(k) as THREE.RingGeometry | undefined;
+  if (!g) {
+    g = new THREE.RingGeometry(innerR, outerR, seg);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pCircle(r: number, seg = 18): THREE.CircleGeometry {
+  const k = `cr:${r.toFixed(3)}:${seg}`;
+  let g = geoPool.get(k) as THREE.CircleGeometry | undefined;
+  if (!g) {
+    g = new THREE.CircleGeometry(r, seg);
     g.userData.shared = true;
     geoPool.set(k, g);
   }
@@ -269,6 +314,7 @@ export function buildChunkStreetscape3D(
   const brickWallCoords = new Set<string>();
   const brickWallItems: Array<{ tx: number; ty: number; yaw: number; matrix: THREE.Matrix4 }> = [];
   const ironFenceMats: THREE.Matrix4[] = [];
+  const woodFenceEntries: Array<{ id: string; mat: THREE.Matrix4; pos: { x: number; y: number; z: number }; yaw: number }> = [];
   const streetlampBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
   const lanternBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
   const benchBases: THREE.Matrix4[] = [];
@@ -355,6 +401,20 @@ export function buildChunkStreetscape3D(
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       ironFenceMats.push(dummy.matrix.clone());
+      continue;
+    }
+    if (prop.kind === 'wood_fence') {
+      const yaw = facingToYaw(prop.facing);
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      woodFenceEntries.push({
+        id: prop.id,
+        mat: dummy.matrix.clone(),
+        pos: { x: pos.x, y: pos.y, z: pos.z },
+        yaw,
+      });
       continue;
     }
 
@@ -465,6 +525,7 @@ export function buildChunkStreetscape3D(
       spillInst.visible = false;
       spillInst.receiveShadow = false;
       spillInst.renderOrder = 2;
+      spillInst.layers.set(DETAIL_RENDER_LAYER);
       spillInst.instanceMatrix.needsUpdate = true;
       group.add(spillInst);
       streetLightSpillMeshes.push(spillInst);
@@ -635,6 +696,47 @@ export function buildChunkStreetscape3D(
     group.add(plinth, topRail, botRail, pickets);
   }
 
+  // Emit instanced wood_fence panels with lightweight knockable sentinel handles in propMeshMap
+  if (woodFenceEntries.length > 0) {
+    const picketMat = cMat(0x9a6d45, 0.84);
+    const parts: InstancedPartSpec[] = [
+      { geo: pBox(0.12, 1.08, 0.12), mat: lib.woodTrim, localMatrix: mkLocalMat(-0.9, 0.54, 0), castShadow: true },
+      { geo: pBox(0.12, 1.08, 0.12), mat: lib.woodTrim, localMatrix: mkLocalMat(0.9, 0.54, 0), castShadow: true },
+      { geo: pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), mat: lib.woodTrim, localMatrix: mkLocalMat(0, 0.3, 0) },
+      { geo: pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), mat: lib.woodTrim, localMatrix: mkLocalMat(0, 0.78, 0) },
+    ];
+    for (let i = -3; i <= 3; i += 1) {
+      parts.push({
+        geo: pBox(0.14, 0.98, 0.04),
+        mat: picketMat,
+        localMatrix: mkLocalMat(i * 0.24, 0.52, 0.04),
+        castShadow: true,
+      });
+    }
+    const instMeshes = emitInstancedParts(
+      group,
+      woodFenceEntries.map((e) => e.mat),
+      parts,
+    );
+    for (let i = 0; i < woodFenceEntries.length; i += 1) {
+      const e = woodFenceEntries[i]!;
+      const sentinel = new THREE.Group();
+      sentinel.position.set(e.pos.x, e.pos.y, e.pos.z);
+      sentinel.rotation.y = e.yaw;
+      sentinel.userData.propId = e.id;
+      sentinel.userData.propKind = 'wood_fence';
+      sentinel.userData.instancedFence = {
+        meshes: instMeshes,
+        index: i,
+        pos: e.pos,
+        yaw: e.yaw,
+        picketMat,
+        woodMat: lib.woodTrim,
+      };
+      propMeshMap.set(e.id, sentinel);
+    }
+  }
+
   return {
     group,
     streetLights,
@@ -672,7 +774,11 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
     metalness: 0.04,
     depthWrite: false,
   });
-  const column = new THREE.Mesh(new THREE.LatheGeometry(corePts, 10), columnMat);
+  if (!sharedHydrantCoreGeo) {
+    sharedHydrantCoreGeo = new THREE.LatheGeometry(corePts, 10);
+    sharedHydrantCoreGeo.userData.shared = true;
+  }
+  const column = new THREE.Mesh(sharedHydrantCoreGeo, columnMat);
   column.renderOrder = 3;
   geyser.add(column);
 
@@ -709,8 +815,8 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
     jetMeshes.push(jet);
   }
 
-  // Soft billowing foam puffs near peak & impact crown
-  const puffGeo = new THREE.IcosahedronGeometry(0.18, 1);
+  // Soft billowing foam puffs near peak & impact crown (pooled geometry!)
+  const puffGeo = pIco(0.18, 1);
   const puffMat = new THREE.MeshStandardMaterial({
     color: 0xf8fcff,
     emissive: 0xdbeafe,
@@ -741,7 +847,7 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
 
   // Dense parabolic water droplet bursts visible even on a single static/paused frame!
   const dropCount = 24;
-  const dropGeo = new THREE.SphereGeometry(0.052, 6, 5);
+  const dropGeo = pSphere(0.052, 6, 5);
   const dropMat = new THREE.MeshBasicMaterial({
     color: 0xe0f2fe,
     transparent: true,
@@ -780,7 +886,7 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
     polygonOffset: true,
     polygonOffsetFactor: -3,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 24), ringMat);
+  const ring = new THREE.Mesh(pRing(0.42, 0.56, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
   ring.renderOrder = 2;
@@ -795,7 +901,7 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
     polygonOffset: true,
     polygonOffsetFactor: -3,
   });
-  const rippleOuter = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.08, 28), rippleOuterMat);
+  const rippleOuter = new THREE.Mesh(pRing(0.92, 1.08, 28), rippleOuterMat);
   rippleOuter.rotation.x = -Math.PI / 2;
   rippleOuter.position.y = 0.036;
   rippleOuter.renderOrder = 2;
@@ -810,7 +916,7 @@ function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group 
     polygonOffset: true,
     polygonOffsetFactor: -3,
   });
-  const splashCore = new THREE.Mesh(new THREE.CircleGeometry(0.36, 18), splashFoamMat);
+  const splashCore = new THREE.Mesh(pCircle(0.36, 18), splashFoamMat);
   splashCore.rotation.x = -Math.PI / 2;
   splashCore.position.y = 0.038;
   splashCore.renderOrder = 2;
@@ -836,9 +942,43 @@ export function syncBrokenProps3D(
         owner = s;
         if (!mesh.userData.knockedDown) {
           mesh.userData.knockedDown = true;
-          mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
-          mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
-          mesh.position.y = 0.22;
+          const instInfo = mesh.userData.instancedFence as
+            | {
+                meshes: THREE.InstancedMesh[];
+                index: number;
+                pos: { x: number; y: number; z: number };
+                yaw: number;
+                picketMat: THREE.Material;
+                woodMat: THREE.Material;
+              }
+            | undefined;
+          if (instInfo) {
+            // Hide the intact instance in-place and spawn a single knocked-down fence group
+            const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+            for (const im of instInfo.meshes) {
+              im.setMatrixAt(instInfo.index, zeroMat);
+              im.instanceMatrix.needsUpdate = true;
+            }
+            const knocked = new THREE.Group();
+            knocked.position.set(instInfo.pos.x, 0.22, instInfo.pos.z);
+            knocked.rotation.y = instInfo.yaw;
+            knocked.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+            knocked.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+            for (const px of [-0.9, 0.9]) {
+              addM(knocked, pBox(0.12, 1.08, 0.12), instInfo.woodMat, px, 0.54, 0, true);
+            }
+            for (const ry of [0.3, 0.78]) {
+              addM(knocked, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), instInfo.woodMat, 0, ry, 0);
+            }
+            for (let pi = -3; pi <= 3; pi += 1) {
+              addM(knocked, pBox(0.14, 0.98, 0.04), instInfo.picketMat, pi * 0.24, 0.52, 0.04, true);
+            }
+            owner.group.add(knocked);
+          } else {
+            mesh.rotation.z = bp.dirX >= 0 ? -1.25 : 1.25;
+            mesh.rotation.x = bp.dirY >= 0 ? 0.5 : -0.5;
+            mesh.position.y = 0.22;
+          }
         }
       }
     }
@@ -1064,13 +1204,7 @@ function buildPropMesh(
       for (const [px, pz] of [[-0.48, -0.84], [-0.48, 0.84], [0.48, -0.84], [0.48, 0.84]] as const) {
         addB(0.08, 2.34, 0.08, lib.darkTrim, px, 1.18, pz, true);
       }
-      const windMat = new THREE.MeshStandardMaterial({
-        color: 0xc2e2f8,
-        transparent: true,
-        opacity: 0.36,
-        roughness: 0.08,
-        metalness: 0.2,
-      });
+      const windMat = getBusStopGlassMat();
       addB(0.04, 1.88, 1.64, windMat, -0.48, 1.14, 0);
       addB(0.92, 1.88, 0.04, windMat, 0, 1.14, -0.84);
       addB(0.92, 1.88, 0.04, windMat, 0, 1.14, 0.84);
@@ -1330,10 +1464,10 @@ function buildPropMesh(
       const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
       for (let i = 0; i < 4; i += 1) {
         const a = (i / 4) * Math.PI * 2 + 0.4;
-        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), leafMat);
+        const b = new THREE.Mesh(pIco(0.24, 1), leafMat);
         b.position.set(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2);
         g.add(b);
-        const f = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), cMat(flowerColors[i]!, 0.75));
+        const f = new THREE.Mesh(pSphere(0.06, 6, 5), cMat(flowerColors[i]!, 0.75));
         f.position.set(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24);
         g.add(f);
       }
