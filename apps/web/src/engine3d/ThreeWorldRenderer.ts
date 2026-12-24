@@ -11,6 +11,7 @@ import {
   deriveNpcCharacterAppearance,
   getVehicleTierDef,
 } from '@precious/core';
+import { type AudioSceneContext } from '../audio/types';
 import { BuiltBuilding3D, buildChunkBuildings3D, updateBuildingsState } from './buildingBuilder';
 import {
   CameraController,
@@ -156,6 +157,7 @@ export class ThreeWorldRenderer {
   private vmAmbientLight: THREE.AmbientLight | null = null;
   private vmSunDir = new THREE.Vector3();
   private vmInvCamQuat = new THREE.Quaternion();
+  private audioCamForwardTmp = new THREE.Vector3();
 
   private matLib: WorldMaterialLibrary3D | null = null;
   private charAssets: CharacterAssetLibrary3D | null = null;
@@ -529,6 +531,30 @@ export class ThreeWorldRenderer {
 
   public getCameraMode(): CameraMode {
     return this.cameraController.getEffectiveMode(this.lastSnapshot?.car.inCar ?? false);
+  }
+
+  /**
+   * Read-only scene snapshot consumed by the procedural Web Audio engine
+   * (lightning-synced thunder, road wetness, cabin occlusion mode, and Doppler stereo pan).
+   */
+  public getAudioSceneContext(): AudioSceneContext {
+    let cameraForward: { x: number; y: number } | undefined;
+    if (this.camera) {
+      this.camera.getWorldDirection(this.audioCamForwardTmp);
+      const len = Math.hypot(this.audioCamForwardTmp.x, this.audioCamForwardTmp.z);
+      if (len > 1e-4) {
+        cameraForward = {
+          x: this.audioCamForwardTmp.x / len,
+          y: this.audioCamForwardTmp.z / len,
+        };
+      }
+    }
+    return {
+      lightningFlash: this.lighting?.getLightningFlash(),
+      wetness: this.lighting?.getWetness(),
+      cameraMode: this.getCameraMode(),
+      cameraForward,
+    };
   }
 
   public cycleCameraMode(): CameraMode {
