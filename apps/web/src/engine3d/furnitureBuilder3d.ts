@@ -5,6 +5,99 @@ import { tileToWorld3D } from './worldCoords';
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
 
+interface CachedFurnitureMaterials {
+  rug: THREE.MeshStandardMaterial;
+  pastryGlass: THREE.MeshStandardMaterial;
+  showerGlass: THREE.MeshStandardMaterial;
+  lampShade: THREE.MeshStandardMaterial;
+  posScreen: THREE.MeshStandardMaterial;
+  radioDial: THREE.MeshStandardMaterial;
+}
+
+const libMaterialCache = new WeakMap<WorldMaterialLibrary3D, CachedFurnitureMaterials>();
+
+function getSharedFurnitureMaterials(lib: WorldMaterialLibrary3D): CachedFurnitureMaterials {
+  let cached = libMaterialCache.get(lib);
+  if (!cached) {
+    const mk = (m: THREE.MeshStandardMaterial) => {
+      m.userData.shared = true;
+      return m;
+    };
+    cached = {
+      rug: mk(
+        new THREE.MeshStandardMaterial({
+          map: lib.getRugTexture(0x8c3b32, 0xe7d2a8),
+          roughness: 0.96,
+          metalness: 0.0,
+        }),
+      ),
+      pastryGlass: mk(
+        new THREE.MeshStandardMaterial({
+          color: 0xdbeafe,
+          transparent: true,
+          opacity: 0.42,
+          roughness: 0.08,
+          metalness: 0.2,
+        }),
+      ),
+      showerGlass: mk(
+        new THREE.MeshStandardMaterial({
+          color: 0xcbe8ff,
+          transparent: true,
+          opacity: 0.34,
+          roughness: 0.08,
+          metalness: 0.25,
+        }),
+      ),
+      lampShade: mk(
+        new THREE.MeshStandardMaterial({
+          color: 0xfff3d1,
+          emissive: 0xffc864,
+          emissiveIntensity: 0.65,
+          roughness: 0.85,
+          side: THREE.DoubleSide,
+        }),
+      ),
+      posScreen: mk(
+        new THREE.MeshStandardMaterial({
+          map: lib.getPosScreenTexture(),
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.25,
+          roughness: 0.2,
+        }),
+      ),
+      radioDial: mk(
+        new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.45,
+        }),
+      ),
+    };
+    libMaterialCache.set(lib, cached);
+  }
+  return cached;
+}
+
+/** Disposes cached shared furniture geometries (lazily rebuilt on next use). */
+export function disposeFurnitureSharedGeos(): void {
+  for (const g of geoCache.values()) {
+    g.dispose();
+  }
+  geoCache.clear();
+}
+
+function cachedCone(rt: number, h: number, seg = 12, openEnded = true): THREE.ConeGeometry {
+  const k = `cone:${rt.toFixed(3)}:${h.toFixed(3)}:${seg}:${openEnded ? 1 : 0}`;
+  let g = geoCache.get(k) as THREE.ConeGeometry | undefined;
+  if (!g) {
+    g = new THREE.ConeGeometry(rt, h, seg, 1, openEnded);
+    g.userData.shared = true;
+    geoCache.set(k, g);
+  }
+  return g;
+}
+
 function cachedBox(w: number, h: number, d: number): THREE.BoxGeometry {
   const k = `box:${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}`;
   let g = geoCache.get(k) as THREE.BoxGeometry | undefined;
@@ -87,16 +180,12 @@ export function buildFurnitureMesh3D(
   const iron = lib.ironDark;
   const ceramic = mat(0xf1f5f9, 0.22, 0.05);
 
+  const sharedMats = getSharedFurnitureMaterials(lib);
+
   const kind: FurnitureKind = prop.kind;
   switch (kind) {
     case 'rug': {
-      const rugMat = new THREE.MeshStandardMaterial({
-        map: lib.getRugTexture(0x8c3b32, 0xe7d2a8),
-        roughness: 0.96,
-        metalness: 0.0,
-      });
-      rugMat.userData.shared = false;
-      const rug = addMesh(g, cachedBox(1.76, 0.024, 1.44), rugMat, 0, 0.012, 0, false, true);
+      const rug = addMesh(g, cachedBox(1.76, 0.024, 1.44), sharedMats.rug, 0, 0.012, 0, false, true);
       // Tiny cream fringe strips on both ends
       addMesh(g, cachedBox(0.08, 0.012, 1.38), mat(0xe6dcc8, 0.96), -0.92, 0.008, 0);
       addMesh(g, cachedBox(0.08, 0.012, 1.38), mat(0xe6dcc8, 0.96), 0.92, 0.008, 0);
@@ -116,7 +205,7 @@ export function buildFurnitureMesh3D(
         [-0.64, 0.84],
         [0.64, 0.84],
       ] as const) {
-        addMesh(g, cachedBox(0.09, 0.28, 0.09), frameMat, lx, 0.14, lz, true);
+        addMesh(g, cachedBox(0.09, 0.28, 0.09), frameMat, lx, 0.14, lz, false);
       }
       // Side rails & frame
       addMesh(g, cachedBox(1.38, 0.18, 1.82), frameMat, 0, 0.28, 0, true, true);
@@ -145,7 +234,7 @@ export function buildFurnitureMesh3D(
       addMesh(g, cachedBox(1.38, 0.11, 0.24), foldMat, 0, 0.61, -0.16);
       // 2 plumped pillows
       for (const px of [-0.31, 0.31]) {
-        const pil = addMesh(g, cachedSphere(0.22, 10, 8), mat(0xffffff, 0.95), px, 0.62, -0.58, true);
+        const pil = addMesh(g, cachedSphere(0.22, 10, 8), mat(0xffffff, 0.95), px, 0.62, -0.58, false);
         pil.scale.set(1.22, 0.48, 0.82);
       }
       return g;
@@ -156,8 +245,8 @@ export function buildFurnitureMesh3D(
       addMesh(g, cachedBox(0.86, 1.84, 0.78), chrome, 0, 0.92, 0, true, true);
       // Freezer / fridge doors slightly proud with visible split seam
       const doorMat = mat(0xeaf0f5, 0.24, 0.25);
-      addMesh(g, cachedBox(0.84, 0.58, 0.06), doorMat, 0, 1.5, 0.41, true);
-      addMesh(g, cachedBox(0.84, 1.12, 0.06), doorMat, 0, 0.62, 0.41, true);
+      addMesh(g, cachedBox(0.84, 0.58, 0.06), doorMat, 0, 1.5, 0.41, false);
+      addMesh(g, cachedBox(0.84, 1.12, 0.06), doorMat, 0, 0.62, 0.41, false);
       // Recessed seam shadow
       addMesh(g, cachedBox(0.84, 0.025, 0.065), iron, 0, 1.195, 0.41);
       // Toe kick vent grille
@@ -188,7 +277,7 @@ export function buildFurnitureMesh3D(
       addMesh(g, cachedBox(0.82, 0.14, 0.04), mat(0x4b5563, 0.38, 0.55), 0, 0.11, 0.415);
       addMesh(g, cachedBox(0.76, 0.018, 0.05), iron, 0, 0.19, 0.418);
       // Rear control backguard with 5 rotary burner knobs
-      addMesh(g, cachedBox(0.94, 0.26, 0.1), chrome, 0, 1.0, -0.36, true);
+      addMesh(g, cachedBox(0.94, 0.26, 0.1), chrome, 0, 1.0, -0.36, false);
       for (let i = -2; i <= 2; i += 1) {
         const knob = addMesh(g, cachedCyl(0.03, 0.032, 0.045, 10), iron, i * 0.16, 1.0, -0.3);
         knob.rotation.x = Math.PI / 2;
@@ -236,13 +325,13 @@ export function buildFurnitureMesh3D(
       // Rolled armrests
       for (const ox of [-0.74, 0.74]) {
         addMesh(g, cachedBox(0.18, 0.36, 0.84), fabricDark, ox, 0.46, 0, true);
-        const roll = addMesh(g, cachedCyl(0.09, 0.09, 0.84, 10), fabric, ox, 0.64, 0, true);
+        const roll = addMesh(g, cachedCyl(0.09, 0.09, 0.84, 10), fabric, ox, 0.64, 0, false);
         roll.rotation.x = Math.PI / 2;
       }
       // 2 throw pillows
-      const tp1 = addMesh(g, cachedBox(0.28, 0.26, 0.09), pillowAccent, -0.56, 0.55, -0.06, true);
+      const tp1 = addMesh(g, cachedBox(0.28, 0.26, 0.09), pillowAccent, -0.56, 0.55, -0.06, false);
       tp1.rotation.set(-0.2, 0.38, 0.15);
-      const tp2 = addMesh(g, cachedBox(0.28, 0.26, 0.09), mat(0x9a4c42, 0.92), 0.56, 0.55, -0.06, true);
+      const tp2 = addMesh(g, cachedBox(0.28, 0.26, 0.09), mat(0x9a4c42, 0.92), 0.56, 0.55, -0.06, false);
       tp2.rotation.set(-0.2, -0.35, -0.12);
       return g;
     }
@@ -260,7 +349,7 @@ export function buildFurnitureMesh3D(
         [-0.58, 0.36],
         [0.58, 0.36],
       ] as const) {
-        addMesh(g, cachedCyl(0.036, 0.026, 0.72, 8), woodDark, lx, 0.36, lz, true);
+        addMesh(g, cachedCyl(0.036, 0.026, 0.72, 8), woodDark, lx, 0.36, lz, false);
       }
       if (kind === 'desk') {
         // Side drawer pedestal + brass pulls
@@ -271,7 +360,7 @@ export function buildFurnitureMesh3D(
         // Monitor stand + slim screen + keyboard + ceramic mug
         addMesh(g, cachedBox(0.18, 0.02, 0.14), iron, -0.1, 0.79, -0.2);
         addMesh(g, cachedBox(0.05, 0.18, 0.04), iron, -0.1, 0.88, -0.22);
-        addMesh(g, cachedBox(0.56, 0.34, 0.035), iron, -0.1, 1.04, -0.2, true);
+        addMesh(g, cachedBox(0.56, 0.34, 0.035), iron, -0.1, 1.04, -0.2, false);
         addMesh(g, cachedBox(0.51, 0.29, 0.012), mat(0x1e3a5f, 0.2, 0.4), -0.1, 1.04, -0.178);
         addMesh(g, cachedBox(0.42, 0.018, 0.15), mat(0x334155, 0.5), -0.1, 0.79, 0.12);
         addMesh(g, cachedCyl(0.042, 0.038, 0.09, 10), mat(0xe2e8f0, 0.3), -0.5, 0.825, 0.1);
@@ -287,7 +376,7 @@ export function buildFurnitureMesh3D(
         [-0.2, 0.2],
         [0.2, 0.2],
       ] as const) {
-        addMesh(g, cachedCyl(0.024, 0.018, 0.45, 7), woodDark, lx, 0.225, lz, true);
+        addMesh(g, cachedCyl(0.024, 0.018, 0.45, 7), woodDark, lx, 0.225, lz, false);
       }
       addMesh(g, cachedBox(0.38, 0.024, 0.024), woodDark, 0, 0.16, 0.19);
       addMesh(g, cachedBox(0.38, 0.024, 0.024), woodDark, 0, 0.16, -0.19);
@@ -296,10 +385,10 @@ export function buildFurnitureMesh3D(
       addMesh(g, cachedBox(0.43, 0.045, 0.43), mat(0xb8a388, 0.9), 0, 0.49, 0);
       // Slatted angled backrest
       for (const sx of [-0.2, 0.2]) {
-        const post = addMesh(g, cachedBox(0.04, 0.48, 0.04), woodDark, sx, 0.7, -0.21, true);
+        const post = addMesh(g, cachedBox(0.04, 0.48, 0.04), woodDark, sx, 0.7, -0.21, false);
         post.rotation.x = -0.08;
       }
-      addMesh(g, cachedBox(0.44, 0.08, 0.035), woodMid, 0, 0.92, -0.228, true);
+      addMesh(g, cachedBox(0.44, 0.08, 0.035), woodMid, 0, 0.92, -0.228, false);
       for (const sx of [-0.11, 0, 0.11]) {
         addMesh(g, cachedBox(0.04, 0.34, 0.026), woodLight, sx, 0.72, -0.22);
       }
@@ -388,14 +477,7 @@ export function buildFurnitureMesh3D(
         addMesh(g, cachedBox(0.08, 0.022, 0.035), brass, dx, 0.72, d * 0.5 + 0.035);
       }
       if (kind === 'pastry_case') {
-        const glassMat = new THREE.MeshStandardMaterial({
-          color: 0xdbeafe,
-          transparent: true,
-          opacity: 0.42,
-          roughness: 0.08,
-          metalness: 0.2,
-        });
-        addMesh(g, cachedBox(1.48, 0.44, 0.62), glassMat, 0, h + 0.28, 0);
+        addMesh(g, cachedBox(1.48, 0.44, 0.62), sharedMats.pastryGlass, 0, h + 0.28, 0);
         // Pastry trays with golden croissants & cakes
         addMesh(g, cachedBox(1.36, 0.025, 0.52), chrome, 0, h + 0.12, 0);
         addMesh(g, cachedBox(1.36, 0.025, 0.52), chrome, 0, h + 0.3, 0);
@@ -441,15 +523,8 @@ export function buildFurnitureMesh3D(
       // Tiled curb pan + chrome frame + glass panels + showerhead column + drain
       addMesh(g, cachedBox(0.96, 0.12, 0.96), ceramic, 0, 0.06, 0, true, true);
       addMesh(g, cachedCyl(0.04, 0.04, 0.02, 8), iron, 0, 0.125, 0);
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: 0xcbe8ff,
-        transparent: true,
-        opacity: 0.34,
-        roughness: 0.08,
-        metalness: 0.25,
-      });
-      addMesh(g, cachedBox(0.94, 1.92, 0.04), glassMat, 0, 1.06, 0.44);
-      addMesh(g, cachedBox(0.04, 1.92, 0.94), glassMat, 0.44, 1.06, 0);
+      addMesh(g, cachedBox(0.94, 1.92, 0.04), sharedMats.showerGlass, 0, 1.06, 0.44);
+      addMesh(g, cachedBox(0.04, 1.92, 0.94), sharedMats.showerGlass, 0.44, 1.06, 0);
       // Chrome corner rail & top frame
       addMesh(g, cachedBox(0.96, 0.04, 0.04), chrome, 0, 2.02, 0.44);
       addMesh(g, cachedBox(0.04, 0.04, 0.96), chrome, 0.44, 2.02, 0);
@@ -460,16 +535,9 @@ export function buildFurnitureMesh3D(
     }
 
     case 'lamp': {
-      addMesh(g, cachedCyl(0.18, 0.21, 0.06, 12), brass, 0, 0.03, 0, true);
-      addMesh(g, cachedCyl(0.025, 0.032, 1.38, 8), brass, 0, 0.72, 0, true);
-      const shadeMat = new THREE.MeshStandardMaterial({
-        color: 0xfff3d1,
-        emissive: 0xffc864,
-        emissiveIntensity: 0.65,
-        roughness: 0.85,
-        side: THREE.DoubleSide,
-      });
-      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.34, 12, 1, true), shadeMat);
+      addMesh(g, cachedCyl(0.18, 0.21, 0.06, 12), brass, 0, 0.03, 0, false);
+      addMesh(g, cachedCyl(0.025, 0.032, 1.38, 8), brass, 0, 0.72, 0, false);
+      const shade = new THREE.Mesh(cachedCone(0.28, 0.34, 12, true), sharedMats.lampShade);
       shade.position.y = 1.48;
       g.add(shade);
       return g;
@@ -493,13 +561,7 @@ export function buildFurnitureMesh3D(
       addMesh(g, cachedBox(0.52, 0.14, 0.44), iron, 0, 0.95, 0);
       addMesh(g, cachedBox(0.14, 0.03, 0.02), chrome, 0, 0.95, 0.23);
       // Angled POS touchscreen
-      const scrMat = new THREE.MeshStandardMaterial({
-        map: lib.getPosScreenTexture(),
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.25,
-        roughness: 0.2,
-      });
-      const scr = addMesh(g, cachedBox(0.38, 0.26, 0.04), scrMat, 0, 1.15, -0.05);
+      const scr = addMesh(g, cachedBox(0.38, 0.26, 0.04), sharedMats.posScreen, 0, 1.15, -0.05);
       scr.rotation.x = -0.35;
       // Receipt roll
       addMesh(g, cachedCyl(0.04, 0.04, 0.08, 8), mat(0xf8fafc, 0.9), 0.22, 1.05, 0.12).rotation.z = Math.PI / 2;
@@ -530,7 +592,7 @@ export function buildFurnitureMesh3D(
       addMesh(
         g,
         cachedBox(0.16, 0.06, 0.02),
-        new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.45 }),
+        sharedMats.radioDial,
         0.13,
         0.95,
         0.125,
@@ -551,7 +613,7 @@ export function buildFurnitureMesh3D(
       const leafMat = mat(0x3a7a38, 0.82);
       for (let i = 0; i < 6; i += 1) {
         const a = (i / 6) * Math.PI * 2;
-        const leaf = addMesh(g, cachedSphere(0.16, 7, 6), leafMat, Math.cos(a) * 0.14, 0.58 + (i % 2) * 0.08, Math.sin(a) * 0.14, true);
+        const leaf = addMesh(g, cachedSphere(0.16, 7, 6), leafMat, Math.cos(a) * 0.14, 0.58 + (i % 2) * 0.08, Math.sin(a) * 0.14, false);
         leaf.scale.set(0.65, 1.45, 0.4);
         leaf.rotation.set(Math.sin(a) * 0.45, -a, Math.cos(a) * -0.45);
       }

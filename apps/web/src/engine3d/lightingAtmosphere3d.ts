@@ -53,6 +53,13 @@ export class LightingAtmosphere3D {
   private readonly headlightRightTarget: THREE.Object3D;
 
   private readonly streetLightPool: THREE.PointLight[] = [];
+  private readonly interiorLightPool: THREE.PointLight[] = [];
+  private lastSunShadowKey = '';
+  private lastSunKeyX = NaN;
+  private lastSunKeyY = NaN;
+  private lastSunKeyZ = NaN;
+  private lastSunTargetX = NaN;
+  private lastSunTargetZ = NaN;
   private lightningFlash = 0;
   private lightningPhase = -1;
   private lightningTimer = 6.5;
@@ -103,6 +110,15 @@ export class LightingAtmosphere3D {
       this.streetLightPool.push(pl);
     }
 
+    // Fixed pool of 3 interior PointLights (prevents NUM_POINT_LIGHTS shader recompiles on chunk streaming!)
+    for (let i = 0; i < 3; i += 1) {
+      const il = new THREE.PointLight(0xffd280, 0, 18, 0.95);
+      il.castShadow = false;
+      il.visible = false;
+      scene.add(il);
+      this.interiorLightPool.push(il);
+    }
+
     // Dual player car headlight spotlights (anchored at sculpted front lamp position)
     this.headlightLeft = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightLeftTarget = new THREE.Object3D();
@@ -138,6 +154,21 @@ export class LightingAtmosphere3D {
 
   public getSkyMood(): SkyMood {
     return this.skyDome.mood;
+  }
+
+  public getSunShadowKey(): string {
+    return this.lastSunShadowKey;
+  }
+
+  public getActivePointLightCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.streetLightPool.length; i += 1) {
+      if (this.streetLightPool[i]!.visible) count += 1;
+    }
+    for (let i = 0; i < this.interiorLightPool.length; i += 1) {
+      if (this.interiorLightPool[i]!.visible) count += 1;
+    }
+    return count;
   }
 
   public syncChunkPuddles(chunks: ReadonlyArray<Chunk>): void {
@@ -192,6 +223,7 @@ export class LightingAtmosphere3D {
     paused: boolean;
     carHeadlights?: { x: number; y: number; z: number; heading: number; on: boolean };
     nearestStreetLights?: ReadonlyArray<{ x: number; y: number; z: number }>;
+    activeInteriorLights?: ReadonlyArray<{ x: number; y: number; z: number; distance: number; intensity: number }>;
   }): number {
     const {
       scene,
@@ -264,9 +296,26 @@ export class LightingAtmosphere3D {
     const texelSize = (36 * 2) / Math.max(1, this.sunLight.shadow.mapSize.x);
     const fx = Math.round(focusX / texelSize) * texelSize;
     const fz = Math.round(focusZ / texelSize) * texelSize;
-    this.sunLight.position.set(fx + sx, elev * 42, fz + sz);
-    this.sunLight.target.position.set(fx, 0, fz);
-    this.sunLight.target.updateMatrixWorld();
+    const sunX = fx + sx;
+    const sunY = elev * 42;
+    const sunZ = fz + sz;
+    if (
+      Math.abs(sunX - this.lastSunKeyX) > 0.001 ||
+      Math.abs(sunY - this.lastSunKeyY) > 0.001 ||
+      Math.abs(sunZ - this.lastSunKeyZ) > 0.001 ||
+      Math.abs(fx - this.lastSunTargetX) > 0.001 ||
+      Math.abs(fz - this.lastSunTargetZ) > 0.001
+    ) {
+      this.sunLight.position.set(sunX, sunY, sunZ);
+      this.sunLight.target.position.set(fx, 0, fz);
+      this.sunLight.target.updateMatrixWorld();
+      this.lastSunKeyX = sunX;
+      this.lastSunKeyY = sunY;
+      this.lastSunKeyZ = sunZ;
+      this.lastSunTargetX = fx;
+      this.lastSunTargetZ = fz;
+      this.lastSunShadowKey = `${fx.toFixed(2)}:${fz.toFixed(2)}:${Math.round(sunX * 2)}:${Math.round(sunY * 2)}:${Math.round(sunZ * 2)}`;
+    }
 
     // Update player car headlight spotlights (anchored at front sculpted lamp positions)
     const hl = params.carHeadlights;
@@ -314,6 +363,22 @@ export class LightingAtmosphere3D {
         pl.intensity = mood.nightFactor > 0.45 ? 4.2 : weatherKind === 'storm' ? 3.8 : 3.0;
       } else {
         pl.visible = false;
+      }
+    }
+
+    // Update fixed pool of interior PointLights (strictly hidden when intensity <= 0.001)
+    const interiorCandidates = params.activeInteriorLights ?? [];
+    for (let i = 0; i < this.interiorLightPool.length; i += 1) {
+      const il = this.interiorLightPool[i]!;
+      const c = interiorCandidates[i];
+      if (c && c.intensity > 0.001) {
+        il.visible = true;
+        il.position.set(c.x, c.y, c.z);
+        il.distance = c.distance;
+        il.intensity = c.intensity;
+      } else {
+        il.visible = false;
+        il.intensity = 0;
       }
     }
 

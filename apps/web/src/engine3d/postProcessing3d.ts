@@ -79,7 +79,7 @@ export function resolveGraphicsQualityBloomConfig(
   return {
     useComposer: true,
     bloomEnabled: true,
-    bloomScale: isMobile ? 0.35 : 0.5,
+    bloomScale: isMobile ? 0.3 : 0.5,
     bloomStrengthScale: 1.0,
     pixelRatioCap: isMobile ? 1.5 : 2.0,
   };
@@ -174,8 +174,14 @@ export class PostProcessing3D {
       });
 
       const composer = new EffectComposer(this.renderer, target);
-      composer.setPixelRatio(pr);
-      composer.setSize(safeW, safeH);
+      if (composer.readBuffer.width !== rtW || composer.readBuffer.height !== rtH) {
+        composer.setPixelRatio(pr);
+        composer.setSize(safeW, safeH);
+      } else {
+        (composer as unknown as { _pixelRatio: number; _width: number; _height: number })._pixelRatio = pr;
+        (composer as unknown as { _pixelRatio: number; _width: number; _height: number })._width = safeW;
+        (composer as unknown as { _pixelRatio: number; _width: number; _height: number })._height = safeH;
+      }
 
       // Verify FBO completeness before committing to post-processing pipeline
       const gl = this.renderer.getContext();
@@ -268,7 +274,7 @@ export class PostProcessing3D {
   }
 
   public isUsingComposer(): boolean {
-    return !this.fallbackActive && this.useComposer && this.composer !== null;
+    return !this.fallbackActive && this.useComposer && this.bloomEnabled && this.composer !== null;
   }
 
   public getBloomStrength(): number {
@@ -332,7 +338,7 @@ export class PostProcessing3D {
   public render(hasFpHands: boolean): void {
     if (this.disposed) return;
 
-    if (this.useComposer && this.composer && !this.fallbackActive) {
+    if (this.useComposer && this.bloomEnabled && this.composer && !this.fallbackActive) {
       try {
         if (this.vmPass) {
           this.vmPass.enabled = Boolean(hasFpHands && this.viewmodelScene && this.viewmodelCamera);

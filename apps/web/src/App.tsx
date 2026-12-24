@@ -18,6 +18,7 @@ import {
   deriveCarGearLabel,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
+import type { PerfDebugInfo } from './engine3d/perfScheduler';
 import type { CameraMode } from './engine3d/types';
 import {
   ISO_DEFAULT_PITCH,
@@ -75,6 +76,7 @@ import { IconSwords, MilestoneIcon } from './ui/icons';
 declare global {
   interface Window {
     __preciousAudioDebug?: () => AudioEngineMetrics;
+    __preciousPerfDebug?: () => PerfDebugInfo | null;
   }
 }
 
@@ -211,8 +213,14 @@ export function App() {
     audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
     const readDebugMetrics = (): AudioEngineMetrics => audio.getAudioDebugMetrics();
+    const readPerfMetrics = (): PerfDebugInfo | null => rendererRef.current?.getPerfDebugInfo() ?? null;
     Object.defineProperty(window, '__preciousAudioDebug', {
       value: readDebugMetrics,
+      writable: false,
+      configurable: true,
+    });
+    Object.defineProperty(window, '__preciousPerfDebug', {
+      value: readPerfMetrics,
       writable: false,
       configurable: true,
     });
@@ -241,6 +249,7 @@ export function App() {
       window.removeEventListener('keydown', onGesture);
       document.removeEventListener('pointerover', onPointerOver);
       delete window.__preciousAudioDebug;
+      delete window.__preciousPerfDebug;
       audio.destroy();
       soundEngineRef.current = null;
     };

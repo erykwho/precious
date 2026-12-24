@@ -92,6 +92,9 @@ describe('Epoch 8 PR 8F — Mercosul plates, 3P Chase Cam obstacle probe, organi
     const sc: BuiltChunkStreetscape = {
       group,
       streetLights: [],
+      streetLightBulbMat: null,
+      streetLightSpillMat: null,
+      streetLightSpillMeshes: [],
       trafficLights: [],
       emissiveSigns: [],
       waterJets: [],

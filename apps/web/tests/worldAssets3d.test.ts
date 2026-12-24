@@ -214,7 +214,15 @@ describe('engine3d — PR 2B World PBR, Cross-Chunk Buildings, Roads, Flora & Di
     const buildings = buildChunkBuildings3D(chunk80, lib);
     const target = buildings.find((b) => b.id === 'neighbor_house:212,10');
     expect(target).toBeDefined();
-    expect(target!.fullWalls.length).toBeGreaterThanOrEqual(20);
+    expect(target!.wallBayCount).toBeGreaterThanOrEqual(20);
+    expect(target!.fullWalls.length).toBeGreaterThan(0);
+    expect(target!.fullWalls.length).toBeLessThan(10);
+    for (const w of target!.fullWalls) {
+      if (w instanceof THREE.Mesh) {
+        expect(Array.isArray(w.material)).toBe(false);
+        expect(w.geometry.groups.length).toBe(0);
+      }
+    }
     expect(target!.doors.length).toBeGreaterThanOrEqual(1);
     expect(target!.windows.length).toBeGreaterThanOrEqual(1);
     expect(target!.roofMinY).toBeGreaterThan(target!.ceilingY);
