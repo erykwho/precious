@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { getFixedWorld } from '@precious/core';
+import { createOutOfBoundsChunk, getFixedWorld } from '@precious/core';
 import {
   CoastalOcean3D,
   LIGHTHOUSE_POS_X,
@@ -16,8 +16,15 @@ import {
   resolveOceanChop,
   shouldSkipBayTree,
 } from '../src/engine3d/coastalOcean3d';
-import { buildEasternCarvedSkirtGeometry } from '../src/engine3d/terrainBuilder';
+import {
+  buildChunkTerrain3D,
+  buildEasternCarvedSkirtGeometry,
+  buildHorizonValley3D,
+  sampleRidgeMeshY,
+} from '../src/engine3d/terrainBuilder';
 import type { SkyMood } from '../src/engine3d/skyDome3d';
+import type { MaterialLibrary3D } from '../src/engine3d/proceduralTextures';
+import type { FoothillTreePlacement } from '../src/engine3d/treeBuilder3d';
 
 function makeSkyMood(overrides: Partial<SkyMood> = {}): SkyMood {
   return {
@@ -121,7 +128,7 @@ describe('Porto Sol coastalOcean3d geometry & invariants', () => {
       const z = pos.getZ(i);
       if (z >= -120 && z <= 390) {
         const { landEndX, isEstuary } = buildValleyEastSkirtBounds(z);
-        if (x >= landEndX + 10.5) {
+        if (x >= landEndX + 1.2) {
           expect(y).toBeLessThan(PORTO_SOL_WATER_Y - 1.5);
           checkedOceanVerts += 1;
         }
@@ -183,5 +190,152 @@ describe('Porto Sol coastalOcean3d geometry & invariants', () => {
     ocean.dispose();
     expect(ocean.group.parent).toBeNull();
     expect(() => ocean.dispose()).not.toThrow();
+  });
+
+  it('keeps ZERO horizon skirt or ridge vertices above oceanY-0.10m across the open eastern bay', () => {
+    const dummyMat = new THREE.MeshBasicMaterial();
+    const lib = {
+      grass: dummyMat,
+      park: dummyMat,
+      forest: dummyMat,
+      sidewalk: dummyMat,
+      road: dummyMat,
+      bridge: dummyMat,
+      water: dummyMat,
+      floorWood: dummyMat,
+      floorParquet: dummyMat,
+      floorTile: dummyMat,
+      floorCheckered: dummyMat,
+      floorCarpet: dummyMat,
+      floorConcrete: dummyMat,
+      foliageOpaque: dummyMat,
+      barkOak: dummyMat,
+    } as unknown as MaterialLibrary3D;
+
+    const horizon = buildHorizonValley3D(lib);
+    horizon.updateMatrixWorld(true);
+    const maxAllowedY = PORTO_SOL_WATER_Y - 0.1; // -0.32m
+
+    const v = new THREE.Vector3();
+    let checkedBayVerts = 0;
+    const checkedNames = [
+      'HorizonInlandSkirt',
+      'HorizonEastSkirt',
+      'InnerFoothillRidge',
+      'MidAlpineRidge',
+      'FarMountainRidge',
+    ];
+    for (const name of checkedNames) {
+      const obj = horizon.getObjectByName(name) as THREE.Mesh | undefined;
+      expect(obj).toBeTruthy();
+      const pos = obj!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i += 1) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(obj!.matrixWorld);
+        if (v.x >= 595 && v.x <= 1000 && v.z >= -40 && v.z <= 350) {
+          expect(v.y, `${name} vertex at (${v.x.toFixed(1)}, ${v.z.toFixed(1)})`).toBeLessThanOrEqual(maxAllowedY);
+          checkedBayVerts += 1;
+        }
+      }
+    }
+    expect(checkedBayVerts).toBeGreaterThan(100);
+    dummyMat.dispose();
+  });
+
+  it('omits out-of-bounds chunk terrain meshes so ocean & west highway are NEVER buried under grass', () => {
+    const dummyMat = new THREE.MeshBasicMaterial();
+    const lib = {
+      grass: dummyMat,
+      park: dummyMat,
+      forest: dummyMat,
+      sidewalk: dummyMat,
+      road: dummyMat,
+      bridge: dummyMat,
+      water: dummyMat,
+      floorWood: dummyMat,
+      floorParquet: dummyMat,
+      floorTile: dummyMat,
+      floorCheckered: dummyMat,
+      floorCarpet: dummyMat,
+      floorConcrete: dummyMat,
+    } as unknown as MaterialLibrary3D;
+
+    for (const [cx, cy] of [
+      [-1, 0],
+      [12, 1],
+      [12, 6],
+      [5, -1],
+      [5, 12],
+    ] as const) {
+      const built = buildChunkTerrain3D(createOutOfBoundsChunk(cx, cy), lib);
+      expect(built.group.children.length).toBe(0);
+    }
+    dummyMat.dispose();
+  });
+
+  it('grounds EVERY foothill tree within +-0.35m of exact inner ridge height at its final (x, z)', () => {
+    const dummyMat = new THREE.MeshBasicMaterial();
+    const lib = {
+      grass: dummyMat,
+      foliageOpaque: dummyMat,
+      barkOak: dummyMat,
+    } as unknown as MaterialLibrary3D;
+
+    const horizon = buildHorizonValley3D(lib);
+    const innerRidge = horizon.userData.innerRidgeMesh as THREE.Mesh;
+    const trees = horizon.userData.foothillTrees as FoothillTreePlacement[];
+    expect(innerRidge).toBeTruthy();
+    expect(trees.length).toBeGreaterThan(20);
+
+    for (const t of trees) {
+      const ridgeY = sampleRidgeMeshY(innerRidge, t.x, t.z);
+      expect(ridgeY).not.toBeNull();
+      expect(Math.abs(t.y - ridgeY!)).toBeLessThanOrEqual(0.35);
+    }
+    dummyMat.dispose();
+  });
+
+  it('keeps coastal boulders and lighthouse headland mound watertight with zero ripped seams', () => {
+    const ocean = new CoastalOcean3D();
+    for (const name of ['PortoSolCoastalBoulders', 'PortoSolHeadlandMound']) {
+      const obj = ocean.group.getObjectByName(name) as THREE.Mesh | undefined;
+      expect(obj).toBeTruthy();
+      const pos = obj!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const nrm = obj!.geometry.getAttribute('normal') as THREE.BufferAttribute;
+      expect(pos.count).toBeGreaterThan(0);
+      // Verify zero NaN coordinates & finite outward normals across every vertex
+      for (let i = 0; i < pos.count; i += 1) {
+        expect(Number.isFinite(pos.getX(i))).toBe(true);
+        expect(Number.isFinite(pos.getY(i))).toBe(true);
+        expect(Number.isFinite(pos.getZ(i))).toBe(true);
+        expect(Number.isFinite(nrm.getY(i))).toBe(true);
+      }
+      // Verify shared triangle edge vertices have ZERO open cracks (every unique vertex matches >= 3 face corners)
+      const cornerCounts = new Map<string, number>();
+      for (let i = 0; i < pos.count; i += 1) {
+        const key = `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)},${pos.getZ(i).toFixed(4)}`;
+        cornerCounts.set(key, (cornerCounts.get(key) ?? 0) + 1);
+      }
+      for (const count of cornerCounts.values()) {
+        expect(count).toBeGreaterThanOrEqual(3);
+      }
+    }
+    ocean.dispose();
+  });
+
+  it('removes lone stray sidewalk islands inside road intersections (e.g. tile 56,29)', () => {
+    const fw = getFixedWorld();
+    expect(fw.tiles[29 * fw.width + 56]).toBe('road');
+    for (let y = 1; y < fw.height - 1; y += 1) {
+      for (let x = 1; x < fw.width - 1; x += 1) {
+        if (fw.tiles[y * fw.width + x] !== 'sidewalk') continue;
+        const nbs = [
+          fw.tiles[(y - 1) * fw.width + x],
+          fw.tiles[(y + 1) * fw.width + x],
+          fw.tiles[y * fw.width + x - 1],
+          fw.tiles[y * fw.width + x + 1],
+        ];
+        expect(nbs.filter((n) => n === 'road').length).toBeLessThan(3);
+      }
+    }
   });
 });

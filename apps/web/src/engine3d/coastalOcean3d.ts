@@ -66,9 +66,9 @@ export function buildValleyEastSkirtBounds(worldZ: number): {
   const southLand = smoothstep(375, 470, worldZ);
   const headlandFactor = clamp01(Math.max(northLand, southLand));
   const baseCoast = coastLineX(worldZ);
-  // Keep skirt tucked cleanly beneath ocean floor across the entire bay (and extend headlands gently)
+  // Keep skirt tucked cleanly beneath beach & ocean floor across the entire bay (and extend headlands gently)
   const landEndX = baseCoast - 0.6 + headlandFactor * headlandFactor * 42.0;
-  const isEstuary = Math.abs(worldZ - RIO_SERRA_MOUTH_Z) < 12.5;
+  const isEstuary = Math.abs(worldZ - RIO_SERRA_MOUTH_Z) < 18.0;
   return {
     landEndX,
     isEstuary,
@@ -350,11 +350,11 @@ void main() {
   float dhdx = (cos(p1) * 0.48 * 0.23 * d1.x +
                 cos(p2) * 0.28 * 0.41 * d2.x +
                 cos(p3) * 0.16 * 0.78 * d3.x +
-                cos(p4) * 0.08 * 1.32 * d4.x) * amp * 1.45;
+                cos(p4) * 0.08 * 1.32 * d4.x) * amp * 0.82;
   float dhdz = (cos(p1) * 0.48 * 0.23 * d1.y +
                 cos(p2) * 0.28 * 0.41 * d2.y +
                 cos(p3) * 0.16 * 0.78 * d3.y +
-                cos(p4) * 0.08 * 1.32 * d4.y) * amp * 1.45;
+                cos(p4) * 0.08 * 1.32 * d4.y) * amp * 0.82;
 
   vWaveNormal = normalize(vec3(-dhdx, 1.0, -dhdz));
   vWorldPos = wp.xyz;
@@ -416,13 +416,13 @@ void main() {
     discard;
   }
 
-  // Micro capillary ripples for crisp surface sparkle
+  // Fast trigonometric capillary ripples (cheaper than 2x valueNoise per pixel on SwiftShader!)
   float t = uOceanTime;
-  vec2 uv1 = vWorldPos.xz * 0.24 + vec2(-t * 0.36, t * 0.14);
-  vec2 uv2 = vWorldPos.xz * 0.51 + vec2(-t * 0.24, -t * 0.31);
-  float r1 = valueNoise(uv1) - 0.5;
-  float r2 = valueNoise(uv2) - 0.5;
-  vec3 N = normalize(vWaveNormal + vec3((r1 + r2) * (0.09 + uChop * 0.14), 0.0, (r2 - r1) * (0.09 + uChop * 0.14)));
+  float r1 = sin(vWorldPos.x * 0.62 - t * 1.35 + vWorldPos.z * 0.28) * 0.5 +
+             cos(vWorldPos.z * 0.74 + t * 1.05 - vWorldPos.x * 0.21) * 0.5;
+  float r2 = sin(vWorldPos.x * 1.15 + vWorldPos.z * 0.88 - t * 1.85) * 0.5;
+  float ripAmp = 0.055 + uChop * 0.095;
+  vec3 N = normalize(vWaveNormal + vec3((r1 + r2) * ripAmp, 0.0, (r1 - r2) * ripAmp));
 
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndv = max(dot(N, V), 0.0);
@@ -431,27 +431,27 @@ void main() {
   // Beer-Lambert depth tint: translucent turquoise shallows -> cerulean mid-bay -> deep sapphire
   float depthShallow = smoothstep(0.0, 18.0, effShore);
   float depthDeep = smoothstep(14.0, 130.0, effShore);
-  vec3 shallowCol = vec3(0.14, 0.56, 0.58);
-  vec3 midCol = vec3(0.06, 0.31, 0.49);
-  vec3 deepCol = vec3(0.03, 0.14, 0.29);
+  vec3 shallowCol = vec3(0.11, 0.60, 0.64);
+  vec3 midCol = vec3(0.05, 0.34, 0.55);
+  vec3 deepCol = vec3(0.02, 0.16, 0.35);
   vec3 waterBody = mix(shallowCol, midCol, depthShallow);
   waterBody = mix(waterBody, deepCol, depthDeep);
 
   // Modulate base luminance gently with sky mood & storm dim
-  float dayLift = mix(1.0, 0.24, uNightFactor) + uLightningFlash * 0.45;
+  float dayLift = mix(1.0, 0.28, uNightFactor) + uLightningFlash * 0.45;
   waterBody *= dayLift;
 
-  // Sky reflection (Fresnel)
+  // Sky reflection (Fresnel — restrained so turquoise->sapphire water body dominates calm midday view!)
   vec3 R = reflect(-V, N);
   float rUp = clamp(R.y, 0.0, 1.0);
-  vec3 skyRefl = mix(uHorizonColor, uZenithColor, pow(rUp, 0.55));
-  vec3 col = mix(waterBody, skyRefl, clamp(0.18 + fresnel * 0.72, 0.0, 0.88));
+  vec3 skyRefl = mix(uHorizonColor, uZenithColor, pow(rUp, 0.62));
+  vec3 col = mix(waterBody, skyRefl, clamp(0.12 + fresnel * 0.56, 0.0, 0.72));
 
   // Sun & moon specular glitter track
   vec3 L = normalize(mix(uSunDir, uMoonDir, smoothstep(0.45, 0.85, uNightFactor)));
   vec3 H = normalize(L + V);
   float specBroad = pow(max(dot(N, H), 0.0), 42.0) * (0.28 + 0.35 * (1.0 - uNightFactor));
-  float specSharp = pow(max(dot(N, H), 0.0), 220.0) * (0.95 + uChop * 0.35);
+  float specSharp = pow(max(dot(N, H), 0.0), 200.0) * (0.95 + uChop * 0.35);
   vec3 glintColor = mix(uSunColor, vec3(0.76, 0.86, 1.0), smoothstep(0.45, 0.85, uNightFactor));
   col += glintColor * (specBroad + specSharp) * (0.7 + uLightningFlash * 0.8);
 
@@ -459,26 +459,24 @@ void main() {
   if (uLanternGlow > 0.01 && abs(vWorldPos.z - 73.0) < 20.0 && vWorldPos.x > 572.0 && vWorldPos.x < 636.0) {
     float zFade = exp(-pow((abs(vWorldPos.z - 73.0) - 3.6) / 4.2, 2.0));
     float xWave = 0.55 + 0.45 * sin((vWorldPos.x - 576.0) * 0.68);
-    float ripple = 0.65 + 0.35 * valueNoise(vec2(vWorldPos.x * 0.8, vWorldPos.z * 1.4 - t * 2.2));
+    float ripple = 0.65 + 0.35 * sin(vWorldPos.x * 0.9 + vWorldPos.z * 1.4 - t * 2.2);
     col += vec3(1.0, 0.66, 0.28) * zFade * xWave * ripple * uLanternGlow * 0.42;
   }
 
-  // Animated lapping white shore-foam bands along curved beach contour
-  float nFoam = valueNoise(vec2(vWorldPos.z * 0.22, t * 0.55)) * 0.7 + valueNoise(vec2(vWorldPos.z * 0.55 + 3.1, vWorldPos.x * 0.35 - t * 0.9)) * 0.3;
-  float swashOsc1 = 1.6 + sin(t * (1.15 + uChop * 0.55) + vWorldPos.z * 0.09) * 1.3;
-  float swashOsc2 = 4.6 + sin(t * (0.95 + uChop * 0.45) + vWorldPos.z * 0.06 + 1.9) * 1.8;
-  float band1 = exp(-pow((effShore - swashOsc1) / (0.65 + uChop * 0.35), 2.0));
-  float band2 = exp(-pow((effShore - swashOsc2) / (0.85 + uChop * 0.4), 2.0)) * 0.65;
+  // Animated lapping white shore-foam bands along curved wet-sand contour
+  float nFoam = valueNoise(vec2(vWorldPos.z * 0.22, t * 0.55));
+  float swashOsc1 = 1.5 + sin(t * (1.15 + uChop * 0.55) + vWorldPos.z * 0.09) * 1.15;
+  float swashOsc2 = 4.5 + sin(t * (0.95 + uChop * 0.45) + vWorldPos.z * 0.06 + 1.9) * 1.65;
+  float band1 = exp(-pow((effShore - swashOsc1) / (0.65 + uChop * 0.32), 2.0));
+  float band2 = exp(-pow((effShore - swashOsc2) / (0.85 + uChop * 0.38), 2.0)) * 0.62;
   float shoreContact = smoothstep(2.4, -0.2, effShore) * (1.0 - estuaryMouth * 0.75);
-  float whitecaps = smoothstep(0.62, 0.92, vWaveCrest * (0.65 + nFoam * 0.65)) * smoothstep(0.42, 0.95, uChop) * 0.52;
-  float foamMask = clamp((band1 + band2) * (0.45 + 0.75 * nFoam) + shoreContact * (0.65 + 0.35 * nFoam) + whitecaps, 0.0, 1.0);
-  // Suppress foam slightly right inside the river channel mouth
+  float whitecaps = smoothstep(0.64, 0.93, vWaveCrest * (0.65 + nFoam * 0.6)) * smoothstep(0.42, 0.95, uChop) * 0.48;
+  float foamMask = clamp((band1 + band2) * (0.48 + 0.72 * nFoam) + shoreContact * (0.68 + 0.32 * nFoam) + whitecaps, 0.0, 1.0);
   foamMask *= (1.0 - estuaryMouth * smoothstep(0.0, 14.0, shoreDist) * 0.45);
-  vec3 foamCol = mix(vec3(0.92, 0.96, 0.98), vec3(0.54, 0.62, 0.74), uNightFactor * 0.75);
+  vec3 foamCol = mix(vec3(0.92, 0.96, 0.98), vec3(0.56, 0.65, 0.76), uNightFactor * 0.72);
   foamCol += vec3(0.32, 0.38, 0.48) * uLightningFlash;
   col = mix(col, foamCol, foamMask * 0.88);
 
-  // Subtle distance-clamped HDR safety so bloom stays cinematic, zero white blowout
   col = min(col, vec3(1.32));
 
   // Match Three.js scene FogExp2 seamlessly at the horizon
@@ -486,8 +484,8 @@ void main() {
   float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * viewDist * viewDist);
   col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-  float edgeAlpha = smoothstep(-2.4, 0.9, effShore);
-  float alpha = mix(0.48, 0.98, smoothstep(0.0, 16.0, effShore));
+  float edgeAlpha = smoothstep(-2.4, 0.8, effShore);
+  float alpha = mix(0.68, 0.99, smoothstep(0.0, 14.0, effShore));
   alpha = max(alpha, foamMask * 0.92);
   alpha *= edgeAlpha;
 
@@ -681,29 +679,29 @@ export class CoastalOcean3D {
     const indices: number[] = [];
 
     const cDry = new THREE.Color(0xf2e6cc);
-    const cDamp = new THREE.Color(0xb49f7d);
-    const cBed = new THREE.Color(0x6e857e);
-    const cGrassEdge = new THREE.Color(0x7c9361);
+    const cDamp = new THREE.Color(0xb29a74);
+    const cBed = new THREE.Color(0x3f787d);
+    const cGrassEdge = new THREE.Color(0x889965);
     const tmp = new THREE.Color();
 
-    // Normalized offsets relative to coastLineX(z): [offsetX, baseY, colorMode]
+    // Normalized offsets relative to coastLineX(z): [offsetX, baseY]
     const profile: ReadonlyArray<[number, number]> = [
-      [-10.2, 0.01], // feathered grass tuck
-      [-8.0, 0.14], // gentle upper dry berm
-      [-4.8, 0.11], // dry wide beach pocket
-      [-1.8, -0.02], // upper swash damp band
+      [-10.8, 0.045], // feathered grass tuck
+      [-8.2, 0.13], // gentle upper dry berm
+      [-4.8, 0.09], // dry wide beach pocket
+      [-1.8, -0.05], // upper swash damp band
       [0.0, -0.22], // waterline
-      [3.8, -0.39], // turquoise shallows
-      [11.0, -0.78], // mid shelf
-      [27.5, -1.65], // deep seabed
+      [4.5, -0.45], // turquoise shallows
+      [12.0, -0.92], // mid shelf
+      [28.5, -1.85], // deep seabed
     ];
 
     for (let iz = 0; iz <= zSegs; iz += 1) {
       const z = zMin + (iz / zSegs) * (zMax - zMin);
       const coastX = coastLineX(z);
-      // Smooth estuary depression right across Rio da Serra mouth so river meets ocean with ZERO sand dam!
+      // Smooth wide estuary depression across Rio da Serra mouth so river meets ocean with ZERO sand dam!
       const estDist = z - RIO_SERRA_MOUTH_Z;
-      const estuaryDip = Math.exp(-(estDist * estDist) / (2 * 6.8 * 6.8));
+      const estuaryDip = Math.exp(-(estDist * estDist) / (2 * 10.5 * 10.5));
 
       for (let ix = 0; ix < cols; ix += 1) {
         const [offX, baseY] = profile[ix]!;
@@ -712,7 +710,7 @@ export class CoastalOcean3D {
         if (ix === 0 && z >= 58 && z <= 88) {
           wx = Math.max(571.3, wx);
         }
-        let y = baseY - estuaryDip * (ix <= 4 ? 0.52 : 0.25);
+        let y = baseY - estuaryDip * (ix <= 4 ? 0.62 : 0.35);
         // Subtle headland berm flare near north lighthouse & south bluff
         if (z < -20 && ix <= 2) {
           y += smoothstep(-20, -110, z) * 0.45;
@@ -771,8 +769,8 @@ export class CoastalOcean3D {
   }
 
   private buildOceanSurface(): void {
-    const xSegs = 80;
-    const zSegs = 104;
+    const xSegs = 52;
+    const zSegs = 64;
     const positions: number[] = [];
     const indices: number[] = [];
 
@@ -781,7 +779,7 @@ export class CoastalOcean3D {
       const uz = iz / zSegs;
       const z = OCEAN_MIN_Z + uz * (OCEAN_MAX_Z - OCEAN_MIN_Z);
       for (let ix = 0; ix <= xSegs; ix += 1) {
-        const ux = Math.pow(ix / xSegs, 1.72);
+        const ux = Math.pow(ix / xSegs, 1.85);
         const x = OCEAN_MIN_X + ux * (OCEAN_MAX_X - OCEAN_MIN_X);
         positions.push(x, PORTO_SOL_WATER_Y, z);
       }
@@ -1272,18 +1270,24 @@ export class CoastalOcean3D {
       new THREE.MeshStandardMaterial({ color: 0x3b6e65, roughness: 0.55, metalness: 0.42 }),
     );
 
-    // Sculpted rocky headland promontory mound rising from sea floor (-1.8m) to +4.2m
+    // Sculpted watertight rocky headland promontory mound rising from sea floor (-1.8m) to +4.2m
+    // Displace purely by spatial coordinates so non-indexed Dodecahedron shared corners never rip apart!
     const moundGeo = this.trackGeo(new THREE.DodecahedronGeometry(12.5, 1));
     moundGeo.scale(1.25, 0.48, 1.38);
     const mPos = moundGeo.getAttribute('position') as THREE.BufferAttribute;
-    const rng = makeRng(7711);
     for (let i = 0; i < mPos.count; i += 1) {
-      const y = mPos.getY(i);
-      const j = 0.9 + rng() * 0.18;
-      mPos.setXYZ(i, mPos.getX(i) * j, Math.min(4.2, y * (y > 0 ? 0.92 : 1.0)), mPos.getZ(i) * j);
+      const vx = mPos.getX(i);
+      const vy = mPos.getY(i);
+      const vz = mPos.getZ(i);
+      const n =
+        0.96 +
+        Math.sin(vx * 0.31 + vz * 0.27) * 0.065 +
+        Math.cos(vy * 0.55 - vx * 0.22 + vz * 0.19) * 0.045;
+      mPos.setXYZ(i, vx * n, Math.min(4.2, vy * (vy > 0 ? 0.92 : 1.0) * (0.97 + n * 0.04)), vz * n);
     }
     moundGeo.computeVertexNormals();
     const mound = new THREE.Mesh(moundGeo, rockMat);
+    mound.name = 'PortoSolHeadlandMound';
     mound.position.set(-2.0, 0.35, 0);
     mound.receiveShadow = true;
     mound.castShadow = true;
@@ -1382,15 +1386,23 @@ export class CoastalOcean3D {
     const rng = makeRng(6029);
     const dummy = new THREE.Object3D();
 
-    // 1. Coastal granite boulders framing north/south headlands & estuary delta (InstancedMesh)
+    // 1. Watertight coastal granite boulders framing north/south headlands & estuary delta (InstancedMesh)
+    // Pure spatial displacement keeps every non-indexed Icosahedron corner stitched (zero wireframe cracking!)
     const boulderMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x737574, roughness: 0.94 }),
+      new THREE.MeshStandardMaterial({ color: 0x6f7372, roughness: 0.93 }),
     );
     const boulderGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.0, 1));
     const bPos = boulderGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < bPos.count; i += 1) {
-      const j = 0.78 + rng() * 0.36;
-      bPos.setXYZ(i, bPos.getX(i) * j, bPos.getY(i) * (0.68 + rng() * 0.25), bPos.getZ(i) * j);
+      const vx = bPos.getX(i);
+      const vy = bPos.getY(i);
+      const vz = bPos.getZ(i);
+      const j =
+        0.92 +
+        Math.sin(vx * 3.1 + vy * 2.4 + vz * 2.7) * 0.11 +
+        Math.cos(vx * 4.7 - vz * 3.9) * 0.06;
+      const jy = 0.78 + Math.sin(vx * 2.1 - vz * 2.9 + vy * 3.3) * 0.08;
+      bPos.setXYZ(i, vx * j, vy * jy, vz * j);
     }
     boulderGeo.computeVertexNormals();
 
@@ -1420,6 +1432,7 @@ export class CoastalOcean3D {
     const boulderInst = this.trackInst(
       new THREE.InstancedMesh(boulderGeo, boulderMat, boulderTransforms.length),
     );
+    boulderInst.name = 'PortoSolCoastalBoulders';
     boulderInst.castShadow = true;
     boulderInst.receiveShadow = true;
     for (let i = 0; i < boulderTransforms.length; i += 1) {

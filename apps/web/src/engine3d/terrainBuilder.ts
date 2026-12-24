@@ -3,13 +3,16 @@ import {
   CHUNK_SIZE,
   Chunk,
   TileKind,
+  WORLD_CHUNKS,
   WORLD_SIZE_TILES,
   getFixedWorld,
 } from '@precious/core';
 import {
   OCEAN_MAX_Z,
   OCEAN_MIN_Z,
+  RIO_SERRA_MOUTH_Z,
   buildValleyEastSkirtBounds,
+  coastLineX,
   coastalBayMask,
   shouldSkipBayTree,
 } from './coastalOcean3d';
@@ -216,6 +219,16 @@ export function buildChunkTerrain3D(
   roadCorridorMask?: Uint8Array,
 ): { group: THREE.Group; disposables: THREE.Object3D[] } {
   const group = new THREE.Group();
+  // Never emit solid y=+0.06m grass quads for out-of-bounds chunks (cx < 0, cx >= WORLD_CHUNKS, etc.) —
+  // buildHorizonValley3D already renders the carved valley skirt beneath Porto Sol's ocean and west highway!
+  if (
+    chunk.cx < 0 ||
+    chunk.cx >= WORLD_CHUNKS ||
+    chunk.cy < 0 ||
+    chunk.cy >= WORLD_CHUNKS
+  ) {
+    return { group, disposables: [] };
+  }
   const builders = new Map<TileKind, TerrainMeshBuilder>();
   const getBuilder = (k: TileKind): TerrainMeshBuilder => {
     let b = builders.get(k);
@@ -261,14 +274,28 @@ export function buildChunkTerrain3D(
         worldIdx < roadCorridorMask.length &&
         roadCorridorMask[worldIdx] === 1;
 
+      const wxCenter = tx * TILE_WORLD_SIZE;
+      const wzCenter = ty * TILE_WORLD_SIZE;
+      const inCoastalEstuary =
+        chunk.cx === WORLD_CHUNKS - 1 &&
+        wzCenter >= -120 &&
+        wzCenter <= 395 &&
+        Math.abs(wzCenter - RIO_SERRA_MOUTH_Z) < 13 &&
+        wxCenter >= 562;
+      const underCoastalBeach =
+        chunk.cx === WORLD_CHUNKS - 1 &&
+        wzCenter >= -120 &&
+        wzCenter <= 395 &&
+        wxCenter >= coastLineX(wzCenter) - 7.8;
+
       if (raw === 'bridge') {
         // Bridge deck & piers are built smoothly by roadRibbonBuilder3d; add riverbed beneath
         tileKinds[idx] = 'water';
         tileYs[idx] = -0.45;
       } else if (raw === 'water') {
-        // Submerged gravel bed beneath the smooth river water ribbon
+        // Submerged gravel bed beneath the smooth river water ribbon (deeper at coastal estuary mouth)
         tileKinds[idx] = 'water';
-        tileYs[idx] = -0.44;
+        tileYs[idx] = inCoastalEstuary ? -0.68 : -0.44;
       } else if (raw === 'sidewalk') {
         // Sidewalks MUST stay level at y = 0.14 — never let roadCorridorMask carve sunken trenches across slabs
         tileKinds[idx] = 'sidewalk';
@@ -295,6 +322,13 @@ export function buildChunkTerrain3D(
       } else if (raw === 'building') {
         tileKinds[idx] = 'grass';
         tileYs[idx] = 0.06;
+      } else if (
+        (raw === 'grass' || raw === 'forest' || raw === 'park') &&
+        (underCoastalBeach || inCoastalEstuary)
+      ) {
+        // Tuck eastern shoreline tiles strictly below beach sand & ocean water (-0.22m)
+        tileKinds[idx] = 'water';
+        tileYs[idx] = -0.68;
       } else {
         tileKinds[idx] = raw;
         tileYs[idx] = TILE_TOP_Y[raw] ?? 0.06;
@@ -452,6 +486,78 @@ function ridgeFbm2D(ang: number, t: number, seed: number): number {
  * Builds a continuous 7-row terraced FBM terrain ridge ring cleanly outside [0, worldSpan] x [0, worldSpan]
  * with slope-normal rock/granite outcrop vertex coloring while preserving Porto Sol's coastal bay opening.
  */
+function samplePointInTriangleXZ(
+  px: number,
+  pz: number,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): number | null {
+  const v0x = cx - ax;
+  const v0z = cz - az;
+  const v1x = bx - ax;
+  const v1z = bz - az;
+  const v2x = px - ax;
+  const v2z = pz - az;
+
+  const dot00 = v0x * v0x + v0z * v0z;
+  const dot01 = v0x * v1x + v0z * v1z;
+  const dot02 = v0x * v2x + v0z * v2z;
+  const dot11 = v1x * v1x + v1z * v1z;
+  const dot12 = v1x * v2x + v1z * v2z;
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-8) return null;
+
+  const inv = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * inv;
+  const v = (dot00 * dot12 - dot01 * dot02) * inv;
+  const eps = -1e-4;
+  if (u >= eps && v >= eps && u + v <= 1 - eps) {
+    return ay + u * (cy - ay) + v * (by - ay);
+  }
+  return null;
+}
+
+/**
+ * Queries the exact interpolated surface Y on a BufferGeometry ridge mesh at (wx, wz).
+ * Used both to seat foothill trees flush on displaced slopes and in regression tests.
+ */
+export function sampleRidgeMeshY(
+  mesh: THREE.Mesh,
+  wx: number,
+  wz: number,
+): number | null {
+  const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const idx = mesh.geometry.getIndex();
+  if (!pos || !idx) return null;
+  for (let t = 0; t < idx.count; t += 3) {
+    const i0 = idx.getX(t);
+    const i1 = idx.getX(t + 1);
+    const i2 = idx.getX(t + 2);
+    const y = samplePointInTriangleXZ(
+      wx,
+      wz,
+      pos.getX(i0),
+      pos.getY(i0),
+      pos.getZ(i0),
+      pos.getX(i1),
+      pos.getY(i1),
+      pos.getZ(i1),
+      pos.getX(i2),
+      pos.getY(i2),
+      pos.getZ(i2),
+    );
+    if (y !== null) return y;
+  }
+  return null;
+}
+
 function buildMountainRidgeRing(params: {
   worldSpan: number;
   innerOffset: number;
@@ -462,6 +568,7 @@ function buildMountainRidgeRing(params: {
   peakColor: THREE.Color;
   seed: number;
   segments?: number;
+  name?: string;
   bayMask?: (worldX: number, worldZ: number) => number;
   collectFoothillTrees?: FoothillTreePlacement[];
 }): THREE.Mesh {
@@ -474,7 +581,8 @@ function buildMountainRidgeRing(params: {
     midColor,
     peakColor,
     seed,
-    segments = 128,
+    segments = 96,
+    name,
     bayMask,
     collectFoothillTrees,
   } = params;
@@ -493,6 +601,14 @@ function buildMountainRidgeRing(params: {
   const hFracArr: number[] = [];
   const strataArr: number[] = [];
   const indices: number[] = [];
+  const treeCandidates: Array<{
+    i: number;
+    r: number;
+    fx: number;
+    fz: number;
+    hash: number;
+    isPine: boolean;
+  }> = [];
   const tmpColor = new THREE.Color();
   const graniteColor = new THREE.Color(0x6e6a63);
   const sandstoneColor = new THREE.Color(0x837664);
@@ -522,16 +638,17 @@ function buildMountainRidgeRing(params: {
         t * (outerOffset + Math.abs(wN) * 0.7 - innerOffset) +
         (r > 0 && r < cols - 1 ? wN * 0.35 * Math.sin(t * Math.PI) : 0);
       const [px, pz] = pointOnSquircle(ang, off);
+      const localMask = bayMask ? Math.min(mask, bayMask(px, pz)) : 1.0;
       const fbm = r === 0 || r === cols - 1 ? 0 : ridgeFbm2D(ang, t, seed);
       // Slight bench terracing creates geological shelf contrast for slope-normal rock coloring
       const terraced = prof + Math.sin(prof * Math.PI * 2.5) * 0.045;
       const localH = Math.max(0, rawCrestY * Math.max(0, terraced + fbm * 0.16 * (r === 3 ? 0.55 : 1.0)));
       const rawY = r === 0 || r === cols - 1 ? -1.0 : -1.0 + localH;
-      const py = mask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * mask;
+      const py = localMask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * localMask;
 
       positions.push(px, py, pz);
       const headlandMix =
-        mask > 0.02 && mask < 0.78 ? Math.sin(((mask - 0.02) / 0.76) * Math.PI) * 0.65 : 0;
+        localMask > 0.02 && localMask < 0.78 ? Math.sin(((localMask - 0.02) / 0.76) * Math.PI) * 0.65 : 0;
       rockMixArr.push(headlandMix);
       hFracArr.push(Math.min(1, Math.max(0, localH / Math.max(1, peakHeight))));
       strataArr.push(0.5 + 0.5 * Math.sin(py * 0.27 + fbm * 2.1));
@@ -539,20 +656,20 @@ function buildMountainRidgeRing(params: {
       // Placeholder — updated after computeVertexNormals() using true slope angle!
       colors.push(baseColor.r, baseColor.g, baseColor.b);
 
-      // Scatter organic pine/oak clusters onto lower non-coastal foothill benches (rows 1 & 2)
+      // Queue candidate trees on lower foothill benches (final Y will be sampled directly on built triangles!)
       if (collectFoothillTrees && (r === 1 || r === 2) && i < segments && mask > 0.85) {
-        if (!shouldSkipBayTree(px, pz)) {
-          const hash = Math.abs(Math.imul(i * 13 + r * 37, 2654435761)) % 100;
-          if ((r === 1 && hash < 78) || (r === 2 && hash < 62)) {
-            const isPine = hash % 3 !== 0;
-            collectFoothillTrees.push({
-              x: px + (hash - 50) * 0.09,
-              y: py,
-              z: pz + ((hash * 7) % 100 - 50) * 0.09,
-              yaw: (hash / 100) * Math.PI * 2,
-              scale: 1.9 + (hash % 15) * 0.14,
-              isPine,
-              color: pickFloraColor(isPine ? 'pine_tree' : 'oak_tree', Math.round(px), Math.round(pz)),
+        const hash = Math.abs(Math.imul(i * 13 + r * 37, 2654435761)) % 100;
+        if ((r === 1 && hash < 78) || (r === 2 && hash < 62)) {
+          const fx = px + (hash - 50) * 0.09;
+          const fz = pz + ((hash * 7) % 100 - 50) * 0.09;
+          if (!shouldSkipBayTree(fx, fz) && (!bayMask || bayMask(fx, fz) > 0.85)) {
+            treeCandidates.push({
+              i,
+              r,
+              fx,
+              fz,
+              hash,
+              isPine: hash % 3 !== 0,
             });
           }
         }
@@ -567,6 +684,47 @@ function buildMountainRidgeRing(params: {
         const b1 = b0 + 1;
         indices.push(a0, b0, b1, a0, b1, a1);
       }
+    }
+  }
+
+  // Seat every foothill tree using exact barycentric triangle interpolation at its FINAL jittered (fx, fz)!
+  if (collectFoothillTrees && treeCandidates.length > 0) {
+    const getPos = (vi: number): [number, number, number] => [
+      positions[vi * 3]!,
+      positions[vi * 3 + 1]!,
+      positions[vi * 3 + 2]!,
+    ];
+    for (const tc of treeCandidates) {
+      let exactY: number | null = null;
+      for (let di = -2; di <= 2 && exactY === null; di += 1) {
+        const ii = (tc.i + di + segments) % segments;
+        for (let dr = -2; dr <= 2 && exactY === null; dr += 1) {
+          const rr = tc.r + dr;
+          if (rr < 0 || rr >= cols - 1) continue;
+          const a0 = ii * cols + rr;
+          const a1 = a0 + 1;
+          const b0 = a0 + cols;
+          const b1 = b0 + 1;
+          const [ax0, ay0, az0] = getPos(a0);
+          const [ax1, ay1, az1] = getPos(a1);
+          const [bx0, by0, bz0] = getPos(b0);
+          const [bx1, by1, bz1] = getPos(b1);
+          exactY =
+            samplePointInTriangleXZ(tc.fx, tc.fz, ax0, ay0, az0, bx0, by0, bz0, bx1, by1, bz1) ??
+            samplePointInTriangleXZ(tc.fx, tc.fz, ax0, ay0, az0, bx1, by1, bz1, ax1, ay1, az1);
+        }
+      }
+      if (exactY === null || exactY < -0.5) continue;
+      // Embed trunk base slightly below the displaced slope (-0.28m) so zero roots ever hover!
+      collectFoothillTrees.push({
+        x: tc.fx,
+        y: exactY - 0.28,
+        z: tc.fz,
+        yaw: (tc.hash / 100) * Math.PI * 2,
+        scale: 1.9 + (tc.hash % 15) * 0.14,
+        isPine: tc.isPine,
+        color: pickFloraColor(tc.isPine ? 'pine_tree' : 'oak_tree', Math.round(tc.fx), Math.round(tc.fz)),
+      });
     }
   }
 
@@ -606,6 +764,7 @@ function buildMountainRidgeRing(params: {
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
+  if (name) mesh.name = name;
   mesh.receiveShadow = true;
   mesh.castShadow = false;
   return mesh;
@@ -636,15 +795,15 @@ export function buildEasternCarvedSkirtGeometry(
     const xs: ReadonlyArray<[number, number]> = inOceanSpan
       ? isEstuary
         ? [
-            [xStart, -0.58],
-            [Math.max(xStart + 0.5, landEndX - 1.5), -0.78],
-            [Math.max(xStart + 1.5, landEndX + 10.0), -2.6],
+            [xStart, -0.62],
+            [Math.max(xStart + 0.5, landEndX - 4.0), -0.95],
+            [Math.max(xStart + 1.5, landEndX + 4.0), -2.6],
             [xMax, -2.6],
           ]
         : [
             [xStart, -0.09],
-            [Math.max(xStart + 0.5, landEndX), -0.09],
-            [Math.max(xStart + 1.5, landEndX + 11.0), -2.6],
+            [Math.max(xStart + 0.5, landEndX - 8.5), -0.09],
+            [Math.max(xStart + 1.5, landEndX + 1.5), -2.6],
             [xMax, -2.6],
           ]
       : [
@@ -708,6 +867,7 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   }
   groundGeo.setAttribute('uv1', uv.clone());
   const ground = new THREE.Mesh(groundGeo, lib.grass);
+  ground.name = 'HorizonInlandSkirt';
   ground.position.set(xMin + westWidth * 0.5, -0.09, center);
   ground.receiveShadow = true;
   group.add(ground);
@@ -715,37 +875,39 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   // Eastern carved valley skirt plunging beneath the ocean floor (-2.6m) east of coastLineX(z)
   const eastSkirtGeo = buildEasternCarvedSkirtGeometry(splitX, xMax, zMin, zMax);
   const eastSkirt = new THREE.Mesh(eastSkirtGeo, lib.grass);
+  eastSkirt.name = 'HorizonEastSkirt';
   eastSkirt.receiveShadow = true;
   group.add(eastSkirt);
 
-  // Inner rolling forested foothills (frames horizon in 3P/1P/Chase Cam; opens cleanly across Porto Sol bay)
+  // Inner rolling forested foothills (frames horizon gently without walling off sunset sky; opens across Porto Sol bay)
   const foothillTrees: FoothillTreePlacement[] = [];
-  group.add(
-    buildMountainRidgeRing({
-      worldSpan,
-      innerOffset: 92,
-      outerOffset: 205,
-      peakHeight: 38,
-      baseColor: new THREE.Color(0x4b743f),
-      midColor: new THREE.Color(0x456b46),
-      peakColor: new THREE.Color(0x587c54),
-      seed: 1.7,
-      bayMask: coastalBayMask,
-      collectFoothillTrees: foothillTrees,
-    }),
-  );
+  const innerRidge = buildMountainRidgeRing({
+    worldSpan,
+    innerOffset: 118,
+    outerOffset: 245,
+    peakHeight: 22,
+    baseColor: new THREE.Color(0x4b743f),
+    midColor: new THREE.Color(0x456b46),
+    peakColor: new THREE.Color(0x587c54),
+    seed: 1.7,
+    name: 'InnerFoothillRidge',
+    bayMask: coastalBayMask,
+    collectFoothillTrees: foothillTrees,
+  });
+  group.add(innerRidge);
 
   // Mid alpine pine ridges
   group.add(
     buildMountainRidgeRing({
       worldSpan,
-      innerOffset: 195,
-      outerOffset: 335,
-      peakHeight: 78,
+      innerOffset: 225,
+      outerOffset: 365,
+      peakHeight: 48,
       baseColor: new THREE.Color(0x3f6048),
       midColor: new THREE.Color(0x4d6b5b),
       peakColor: new THREE.Color(0x698276),
       seed: 4.3,
+      name: 'MidAlpineRidge',
       bayMask: coastalBayMask,
     }),
   );
@@ -754,16 +916,21 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   group.add(
     buildMountainRidgeRing({
       worldSpan,
-      innerOffset: 315,
-      outerOffset: 495,
-      peakHeight: 138,
+      innerOffset: 340,
+      outerOffset: 520,
+      peakHeight: 96,
       baseColor: new THREE.Color(0x50696e),
       midColor: new THREE.Color(0x68808a),
       peakColor: new THREE.Color(0x96a8b4),
       seed: 8.9,
+      name: 'FarMountainRidge',
       bayMask: coastalBayMask,
     }),
   );
+
+  // Expose metadata for deterministic geometry regression tests
+  group.userData.foothillTrees = foothillTrees;
+  group.userData.innerRidgeMesh = innerRidge;
 
   // Dense organic tree-line skirt bridging playable world edge to foothills + pine/oak hillside clusters (skipping ocean bay!)
   if (wLib.foliageOpaque && wLib.barkOak) {

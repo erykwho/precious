@@ -30,11 +30,11 @@ export function computeMenuShowcasePose(
   const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
   const isPortrait = safeAspect < 0.85;
 
-  // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun raking across facades
+  // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun raking across facades & glowing sunset sky
   const yaw = 1.18 + Math.sin(safeTime * 0.13) * 0.28;
-  const pitch = isPortrait ? 0.19 : 0.15;
-  const dist = isPortrait ? 29.0 : 25.5;
-  const fov = isPortrait ? 48 : 37;
+  const pitch = isPortrait ? 0.055 : 0.045;
+  const dist = isPortrait ? 25.5 : 18.8;
+  const fov = isPortrait ? 52 : 41;
 
   const hero = tileToWorld3D(MENU_SHOWCASE_CENTER_TX, MENU_SHOWCASE_CENTER_TY, 0);
 
@@ -47,11 +47,11 @@ export function computeMenuShowcasePose(
 
   // On landscape desktop, shift the look target slightly screen-left so Vila Aurora
   // shines clearly in the unblurred right 60% opposite the left editorial wordmark.
-  // On portrait mobile, lower the target slightly so the town sits in the upper half.
-  const desktopShiftLeft = isPortrait ? 0 : -4.2;
+  // On portrait mobile, frame the town in the lower-mid third with luminous sunset sky above.
+  const desktopShiftLeft = isPortrait ? 0 : -3.8;
   const targetX = hero.x + rightX * desktopShiftLeft;
   const targetZ = hero.z + rightZ * desktopShiftLeft;
-  const targetY = isPortrait ? 0.15 : 1.7;
+  const targetY = isPortrait ? 1.65 : 3.3;
 
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);

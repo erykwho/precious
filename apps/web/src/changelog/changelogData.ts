@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.14.0';
+export const APP_VERSION = '3.15.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.15.0',
+    date: '24/12/2026',
+    title: 'Oceano de Porto Sol Aberto, Foz Suave, Árvores Aterradas, Golden Hour Limpo e Correções de Costura Urbana',
+    highlights: [
+      'Correção crítica da orla de Porto Sol: chunks fora do mapa não geram mais grama sólida sobre o mar nem sobre a extensão oeste da rodovia, revelando completamente a praia de areia seca e molhada, o oceano turquesa-safira animado, os barcos atracados, os pilares do píer e a foz ampliada do Rio da Serra fluindo direto para a baía (além de pedras costeiras e costão do farol 100% fechados sem rachaduras e shader oceânico mais leve).',
+      'Árvores das encostas agora calculam a altura exata por interpolação baricêntrica no triângulo final da colina (zero pinheiros ou copas flutuando no ar), e a câmera e atmosfera do Menu Principal enquadram o céu de golden hour quente e azulado sem neblina oliva.',
+      'Acabamento urbano e viário: rodovia oeste elevada sobre acostamento e gramado com fim do z-fighting e das linhas brancas ofuscantes à noite, limpeza de ilhas isoladas de calçada em cruzamentos e dentes-de-serra diagonais, faixas amarelas interrompidas sobre zebras e marcações viárias iluminadas naturalmente.',
+      'Edificações e atmosfera: fim das hastes diagonais pretas sob toldos comerciais (substituídas por abas triangulares sólidas e suportes rentes à fachada), teto interno branco-quente sem tom verde-oliva, luz da sala bem mais visível mesmo ao meio-dia com rebote quente no piso e asfalto molhado noturno com relevo ardósia legível no lado sombreado.',
+    ],
+  },
   {
     version: '3.14.0',
     date: '24/12/2026',

@@ -43,6 +43,7 @@ export interface BuiltBuilding3D {
   cutawayWalls: THREE.Object3D[];
   fullWalls: THREE.Object3D[];
   interiorLight: THREE.PointLight | null;
+  interiorLightSpill: THREE.MeshBasicMaterial | null;
   interiorBulbs: THREE.MeshStandardMaterial[];
   ceilMat: THREE.MeshStandardMaterial;
   windowGlassMats: THREE.MeshStandardMaterial[];
@@ -1091,14 +1092,13 @@ export function buildChunkBuildings3D(
       root.add(buildFurnitureMesh3D(furn, lib));
     }
 
-    // Downward-facing drywall ceiling slab strictly BELOW roof open bottom (fixes terracotta leak!)
-    // Dim emissive baseline (0.04) when room light is OFF vs warm 0.22 bounce when ON.
+    // Downward-facing warm-white drywall ceiling slab strictly BELOW roof open bottom (fixes olive-green cast!)
     const ceilMat = new THREE.MeshStandardMaterial({
-      color: 0xeae5db,
+      color: 0xf6f2ea,
       map: lib.drywall.map,
       normalMap: lib.drywall.normalMap,
-      emissive: 0xd8d0c2,
-      emissiveIntensity: 0.04,
+      emissive: 0xf1eae0,
+      emissiveIntensity: 0.22,
       roughness: 0.94,
       metalness: 0.0,
     });
@@ -1131,6 +1131,7 @@ export function buildChunkBuildings3D(
     roofGroup.add(diffuser);
 
     let interiorLight: THREE.PointLight | null = null;
+    let interiorLightSpill: THREE.MeshBasicMaterial | null = null;
     if (
       fp.kind === 'player_home' ||
       fp.kind === 'market_building' ||
@@ -1140,12 +1141,31 @@ export function buildChunkBuildings3D(
       fp.kind === 'bakery' ||
       fp.kind === 'bookstore'
     ) {
-      interiorLight = new THREE.PointLight(0xffe1a8, 0, Math.max(widthM, depthM) * 1.65, 1.0);
+      interiorLight = new THREE.PointLight(0xffd280, 0, Math.max(widthM, depthM) * 1.9, 0.95);
       // Shift player_home light slightly south into open living room to prevent hotspot on dividing wall
       const lightOffsetZ = fp.kind === 'player_home' ? 1.15 : 0;
       interiorLight.position.set(centerWorldX, ceilingY - 0.72, centerWorldZ + lightOffsetZ);
       interiorLight.castShadow = false;
       root.add(interiorLight);
+
+      // Soft warm floor bounce pool so "Acender Luz (Sala)" produces unmistakable warm delta even at noon!
+      const spillAssets = getWarmSpillAssets();
+      const spillMat = new THREE.MeshBasicMaterial({
+        map: spillAssets.tex,
+        color: 0xffcf7a,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const spill = new THREE.Mesh(spillAssets.geo, spillMat);
+      spill.rotation.x = -Math.PI / 2;
+      spill.position.set(centerWorldX, FLOOR_Y + 0.015, centerWorldZ + lightOffsetZ);
+      spill.scale.set(widthM * 0.92, depthM * 0.78, 1);
+      spill.visible = false;
+      spill.userData.mesh = spill;
+      root.add(spill);
+      interiorLightSpill = spillMat;
     }
 
     // Distinct 3-city roof architecture (strictly >= roofMinY above ceilingY!)
@@ -1438,36 +1458,26 @@ export function buildChunkBuildings3D(
         valance.position.set(centerWorldX, awningY - 0.26, maxZ + awningD + 0.02);
         root.add(valance);
 
-        // Triangular end-cap side flaps + wrought-iron diagonal support struts anchored cleanly to facade!
+        // Flush solid triangular side end-cap wedges & tucked wall mounting brackets (ZERO stray diagonal rods!)
+        const flapShape = new THREE.Shape();
+        flapShape.moveTo(0, 0.19);
+        flapShape.lineTo(awningD, -0.17);
+        flapShape.lineTo(awningD, -0.37);
+        flapShape.lineTo(0, -0.11);
+        flapShape.closePath();
+        const flapGeo = new THREE.ExtrudeGeometry(flapShape, { depth: 0.04, bevelEnabled: false });
+        flapGeo.rotateY(-Math.PI / 2);
+        const flapMat = lib.getColorMaterial(awningColor, 0.78);
         for (const sx of [-1, 1]) {
-          const endX = centerWorldX + sx * (awningW * 0.5 - 0.03);
-          const cap = new THREE.Mesh(
-            new THREE.BoxGeometry(0.05, 0.34, awningD * 0.92),
-            lib.getColorMaterial(awningColor, 0.78),
-          );
-          cap.position.set(endX, awningY - 0.06, maxZ + awningD * 0.48 + 0.06);
+          const endX = centerWorldX + sx * (awningW * 0.5 - 0.02);
+          const cap = new THREE.Mesh(flapGeo, flapMat);
+          cap.position.set(endX + (sx < 0 ? 0.02 : 0.02), awningY, maxZ + 0.05);
+          cap.castShadow = true;
           root.add(cap);
-        }
-        // Two outer diagonal iron support struts anchored strictly from wall bracket to canopy underside
-        // (keeps center doorway completely clear and NEVER pierces above the sloped awning canvas!)
-        const upAxis = new THREE.Vector3(0, 1, 0);
-        for (const side of [-1, 1] as const) {
-          const sx = side * (awningW * 0.46);
-          const p0 = new THREE.Vector3(centerWorldX + sx, awningY - 0.56, maxZ + 0.05);
-          const p1 = new THREE.Vector3(
-            centerWorldX + sx,
-            awningY - awningD * 0.35 * Math.sin(0.28) - 0.05,
-            maxZ + 0.06 + awningD * 0.85,
-          );
-          const diff = p1.clone().sub(p0);
-          const strutLen = diff.length();
-          const strut = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.024, 0.024, strutLen, 6),
-            lib.ironDark,
-          );
-          strut.position.copy(p0).addScaledVector(diff, 0.5);
-          strut.quaternion.setFromUnitVectors(upAxis, diff.normalize());
-          root.add(strut);
+
+          const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.14), lib.ironDark);
+          bracket.position.set(centerWorldX + sx * (awningW * 0.44), awningY + 0.04, maxZ + 0.09);
+          root.add(bracket);
         }
       }
 
@@ -1515,6 +1525,7 @@ export function buildChunkBuildings3D(
       cutawayWalls,
       fullWalls,
       interiorLight,
+      interiorLightSpill,
       interiorBulbs,
       ceilMat,
       windowGlassMats,
@@ -1576,15 +1587,20 @@ export function updateBuildingsState(
         break;
       }
     }
-    const targetLightIntensity = anyRoomLit ? 3.8 : 0.0;
+    const targetLightIntensity = anyRoomLit ? 9.5 : 0.0;
 
     if (b.interiorLight) {
       b.interiorLight.intensity +=
         (targetLightIntensity - b.interiorLight.intensity) * Math.min(1, dt * 8);
     }
-    b.ceilMat.emissiveIntensity = anyRoomLit ? 0.22 : 0.04;
+    if (b.interiorLightSpill) {
+      b.interiorLightSpill.opacity = anyRoomLit ? 0.28 : 0.0;
+      const spillMesh = b.interiorLightSpill.userData.mesh as THREE.Mesh | undefined;
+      if (spillMesh) spillMesh.visible = anyRoomLit;
+    }
+    b.ceilMat.emissiveIntensity = anyRoomLit ? 0.56 : 0.22;
     for (const bm of b.interiorBulbs) {
-      bm.emissiveIntensity = anyRoomLit ? 1.45 : 0.02;
+      bm.emissiveIntensity = anyRoomLit ? 2.4 : 0.02;
     }
     for (const wm of b.windowNightMeta) {
       if (anyRoomLit) {

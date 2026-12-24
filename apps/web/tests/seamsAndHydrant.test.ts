@@ -10,11 +10,19 @@ import {
   isUnderExteriorCanopy,
 } from '../src/engine3d/buildingBuilder';
 import { computeMenuShowcasePose } from '../src/engine3d/menuShowcase';
+import {
+  ASPHALT_CENTER_Y,
+  ASPHALT_EDGE_Y,
+  GRASS_VERGE_Y,
+  GRAVEL_SHOULDER_Y,
+  buildRoadRibbons3D,
+} from '../src/engine3d/roadRibbonBuilder3d';
 import { SEGMENT_MAX_AGE_S } from '../src/engine3d/skidMarks3d';
 import { BuiltChunkStreetscape, syncBrokenProps3D } from '../src/engine3d/streetscapeBuilder3d';
 import { buildEasternCarvedSkirtGeometry } from '../src/engine3d/terrainBuilder';
 import { TILE_WORLD_SIZE } from '../src/engine3d/worldCoords';
 import type { LightingAtmosphere3D } from '../src/engine3d/lightingAtmosphere3d';
+import type { WorldMaterialLibrary3D } from '../src/engine3d/worldMaterials';
 
 describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu framing', () => {
   it('keeps porch roof back bottom edge strictly outside the exterior wall face', () => {
@@ -119,7 +127,78 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
   it('frames the golden-hour sky horizon cleanly in menuShowcase camera pitch', () => {
     const desktop = computeMenuShowcasePose(0, 1280 / 720);
     const mobile = computeMenuShowcasePose(0, 390 / 844);
-    expect(desktop.pitch).toBeCloseTo(0.15, 3);
-    expect(mobile.pitch).toBeCloseTo(0.19, 3);
+    expect(desktop.pitch).toBeLessThanOrEqual(0.06);
+    expect(mobile.pitch).toBeLessThanOrEqual(0.08);
+    expect(desktop.target.y).toBeGreaterThanOrEqual(2.5);
+  });
+
+  it('elevates highway asphalt strictly above valley skirt, gravel shoulder & grass verge with zero coplanar overlap', () => {
+    const valleySkirtY = -0.09;
+    expect(ASPHALT_EDGE_Y).toBeGreaterThan(valleySkirtY + 0.03);
+    expect(ASPHALT_EDGE_Y).toBeGreaterThan(GRAVEL_SHOULDER_Y);
+    expect(GRAVEL_SHOULDER_Y).toBeGreaterThan(GRASS_VERGE_Y);
+    expect(ASPHALT_CENTER_Y).toBeGreaterThan(ASPHALT_EDGE_Y);
+  });
+
+  it('clips yellow centerlines clear of zebra crosswalks and extends Rio da Serra smoothly past tx=287', () => {
+    const dummyMat = new THREE.MeshBasicMaterial();
+    const lib = {
+      grassVerge: dummyMat,
+      gravelShoulder: dummyMat,
+      roadRibbon: dummyMat,
+      curb: dummyMat,
+      bridgeDeck: dummyMat,
+      stoneTrim: dummyMat,
+      gravel: dummyMat,
+      water: dummyMat,
+      roadLineYellow: dummyMat,
+      roadLineWhite: dummyMat,
+      ironDark: dummyMat,
+      concreteDark: dummyMat,
+    } as unknown as WorldMaterialLibrary3D;
+
+    const rs = buildRoadRibbons3D(lib);
+    const instMeshes: THREE.InstancedMesh[] = [];
+    rs.group.traverse((o) => {
+      if ((o as THREE.InstancedMesh).isInstancedMesh) {
+        instMeshes.push(o as THREE.InstancedMesh);
+      }
+    });
+    // Verify yellow dashes (child mat === roadLineYellow, first instanced mesh) stay clear of zebra bars (3rd)
+    const dashInst = instMeshes[0]!;
+    const zebraInst = instMeshes[2]!;
+    expect(dashInst.count).toBeGreaterThan(50);
+    expect(zebraInst.count).toBeGreaterThan(12);
+
+    const m = new THREE.Matrix4();
+    const pD = new THREE.Vector3();
+    const pZ = new THREE.Vector3();
+    const zPts: THREE.Vector3[] = [];
+    for (let i = 0; i < zebraInst.count; i += 1) {
+      zebraInst.getMatrixAt(i, m);
+      zPts.push(new THREE.Vector3().setFromMatrixPosition(m));
+    }
+    for (let i = 0; i < dashInst.count; i += 1) {
+      dashInst.getMatrixAt(i, m);
+      pD.setFromMatrixPosition(m);
+      for (const z of zPts) {
+        pZ.copy(z);
+        expect(Math.hypot(pD.x - pZ.x, pD.z - pZ.z)).toBeGreaterThanOrEqual(2.2);
+      }
+    }
+
+    // Verify Rio da Serra river mesh extends seamlessly east beyond tx=287 (574m) into the bay
+    let maxWaterX = 0;
+    for (const c of rs.group.children) {
+      const mesh = c as THREE.Mesh;
+      if (mesh.isMesh && !(mesh as THREE.InstancedMesh).isInstancedMesh) {
+        const box = new THREE.Box3().setFromObject(mesh);
+        if (box.min.y < -0.2 && box.max.y < -0.2) {
+          maxWaterX = Math.max(maxWaterX, box.max.x);
+        }
+      }
+    }
+    expect(maxWaterX).toBeGreaterThan(585);
+    dummyMat.dispose();
   });
 });
