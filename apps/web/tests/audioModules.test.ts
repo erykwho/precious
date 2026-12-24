@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GameEngine, type Chunk, type GameSnapshot, type VehicleTierId } from '@precious/core';
+import {
+  GameEngine,
+  type Chunk,
+  type GameSnapshot,
+  type VehicleTierId,
+  type WorldInteractionKind,
+} from '@precious/core';
+import {
+  isBookItem,
+  playWorldInteractionSound,
+  shouldPlayPointerHover,
+} from '../src/audio/interactionAudio';
 import {
   computeDistanceAttenuation,
   computeDopplerRatio,
@@ -847,5 +858,134 @@ describe('Epoch 7 layered procedural Web Audio engine', () => {
     expect(ctx.closed).toBe(true);
     expect(activeCtx?.bufferSources.every((src) => src.disconnected)).toBe(true);
     expect(audio.getAudioDebugMetrics().initialized).toBe(false);
+  });
+
+  it('dispatches foley across all 28 WorldInteractionKinds, books, hover gating, and spending-only playPurchase()', () => {
+    const calls: string[] = [];
+    const sink = {
+      playUiClick: () => calls.push('click'),
+      playUiConfirm: () => calls.push('confirm'),
+      playUiOpen: () => calls.push('open'),
+      playPageTurn: () => calls.push('page'),
+      playPurchase: () => calls.push('purchase'),
+      playDoorLatch: () => calls.push('latch'),
+      playDoorLock: () => calls.push('lock'),
+      playDoorKnock: () => calls.push('knock'),
+      playSwitchClick: () => calls.push('switch'),
+      playCarAction: (k: string) => calls.push(`car:${k}`),
+      playCarDoor: (entering: boolean) => calls.push(entering ? 'car:enter' : 'car:exit'),
+      playWaterSip: () => calls.push('sip'),
+      playMeleeSwing: () => calls.push('melee'),
+    };
+
+    const allKinds: ReadonlyArray<WorldInteractionKind> = [
+      'door_toggle',
+      'door_lock',
+      'door_knock',
+      'window_toggle',
+      'curtain_toggle',
+      'light_toggle',
+      'appliance_use',
+      'container_search',
+      'shop_open',
+      'car_enter',
+      'car_trunk',
+      'car_refuel',
+      'car_emergency_fuel',
+      'car_repair',
+      'car_emergency_repair',
+      'bench_rest',
+      'water_drink',
+      'notice_read',
+      'vending_buy',
+      'atm_use',
+      'bus_travel',
+      'fridge_open',
+      'bed_rest',
+      'work_shift',
+      'car_horn',
+      'car_headlights',
+      'melee_attack',
+      'pay_fines',
+    ];
+    for (const kind of allKinds) {
+      playWorldInteractionSound(sink, kind, { prevMoney: 50, nextMoney: 50 });
+    }
+    expect(calls).toContain('latch');
+    expect(calls).toContain('lock');
+    expect(calls).toContain('knock');
+    expect(calls).toContain('switch');
+    expect(calls).toContain('car:trunk');
+    expect(calls).toContain('car:refuel');
+    expect(calls).toContain('car:repair');
+    expect(calls).toContain('car:enter');
+    expect(calls).toContain('sip');
+    expect(calls).toContain('page');
+    expect(calls).toContain('melee');
+    // Zero bogus register chimes when no money was actually spent
+    expect(calls.filter((c) => c === 'purchase')).toHaveLength(0);
+
+    // Real spending fires playPurchase() alongside action cue
+    calls.length = 0;
+    playWorldInteractionSound(sink, 'car_refuel', { prevMoney: 50, nextMoney: 42 });
+    expect(calls).toEqual(['car:refuel', 'purchase']);
+    calls.length = 0;
+    playWorldInteractionSound(sink, 'bus_travel', { prevMoney: 42, nextMoney: 38 });
+    expect(calls).toEqual(['purchase']);
+    calls.length = 0;
+    playWorldInteractionSound(sink, 'pay_fines', { prevMoney: 38, nextMoney: 8 });
+    expect(calls).toEqual(['purchase']);
+    calls.length = 0;
+    playWorldInteractionSound(sink, 'car_emergency_repair', { prevMoney: 0, nextMoney: 0 });
+    expect(calls).toEqual(['car:repair']);
+
+    // Books trigger page turns; food does not
+    expect(isBookItem('city_guide')).toBe(true);
+    expect(isBookItem('novel_book')).toBe(true);
+    expect(isBookItem('apple')).toBe(false);
+
+    // Hover foley strictly gated on mouse + pointer: fine
+    expect(shouldPlayPointerHover('mouse', true)).toBe(true);
+    expect(shouldPlayPointerHover('mouse', false)).toBe(false);
+    expect(shouldPlayPointerHover('touch', true)).toBe(false);
+    expect(shouldPlayPointerHover('pen', true)).toBe(false);
+  });
+
+  it('deduplicates direct door latch, car door, and seatbelt calls against subsequent sync() frames', () => {
+    const ctx = installFakeAudioWindow();
+    const audio = new ProceduralSoundEngine();
+    audio.unlock();
+
+    const s = baseSnapshot('dedup-ui-sync');
+    s.speed = 1;
+    s.openDoors = [];
+    s.car.inCar = false;
+    s.car.seatbeltFastened = false;
+    audio.sync(s, 0.016, 'road');
+
+    // Direct door latch followed 16ms later by openDoors changing -> fires ONCE
+    audio.playDoorLatch();
+    ctx.currentTime += 0.016;
+    s.openDoors = ['d1'];
+    audio.sync(s, 0.016, 'road');
+    expect(audio.getAudioDebugMetrics().events.doorEvents).toBe(1);
+
+    // Direct car door followed by inCar flipping -> fires ONCE more (total 2)
+    ctx.currentTime += 0.2;
+    audio.playCarDoor(true);
+    s.car.inCar = true;
+    audio.sync(s, 0.016, 'road');
+    expect(audio.getAudioDebugMetrics().events.doorEvents).toBe(2);
+
+    // Direct seatbelt click syncs edge state so sync() does not double-play
+    const oscBefore = ctx.oscillators.length;
+    audio.playSeatbeltClick(true);
+    const oscAfterDirect = ctx.oscillators.length;
+    expect(oscAfterDirect).toBe(oscBefore + 1);
+    s.car.seatbeltFastened = true;
+    audio.sync(s, 0.016, 'road');
+    expect(ctx.oscillators.length).toBe(oscAfterDirect);
+
+    audio.destroy();
   });
 });

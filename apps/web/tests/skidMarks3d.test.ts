@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { SkidMarkRibbonPool, resolveSkidSurfaceStyle } from '../src/engine3d/skidMarks3d';
+import {
+  MAX_SKID_JUMP_DIST_M,
+  SkidMarkRibbonPool,
+  getSkidRibbonGroundY,
+  getSkidSurfaceFromTile,
+  resolveSkidSurfaceStyle,
+} from '../src/engine3d/skidMarks3d';
 import { Particles3D } from '../src/engine3d/particles3d';
 
 describe('engine3d — Epoch 6 PR 6B SkidMarkRibbonPool & Particles3D shardMesh', () => {
@@ -9,34 +15,57 @@ describe('engine3d — Epoch 6 PR 6B SkidMarkRibbonPool & Particles3D shardMesh'
     const wet = resolveSkidSurfaceStyle('road', 0.85, 0.8);
     const mud = resolveSkidSurfaceStyle('grass', 0.0, 0.8);
 
-    expect(dry.colorHex).toBe(0x0c0e12);
+    expect(dry.colorHex).toBe(0x050608);
+    expect(dry.baseOpacity).toBeGreaterThan(0.7);
     expect(dry.baseOpacity).toBeGreaterThan(wet.baseOpacity);
     expect(wet.colorHex).not.toBe(dry.colorHex);
-    expect(mud.colorHex).toBe(0x3e2d1a);
-    expect(mud.widthScale).toBeGreaterThan(1.1);
+    expect(mud.colorHex).toBe(0x2e1f11);
+    expect(mud.widthScale).toBeGreaterThan(1.2);
+    expect(resolveSkidSurfaceStyle('road', 0.0, 0.25).baseOpacity).toBeGreaterThanOrEqual(0.45);
+  });
+
+  it('elevates skid ribbons strictly above road crown, bridge arch, gravel shoulders, grass, and sidewalks', () => {
+    expect(getSkidRibbonGroundY('road')).toBeGreaterThan(0.032); // > ASPHALT_CENTER_Y
+    expect(getSkidRibbonGroundY('bridge')).toBeGreaterThan(0.16); // > BRIDGE_DECK_Y + arch crown
+    expect(getSkidRibbonGroundY('grass')).toBeGreaterThan(0.068); // > GRAVEL_SHOULDER_Y & GRASS_VERGE_Y
+    expect(getSkidRibbonGroundY('sidewalk')).toBeGreaterThan(0.14); // > sidewalk slab top
+    expect(getSkidSurfaceFromTile('forest', 'road')).toBe('grass');
+    expect(getSkidSurfaceFromTile('park', 'road')).toBe('grass');
+    expect(getSkidSurfaceFromTile('sidewalk', 'road')).toBe('sidewalk');
+    expect(getSkidSurfaceFromTile('bridge', 'grass')).toBe('road');
   });
 
   it('emits continuous oriented ribbons, breaks on low slip or teleport, wraps ring buffer, and freezes when paused (INV-SIM-01)', () => {
     const pool = new SkidMarkRibbonPool(null, true);
     try {
       // First sample anchors previous contact point (0 emitted quads yet)
-      expect(pool.emitWheelSample('player:RL', 0, 0.04, 0, 0.22, 'road', 0, 0.7, false, 0)).toBe(false);
-      // Second sample emits continuous connected segment
-      expect(pool.emitWheelSample('player:RL', 0.8, 0.04, 0, 0.22, 'road', 0, 0.7, false, 0)).toBe(true);
+      expect(pool.hasActiveWheel('player:RL')).toBe(false);
+      expect(pool.emitWheelSample('player:RL', 0, 0.056, 0, 0.22, 'road', 0, 0.7, false, 0)).toBe(false);
+      expect(pool.hasActiveWheel('player:RL')).toBe(true);
+      expect(pool.mesh.renderOrder).toBe(4);
+      const mat = pool.mesh.material as THREE.MeshBasicMaterial;
+      expect(mat.depthWrite).toBe(false);
+      expect(mat.polygonOffset).toBe(true);
+      expect(mat.polygonOffsetUnits).toBeLessThanOrEqual(-4);
+
+      // High-speed 5.7m frame step (74 km/h @ clamped 0.25s) still emits continuously (< MAX_SKID_JUMP_DIST_M)
+      expect(MAX_SKID_JUMP_DIST_M).toBeGreaterThan(5.7);
+      expect(pool.emitWheelSample('player:RL', 5.7, 0.056, 0, 0.22, 'road', 0, 0.7, false, 0)).toBe(true);
       expect(pool.getActiveSegmentCount()).toBe(1);
 
       // Pause freeze: strictly NO emission and NO aging while paused!
-      expect(pool.emitWheelSample('player:RL', 1.6, 0.04, 0, 0.22, 'road', 0, 0.9, true, 0)).toBe(false);
+      expect(pool.emitWheelSample('player:RL', 6.5, 0.056, 0, 0.22, 'road', 0, 0.9, true, 0)).toBe(false);
       pool.update(35.0, true);
       expect(pool.getActiveSegmentCount()).toBe(1);
 
-      // Teleport > 3m breaks ribbon cleanly without stretching across world
-      expect(pool.emitWheelSample('player:RL', 15.0, 0.04, 0, 0.22, 'road', 0, 0.9, false, 0)).toBe(false);
+      // Teleport > MAX_SKID_JUMP_DIST_M breaks ribbon cleanly without stretching across world
+      expect(pool.emitWheelSample('player:RL', 20.0, 0.056, 0, 0.22, 'road', 0, 0.9, false, 0)).toBe(false);
       expect(pool.getActiveSegmentCount()).toBe(1);
 
       // Low slip breaks wheel continuity
-      expect(pool.emitWheelSample('player:RL', 15.5, 0.04, 0, 0.22, 'road', 0, 0.05, false, 0)).toBe(false);
-      expect(pool.emitWheelSample('player:RL', 16.0, 0.04, 0, 0.22, 'road', 0, 0.8, false, 0)).toBe(false);
+      expect(pool.emitWheelSample('player:RL', 20.5, 0.056, 0, 0.22, 'road', 0, 0.05, false, 0)).toBe(false);
+      expect(pool.hasActiveWheel('player:RL')).toBe(false);
+      expect(pool.emitWheelSample('player:RL', 21.0, 0.056, 0, 0.22, 'road', 0, 0.8, false, 0)).toBe(false);
 
       // Ring-buffer wrap safety (exceed maxSegments)
       for (let i = 0; i < pool.maxSegments + 15; i += 1) {

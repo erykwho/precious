@@ -10,6 +10,7 @@ import type {
 const CRASH_COOLDOWN_SEC = 0.08;
 const MAX_CONCURRENT_CRASHES = 3;
 const UI_HOVER_COOLDOWN_SEC = 0.06;
+const DOOR_LATCH_COOLDOWN_SEC = 0.1;
 
 const METAL_CLANG_PROPS = new Set([
   'trash_bin',
@@ -38,6 +39,7 @@ export class ImpactAndFoleySynth {
   private lastCrashByMaterial = new Map<string, number>();
   private lastCrashGlobalAt = -10;
   private lastHoverAt = -10;
+  private lastDoorLatchAt = -10;
 
   constructor(
     ctx: AudioContext,
@@ -59,6 +61,7 @@ export class ImpactAndFoleySynth {
     this.lastCrashByMaterial.clear();
     this.lastCrashGlobalAt = -10;
     this.lastHoverAt = -10;
+    this.lastDoorLatchAt = -10;
     this.rng.reset(9001);
   }
 
@@ -491,6 +494,8 @@ export class ImpactAndFoleySynth {
   public playDoorLatch(): void {
     if (this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    if (now - this.lastDoorLatchAt < DOOR_LATCH_COOLDOWN_SEC) return;
+    this.lastDoorLatchAt = now;
     this.counters.doorEvents += 1;
     // Stage 1: metallic handle click
     this.playNoiseBurst(this.sfxBus, this.noises.white, 0.024, 'bandpass', 2200, 2.2, 0.08);

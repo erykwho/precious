@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.9.0';
+export const APP_VERSION = '3.10.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.10.0',
+    date: '24/12/2026',
+    title: 'Foley Completo na Interface e no Mundo, Virar de Páginas, Marcas de Pneu Visíveis e Correção de Save Fantasma',
+    highlights: [
+      'Sons táteis em todas as ações antes silenciosas: entrar/sair do carro, cinto de segurança, faróis, trancas/batidas em portas, interruptores, reabastecer/consertar, porta-malas, geladeira, bebedouro, qualidade gráfica, câmera, cancelamento de entregas e fechamento de modais (inclusive via tecla Esc).',
+      'Foley editorial e financeiro refinado: som suave de virar páginas em livros, mapa completo, relações, marcos, memorial, murais e changelog, hover discreto apenas no mouse (-30 dB) e caixa registradora disparada apenas em gastos reais (lojas, veículos, casa, multas, ônibus e posto).',
+      'Marcas contínuas de pneu corrigidas e bem visíveis no asfalto seco/molhado, pontes, calçadas e grama — inclusive em frenagens bruscas com freio de mão e sob baixas taxas de quadros.',
+      'Correção do save fantasma no Menu Principal: nenhum save é gravado antes de iniciar "Nova Vida" (incluindo recargas de ciclo/desmontagem), vidas encerradas limpam corretamente o save atual e os últimos emojis legados do histórico foram removidos.',
+    ],
+  },
   {
     version: '3.9.0',
     date: '24/12/2026',
@@ -118,7 +129,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
       'Física veicular de corpo rígido (INV-BIZ-19): impulso/torque com spin-out, transferência de momento para carros de tráfego, 6 zonas de dano (dianteira, traseira, laterais, motor e para-brisa), desalinhamento, falha intermitente de motor e farol piscando com dano frontal.',
       'Props urbanos destrutíveis (incluindo hidrante com jorro de água animado em 3D), cinto de segurança (tecla B e botão 48×48px, reduzindo trauma em ~70%), trauma apenas em impactos rígidos/veiculares >= 5.0 tiles/s, reação de testemunhas e multas.',
       'Progressão e vida real (INV-BIZ-20): 5 habilidades orgânicas (níveis 1–10), carreira de Estagiário ($35) a Diretor ($98), 3 metas diárias, 3 contratos de entrega intermunicipal, 5 níveis de veículo refletidos em 3D, 3 melhorias da casa, seguro semanal (-50% em reparos), nutrição vs junk food, radar urbano, quitação de multas no ATM e 4 novos eventos cotidianos.',
-      'UI/UX comercial e áudio refinado: controles adaptativos (Auto/Sempre/Oculto com barra compacta no desktop vs toque 48×48px no mobile), micro-barras vitais sempre visíveis, toasts multi-linha sem corte, nova Central CareerHubModal (💼 / tecla J), Menu Principal sem versão duplicada, falha de motor e derrapagem sensível à chuva, além do polimento de espaçamento do HUD móvel ao dirigir.',
+      'UI/UX comercial e áudio refinado: controles adaptativos (Auto/Sempre/Oculto com barra compacta no desktop vs toque 48×48px no mobile), micro-barras vitais sempre visíveis, toasts multi-linha sem corte, nova Central CareerHubModal (tecla J), Menu Principal sem versão duplicada, falha de motor e derrapagem sensível à chuva, além do polimento de espaçamento do HUD móvel ao dirigir.',
     ],
   },
   {
@@ -202,7 +213,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     date: '11/12/2026',
     title: 'Combustível Infinito no Modo Dev',
     highlights: [
-      'Adicionada opção ⛽ Combustível Infinito dentro de ⚙ Configurações → 🛠 Modo Dev: ao ativar, o tanque é abastecido imediatamente para 100%, não consome combustível ao dirigir, persiste no save e exibe ⛽ Combustível: ∞ no HUD.',
+      'Adicionada opção Combustível Infinito dentro de Configurações → Modo Dev: ao ativar, o tanque é abastecido imediatamente para 100%, não consome combustível ao dirigir, persiste no save e exibe Combustível: ∞ no HUD.',
     ],
   },
   {
@@ -264,7 +275,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     highlights: [
       'Cada morador agora possui memória persistente: lembra quando e onde vocês se conheceram, quantas vezes conversaram, assuntos trocados, presentes recebidos, grosserias e até se você buzinou perto dele.',
       'Sistema de afinidade (-100 a +100) com 6 níveis de relação (Hostil, Desconfiado, Desconhecido, Conhecido, Amigo e Melhor Amigo) que mudam as saudações e reações de cada NPC.',
-      'Novas ações nos diálogos: presentear itens da mochila (+15 afinidade) ou responder de forma impaciente/ríspida, além da nova tela 👥 Relações dentro de ⚙ Configurações para consultar suas amizades e memórias.',
+      'Novas ações nos diálogos: presentear itens da mochila (+15 afinidade) ou responder de forma impaciente/ríspida, além da nova tela Relações dentro de Configurações para consultar suas amizades e memórias.',
     ],
   },
   {
@@ -301,7 +312,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     date: '10/12/2026',
     title: 'Novas Velocidades de Tempo (5x e 20x)',
     highlights: [
-      'Adicionadas opções de velocidade 5x e 20x diretamente no controle de tempo do HUD (⏸, 1x, 2x, 5x, 20x).',
+      'Adicionadas opções de velocidade 5x e 20x diretamente no controle de tempo do HUD (Pausa, 1x, 2x, 5x, 20x).',
       'Totalmente persistidas no save e adaptadas para telas mobile sem sobreposição.',
     ],
   },
@@ -310,7 +321,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     date: '10/12/2026',
     title: 'Modo Dev no Menu de Configurações',
     highlights: [
-      'Adicionada seção 🛠 Modo Dev dentro de ⚙ Configurações (persistida localmente).',
+      'Adicionada seção Modo Dev dentro de Configurações (persistida localmente).',
       'Permite adicionar grandes quantias de dinheiro (+$10k, +$100k, +$1M) e ajustar livremente os níveis de Saúde, Energia e Fome (sliders e atalhos de 0%, 25%, 50%, 100% ou Restaurar Tudo).',
     ],
   },
@@ -333,7 +344,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
       'Estados persistentes de eletrodomésticos e objetos internos (TV, rádio, fogão, cafeteira, abajures individuais, pia e chuveiro) com efeitos vivos determinísticos (cintilação azulada e iluminação da TV, brilho alaranjado e vapor no fogão/cafeteira, ondas sonoras no rádio, água/névoa na pia e chuveiro) e brisa suave nas cortinas de janelas abertas — tudo sincronizado com a pausa.',
       'Faróis automáticos/manuais do carro (acendem automaticamente ao entardecer enquanto dirige, apagam ao estacionar e podem ser alternados manualmente por toque no HUD ou tecla L) e buzina interativa (botão no HUD ou tecla H) com onda sonora isométrica e reação de alerta/desvio nos pedestres próximos.',
       'Cenário urbano ainda mais vivo: semáforos determinísticos nos cruzamentos principais com fases verde/amarelo/vermelho sincronizadas e brilho emissivo dia e noite, telas iluminadas à noite em máquinas de venda e caixas eletrônicos, balanço suave de árvores, cercas vivas e bandeiras conforme o vento/clima, além de vaga-lumes e mariposas sutis ao redor dos postes noturnos.',
-      'Rotinas de NPCs ponderadas por horário do dia (corrida aos cafés e padarias pela manhã, almoço/praças ao meio-dia e retorno calmo à noite), diálogos contextuais cientes do clima, da cidade e da atividade atual do morador, acenos sutis de proximidade, postura deitada/sentada do jogador e micro-feedback flutuante no mundo (+⚡, +$, 💡, 🔊).',
+      'Rotinas de NPCs ponderadas por horário do dia (corrida aos cafés e padarias pela manhã, almoço/praças ao meio-dia e retorno calmo à noite), diálogos contextuais cientes do clima, da cidade e da atividade atual do morador, acenos sutis de proximidade, postura deitada/sentada do jogador e micro-feedback flutuante no mundo (+energia, +$, luz, som).',
     ],
   },
   {
@@ -459,7 +470,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     title: 'HUD Discreto, Menu de Configurações e Mini Mapa Compacto',
     highlights: [
       'HUD reformulado com visual translúcido e minimalista exibindo apenas o essencial na tela (hora, dia, idade, dinheiro, velocidade e ações rápidas).',
-      'Novo menu ⚙ Configurações reunindo Memorial, Nova Vida, Mapa das 3 Cidades, Histórico/Versão, Atualização, Instalação PWA e preferências visuais.',
+      'Novo menu Configurações reunindo Memorial, Nova Vida, Mapa das 3 Cidades, Histórico/Versão, Atualização, Instalação PWA e preferências visuais.',
       'Mini Mapa menor e discreto no canto inferior esquerdo com botão para esconder/mostrar quando quiser.',
     ],
   },
@@ -521,7 +532,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     highlights: [
       'Mini Mapa no HUD mostrando o jogador, sua Casa e seu Trabalho alinhados à visão isométrica.',
       'Segurar e arrastar agora movimenta o personagem por padrão.',
-      'Botão 🗺 dedicado para alternar para o Modo Navegação de Mapa.',
+      'Botão dedicado para alternar para o Modo Navegação de Mapa.',
     ],
   },
   {

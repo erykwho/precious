@@ -57,7 +57,13 @@ import { DrivingControls } from './ui/DrivingControls';
 import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
+import {
+  isBookItem,
+  playWorldInteractionSound,
+  shouldPlayPointerHover,
+} from './audio/interactionAudio';
 import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
+import { decidePersistAction } from './storage/saveGuard';
 import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
@@ -153,6 +159,7 @@ export function App() {
   const [confirmNewLifeOpen, setConfirmNewLifeOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
   const [hasPersistedSave, setHasPersistedSave] = useState(false);
+  const hasPersistedSaveRef = useRef(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     loadOnboardingDismissed(),
   );
@@ -207,11 +214,29 @@ export function App() {
       configurable: true,
     });
     const onGesture = () => audio.unlock();
+    const finePointerMq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: fine)') : null;
+    let lastHoveredBtn: Element | null = null;
+    const onPointerOver = (e: PointerEvent) => {
+      if (!shouldPlayPointerHover(e.pointerType, Boolean(finePointerMq?.matches))) {
+        return;
+      }
+      const target = e.target instanceof Element ? e.target.closest('button, [role="button"]') : null;
+      if (!target || target === lastHoveredBtn) {
+        if (!target) lastHoveredBtn = null;
+        return;
+      }
+      lastHoveredBtn = target;
+      if ((target as HTMLButtonElement).disabled) return;
+      audio.playUiHover();
+    };
     window.addEventListener('pointerdown', onGesture, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
+    document.addEventListener('pointerover', onPointerOver, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
+      document.removeEventListener('pointerover', onPointerOver);
       delete window.__preciousAudioDebug;
       audio.destroy();
       soundEngineRef.current = null;
@@ -263,6 +288,7 @@ export function App() {
   }, []);
 
   const handleToggleMinimap = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     setMinimapVisible((prev) => {
       const next = !prev;
       saveUiPref('minimapVisible', next);
@@ -271,6 +297,7 @@ export function App() {
   }, []);
 
   const handleToggleLogs = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     setShowLogs((prev) => {
       const next = !prev;
       saveUiPref('showLogs', next);
@@ -302,6 +329,7 @@ export function App() {
   }, []);
 
   const handleToggleDevMode = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     setDevMode((prev) => {
       const next = !prev;
       saveUiPref('devMode', next);
@@ -311,7 +339,19 @@ export function App() {
 
   const persistEngine = useCallback(() => {
     const engine = engineRef.current;
-    if (!engine) {
+    const decision = decidePersistAction({
+      hasEngine: Boolean(engine),
+      isAlive: engine?.isAlive() ?? false,
+      menuOpen: menuOpenRef.current,
+      hasPersistedSave: hasPersistedSaveRef.current,
+    });
+    if (decision === 'skip' || !engine) {
+      return;
+    }
+    if (decision === 'clear') {
+      hasPersistedSaveRef.current = false;
+      setHasPersistedSave(false);
+      void storage.clearCurrentLife();
       return;
     }
     void storage.saveCurrentLife(engine.serialize());
@@ -389,6 +429,8 @@ export function App() {
           recordedDeathSeedRef.current !== updated.seed
         ) {
           recordedDeathSeedRef.current = updated.seed;
+          hasPersistedSaveRef.current = false;
+          setHasPersistedSave(false);
           setSettingsOpen(false);
           void storage.appendMemorial(updated.summary).then(async () => {
             const list = await storage.loadMemorial();
@@ -444,6 +486,7 @@ export function App() {
           recordedDeathSeedRef.current !== updated.seed
         ) {
           recordedDeathSeedRef.current = updated.seed;
+          hasPersistedSaveRef.current = false;
           setHasPersistedSave(false);
           setSettingsOpen(false);
           void storage.appendMemorial(updated.summary).then(async () => {
@@ -465,6 +508,7 @@ export function App() {
       const fresh = new GameEngine({ seed });
       engineRef.current = fresh;
       recordedDeathSeedRef.current = null;
+      menuOpenRef.current = false;
       setMenuOpen(false);
       setInventoryOpen(false);
       setSettingsOpen(false);
@@ -484,6 +528,7 @@ export function App() {
       rendererRef.current?.resetLifeVisuals();
       rendererRef.current?.recenterOnPlayer();
       rendererRef.current?.resetCameraView();
+      hasPersistedSaveRef.current = true;
       setHasPersistedSave(true);
       void storage.saveCurrentLife(fresh.serialize());
     },
@@ -491,14 +536,18 @@ export function App() {
   );
 
   const handleContinueFromMenu = useCallback(() => {
+    menuOpenRef.current = false;
     setMenuOpen(false);
     soundEngineRef.current?.unlock();
     soundEngineRef.current?.playUiOpen();
   }, []);
 
   const handleReturnToMenu = useCallback(() => {
+    const alive = engineRef.current?.isAlive() ?? false;
     persistEngine();
-    setHasPersistedSave(engineRef.current?.isAlive() ?? false);
+    hasPersistedSaveRef.current = alive;
+    setHasPersistedSave(alive);
+    menuOpenRef.current = true;
     setMenuOpen(true);
     soundEngineRef.current?.playUiClose();
   }, [persistEngine]);
@@ -568,6 +617,7 @@ export function App() {
             return;
           }
           if (engine.enterCar()) {
+            soundEngineRef.current?.playCarDoor(true);
             publishSnapshot(engine.getSnapshot());
           }
         },
@@ -579,7 +629,16 @@ export function App() {
           const snapNow = engine.getSnapshot();
           const best = snapNow.nearbyInteractions.find((o) => !o.disabled);
           if (best && engine.executeWorldInteraction(best.id)) {
-            publishSnapshot(engine.getSnapshot());
+            const after = engine.getSnapshot();
+            if (soundEngineRef.current) {
+              playWorldInteractionSound(soundEngineRef.current, best.kind, {
+                prevMoney: snapNow.player.needs.money,
+                nextMoney: after.player.needs.money,
+                equippedWeaponId: after.player.equippedWeaponId,
+                enteringCar: after.car.inCar,
+              });
+            }
+            publishSnapshot(after);
           }
         },
         onCameraModeChange: (mode, effectiveInCar) => {
@@ -636,6 +695,7 @@ export function App() {
       setMemorial(savedMemorial);
 
       const hasAliveSave = Boolean(savedLife && savedLife.status === 'alive');
+      hasPersistedSaveRef.current = hasAliveSave;
       setHasPersistedSave(hasAliveSave);
       const engine = hasAliveSave && savedLife
         ? GameEngine.deserialize(savedLife)
@@ -738,9 +798,10 @@ export function App() {
             recordedDeathSeedRef.current !== current.seed
           ) {
             recordedDeathSeedRef.current = current.seed;
+            hasPersistedSaveRef.current = false;
             setHasPersistedSave(false);
             publishSnapshot(current);
-            void storage.saveCurrentLife(currentEngine.serialize());
+            void storage.clearCurrentLife();
             void storage.appendMemorial(current.summary).then(async () => {
               const updated = await storage.loadMemorial();
               if (!cancelled) {
@@ -768,7 +829,7 @@ export function App() {
               }
             }
 
-            if (!menuOpenRef.current) {
+            if (!menuOpenRef.current && current.status === 'alive') {
               saveAccumulator += dt;
               if (saveAccumulator >= 3.0) {
                 saveAccumulator = 0;
@@ -816,6 +877,7 @@ export function App() {
       if (!engine || activeEventRef.current) {
         return;
       }
+      soundEngineRef.current?.playUiClick();
       engine.setSpeed(speed);
       publishSnapshot(engine.getSnapshot());
     },
@@ -827,6 +889,7 @@ export function App() {
     if (!engine) {
       return;
     }
+    soundEngineRef.current?.playUiClose();
     engine.cancelAction();
     publishSnapshot(engine.getSnapshot());
   }, [publishSnapshot]);
@@ -837,10 +900,18 @@ export function App() {
       if (!engine) {
         return;
       }
+      soundEngineRef.current?.playUiConfirm();
       engine.resolveEventChoice(choiceId);
       const updated = engine.getSnapshot();
       publishSnapshot(updated);
-      void storage.saveCurrentLife(engine.serialize());
+
+      if (updated.status === 'alive') {
+        void storage.saveCurrentLife(engine.serialize());
+      } else {
+        hasPersistedSaveRef.current = false;
+        setHasPersistedSave(false);
+        void storage.clearCurrentLife();
+      }
 
       if (
         updated.status === 'dead' &&
@@ -875,7 +946,11 @@ export function App() {
         return;
       }
       if (engine.consumeInventoryItem(itemId)) {
-        soundEngineRef.current?.playConsumeItem();
+        if (isBookItem(itemId)) {
+          soundEngineRef.current?.playPageTurn();
+        } else {
+          soundEngineRef.current?.playConsumeItem();
+        }
       }
       publishSnapshot(engine.getSnapshot());
       persistEngine();
@@ -904,9 +979,11 @@ export function App() {
       if (!engine) {
         return;
       }
-      engine.takeFromFridge(itemId);
-      publishSnapshot(engine.getSnapshot());
-      persistEngine();
+      if (engine.takeFromFridge(itemId)) {
+        soundEngineRef.current?.playUiConfirm();
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
     },
     [persistEngine, publishSnapshot],
   );
@@ -916,11 +993,13 @@ export function App() {
     if (!engine) {
       return;
     }
+    soundEngineRef.current?.playUiClose();
     engine.closeFoodMenu();
     publishSnapshot(engine.getSnapshot());
   }, [publishSnapshot]);
 
   const handleToggleMapNavMode = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     setMapNavMode((prev) => {
       const next = !prev;
       rendererRef.current?.setMapNavigationMode(next);
@@ -929,6 +1008,7 @@ export function App() {
   }, []);
 
   const handleRecenter = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     setMapNavMode(false);
     rendererRef.current?.setMapNavigationMode(false);
     rendererRef.current?.recenterOnPlayer();
@@ -943,6 +1023,7 @@ export function App() {
   }, []);
 
   const handleResetCameraView = useCallback(() => {
+    soundEngineRef.current?.playUiClick();
     rendererRef.current?.resetCameraView();
   }, []);
 
@@ -971,6 +1052,7 @@ export function App() {
       if (!engine) {
         return;
       }
+      soundEngineRef.current?.playUiClick();
       engine.selectDialogueOption(optionId);
       publishSnapshot(engine.getSnapshot());
     },
@@ -982,6 +1064,7 @@ export function App() {
     if (!engine) {
       return;
     }
+    soundEngineRef.current?.playUiClose();
     engine.closeDialogue();
     publishSnapshot(engine.getSnapshot());
   }, [publishSnapshot]);
@@ -991,9 +1074,15 @@ export function App() {
     if (!engine || activeEventRef.current) {
       return;
     }
-    engine.toggleCar();
-    publishSnapshot(engine.getSnapshot());
-    persistEngine();
+    const prevInCar = engine.getSnapshot().car.inCar;
+    if (engine.toggleCar()) {
+      const next = engine.getSnapshot();
+      if (next.car.inCar !== prevInCar) {
+        soundEngineRef.current?.playCarDoor(next.car.inCar);
+      }
+      publishSnapshot(next);
+      persistEngine();
+    }
   }, [persistEngine, publishSnapshot]);
 
   const handleToggleCarSeatbelt = useCallback(() => {
@@ -1002,7 +1091,9 @@ export function App() {
       return;
     }
     if (engine.toggleCarSeatbelt()) {
-      publishSnapshot(engine.getSnapshot());
+      const next = engine.getSnapshot();
+      soundEngineRef.current?.playSeatbeltClick(next.car.seatbeltFastened);
+      publishSnapshot(next);
       persistEngine();
     }
   }, [persistEngine, publishSnapshot]);
@@ -1013,8 +1104,21 @@ export function App() {
       if (!engine) {
         return;
       }
+      const before = engine.getSnapshot();
+      const option = before.nearbyInteractions.find((opt) => opt.id === interactionId);
       if (engine.executeWorldInteraction(interactionId)) {
-        publishSnapshot(engine.getSnapshot());
+        const after = engine.getSnapshot();
+        if (option && soundEngineRef.current) {
+          playWorldInteractionSound(soundEngineRef.current, option.kind, {
+            prevMoney: before.player.needs.money,
+            nextMoney: after.player.needs.money,
+            equippedWeaponId: after.player.equippedWeaponId,
+            enteringCar: after.car.inCar,
+          });
+        } else {
+          soundEngineRef.current?.playUiClick();
+        }
+        publishSnapshot(after);
         persistEngine();
       }
     },
@@ -1028,6 +1132,7 @@ export function App() {
         return;
       }
       if (engine.takeFromCarTrunk(itemId)) {
+        soundEngineRef.current?.playUiConfirm();
         publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
@@ -1042,6 +1147,7 @@ export function App() {
         return;
       }
       if (engine.storeInCarTrunk(itemId)) {
+        soundEngineRef.current?.playUiConfirm();
         publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
@@ -1054,6 +1160,7 @@ export function App() {
     if (!engine) {
       return;
     }
+    soundEngineRef.current?.playUiClose();
     engine.closeNotice();
     publishSnapshot(engine.getSnapshot());
   }, [publishSnapshot]);
@@ -1067,6 +1174,7 @@ export function App() {
     if (!engine) {
       return;
     }
+    soundEngineRef.current?.playSwitchClick();
     engine.toggleCarHeadlights();
     publishSnapshot(engine.getSnapshot());
     persistEngine();
@@ -1097,21 +1205,21 @@ export function App() {
 
   const handleOpenWorldMap = useCallback(() => {
     if (!activeEventRef.current) {
-      soundEngineRef.current?.playUiOpen();
+      soundEngineRef.current?.playPageTurn();
       setWorldMapOpen(true);
     }
   }, []);
 
   const handleOpenRelationships = useCallback(() => {
     if (!activeEventRef.current) {
-      soundEngineRef.current?.playUiOpen();
+      soundEngineRef.current?.playPageTurn();
       setRelationshipsOpen(true);
     }
   }, []);
 
   const handleOpenMilestones = useCallback(() => {
     if (!activeEventRef.current) {
-      soundEngineRef.current?.playUiOpen();
+      soundEngineRef.current?.playPageTurn();
       setMilestoneToast(null);
       setMilestonesOpen(true);
     }
@@ -1191,7 +1299,13 @@ export function App() {
       const result = engine.fastForwardActiveAction();
       const updated = engine.getSnapshot();
       publishSnapshot(updated);
-      void storage.saveCurrentLife(engine.serialize());
+      if (updated.status === 'alive') {
+        void storage.saveCurrentLife(engine.serialize());
+      } else {
+        hasPersistedSaveRef.current = false;
+        setHasPersistedSave(false);
+        void storage.clearCurrentLife();
+      }
 
       if (
         updated.status === 'dead' &&
@@ -1237,11 +1351,13 @@ export function App() {
   ]);
 
   const handleChangeTouchControlsMode = useCallback((mode: TouchControlsMode) => {
+    soundEngineRef.current?.playUiClick();
     setTouchControlsMode(mode);
     saveTouchControlsMode(mode);
   }, []);
 
   const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
+    soundEngineRef.current?.playUiConfirm();
     setGraphicsQuality(quality);
     saveGraphicsQuality(quality);
     rendererRef.current?.setGraphicsQuality(quality);
@@ -1258,7 +1374,7 @@ export function App() {
       const engine = engineRef.current;
       if (!engine) return;
       if (engine.acceptDeliveryContract(contractId)) {
-        soundEngineRef.current?.playUiClick();
+        soundEngineRef.current?.playUiConfirm();
         publishSnapshot(engine.getSnapshot());
       }
     },
@@ -1269,6 +1385,7 @@ export function App() {
     const engine = engineRef.current;
     if (!engine) return;
     if (engine.cancelDeliveryContract()) {
+      soundEngineRef.current?.playUiClose();
       publishSnapshot(engine.getSnapshot());
     }
   }, [publishSnapshot]);
@@ -1310,7 +1427,7 @@ export function App() {
     const engine = engineRef.current;
     if (!engine) return;
     if (engine.payTrafficFines()) {
-      soundEngineRef.current?.playUiClick();
+      soundEngineRef.current?.playPurchase();
       publishSnapshot(engine.getSnapshot());
     }
   }, [publishSnapshot]);
@@ -1358,46 +1475,55 @@ export function App() {
       }
       if (confirmNewLifeOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setConfirmNewLifeOpen(false);
         return;
       }
       if (worldMapOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setWorldMapOpen(false);
         return;
       }
       if (changelogOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setChangelogOpen(false);
         return;
       }
       if (memorialOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setMemorialOpen(false);
         return;
       }
       if (milestonesOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setMilestonesOpen(false);
         return;
       }
       if (relationshipsOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setRelationshipsOpen(false);
         return;
       }
       if (careerHubOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setCareerHubOpen(false);
         return;
       }
       if (inventoryOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setInventoryOpen(false);
         return;
       }
       if (settingsOpen) {
         e.preventDefault();
+        soundEngineRef.current?.playUiClose();
         setSettingsOpen(false);
         return;
       }
@@ -1452,6 +1578,8 @@ export function App() {
     setCareerHubOpen((prev) => {
       if (!prev) {
         soundEngineRef.current?.playUiOpen();
+      } else {
+        soundEngineRef.current?.playUiClose();
       }
       return !prev;
     });
@@ -1546,7 +1674,7 @@ export function App() {
           onContinue={handleContinueFromMenu}
           onStartNewLifeWithSeed={(seed) => startNewLife(seed)}
           onOpenMemorial={() => {
-            soundEngineRef.current?.playUiOpen();
+            soundEngineRef.current?.playPageTurn();
             setMemorialOpen(true);
           }}
           onOpenSettings={() => {
@@ -1554,7 +1682,7 @@ export function App() {
             setSettingsOpen(true);
           }}
           onOpenChangelog={() => {
-            soundEngineRef.current?.playUiOpen();
+            soundEngineRef.current?.playPageTurn();
             setChangelogOpen(true);
           }}
         />
@@ -1604,7 +1732,10 @@ export function App() {
           <CareerHubModal
             snapshot={snapshot}
             initialTab={careerHubTab}
-            onClose={() => setCareerHubOpen(false)}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setCareerHubOpen(false);
+            }}
             onAcceptDelivery={handleAcceptDelivery}
             onCancelDelivery={handleCancelDelivery}
             onBuyVehicleTier={handleBuyVehicleTier}
@@ -1655,13 +1786,25 @@ export function App() {
             onOpenWorldMap={handleOpenWorldMap}
             onOpenRelationships={handleOpenRelationships}
             onOpenMilestones={handleOpenMilestones}
-            onOpenMemorial={() => setMemorialOpen(true)}
-            onOpenChangelog={() => setChangelogOpen(true)}
+            onOpenMemorial={() => {
+              soundEngineRef.current?.playPageTurn();
+              setMemorialOpen(true);
+            }}
+            onOpenChangelog={() => {
+              soundEngineRef.current?.playPageTurn();
+              setChangelogOpen(true);
+            }}
             onReturnToMenu={!menuOpen ? handleReturnToMenu : undefined}
-            onRequestNewLife={() => setConfirmNewLifeOpen(true)}
+            onRequestNewLife={() => {
+              soundEngineRef.current?.playUiOpen();
+              setConfirmNewLifeOpen(true);
+            }}
             onForceUpdate={handleForceUpdate}
             onInstallPwa={() => void promptInstall()}
-            onClose={() => setSettingsOpen(false)}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setSettingsOpen(false);
+            }}
           />
         )}
       </Suspense>
@@ -1721,7 +1864,9 @@ export function App() {
             onClick={() => {
               const engine = engineRef.current;
               if (!engine) return;
-              engine.attackNearestNpc();
+              if (engine.attackNearestNpc()) {
+                soundEngineRef.current?.playMeleeSwing(snapshot.player.equippedWeaponId);
+              }
               setSnapshot(engine.getSnapshot());
             }}
           >
@@ -1734,7 +1879,10 @@ export function App() {
           inventory={snapshot.inventory}
           equippedWeaponId={snapshot.player.equippedWeaponId}
           onConsume={handleConsumeItem}
-          onClose={() => setInventoryOpen(false)}
+          onClose={() => {
+            soundEngineRef.current?.playUiClose();
+            setInventoryOpen(false);
+          }}
         />
       )}
 
@@ -1742,7 +1890,10 @@ export function App() {
         {relationshipsOpen && snapshot && (
           <RelationshipsModal
             relationships={snapshot.relationships}
-            onClose={() => setRelationshipsOpen(false)}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setRelationshipsOpen(false);
+            }}
           />
         )}
       </Suspense>
@@ -1751,7 +1902,10 @@ export function App() {
         {milestonesOpen && snapshot && (
           <MilestonesModal
             milestones={snapshot.milestones}
-            onClose={() => setMilestonesOpen(false)}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setMilestonesOpen(false);
+            }}
           />
         )}
       </Suspense>
@@ -1779,17 +1933,36 @@ export function App() {
 
       <Suspense fallback={null}>
         {memorialOpen && (
-          <MemorialModal entries={memorial} onClose={() => setMemorialOpen(false)} />
+          <MemorialModal
+            entries={memorial}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setMemorialOpen(false);
+            }}
+          />
         )}
       </Suspense>
 
       <Suspense fallback={null}>
-        {changelogOpen && <ChangelogModal onClose={() => setChangelogOpen(false)} />}
+        {changelogOpen && (
+          <ChangelogModal
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setChangelogOpen(false);
+            }}
+          />
+        )}
       </Suspense>
 
       <Suspense fallback={null}>
         {worldMapOpen && snapshot && (
-          <WorldMapModal snapshot={snapshot} onClose={() => setWorldMapOpen(false)} />
+          <WorldMapModal
+            snapshot={snapshot}
+            onClose={() => {
+              soundEngineRef.current?.playUiClose();
+              setWorldMapOpen(false);
+            }}
+          />
         )}
       </Suspense>
 
@@ -1799,7 +1972,10 @@ export function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Confirmar Nova Vida"
-          onClick={() => setConfirmNewLifeOpen(false)}
+          onClick={() => {
+            soundEngineRef.current?.playUiClose();
+            setConfirmNewLifeOpen(false);
+          }}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h2>Iniciar Nova Vida?</h2>
@@ -1810,7 +1986,10 @@ export function App() {
               <button
                 type="button"
                 className="secondary-btn"
-                onClick={() => setConfirmNewLifeOpen(false)}
+                onClick={() => {
+                  soundEngineRef.current?.playUiClose();
+                  setConfirmNewLifeOpen(false);
+                }}
               >
                 Cancelar
               </button>

@@ -34,12 +34,28 @@ const ALL_INTERACTION_KINDS: ReadonlyArray<WorldInteractionKind> = [
   'pay_fines',
 ];
 
-describe('Epoch 5B editorial UI, SVG icons & changelog', () => {
-  it('bumps APP_VERSION to 3.9.0 with matching top ChangelogEntry', () => {
-    expect(APP_VERSION).toBe('3.9.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.9.0');
+describe('Epoch 5B–7B editorial UI, SVG icons & changelog', () => {
+  it('bumps APP_VERSION to 3.10.0 with matching top ChangelogEntry', () => {
+    expect(APP_VERSION).toBe('3.10.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.10.0');
     expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
     expect(CHANGELOG_ENTRIES[0]?.highlights.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('contains zero raw OS emoji glyphs across the entire changelog history', () => {
+    const emojiRe = /\p{Extended_Pictographic}|[\u2600-\u27BF]|\uFE0F|\u200D/u;
+    const offenders: string[] = [];
+    for (const entry of CHANGELOG_ENTRIES) {
+      if (emojiRe.test(entry.title)) {
+        offenders.push(`v${entry.version} title: ${entry.title}`);
+      }
+      for (const h of entry.highlights) {
+        if (emojiRe.test(h)) {
+          offenders.push(`v${entry.version}: ${h}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 
   it('exports crisp inline SVG icon components and domain icon mappers', () => {
