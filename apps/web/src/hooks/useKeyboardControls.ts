@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { GameEngine } from '@precious/core';
 import type { ThreeWorldRenderer } from '../engine3d/ThreeWorldRenderer';
-import { screenVectorToTileDirection } from '../engine/isoMath';
+import { screenVectorToTileDirection } from '../engine3d/worldCoords';
 
 export interface UseKeyboardControlsOptions {
   engineRef: React.MutableRefObject<GameEngine | null>;

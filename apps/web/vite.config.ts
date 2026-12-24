@@ -57,7 +57,7 @@ export default defineConfig({
     }),
   ],
   build: {
-    // Three.js and PixiJS are isolated in long-term cached vendor chunks.
+    // Three.js is isolated in a long-term cached vendor chunk.
     chunkSizeWarningLimit: 750,
     rollupOptions: {
       output: {
@@ -74,9 +74,6 @@ export default defineConfig({
           }
           if (id.includes('node_modules/three')) {
             return 'vendor-three';
-          }
-          if (id.includes('node_modules/pixi.js') || id.includes('node_modules/@pixi')) {
-            return 'vendor-pixi';
           }
           return undefined;
         },

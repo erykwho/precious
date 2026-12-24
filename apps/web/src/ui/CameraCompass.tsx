@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
-  DEFAULT_PITCH,
-  DEFAULT_YAW,
-  MAX_PITCH,
+  ISO_DEFAULT_PITCH as DEFAULT_PITCH,
+  ISO_DEFAULT_YAW as DEFAULT_YAW,
+  ISO_MAX_PITCH as MAX_PITCH,
   normalizeYaw,
   shortestAngleDelta,
-} from '../engine/isoMath';
+} from '../engine3d/worldCoords';
 
 export interface CameraCompassProps {
   yaw: number;
@@ -389,7 +389,7 @@ export function CameraCompass({
               type="button"
               className={`orbit-preset-btn ${isTopDown ? 'active' : ''}`}
               onClick={() => onSetAngles(normYaw, MAX_PITCH)}
-              aria-label="Visão de topo (90 graus)"
+              aria-label="Visão de topo (80 graus)"
             >
               Topo
             </button>

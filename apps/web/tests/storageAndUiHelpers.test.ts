@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GameEngine, LifeSummary, NpcRelationshipMemory, SAVE_SCHEMA_VERSION } from '@precious/core';
+import {
+  GameEngine,
+  LifeSummary,
+  NpcRelationshipMemory,
+  SAVE_SCHEMA_VERSION,
+  WORLD_SIZE_TILES,
+  getFixedWorld,
+} from '@precious/core';
 import {
   CURRENT_LIFE_KEY,
   LocalStorageAdapter,
@@ -17,8 +24,14 @@ import {
   saveOnboardingDismissed,
   saveUiPref,
 } from '../src/storage/uiPrefsStorage';
+import { BUILDING_MAP_COLORS } from '../src/ui/buildingMapColors';
 import { formatCompactMoney } from '../src/ui/Hud';
 import { filterRelationships } from '../src/ui/RelationshipsModal';
+import {
+  WORLD_MAP_CANVAS_PX,
+  computeWorldMapScale,
+  tileToWorldMapPx,
+} from '../src/ui/WorldMapModal';
 
 function createMemoryStorage(options?: { throwOnSet?: boolean; throwOnGet?: boolean }): StorageLike {
   const map = new Map<string, string>();
@@ -388,5 +401,24 @@ describe('filterRelationships', () => {
     expect(filterRelationships(sample, 'medica', 'acquaintances').map((r) => r.personaId)).toEqual([
       'p3',
     ]);
+  });
+});
+
+describe('WorldMapModal scaling & BUILDING_MAP_COLORS', () => {
+  it('scales WorldMapModal coordinates into fixed 384px canvas for any world size', () => {
+    expect(WORLD_MAP_CANVAS_PX).toBe(384);
+    const scale288 = computeWorldMapScale(WORLD_SIZE_TILES);
+    expect(scale288).toBeCloseTo(384 / WORLD_SIZE_TILES, 6);
+    expect(tileToWorldMapPx(0, 288)).toBeCloseTo(0.5 * (384 / 288), 5);
+    expect(tileToWorldMapPx(287, 288)).toBeLessThan(384);
+    expect(tileToWorldMapPx(287, 288)).toBeGreaterThan(380);
+  });
+
+  it('provides a valid hex map color for every building kind in the fixed world', () => {
+    const kinds = new Set(getFixedWorld().buildings.map((b) => b.kind));
+    expect(kinds.size).toBeGreaterThan(0);
+    for (const kind of kinds) {
+      expect(BUILDING_MAP_COLORS[kind]).toMatch(/^#[0-9a-f]{6}$/i);
+    }
   });
 });

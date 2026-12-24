@@ -1,13 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
   CameraController,
+  ISO_DEFAULT_PITCH as CTRL_DEFAULT_PITCH,
+  ISO_DEFAULT_YAW as CTRL_DEFAULT_YAW,
+  ISO_MAX_PITCH as CTRL_MAX_PITCH,
+  ISO_MIN_PITCH as CTRL_MIN_PITCH,
   cameraForwardRightToTileVector,
   clampCameraDistanceAgainstWalls,
   cycleCameraMode,
   resolveEffectiveCameraMode,
   setCameraMode,
 } from '../src/engine3d/cameraController';
-import { tileToWorld3D, world3DToTile } from '../src/engine3d/worldCoords';
+import {
+  ISO_DEFAULT_PITCH,
+  ISO_DEFAULT_YAW,
+  ISO_MAX_PITCH,
+  ISO_MIN_PITCH,
+  normalizeYaw,
+  projectDeltaToMinimap,
+  screenVectorToTileDirection,
+  shortestAngleDelta,
+  tileToWorld3D,
+  world3DToTile,
+} from '../src/engine3d/worldCoords';
 import type { CameraPreferences } from '../src/engine3d/types';
 
 describe('engine3d — cameraController & strict in-car lock', () => {
@@ -103,5 +118,63 @@ describe('engine3d — cameraController & strict in-car lock', () => {
     const r90 = cameraForwardRightToTileVector(0, 1, Math.PI / 2);
     expect(r90.dx).toBeCloseTo(-1);
     expect(r90.dy).toBeCloseTo(0);
+  });
+
+  it('unifies isometric angle constants between worldCoords and CameraController', () => {
+    expect(ISO_DEFAULT_YAW).toBeCloseTo(Math.PI / 4, 8);
+    expect(ISO_DEFAULT_PITCH).toBeCloseTo((35 * Math.PI) / 180, 8);
+    expect(ISO_MIN_PITCH).toBeCloseTo((20 * Math.PI) / 180, 8);
+    expect(ISO_MAX_PITCH).toBeCloseTo((80 * Math.PI) / 180, 8);
+
+    expect(CTRL_DEFAULT_YAW).toBe(ISO_DEFAULT_YAW);
+    expect(CTRL_DEFAULT_PITCH).toBe(ISO_DEFAULT_PITCH);
+    expect(CTRL_MIN_PITCH).toBe(ISO_MIN_PITCH);
+    expect(CTRL_MAX_PITCH).toBe(ISO_MAX_PITCH);
+
+    const ctrl = new CameraController();
+    const angles = ctrl.getIsoAngles();
+    expect(angles.yaw).toBe(ISO_DEFAULT_YAW);
+    expect(angles.pitch).toBe(ISO_DEFAULT_PITCH);
+
+    // Topo preset (ISO_MAX_PITCH) is preserved without clamping
+    ctrl.setIsoAngles(ISO_DEFAULT_YAW, ISO_MAX_PITCH);
+    expect(ctrl.getIsoAngles().pitch).toBeCloseTo(ISO_MAX_PITCH, 8);
+  });
+
+  it('normalizes yaw, computes shortest angle delta, and sanitizes non-finite inputs', () => {
+    expect(normalizeYaw(0)).toBe(0);
+    expect(normalizeYaw(-Math.PI / 2)).toBeCloseTo((3 * Math.PI) / 2, 8);
+    expect(normalizeYaw(Math.PI * 2)).toBeCloseTo(0, 8);
+    expect(normalizeYaw(Number.NaN)).toBe(ISO_DEFAULT_YAW);
+    expect(normalizeYaw(Number.POSITIVE_INFINITY)).toBe(ISO_DEFAULT_YAW);
+
+    expect(shortestAngleDelta(0, Math.PI / 2)).toBeCloseTo(Math.PI / 2, 8);
+    expect(shortestAngleDelta(0.1, Math.PI * 2 - 0.1)).toBeCloseTo(-0.2, 8);
+    expect(shortestAngleDelta(Number.NaN, 0)).toBe(0);
+    expect(shortestAngleDelta(0, Number.NEGATIVE_INFINITY)).toBe(0);
+  });
+
+  it('projects minimap deltas and fallback screen vectors consistently at ISO_DEFAULT_YAW', () => {
+    const north = projectDeltaToMinimap(0, -1, ISO_DEFAULT_YAW);
+    expect(north.x).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(north.y).toBeCloseTo(-Math.SQRT1_2, 6);
+
+    const east = projectDeltaToMinimap(1, 0, ISO_DEFAULT_YAW);
+    expect(east.x).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(east.y).toBeCloseTo(Math.SQRT1_2, 6);
+
+    const fallbackUp = screenVectorToTileDirection(0, -1);
+    const ctrlHeading = new CameraController().getMovementHeading(false);
+    const cameraUp = cameraForwardRightToTileVector(1, 0, ctrlHeading);
+    expect(fallbackUp.dx).toBeCloseTo(cameraUp.dx, 6);
+    expect(fallbackUp.dy).toBeCloseTo(cameraUp.dy, 6);
+
+    const fallbackRight = screenVectorToTileDirection(1, 0);
+    const cameraRight = cameraForwardRightToTileVector(0, 1, ctrlHeading);
+    expect(fallbackRight.dx).toBeCloseTo(cameraRight.dx, 6);
+    expect(fallbackRight.dy).toBeCloseTo(cameraRight.dy, 6);
+
+    expect(screenVectorToTileDirection(0, 0)).toEqual({ dx: 0, dy: 0 });
+    expect(screenVectorToTileDirection(Number.NaN, 1)).toEqual({ dx: 0, dy: 0 });
   });
 });

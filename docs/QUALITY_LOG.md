@@ -36,7 +36,8 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | Época | Build / Ref | 1. Pers. | 2. Mundo | 3. Luz/Clima | 4. Câmeras | 5. Física | 6. Gameplay | 7. UI/UX | 8. Áudio | 9. Perf. | 10. Arq. | Média | Veredito |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
 | **Época 1 — Baseline** | `main` @ `9c347ae` (`v3.0.0`) | 1.8 | 2.5 | 2.8 | 3.0 | 4.2 | 5.5 | 3.8 | 3.0 | 4.5 | 5.5 | **3.7** | **VETO** |
-| **Época 1 — Pós-Correção** | *Aguardando validação* | — | — | — | — | — | — | — | — | — | — | — | *Pendente* |
+| **Época 1 — Pós-Correção** | `main` @ `31470f0` (PR #86, #87) | 5.6 | 2.5 | 3.1 | 3.1 | 4.2 | 5.9 | 3.9 | 3.0 | 5.0 | 5.9 | **4.2** | **EPOCH_1_PASS** *(VETO geral)* |
+| **Época 2 — Em andamento** | PR 2A+ (`main` pós-`31470f0`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
 
 ---
 
@@ -129,8 +130,73 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 ---
 
-## 4. Época 1 — Pós-Correção
+## 4. Época 1 — Pós-Correção (`main` @ `31470f0`, PR #86 + PR #87)
 
-*Seção reservada para registro da reavaliação adversarial em Desktop (`1280×720`) e Mobile (`390×844`) após os PRs da Época 1.*
+- **Veredito da Época 1:** **`EPOCH_1_PASS`** *(salto visual inegável nos personagens humanos, retratos sincronizados, guarda-chuvas verticais, `0` warnings no console e ferramentas Dev de QA operacionais — liberado para avançar para a **Época 2**).*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média: **`4.2 / 10.0`**, **`+0.56`** sobre o baseline `3.7 / 10.0` — ainda distante do gate `>= 9.0 / 10.0`.)*
+- **Data da auditoria:** `2026-12-24`
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch1_after/` (**55 PNGs** inspecionados + JSONs `metrics_chars.json`, `metrics_world_car.json`, `metrics_seeds.json`, `metrics_final_gaps.json`, `metrics_mobile_car.json`).
+- **PRs entregues na Época 1:**
+  - **PR #86 (`55a3830`, `chore/epoch1-quality-log-and-qa-tools`):** criação deste `QUALITY_LOG.md`, migração de `THREE.PCFSoftShadowMap` para `THREE.PCFShadowMap` e controles determinísticos de QA no Modo Dev (`devSetTimeOfDay`, `devAdvanceHour`, `devSetWeather`, `devTeleport`).
+  - **PR #87 (`31470f0`, `feat(3d): overhaul human characters, upright umbrella, portrait sync & 1P hands`):** reformulação anatômica 3D `1:7.25`, sincronização retrato ↔ avatar, guarda-chuvas verticais com cabo em J e mãos 1P esculpidas com `clearDepth()`.
 
-- **PR 1A (`chore/epoch1-quality-log-and-qa-tools`):** criação deste `QUALITY_LOG.md`, migração de `THREE.PCFSoftShadowMap` para `THREE.PCFShadowMap` com ajuste inicial de `bias`/`normalBias`/`radius`, e adição de controles determinísticos de QA no Modo Dev (`devSetTimeOfDay`, `devAdvanceHour`, `devSetWeather`, `devTeleport`).
+### 4.1 Resposta Obrigatória — Página da Steam
+
+> *"Se isso estivesse na página da Steam hoje, pareceria um jogo indie comercial ou um projeto amador?"*
+>
+> **Ainda pareceria claramente um projeto amador em estágio pré-alpha / protótipo acadêmico — não pronto para venda na Steam.**
+>
+> Os **personagens** deram um salto enorme e deixaram de ser bonecos de blocos: agora possuem proporção humana estilizada (`1:7.25`), sincronizam 100% com o retrato em todas as seeds testadas, seguram guarda-chuvas na vertical com brilho úmido, exibem mãos esculpidas com relógio em 1ª pessoa no desktop e rodam com `0` erros e `0` warnings. Porém o mundo ao redor ainda denuncia protótipo: carro tijolo azul sem dano externo, cockpit com barra preta flutuante (e ~65% obstruído no mobile), rodovia zigue-zague em *Serra Verde*, parede frontal ausente em *Porto Sol*, tráfego colidindo com o carro estacionado, chuva noturna sem cones de farol nem poças refletivas, câmera 3P atravessando paredes e sobreposições de UI (`Multas $30` × `1 ferimento`, `CameraCompass` × `Iso`, `Iso` acima do Onboarding, `Trancar Porta` cortado no mobile).
+
+### 4.2 Tabela Comparativa Antes vs Depois (10 Dimensões — 0.0 a 10.0)
+
+| # | Dimensão | Antes (`9c347ae`) | Depois (`31470f0`) | Delta | Evidência / Justificativa |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 1.8 | **5.6** | **+3.8** | **Salto principal:** humanos `1:7.25`, sync 100% retrato ↔ avatar em 5 seeds + mobile, guarda-chuvas verticais com cabo em J, mãos 1P esculpidas com relógio (`e1a_d02c`, `e1a_d04b`, `e1a_d08_s9`, `e1a_m04`). Pendências: ombros "ombreira", tocos sem braços no busto do motorista (`e1a_m07b_real_car_cockpit`), pele brilhosa na tempestade e mãos 1P cortadas fora do FOV no mobile (`e1a_m05`). |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 2.5 | **2.5** | **0.0** | Fora do escopo da Época 1. Novos teleportes expuseram defeitos graves: escada zigue-zague em *Serra Verde* (`e1a_d06e`), parede frontal ausente/telhado flutuante em *Porto Sol* (`e1a_d06d`), carro tijolo azul, árvores pirulito, fogão cubo preto, ATM caixa preta, toldo flutuante e teto de telhas invertidas. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 2.8 | **3.1** | **+0.3** | Warning `PCFSoftShadowMap` **100% eliminado** (`0` warnings!). Ainda há manchas serrilhadas de shadow-acne sob beirais, e faltam bloom, IBL, sky dome/nuvens/estrelas, cones volumétricos de farol às `23:15` e poças refletivas. |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 3.0 | **3.1** | **+0.1** | Bloqueio estrito da isométrica no carro **`PASS`** (Desktop/Mobile/Reload) e `clearDepth()` evita clipping das mãos 1P no desktop. Falhas graves persistem: câmera 3P atravessa paredes, câmera do menu presa dentro da casa, barra preta flutuante no cockpit, `P` vs `N`, cockpit mobile ~65% obstruído, mãos 1P fora do FOV mobile e `↺` falsa na Iso `35°`. |
+| 5 | **Física, Direção e Colisão de Veículos** | 4.2 | **4.2** | **0.0** | Batida aciona trauma (`-24 saúde`), trinca no para-brisa, `HP 79%` e multa `$30`. Sem dano externo visível na lataria; caminhão continua atingindo o carro estacionado no spawn, há clipping lateral entre veículos e filas bumper-to-bumper. |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 5.5 | **5.9** | **+0.4** | Ferramentas Dev QA (`06:00`/`12:00`/`17:30`/`23:15`, `+1h` virando Dia 2, 4 climas e 6 teleportes seguros) funcionando ao vivo e marco `"Viajante do Vale"` acionado (`e1a_d06e`). Restam `"Acender Luz (Sala)"` com luz acesa, teleporte `Porto Sol` atrás do ponto de ônibus e `Meu Carro` atrás do porta-malas. |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 3.8 | **3.9** | **+0.1** | Badges precisos de barba/bigode (`"Barba"`, `"Bigode"`, `"Barba por fazer"`) e controles Dev QA `36/36 >= 44px`. Overlaps severos permanecem: **`Multas $30` sobre `1 ferimento` (`e1a_d07c`–`f`)**, `CameraCompass` × `Iso`, `Iso` acima do Onboarding, `Trancar Porta` cortado no mobile (`right: 394 > 390`), `Auto`/`Sempre`/`Oculto` com `28px` (`< 44px`) e dica falsa `"2 dedos: girar e inclinar"`. |
+| 8 | **Áudio e Game Feel** | 3.0 | **3.0** | **0.0** | Sem alterações (ressalva: `--mute-audio` em headless Chromium). |
+| 9 | **Performance e Estabilidade** | 4.5 | **5.0** | **+0.5** | **`0` erros de console, `0` warnings, `0` pageerrors e `0` falhas de rede** nas 5 execuções (`contextLost: false`, save/reload OK). FPS em software SwiftShader caiu ligeiramente no desktop pela geometria humana mais rica; 60 FPS em GPU real segue sem comprovação. |
+| 10 | **Saúde Arquitetural e Cobertura** | 5.5 | **5.9** | **+0.4** | Modularização limpa do PR #87 (`characterTextures.ts`, `characterGeometry.ts`, `characterAssets.ts`, `characterBuilder3d.ts`), zero edições em `packages/core`, `QUALITY_LOG.md` criado e CI verde. Dívida aberta: código legado 2D PixiJS (~22,8k LOC) e divergência `30°` vs `35°` *(ambos atacados no PR 2A da Época 2)*. |
+
+**Média aritmética:** `42.2 / 10 = 4.22` → **`4.2 / 10.0`** *(Baseline: `36.6 / 10 = 3.66` → `3.7 / 10.0`; **Delta: `+0.56`**).*
+
+### 4.3 Checklist de Verificações Aprovadas (PASS)
+
+- **Sincronização Retrato ↔ Avatar 3D (P0):** **PASS** em 5 seeds desktop (`qa-seed-7`, `qa-seed-9`, `qa-seed-13`, `qa-seed-19`, `qa-seed-22`) + mobile (`qa-seed-9`), com labels exatos (`"Barba"`, `"Bigode"` + `"Óculos"`, `"Barba por fazer"`).
+- **Guarda-chuvas Verticais na Chuva/Tempestade (P0):** **PASS** — jogador e NPCs seguram guarda-chuvas acima da cabeça com cabo em J na mão direita, varetas e brilho úmido.
+- **Mãos 1P com `clearDepth()` (P0):** **PASS (com dívida de enquadramento)** — zero clipping contra portas/carros/paredes no desktop, dedos esculpidos, punho branco e relógio analógico (pendente: mangas cortadas no desktop e mãos fora do FOV no mobile `390×844`).
+- **Console / Warnings / Rede:** **PASS** — `0` `pageerrors`, `0` `console.error`, `0` `console.warning` (`PCFSoftShadowMap` eliminado), `0` `failed_requests` nas 5 execuções.
+- **Controles Dev QA (PR #86):** **PASS** — `36/36` botões `>= 44×44px` no Desktop e no Mobile; tempo, clima e 6 teleportes verificados ao vivo.
+- **Bloqueio Estrito da Isométrica no Carro:** **PASS** — Desktop (`compass_in_car: 0`, `V`/`C`/botão alternando apenas `3ª P. ↔ Cockpit`, `iso_ever: false`), Mobile (`compass_in_car: 0`, `iso_ever: false`) e Reload dentro do carro (`3ª P.`).
+
+### 4.4 Medições de Frame Time (SwiftShader Vulkan CPU)
+
+> **Ressalva:** medições em Chromium headless com rasterização em software **SwiftShader Vulkan CPU** (sem GPU dedicada). 60 FPS em hardware GPU real permanece pendente.
+
+| Cenário | Viewport | Antes Avg | Depois Avg | Delta Máx | FPS Est. (SwiftShader) |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| A pé — Isométrica (padrão) | `1280×720` (`dpr=1`) | `341.65 ms` | **`411.95 ms`** | `883.3 ms` | **`2.43 FPS`** (`-0.50`) |
+| A pé — 3ª Pessoa | `1280×720` (`dpr=1`) | `566.65 ms` | **`658.25 ms`** | `1399.9 ms` | **`1.52 FPS`** (`-0.24`) |
+| A pé — Isométrica (padrão) | `390×844` (`dpr=2`) | `288.80 ms` | **`291.50 ms`** | `633.4 ms` | **`3.43 FPS`** (`-0.03`) |
+
+### 4.5 Top 7 Defeitos Remanescentes Priorizados (de `qa_epoch1_after/report.md`)
+
+1. **[CRÍTICO / P0] Cockpit 3D quebrado (barra preta flutuando no para-brisa, `P` vs `N`, retrovisor plano) & injogável no mobile (~65% obstruído)** (`e1a_d07b`, `e1a_d07d`, `e1a_d07f`, `e1a_m07b_real_car_cockpit`).
+2. **[CRÍTICO / P0] Overlaps / clipping severos de UI e touch targets `< 44px`** (`Multas $30` sobre `1 ferimento` em `e1a_d07c`–`f`, `CameraCompass` × `Iso`, `Iso` acima do Onboarding, `Trancar Porta` `right: 394 > 390` no mobile, `Auto`/`Sempre`/`Oculto` com `28px`, dica falsa `"2 dedos: girar e inclinar"`).
+3. **[CRÍTICO / P0] Arquitetura, estradas e interiores de protótipo** (rodovia em escada zigue-zague em *Serra Verde*, parede frontal ausente/telhado flutuante em *Porto Sol*, carro tijolo azul sem dano externo, fogão cubo com 4 discos, ATM caixa preta, toldo flutuante, árvores pirulito e teto de telhas invertidas).
+4. **[MAJOR / P1] Câmera 3P atravessa paredes (e câmera do menu presa dentro da casa) + mãos 1P cortadas no mobile / mangas cortadas no desktop** (`e1a_d02e`, `e1a_d06b`, `e1a_d08_s19_long_sq_preview`, `e1a_m05_foot_1p`, `e1a_d08_s9_1p_down`).
+5. **[MAJOR / P1] Zero atmosfera / PBR noturno-chuvoso / pós-processamento + shadow-acne residual sob beirais** (sem bloom, IBL, sky dome/nuvens/estrelas, cones volumétricos de farol às `23:15`, poças refletivas nem gotas realistas no para-brisa).
+6. **[MAJOR / P1] Tráfego colide com carro estacionado no spawn / clipping entre veículos / filas bumper-to-bumper** (`e1a_m03b`, `e1a_m07b`, `e1a_d04a`, `e1a_d04d`, `e1a_d07c`, `e1a_d07e`, `e1a_d07f`).
+7. **[MINOR / P2] Polimento anatômico residual e inconsistências menores de teleporte/contexto/bússola** (ombros "ombreira"/tocos sem braços no busto do motorista, pele brilhosa na tempestade, esclera muito branca; `"Acender Luz (Sala)"` com luz acesa, teleporte `Porto Sol` atrás do ponto de ônibus, `Meu Carro` atrás do porta-malas e `↺` falsa na Iso `35°` — *bússola `35°`/`80°` unificada no PR 2A*).
+
+---
+
+## 5. Época 2 — Em andamento (Mundo 3D, Materiais PBR, Arquitetura, Veículos & Remoção PixiJS legado)
+
+- **Foco principal da Época 2:** atacar os menores scores restantes (**Mundo 3D `2.5`**, **Iluminação/Atmosfera `3.1`**, **Câmeras/Cockpit `3.1`**, **UI/UX `3.9`**, **Física/Veículos `4.2`**) e eliminar a dívida técnica legada do renderizador 2D PixiJS.
+- **PR 2A (`chore/epoch2-log-and-remove-legacy-pixi`):** registro deste fechamento da Época 1, unificação das constantes de câmera (`ISO_DEFAULT_YAW = 45°`, `ISO_DEFAULT_PITCH = 35°`, `ISO_MAX_PITCH = 80°`) em `apps/web/src/engine3d/worldCoords.ts`, extração de `BUILDING_MAP_COLORS` e remoção completa da camada legada 2D PixiJS (`apps/web/src/engine/`, `apps/web/src/assets/`, 6 testes legados, 30 PNGs `sprites-v2/`, dependência `pixi.js` e chunk `vendor-pixi`).

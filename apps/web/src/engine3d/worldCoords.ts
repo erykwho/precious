@@ -65,3 +65,82 @@ export function lerpAngleRad(from: number, to: number, alpha: number): number {
   const delta = wrapAngleRad(to - from);
   return wrapAngleRad(from + delta * alpha);
 }
+
+/**
+ * Single source of truth for default isometric camera angles and pitch limits
+ * shared between the Three.js camera controller, React state, compass, and minimap.
+ */
+export const ISO_DEFAULT_YAW = Math.PI / 4; // 45°
+export const ISO_DEFAULT_PITCH = (35 * Math.PI) / 180; // 35°
+export const ISO_MIN_PITCH = (20 * Math.PI) / 180; // 20°
+export const ISO_MAX_PITCH = (80 * Math.PI) / 180; // 80°
+
+const TWO_PI = Math.PI * 2;
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+/**
+ * Normalizes any yaw angle into [0, 2π). Non-finite inputs fall back to ISO_DEFAULT_YAW.
+ */
+export function normalizeYaw(yaw: number): number {
+  if (!Number.isFinite(yaw)) {
+    return ISO_DEFAULT_YAW;
+  }
+  const wrapped = ((yaw % TWO_PI) + TWO_PI) % TWO_PI;
+  return wrapped >= TWO_PI ? 0 : wrapped;
+}
+
+/**
+ * Shortest signed angular delta from `from` to `to` in (-π, π].
+ */
+export function shortestAngleDelta(from: number, to: number): number {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    return 0;
+  }
+  const diff = (((to - from + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI - Math.PI;
+  return diff === -Math.PI ? Math.PI : diff;
+}
+
+/**
+ * Projects a world-tile delta (dx, dy) onto the 2D minimap radar plane rotated by camera yaw.
+ */
+export function projectDeltaToMinimap(
+  dx: number,
+  dy: number,
+  yaw: number = ISO_DEFAULT_YAW,
+): Point2D {
+  const y = normalizeYaw(yaw);
+  const cosY = Math.cos(y);
+  const sinY = Math.sin(y);
+  return {
+    x: dx * cosY - dy * sinY,
+    y: dx * sinY + dy * cosY,
+  };
+}
+
+/**
+ * Fallback mapping from 2D screen input (sx = right, sy = down) to a unit core tile direction
+ * aligned with the given isometric yaw (used only before ThreeWorldRenderer mounts).
+ */
+export function screenVectorToTileDirection(
+  sx: number,
+  sy: number,
+  yaw: number = ISO_DEFAULT_YAW,
+): { dx: number; dy: number } {
+  if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
+    return { dx: 0, dy: 0 };
+  }
+  const y = normalizeYaw(yaw);
+  const cosY = Math.cos(y);
+  const sinY = Math.sin(y);
+  const rawDx = sx * cosY + sy * sinY;
+  const rawDy = -sx * sinY + sy * cosY;
+  const len = Math.hypot(rawDx, rawDy);
+  if (len < 1e-6) {
+    return { dx: 0, dy: 0 };
+  }
+  return { dx: rawDx / len, dy: rawDy / len };
+}

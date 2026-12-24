@@ -6,15 +6,15 @@ O projeto é organizado como um monorepo leve (`pnpm workspaces`) para manter a 
 
 ```text
 packages/core   <── Lógica pura do jogo (seed, chunks, A*, relógio, necessidades, permadeath)
-apps/web        <── Cliente Web Mobile-First (PixiJS v8 + React HUD + Vite + StorageAdapter local)
+apps/web        <── Cliente Web Mobile-First (Three.js / WebGL + React HUD + Vite + StorageAdapter local)
 ```
 
 ## 2. Fluxo de Dados
 
-1. **Input (Touch / Mouse)** em `apps/web` converte coordenadas de tela → coordenadas de mundo isométrico → tile `(tx, ty)`.
+1. **Input (Touch / Mouse / Teclado)** em `apps/web` converte coordenadas de tela → mundo 3D (`TILE_WORLD_SIZE = 2.0m`) → tile `(tx, ty)`.
 2. O cliente despacha intenções para `@precious/core` (ex: `setTargetTile`, `setSpeed`, `triggerPoiAction`, `startNewLife`).
 3. A cada frame (`requestAnimationFrame`), o loop do cliente chama `engine.step(dt)` com `dt` clamped.
-4. O renderizador **PixiJS** lê o estado atual (chunks ativos ao redor da câmera, posição interpolada do jogador, POIs) e atualiza o grafo de cena.
+4. O renderizador **Three.js** (`apps/web/src/engine3d/`) lê o estado atual (chunks ativos ao redor da câmera, posição interpolada do jogador, veículos, NPCs, POIs) e atualiza a cena 3D.
 5. O **HUD React** recebe snapshots leves do estado (via assinatura controlada, evitando re-renders desnecessários a 60fps).
 
 ## 3. Caminhos de Expansão Futura
