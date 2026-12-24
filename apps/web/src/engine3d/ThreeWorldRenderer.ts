@@ -29,7 +29,7 @@ import {
   updateCharacterRig3D,
 } from './characterBuilder3d';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
-import { MaterialLibrary3D, createMaterialLibrary3D } from './proceduralTextures';
+import { BuiltRoadSystem, buildRoadRibbons3D } from './roadRibbonBuilder3d';
 import {
   BuiltChunkStreetscape,
   buildChunkStreetscape3D,
@@ -47,10 +47,20 @@ import {
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
 import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
+import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMaterials';
 
 const SKID_POOL_SIZE = 120;
 const NPC_LOD1_ENTER_M = 13.0;
 const NPC_LOD2_ENTER_M = 15.0;
+
+const MATERIAL_MAP_KEYS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'aoMap',
+  'metalnessMap',
+  'emissiveMap',
+] as const;
 
 interface CachedChunk3D {
   key: string;
@@ -60,7 +70,19 @@ interface CachedChunk3D {
   parkedCars: VehicleRig3D[];
 }
 
-function disposeGroup(root: THREE.Object3D): void {
+function disposeSingleMaterial(m: THREE.Material): void {
+  if (m.userData?.shared === true) return;
+  const rec = m as unknown as Record<string, unknown>;
+  for (const key of MATERIAL_MAP_KEYS) {
+    const tex = rec[key];
+    if (tex instanceof THREE.Texture && tex.userData?.shared !== true) {
+      tex.dispose();
+    }
+  }
+  m.dispose();
+}
+
+export function disposeGroup(root: THREE.Object3D): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
       if (obj.geometry && obj.geometry.userData?.shared !== true) {
@@ -68,10 +90,10 @@ function disposeGroup(root: THREE.Object3D): void {
       }
       if (Array.isArray(obj.material)) {
         for (const m of obj.material) {
-          if (m.userData?.shared !== true) m.dispose();
+          disposeSingleMaterial(m);
         }
-      } else if (obj.material && obj.material.userData?.shared !== true) {
-        obj.material.dispose();
+      } else if (obj.material) {
+        disposeSingleMaterial(obj.material);
       }
     }
   });
@@ -107,10 +129,11 @@ export class ThreeWorldRenderer {
   private vmSunDir = new THREE.Vector3();
   private vmInvCamQuat = new THREE.Quaternion();
 
-  private matLib: MaterialLibrary3D | null = null;
+  private matLib: WorldMaterialLibrary3D | null = null;
   private charAssets: CharacterAssetLibrary3D | null = null;
   private lighting: LightingAtmosphere3D | null = null;
   private horizonGroup: THREE.Group | null = null;
+  private roadSystem: BuiltRoadSystem | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
   private chunkGroup: THREE.Group | null = null;
@@ -153,6 +176,8 @@ export class ThreeWorldRenderer {
   private openDoorsSet = new Set<string>();
   private lockedDoorsSet = new Set<string>();
   private litRoomsSet = new Set<string>();
+  private openWindowsSet = new Set<string>();
+  private closedCurtainsSet = new Set<string>();
 
   private mounted = false;
 
@@ -190,14 +215,17 @@ export class ThreeWorldRenderer {
     scene.background = new THREE.Color(0x87c2ea);
 
     const aspect = (host.clientWidth || window.innerWidth) / Math.max(1, host.clientHeight || window.innerHeight);
-    const camera = new THREE.PerspectiveCamera(34, aspect, 0.12, 420);
+    const camera = new THREE.PerspectiveCamera(34, aspect, 0.12, 1200);
     scene.add(camera);
 
-    const matLib = createMaterialLibrary3D();
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const matLib = createWorldMaterialLibrary3D(maxAniso, isMobile);
     const charAssets = createCharacterAssetLibrary3D();
     const lighting = new LightingAtmosphere3D(scene, isMobile);
     const horizon = buildHorizonValley3D(matLib);
     scene.add(horizon);
+    const roadSystem = buildRoadRibbons3D(matLib);
+    scene.add(roadSystem.group);
 
     // Dedicated viewmodel pass prevents 1P hands/weapons from clipping through closed doors/walls
     const viewmodelScene = new THREE.Scene();
@@ -253,6 +281,7 @@ export class ThreeWorldRenderer {
     this.charAssets = charAssets;
     this.lighting = lighting;
     this.horizonGroup = horizon;
+    this.roadSystem = roadSystem;
     this.chunkGroup = chunkGroup;
     this.playerCarRig = playerCarRig;
     this.carCockpitRig = carCockpitRig;
@@ -643,7 +672,11 @@ export class ThreeWorldRenderer {
       if (this.chunkCache.has(key)) continue;
 
       const group = new THREE.Group();
-      const terrain = buildChunkTerrain3D(chunk, this.matLib);
+      const terrain = buildChunkTerrain3D(
+        chunk,
+        this.matLib,
+        this.roadSystem?.roadCorridorMask,
+      );
       group.add(terrain.group);
 
       const buildings = buildChunkBuildings3D(chunk, this.matLib);
@@ -651,7 +684,7 @@ export class ThreeWorldRenderer {
         group.add(b.root);
       }
 
-      const streetscape = buildChunkStreetscape3D(chunk);
+      const streetscape = buildChunkStreetscape3D(chunk, this.matLib);
       group.add(streetscape.group);
 
       const parkedCars: VehicleRig3D[] = [];
@@ -1052,6 +1085,10 @@ export class ThreeWorldRenderer {
     for (const k of snapshot.lockedDoors) this.lockedDoorsSet.add(k);
     this.litRoomsSet.clear();
     for (const k of snapshot.litRooms) this.litRoomsSet.add(k);
+    this.openWindowsSet.clear();
+    for (const k of snapshot.openWindows) this.openWindowsSet.add(k);
+    this.closedCurtainsSet.clear();
+    for (const k of snapshot.closedCurtains) this.closedCurtainsSet.add(k);
 
     updateBuildingsState(allBuildings, {
       activeBuildingId: snapshot.player.currentBuildingId,
@@ -1059,6 +1096,8 @@ export class ThreeWorldRenderer {
       openDoors: this.openDoorsSet,
       lockedDoors: this.lockedDoorsSet,
       litRooms: this.litRoomsSet,
+      closedCurtains: this.closedCurtainsSet,
+      openWindows: this.openWindowsSet,
       lightsOnFactor,
       dt,
     });
@@ -1119,9 +1158,10 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Subtle river water UV scrolling
-    if (!paused && this.matLib.water.map) {
-      this.matLib.water.map.offset.y = (this.simTime * 0.08) % 1;
+    // GPU foliage wind sway & river water normal scrolling (strictly frozen when paused)
+    this.matLib.setWindTime(this.simTime);
+    if (!paused) {
+      this.matLib.updateWaterScroll(this.simTime);
     }
 
     // Main world pass + dedicated clearDepth() viewmodel pass for 1P hands (zero door/wall clipping!)
@@ -1212,6 +1252,11 @@ export class ThreeWorldRenderer {
       this.scene?.remove(this.horizonGroup);
       disposeGroup(this.horizonGroup);
       this.horizonGroup = null;
+    }
+    if (this.roadSystem) {
+      this.scene?.remove(this.roadSystem.group);
+      disposeGroup(this.roadSystem.group);
+      this.roadSystem = null;
     }
     if (this.skidMesh) {
       this.scene?.remove(this.skidMesh);

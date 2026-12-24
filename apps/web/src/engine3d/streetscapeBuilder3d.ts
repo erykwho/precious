@@ -9,6 +9,14 @@ import {
   getTrafficLightPhase,
 } from '@precious/core';
 import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
+import {
+  FloraInstanceTransform,
+  FloraSpecies,
+  appendInstancedFlora,
+  isFloraSpecies,
+  pickFloraColor,
+} from './treeBuilder3d';
+import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 
 function facingToYaw(facing: CardinalFacing): number {
@@ -41,27 +49,116 @@ export interface StreetLightAnchor {
 
 export interface BuiltChunkStreetscape {
   group: THREE.Group;
-  swayTrees: THREE.Object3D[];
   streetLights: StreetLightAnchor[];
   trafficLights: TrafficLightEntry[];
   waterJets: THREE.Mesh[];
   propMeshMap: Map<string, THREE.Object3D>;
 }
 
-function makeStandardMat(color: number, roughness = 0.78, metalness = 0.05): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const geoPool = new Map<string, THREE.BufferGeometry>();
+function pBox(w: number, h: number, d: number): THREE.BoxGeometry {
+  const k = `b:${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}`;
+  let g = geoPool.get(k) as THREE.BoxGeometry | undefined;
+  if (!g) {
+    g = new THREE.BoxGeometry(w, h, d);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pCyl(rt: number, rb: number, h: number, seg = 8): THREE.CylinderGeometry {
+  const k = `c:${rt.toFixed(3)}:${rb.toFixed(3)}:${h.toFixed(3)}:${seg}`;
+  let g = geoPool.get(k) as THREE.CylinderGeometry | undefined;
+  if (!g) {
+    g = new THREE.CylinderGeometry(rt, rb, h, seg);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
 }
 
-export function buildChunkStreetscape3D(chunk: Chunk): BuiltChunkStreetscape {
+function addM(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  cast = false,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+function makePropRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export function buildChunkStreetscape3D(
+  chunk: Chunk,
+  lib: WorldMaterialLibrary3D,
+): BuiltChunkStreetscape {
   const group = new THREE.Group();
-  const swayTrees: THREE.Object3D[] = [];
   const streetLights: StreetLightAnchor[] = [];
   const trafficLights: TrafficLightEntry[] = [];
   const waterJets: THREE.Mesh[] = [];
   const propMeshMap = new Map<string, THREE.Object3D>();
+  const floraBuckets = new Map<FloraSpecies, FloraInstanceTransform[]>();
+
+  const brickFenceMats: THREE.Matrix4[] = [];
+  const ironFenceMats: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
 
   for (const prop of chunk.streetProps) {
-    const built = buildPropMesh(prop, swayTrees, streetLights, trafficLights, waterJets);
+    const col = getStreetPropCollider(prop);
+    const tx = col && col.shape === 'circle' ? col.cx : prop.tx;
+    const ty = col && col.shape === 'circle' ? col.cy : prop.ty;
+    const pos = tileToWorld3D(tx, ty, prop.kind === 'pond' || prop.kind === 'fountain' || prop.kind === 'gazebo' ? 0.07 : 0.14);
+
+    if (isFloraSpecies(prop.kind)) {
+      let arr = floraBuckets.get(prop.kind);
+      if (!arr) {
+        arr = [];
+        floraBuckets.set(prop.kind, arr);
+      }
+      const rng = makePropRng(prop.tx * 73856093 ^ prop.ty * 19349663);
+      arr.push({
+        x: pos.x,
+        y: prop.kind === 'hedge' ? 0.12 : 0.06,
+        z: pos.z,
+        yaw: prop.kind === 'hedge' ? facingToYaw(prop.facing) : rng() * Math.PI * 2,
+        scale: prop.kind === 'hedge' ? 1.0 : 0.85 + rng() * 0.36,
+        color: pickFloraColor(prop.kind, prop.tx, prop.ty),
+      });
+      continue;
+    }
+
+    if (prop.kind === 'brick_wall') {
+      dummy.position.set(pos.x, 0.14, pos.z);
+      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      brickFenceMats.push(dummy.matrix.clone());
+      continue;
+    }
+    if (prop.kind === 'iron_fence') {
+      dummy.position.set(pos.x, 0.14, pos.z);
+      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ironFenceMats.push(dummy.matrix.clone());
+      continue;
+    }
+
+    const built = buildPropMesh(prop, pos, lib, streetLights, trafficLights, waterJets);
     if (built) {
       built.userData.propId = prop.id;
       built.userData.propKind = prop.kind;
@@ -70,7 +167,59 @@ export function buildChunkStreetscape3D(chunk: Chunk): BuiltChunkStreetscape {
     }
   }
 
-  return { group, swayTrees, streetLights, trafficLights, waterJets, propMeshMap };
+  // Emit all chunk flora via shared GPU-wind InstancedMeshes
+  appendInstancedFlora(group, floraBuckets, lib);
+
+  // Emit batched instanced brick walls & iron fences
+  if (brickFenceMats.length > 0) {
+    const baseWall = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 1.02, 0.24), lib.brickBase, brickFenceMats.length);
+    const coping = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 1.0, 0.1, 0.32), lib.stoneTrim, brickFenceMats.length);
+    const pier = new THREE.InstancedMesh(pBox(0.32, 1.18, 0.34), lib.brickBase, brickFenceMats.length);
+    const m = new THREE.Matrix4();
+    const offWall = new THREE.Matrix4().makeTranslation(0, 0.51, 0);
+    const offCoping = new THREE.Matrix4().makeTranslation(0, 1.06, 0);
+    const offPier = new THREE.Matrix4().makeTranslation(-TILE_WORLD_SIZE * 0.44, 0.59, 0);
+    for (let i = 0; i < brickFenceMats.length; i += 1) {
+      baseWall.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offWall));
+      coping.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offCoping));
+      pier.setMatrixAt(i, m.copy(brickFenceMats[i]!).multiply(offPier));
+    }
+    baseWall.castShadow = true;
+    baseWall.receiveShadow = true;
+    baseWall.instanceMatrix.needsUpdate = true;
+    coping.instanceMatrix.needsUpdate = true;
+    pier.instanceMatrix.needsUpdate = true;
+    group.add(baseWall, coping, pier);
+  }
+
+  if (ironFenceMats.length > 0) {
+    const plinth = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.26, 0.2), lib.stoneTrim, ironFenceMats.length);
+    const topRail = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.05, 0.06), lib.ironDark, ironFenceMats.length);
+    const botRail = new THREE.InstancedMesh(pBox(TILE_WORLD_SIZE * 0.98, 0.04, 0.06), lib.ironDark, ironFenceMats.length);
+    const pickets = new THREE.InstancedMesh(pBox(0.04, 0.86, 0.04), lib.ironDark, ironFenceMats.length * 5);
+    const m = new THREE.Matrix4();
+    const offP = new THREE.Matrix4().makeTranslation(0, 0.13, 0);
+    const offTR = new THREE.Matrix4().makeTranslation(0, 1.08, 0);
+    const offBR = new THREE.Matrix4().makeTranslation(0, 0.36, 0);
+    for (let i = 0; i < ironFenceMats.length; i += 1) {
+      const bm = ironFenceMats[i]!;
+      plinth.setMatrixAt(i, m.copy(bm).multiply(offP));
+      topRail.setMatrixAt(i, m.copy(bm).multiply(offTR));
+      botRail.setMatrixAt(i, m.copy(bm).multiply(offBR));
+      for (let b = 0; b < 5; b += 1) {
+        const bx = -0.76 + b * 0.38;
+        pickets.setMatrixAt(i * 5 + b, m.copy(bm).multiply(new THREE.Matrix4().makeTranslation(bx, 0.68, 0)));
+      }
+    }
+    pickets.castShadow = true;
+    plinth.instanceMatrix.needsUpdate = true;
+    topRail.instanceMatrix.needsUpdate = true;
+    botRail.instanceMatrix.needsUpdate = true;
+    pickets.instanceMatrix.needsUpdate = true;
+    group.add(plinth, topRail, botRail, pickets);
+  }
+
+  return { group, streetLights, trafficLights, waterJets, propMeshMap };
 }
 
 export function syncBrokenProps3D(
@@ -91,7 +240,6 @@ export function syncBrokenProps3D(
         mesh.position.y = 0.22;
       }
     }
-    // Animated blue/white water geyser bursting from broken fire hydrant
     if (!paused && bp.kind === 'fire_hydrant') {
       const p = tileToWorld3D(bp.tx, bp.ty, 0.45);
       lighting.spawnParticle(
@@ -111,504 +259,489 @@ export function syncBrokenProps3D(
 
 function buildPropMesh(
   prop: StreetProp,
-  swayTrees: THREE.Object3D[],
+  pos: { x: number; y: number; z: number },
+  lib: WorldMaterialLibrary3D,
   streetLights: StreetLightAnchor[],
   trafficLights: TrafficLightEntry[],
   waterJets: THREE.Mesh[],
 ): THREE.Object3D | null {
-  const col = getStreetPropCollider(prop);
-  const tx = col && col.shape === 'circle' ? col.cx : prop.tx;
-  const ty = col && col.shape === 'circle' ? col.cy : prop.ty;
-  const pos = tileToWorld3D(tx, ty, 0.14);
-
   const g = new THREE.Group();
   g.position.set(pos.x, pos.y, pos.z);
   g.rotation.y = facingToYaw(prop.facing);
 
-  switch (prop.kind) {
-    case 'park_tree':
-    case 'oak_tree':
-    case 'flowering_tree':
-    case 'birch_tree': {
-      const trunkColor = prop.kind === 'birch_tree' ? 0xd9d3c8 : 0x5c3e28;
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.24, 2.5, 7),
-        makeStandardMat(trunkColor, 0.92),
-      );
-      trunk.position.y = 1.25;
-      trunk.castShadow = true;
-      trunk.receiveShadow = true;
-      g.add(trunk);
+  const cMat = (hex: number, r = 0.72, m = 0.05) => lib.getColorMaterial(hex, r, m);
+  // Note: local +X ALWAYS faces the road/viewer when rotated by facingToYaw(prop.facing)!
 
-      const crown = new THREE.Group();
-      crown.position.y = 2.65;
-      const leafHex =
-        prop.kind === 'flowering_tree'
-          ? 0xf4a8c1
-          : prop.kind === 'oak_tree'
-            ? 0x2f6331
-            : prop.kind === 'birch_tree'
-              ? 0x6ea248
-              : 0x3d7b38;
-      const leafMat = makeStandardMat(leafHex, 0.88);
-      const offsets: Array<[number, number, number, number]> = [
-        [0, 0.7, 0, 1.15],
-        [-0.55, 0.25, 0.35, 0.8],
-        [0.52, 0.3, -0.32, 0.82],
-        [0.2, 0.95, 0.4, 0.68],
-      ];
-      for (const [ox, oy, oz, rad] of offsets) {
-        const s = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), leafMat);
-        s.position.set(ox, oy, oz);
-        s.castShadow = true;
-        crown.add(s);
-      }
-      g.add(crown);
-      swayTrees.push(crown);
-      return g;
-    }
-    case 'pine_tree': {
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.2, 1.8, 6),
-        makeStandardMat(0x523623, 0.92),
-      );
-      trunk.position.y = 0.9;
-      trunk.castShadow = true;
-      g.add(trunk);
-      const pine = new THREE.Group();
-      const mat = makeStandardMat(0x274d30, 0.9);
-      for (let i = 0; i < 3; i += 1) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(1.18 - i * 0.26, 1.6, 7), mat);
-        c.position.y = 2.0 + i * 0.95;
-        c.castShadow = true;
-        pine.add(c);
-      }
-      g.add(pine);
-      swayTrees.push(pine);
-      return g;
-    }
-    case 'bush_cluster': {
-      const mat = makeStandardMat(0x3f7334, 0.92);
-      for (const [ox, oz, r] of [
-        [0, 0, 0.46],
-        [0.32, 0.2, 0.32],
-        [-0.28, 0.16, 0.3],
-      ] as const) {
-        const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), mat);
-        m.position.set(ox, r * 0.55, oz);
-        m.castShadow = true;
-        g.add(m);
-      }
-      return g;
-    }
+  switch (prop.kind) {
     case 'streetlamp':
     case 'lantern_post': {
-      const pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.09, 4.1, 7),
-        makeStandardMat(0x374151, 0.48, 0.65),
-      );
-      pole.position.y = 2.05;
-      pole.castShadow = true;
-      g.add(pole);
-
-      const arm = new THREE.Mesh(
-        new THREE.BoxGeometry(0.65, 0.08, 0.08),
-        makeStandardMat(0x374151, 0.48, 0.65),
-      );
-      arm.position.set(0.28, 4.05, 0);
-      g.add(arm);
-
+      const isLantern = prop.kind === 'lantern_post';
+      const h = isLantern ? 3.2 : 4.2;
+      // Stepped cast-iron plinth + fluted tapered pole
+      addM(g, pCyl(0.11, 0.16, 0.55, 8), lib.ironDark, 0, 0.275, 0, true);
+      addM(g, pCyl(0.055, 0.085, h, 8), lib.ironDark, 0, h * 0.5, 0, true);
+      addM(g, pCyl(0.095, 0.075, 0.1, 8), lib.ironDark, 0, h - 0.1, 0);
+      // Curved bracket reaching toward road (+X)
+      const reach = isLantern ? 0.0 : 0.62;
+      if (!isLantern) {
+        addM(g, pBox(0.68, 0.06, 0.06), lib.ironDark, 0.34, h, 0);
+        const brace = addM(g, pBox(0.54, 0.04, 0.04), lib.ironDark, 0.24, h - 0.24, 0);
+        brace.rotation.z = 0.72;
+      }
+      // Hexagonal glass lantern housing + finial cap
       const bulbMat = new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
-        emissive: 0xffd27d,
-        emissiveIntensity: 0.25,
-        roughness: 0.25,
+        emissive: 0xffcf75,
+        emissiveIntensity: 0.22,
+        roughness: 0.28,
       });
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), bulbMat);
-      lamp.position.set(0.54, 3.92, 0);
-      g.add(lamp);
+      addM(g, pCyl(0.14, 0.11, 0.24, 6), bulbMat, reach, h - (isLantern ? -0.14 : 0.22), 0);
+      const capY = h + (isLantern ? 0.31 : -0.06);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.16, 6), lib.ironDark);
+      cap.position.set(reach, capY, 0);
+      g.add(cap);
+      addM(g, pCyl(0.025, 0.035, 0.1, 6), lib.ironDark, reach, capY + 0.1, 0);
 
-      streetLights.push({ x: pos.x, y: pos.y + 3.85, z: pos.z, bulbMat });
+      streetLights.push({ x: pos.x, y: pos.y + h - 0.18, z: pos.z, bulbMat });
       return g;
     }
+
     case 'traffic_light': {
-      const pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.08, 3.8, 7),
-        makeStandardMat(0x334155, 0.45, 0.7),
-      );
-      pole.position.y = 1.9;
-      pole.castShadow = true;
-      g.add(pole);
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 0.78, 0.26),
-        makeStandardMat(0x1f2937, 0.5, 0.5),
-      );
-      box.position.y = 3.55;
-      g.add(box);
+      addM(g, pCyl(0.06, 0.09, 3.85, 8), lib.darkTrim, 0, 1.92, 0, true);
+      addM(g, pBox(0.45, 0.08, 0.08), lib.darkTrim, 0.2, 3.65, 0);
+      addM(g, pBox(0.28, 0.88, 0.28), cMat(0xd99b26, 0.45, 0.35), 0.32, 3.55, 0, true);
       const redMat = new THREE.MeshStandardMaterial({ color: 0x3b0d0d, emissive: 0xef4444, emissiveIntensity: 0 });
       const yellowMat = new THREE.MeshStandardMaterial({ color: 0x3b2f0b, emissive: 0xf59e0b, emissiveIntensity: 0 });
       const greenMat = new THREE.MeshStandardMaterial({ color: 0x0b3b1e, emissive: 0x22c55e, emissiveIntensity: 0 });
-      const lGeo = new THREE.SphereGeometry(0.08, 8, 8);
       for (const [oy, mat] of [
-        [3.78, redMat],
+        [3.82, redMat],
         [3.55, yellowMat],
-        [3.32, greenMat],
+        [3.28, greenMat],
       ] as const) {
-        const lens = new THREE.Mesh(lGeo, mat);
-        lens.position.set(0.14, oy, 0);
+        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), mat);
+        lens.position.set(0.46, oy, 0);
         g.add(lens);
+        // Sun visor hood above lens
+        addM(g, pBox(0.16, 0.03, 0.18), lib.ironDark, 0.5, oy + 0.08, 0);
       }
       const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
       trafficLights.push({ axis, redMat, yellowMat, greenMat });
       return g;
     }
+
     case 'fire_hydrant': {
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.16, 0.62, 8),
-        makeStandardMat(0xc82333, 0.45, 0.35),
-      );
-      body.position.y = 0.31;
-      body.castShadow = true;
-      g.add(body);
-      const cap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.14, 8, 6),
-        makeStandardMat(0xdc3545, 0.4, 0.4),
-      );
-      cap.position.y = 0.62;
+      addM(g, pCyl(0.19, 0.21, 0.08, 8), cMat(0x991b1b, 0.45, 0.45), 0, 0.04, 0);
+      addM(g, pCyl(0.13, 0.15, 0.54, 10), cMat(0xc82333, 0.42, 0.35), 0, 0.32, 0, true);
+      addM(g, pCyl(0.17, 0.17, 0.06, 10), cMat(0xdc2626, 0.4, 0.4), 0, 0.58, 0);
+      const bonnet = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), cMat(0xdc2626, 0.38, 0.4));
+      bonnet.position.y = 0.62;
+      g.add(bonnet);
+      addM(g, pCyl(0.04, 0.04, 0.07, 5), lib.brushedMetal, 0, 0.76, 0);
+      // Side hose nozzles
+      for (const sz of [-0.15, 0.15]) {
+        const nz = addM(g, pCyl(0.055, 0.055, 0.1, 8), lib.brushedMetal, 0, 0.42, sz);
+        nz.rotation.x = Math.PI / 2;
+      }
+      return g;
+    }
+
+    case 'mailbox': {
+      addM(g, pBox(0.09, 0.88, 0.09), lib.woodTrim, 0, 0.44, 0, true);
+      addM(g, pBox(0.46, 0.22, 0.28), cMat(0x1d4ed8, 0.42, 0.35), 0.04, 0.96, 0, true);
+      const arch = addM(g, pCyl(0.14, 0.14, 0.46, 10), cMat(0x1d4ed8, 0.42, 0.35), 0.04, 1.07, 0, true);
+      arch.rotation.z = Math.PI / 2;
+      // Hinged front flap (+X) & red signal flag
+      addM(g, pBox(0.03, 0.18, 0.24), cMat(0x1e40af, 0.4, 0.4), 0.28, 0.96, 0);
+      addM(g, pBox(0.03, 0.18, 0.06), cMat(0xdc2626, 0.45), 0.12, 1.15, 0.16);
+      return g;
+    }
+
+    case 'trash_bin':
+    case 'dumpster': {
+      if (prop.kind === 'dumpster') {
+        addM(g, pBox(0.96, 0.98, 1.48), cMat(0x2d5a3b, 0.68, 0.32), 0, 0.56, 0, true);
+        // Angled plastic flip lids
+        for (const sz of [-0.36, 0.36]) {
+          const lid = addM(g, pBox(1.0, 0.06, 0.7), cMat(0x1f2937, 0.55), 0, 1.08, sz);
+          lid.rotation.z = -0.06;
+        }
+        // Fork pockets & casters
+        for (const sz of [-0.75, 0.75]) {
+          addM(g, pBox(0.84, 0.12, 0.06), lib.ironDark, 0, 0.62, sz);
+        }
+        for (const [cx, cz] of [
+          [-0.36, -0.58],
+          [0.36, -0.58],
+          [-0.36, 0.58],
+          [0.36, 0.58],
+        ] as const) {
+          addM(g, pCyl(0.06, 0.06, 0.06, 8), lib.ironDark, cx, 0.06, cz).rotation.x = Math.PI / 2;
+        }
+      } else {
+        addM(g, pCyl(0.24, 0.2, 0.62, 10), cMat(0x3f4854, 0.62, 0.42), 0, 0.31, 0, true);
+        addM(g, pCyl(0.25, 0.25, 0.06, 10), lib.ironDark, 0, 0.63, 0);
+        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), cMat(0x4b5563, 0.58, 0.42));
+        hood.position.y = 0.65;
+        g.add(hood);
+      }
+      return g;
+    }
+
+    case 'bench': {
+      // Cast-iron side frames & armrests (front faces +X!)
+      for (const sz of [-0.62, 0.62]) {
+        addM(g, pBox(0.46, 0.06, 0.06), lib.ironDark, 0, 0.42, sz);
+        addM(g, pBox(0.06, 0.42, 0.06), lib.ironDark, 0.18, 0.21, sz, true);
+        addM(g, pBox(0.06, 0.86, 0.06), lib.ironDark, -0.2, 0.43, sz, true);
+        addM(g, pBox(0.44, 0.05, 0.05), lib.ironDark, -0.02, 0.64, sz);
+      }
+      // 4 spaced beveled wooden seat slats + 3 backrest slats
+      for (let i = 0; i < 4; i += 1) {
+        addM(g, pBox(0.1, 0.04, 1.48), cMat(0x8a5630, 0.8), -0.14 + i * 0.115, 0.46, 0, true);
+      }
+      for (let i = 0; i < 3; i += 1) {
+        addM(g, pBox(0.04, 0.11, 1.48), cMat(0x7c4b27, 0.82), -0.22, 0.62 + i * 0.14, 0, true);
+      }
+      return g;
+    }
+
+    case 'bus_stop': {
+      // Concrete curb pad
+      addM(g, pBox(1.18, 0.06, 1.98), lib.stoneTrim, 0, 0.03, 0);
+      // 4 REAL steel posts (2 rear + 2 front canopy supports — zero floating roof!)
+      for (const [px, pz] of [
+        [-0.48, -0.84],
+        [-0.48, 0.84],
+        [0.48, -0.84],
+        [0.48, 0.84],
+      ] as const) {
+        addM(g, pBox(0.08, 2.34, 0.08), lib.darkTrim, px, 1.18, pz, true);
+      }
+      // Tempered glass wind panels on back (-X) and side ends (±Z)
+      const windMat = new THREE.MeshStandardMaterial({
+        color: 0xc2e2f8,
+        transparent: true,
+        opacity: 0.36,
+        roughness: 0.08,
+        metalness: 0.2,
+      });
+      addM(g, pBox(0.04, 1.88, 1.64), windMat, -0.48, 1.14, 0);
+      addM(g, pBox(0.92, 1.88, 0.04), windMat, 0, 1.14, -0.84);
+      addM(g, pBox(0.92, 1.88, 0.04), windMat, 0, 1.14, 0.84);
+      // Slatted wooden waiting bench inside shelter facing road (+X)
+      addM(g, pBox(0.36, 0.06, 1.32), cMat(0x8a5630, 0.78), -0.22, 0.48, 0, true);
+      addM(g, pBox(0.06, 0.44, 0.06), lib.ironDark, -0.22, 0.24, -0.52);
+      addM(g, pBox(0.06, 0.44, 0.06), lib.ironDark, -0.22, 0.24, 0.52);
+      // Tinted curved canopy roof
+      const roof = addM(g, pBox(1.24, 0.12, 2.08), cMat(0x1d4ed8, 0.38, 0.35), 0.02, 2.38, 0, true);
+      roof.rotation.z = -0.06;
+      // Mounted route lightbox sign facing BOTH +X and -X
+      const busTex = lib.getBusStopSignTexture();
+      const signMat = new THREE.MeshStandardMaterial({
+        map: busTex,
+        emissive: 0xffffff,
+        emissiveMap: busTex,
+        emissiveIntensity: 0.22,
+        roughness: 0.35,
+      });
+      addM(g, pBox(0.14, 0.36, 0.96), lib.darkTrim, 0.5, 2.58, 0, true);
+      const sFront = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.3), signMat);
+      sFront.position.set(0.575, 2.58, 0);
+      sFront.rotation.y = Math.PI / 2;
+      const sBack = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.3), signMat);
+      sBack.position.set(0.425, 2.58, 0);
+      sBack.rotation.y = -Math.PI / 2;
+      g.add(sFront, sBack);
+      return g;
+    }
+
+    case 'atm': {
+      // Steel kiosk cabinet + dark recessed hood + FRONT-ONLY glowing screen + keypad + card slot + dispenser
+      addM(g, pBox(0.62, 1.82, 0.92), cMat(0x1e3a5f, 0.42, 0.38), 0, 0.91, 0, true);
+      // Top weather hood overhanging +X
+      addM(g, pBox(0.86, 0.12, 0.98), lib.darkTrim, 0.12, 1.8, 0, true);
+      // Recessed dark surround bezel on +X face
+      addM(g, pBox(0.06, 0.96, 0.78), cMat(0x0f172a, 0.6, 0.3), 0.32, 1.18, 0);
+      const scrMat = new THREE.MeshStandardMaterial({
+        map: lib.getAtmScreenTexture(),
+        emissive: 0xffffff,
+        emissiveMap: lib.getAtmScreenTexture(),
+        emissiveIntensity: 0.35,
+        roughness: 0.18,
+      });
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), scrMat);
+      scr.position.set(0.355, 1.32, -0.06);
+      scr.rotation.y = Math.PI / 2;
+      g.add(scr);
+      // Tilted metallic keypad deck
+      const kp = addM(g, pBox(0.18, 0.04, 0.36), lib.brushedMetal, 0.39, 0.94, -0.06);
+      kp.rotation.z = -0.32;
+      // Green card reader slot + cash shutter + receipt slot
+      addM(g, pBox(0.05, 0.08, 0.1), cMat(0x22c55e, 0.35), 0.34, 1.24, 0.28);
+      addM(g, pBox(0.04, 0.08, 0.34), lib.ironDark, 0.34, 0.78, -0.04);
+      addM(g, pBox(0.04, 0.04, 0.1), lib.ironDark, 0.34, 1.06, 0.28);
+      return g;
+    }
+
+    case 'vending_machine': {
+      addM(g, pBox(0.68, 1.88, 0.96), cMat(0x991b1b, 0.38, 0.35), 0, 0.94, 0, true);
+      addM(g, pBox(0.72, 0.08, 1.0), lib.darkTrim, 0, 1.9, 0);
+      // Lit glass front stocked rows (ONLY on +X front!)
+      const vfTex = lib.getVendingFrontTexture();
+      const vfMat = new THREE.MeshStandardMaterial({
+        map: vfTex,
+        emissive: 0xffffff,
+        emissiveMap: vfTex,
+        emissiveIntensity: 0.34,
+        roughness: 0.16,
+      });
+      const frontWin = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 1.18), vfMat);
+      frontWin.position.set(0.345, 1.2, -0.09);
+      frontWin.rotation.y = Math.PI / 2;
+      g.add(frontWin);
+      // Coin bezel + digital strip
+      addM(g, pBox(0.04, 0.42, 0.16), lib.ironDark, 0.35, 1.2, 0.35);
+      // Push-flap pickup bin
+      addM(g, pBox(0.06, 0.28, 0.76), lib.ironDark, 0.35, 0.32, 0);
+      return g;
+    }
+
+    case 'fuel_pump': {
+      addM(g, pBox(0.56, 0.14, 0.96), lib.stoneTrim, 0, 0.07, 0);
+      addM(g, pBox(0.46, 1.48, 0.78), cMat(0xdc2626, 0.38, 0.25), 0, 0.88, 0, true);
+      addM(g, pBox(0.5, 0.26, 0.82), lib.whiteTrim, 0, 1.56, 0);
+      const scrTex = lib.getFuelPumpScreenTexture();
+      const scrMat = new THREE.MeshStandardMaterial({
+        map: scrTex,
+        emissive: 0xffffff,
+        emissiveMap: scrTex,
+        emissiveIntensity: 0.35,
+        roughness: 0.2,
+      });
+      for (const sd of [-1, 1]) {
+        const s = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.34), scrMat);
+        s.position.set(sd * 0.236, 1.2, 0);
+        s.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
+        g.add(s);
+      }
+      // Coiled hose + nozzle on side
+      addM(g, pCyl(0.025, 0.025, 0.85, 6), lib.ironDark, 0, 0.86, 0.44);
+      addM(g, pBox(0.08, 0.18, 0.08), lib.ironDark, 0.12, 1.15, 0.42);
+      return g;
+    }
+
+    case 'street_sign': {
+      addM(g, pCyl(0.04, 0.05, 2.75, 8), lib.brushedMetal, 0, 1.375, 0, true);
+      const streetName = String(prop.metadata?.streetName ?? prop.label ?? 'Rua');
+      const sTex = lib.getStreetSignTexture(streetName);
+      const bladeMat = new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.36, metalness: 0.15 });
+      const b1 = new THREE.Mesh(pBox(0.96, 0.24, 0.05), bladeMat);
+      b1.position.set(0, 2.62, 0);
+      const b2 = new THREE.Mesh(pBox(0.05, 0.24, 0.96), bladeMat);
+      b2.position.set(0, 2.38, 0);
+      g.add(b1, b2);
+      return g;
+    }
+
+    case 'traffic_sign': {
+      const isStop = prop.metadata?.signType === 'stop';
+      addM(g, pCyl(0.036, 0.045, 2.35, 7), lib.brushedMetal, 0, 1.175, 0, true);
+      const tex = lib.getTrafficSignTexture(isStop);
+      const signMat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.25, roughness: 0.35 });
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.66), signMat);
+      plate.position.set(0.04, 2.35, 0);
+      plate.rotation.y = Math.PI / 2;
+      const backPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.66), cMat(0xdbe2ea, 0.4, 0.5));
+      backPlate.position.set(0.015, 2.35, 0);
+      backPlate.rotation.y = -Math.PI / 2;
+      g.add(plate, backPlate);
+      return g;
+    }
+
+    case 'welcome_sign': {
+      const subtitle = String(prop.metadata?.subtitle ?? '');
+      const bg = prop.cityId === 'serra_verde' ? 0x2f4d36 : prop.cityId === 'porto_sol' ? 0x1e3a5f : 0x6b3a24;
+      const wTex = lib.getWelcomeSignTexture(prop.label, subtitle, bg);
+      // Stone flowerbed base + twin timber posts + peaked cap + readable sign
+      addM(g, pBox(0.42, 0.24, 1.56), lib.stoneTrim, 0, 0.12, 0);
+      for (const oz of [-0.62, 0.62]) {
+        addM(g, pBox(0.12, 2.05, 0.12), lib.woodTrim, 0, 1.025, oz, true);
+      }
+      addM(g, pBox(0.16, 0.84, 1.38), lib.woodTrim, 0, 1.52, 0, true);
+      const wMat = new THREE.MeshStandardMaterial({ map: wTex, roughness: 0.42 });
+      for (const sd of [-1, 1]) {
+        const f = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.72), wMat);
+        f.position.set(sd * 0.086, 1.52, 0);
+        f.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
+        g.add(f);
+      }
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.36, 4), lib.cedarTimber);
+      cap.scale.set(0.42, 1, 1.25);
+      cap.rotation.y = Math.PI / 4;
+      cap.position.set(0, 2.16, 0);
       g.add(cap);
       return g;
     }
-    case 'mailbox': {
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 0.85, 0.1),
-        makeStandardMat(0x523623, 0.88),
-      );
-      post.position.y = 0.42;
-      g.add(post);
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.28, 0.28),
-        makeStandardMat(0x1d4ed8, 0.48, 0.35),
-      );
-      box.position.y = 0.92;
-      box.castShadow = true;
-      g.add(box);
+
+    case 'notice_board': {
+      const title = String(prop.metadata?.title ?? prop.label);
+      const notices = [
+        String(prop.metadata?.notice1 ?? 'Eventos comunitários'),
+        String(prop.metadata?.notice2 ?? 'Horários locais'),
+        String(prop.metadata?.notice3 ?? 'Aviso da cidade'),
+      ];
+      const nTex = lib.getNoticeBoardTexture(title, notices);
+      for (const oz of [-0.56, 0.56]) {
+        addM(g, pBox(0.1, 2.0, 0.1), lib.woodTrim, 0, 1.0, oz, true);
+      }
+      addM(g, pBox(0.14, 0.9, 1.28), lib.woodTrim, 0, 1.48, 0, true);
+      const nMat = new THREE.MeshStandardMaterial({ map: nTex, roughness: 0.65 });
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.76), nMat);
+      front.position.set(0.075, 1.48, 0);
+      front.rotation.y = Math.PI / 2;
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.76), nMat);
+      back.position.set(-0.075, 1.48, 0);
+      back.rotation.y = -Math.PI / 2;
+      g.add(front, back);
+      addM(g, pBox(0.42, 0.1, 1.44), lib.cedarTimber, 0, 2.02, 0, true);
       return g;
     }
-    case 'trash_bin':
-    case 'dumpster': {
-      const isDump = prop.kind === 'dumpster';
-      const mesh = new THREE.Mesh(
-        isDump
-          ? new THREE.BoxGeometry(1.4, 1.05, 0.95)
-          : new THREE.CylinderGeometry(0.24, 0.2, 0.72, 8),
-        makeStandardMat(isDump ? 0x2f5d3f : 0x4b5563, 0.7, 0.3),
-      );
-      mesh.position.y = isDump ? 0.52 : 0.36;
-      mesh.castShadow = true;
-      g.add(mesh);
+
+    case 'power_pole': {
+      addM(g, pCyl(0.08, 0.13, 5.9, 8), cMat(0x5b4230, 0.92), 0, 2.95, 0, true);
+      addM(g, pBox(0.12, 0.12, 1.9), lib.cedarTimber, 0, 5.38, 0);
+      // Diagonal steel braces
+      for (const oz of [-0.42, 0.42]) {
+        const br = addM(g, pBox(0.04, 0.04, 0.56), lib.ironDark, 0, 5.16, oz);
+        br.rotation.x = oz > 0 ? 0.68 : -0.68;
+      }
+      // Ceramic bell insulators + cylindrical transformer
+      for (const oz of [-0.78, 0, 0.78]) {
+        addM(g, pCyl(0.055, 0.065, 0.16, 7), cMat(0xdbe2ea, 0.25, 0.2), 0, 5.52, oz);
+      }
+      addM(g, pCyl(0.24, 0.24, 0.62, 10), cMat(0x64748b, 0.55, 0.45), 0.28, 4.45, 0, true);
       return g;
     }
-    case 'bench': {
-      const seat = new THREE.Mesh(
-        new THREE.BoxGeometry(1.45, 0.1, 0.52),
-        makeStandardMat(0x7c4a26, 0.82),
-      );
-      seat.position.y = 0.46;
-      seat.castShadow = true;
-      g.add(seat);
-      const back = new THREE.Mesh(
-        new THREE.BoxGeometry(1.45, 0.42, 0.08),
-        makeStandardMat(0x6e4120, 0.82),
-      );
-      back.position.set(0, 0.72, -0.22);
-      g.add(back);
-      for (const ox of [-0.58, 0.58]) {
-        const leg = new THREE.Mesh(
-          new THREE.BoxGeometry(0.08, 0.46, 0.46),
-          makeStandardMat(0x374151, 0.5, 0.6),
-        );
-        leg.position.set(ox, 0.23, 0);
-        g.add(leg);
+
+    case 'bike_rack': {
+      addM(g, pBox(0.48, 0.04, 1.18), lib.darkTrim, 0, 0.02, 0);
+      for (const oz of [-0.38, 0, 0.38]) {
+        addM(g, pCyl(0.025, 0.025, 0.68, 7), lib.brushedMetal, -0.16, 0.36, oz);
+        addM(g, pCyl(0.025, 0.025, 0.68, 7), lib.brushedMetal, 0.16, 0.36, oz);
+        const top = addM(g, pCyl(0.025, 0.025, 0.34, 7), lib.brushedMetal, 0, 0.7, oz);
+        top.rotation.z = Math.PI / 2;
       }
       return g;
     }
-    case 'bus_stop': {
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(1.9, 0.14, 1.2),
-        makeStandardMat(0x1d4ed8, 0.4, 0.35),
-      );
-      roof.position.y = 2.35;
+
+    case 'bollard': {
+      addM(g, pCyl(0.09, 0.11, 0.68, 10), lib.ironDark, 0, 0.34, 0, true);
+      addM(g, pCyl(0.095, 0.095, 0.08, 10), cMat(0xfacc15, 0.35), 0, 0.56, 0);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 6), lib.ironDark);
+      dome.position.y = 0.68;
+      g.add(dome);
+      return g;
+    }
+
+    case 'water_fountain': {
+      addM(g, pCyl(0.16, 0.2, 0.85, 10), lib.stoneTrim, 0, 0.425, 0, true);
+      addM(g, pCyl(0.24, 0.18, 0.12, 12), lib.brushedMetal, 0, 0.88, 0);
+      addM(g, pCyl(0.02, 0.02, 0.12, 6), lib.brushedMetal, 0.12, 0.98, 0).rotation.z = -0.5;
+      return g;
+    }
+
+    case 'wood_fence': {
+      // Multi-part picket fence (remains individual so INV-BIZ-19 vehicles can knock panels down!)
+      for (const px of [-0.9, 0.9]) {
+        addM(g, pBox(0.12, 1.08, 0.12), lib.woodTrim, px, 0.54, 0, true);
+      }
+      addM(g, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), lib.woodTrim, 0, 0.3, 0);
+      addM(g, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), lib.woodTrim, 0, 0.78, 0);
+      for (let i = -3; i <= 3; i += 1) {
+        addM(g, pBox(0.14, 0.98, 0.04), cMat(0x9a6d45, 0.84), i * 0.24, 0.52, 0.04, true);
+      }
+      return g;
+    }
+
+    case 'planter': {
+      addM(g, pBox(0.96, 0.48, 0.96), lib.stoneTrim, 0, 0.24, 0, true);
+      addM(g, pBox(1.04, 0.08, 1.04), lib.stoneTrim, 0, 0.5, 0);
+      addM(g, pBox(0.84, 0.06, 0.84), cMat(0x3e2d1e, 0.96), 0, 0.52, 0);
+      const leafMat = cMat(0x3d7d38, 0.85);
+      const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), leafMat);
+        b.position.set(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2);
+        g.add(b);
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), cMat(flowerColors[i]!, 0.75));
+        f.position.set(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24);
+        g.add(f);
+      }
+      return g;
+    }
+
+    case 'gazebo': {
+      addM(g, pCyl(1.82, 1.9, 0.28, 8), lib.woodTrim, 0, 0.14, 0, true);
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2;
+        addM(g, pCyl(0.07, 0.08, 2.55, 7), lib.whiteTrim, Math.cos(a) * 1.54, 1.54, Math.sin(a) * 1.54, true);
+        const nextA = ((i + 1) / 8) * Math.PI * 2;
+        if (i !== 2) {
+          // Leave 1 open entry bay!
+          const mx = (Math.cos(a) + Math.cos(nextA)) * 0.77;
+          const mz = (Math.sin(a) + Math.sin(nextA)) * 0.77;
+          const rail = addM(g, pBox(1.18, 0.08, 0.08), lib.whiteTrim, mx, 0.96, mz);
+          rail.rotation.y = -(a + nextA) * 0.5 + Math.PI / 2;
+        }
+      }
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.12, 1.35, 8), lib.getRoofMaterial('terracotta', 0x8c4a32));
+      roof.position.y = 3.45;
       roof.castShadow = true;
       g.add(roof);
-      const glass = new THREE.Mesh(
-        new THREE.BoxGeometry(1.8, 1.9, 0.06),
-        new THREE.MeshStandardMaterial({
-          color: 0xcbe8ff,
-          transparent: true,
-          opacity: 0.45,
-          roughness: 0.1,
-        }),
-      );
-      glass.position.set(0, 1.25, -0.52);
-      g.add(glass);
-      for (const ox of [-0.82, 0.82]) {
-        const p = new THREE.Mesh(
-          new THREE.BoxGeometry(0.1, 2.35, 0.1),
-          makeStandardMat(0x334155, 0.45, 0.6),
-        );
-        p.position.set(ox, 1.18, -0.5);
-        g.add(p);
-      }
+      addM(g, pCyl(0.04, 0.08, 0.38, 6), lib.darkTrim, 0, 4.24, 0);
       return g;
     }
+
     case 'fountain': {
-      const basin = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.3, 1.4, 0.5, 16),
-        makeStandardMat(0xcbd5e1, 0.7),
-      );
-      basin.position.y = 0.25;
-      basin.castShadow = true;
-      g.add(basin);
-      const water = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.12, 1.12, 0.08, 16),
-        new THREE.MeshStandardMaterial({
-          color: 0x38bdf8,
-          roughness: 0.12,
-          metalness: 0.25,
-          transparent: true,
-          opacity: 0.85,
-        }),
-      );
-      water.position.y = 0.48;
-      g.add(water);
+      // 2-tier carved stone basin + shimmering water + animated arc jet
+      addM(g, pCyl(1.36, 1.48, 0.52, 16), lib.stoneTrim, 0, 0.26, 0, true);
+      addM(g, pCyl(1.18, 1.18, 0.08, 16), lib.water, 0, 0.48, 0);
+      addM(g, pCyl(0.28, 0.38, 0.9, 12), lib.stoneTrim, 0, 0.72, 0, true);
+      addM(g, pCyl(0.68, 0.46, 0.24, 14), lib.stoneTrim, 0, 1.18, 0, true);
+      addM(g, pCyl(0.58, 0.58, 0.06, 14), lib.water, 0, 1.28, 0);
       const jet = new THREE.Mesh(
-        new THREE.ConeGeometry(0.24, 1.1, 8),
-        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.72 }),
+        new THREE.ConeGeometry(0.22, 0.95, 10),
+        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.68 }),
       );
-      jet.position.y = 0.95;
+      jet.position.y = 1.65;
       g.add(jet);
       waterJets.push(jet);
       return g;
     }
-    case 'fuel_pump': {
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(0.8, 1.55, 0.52),
-        makeStandardMat(0xdc2626, 0.42, 0.25),
-      );
-      base.position.y = 0.78;
-      base.castShadow = true;
-      g.add(base);
-      const screen = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.35, 0.54),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.4 }),
-      );
-      screen.position.y = 1.15;
-      g.add(screen);
-      return g;
-    }
-    case 'vending_machine':
-    case 'atm': {
-      const isAtm = prop.kind === 'atm';
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 1.75, 0.64),
-        makeStandardMat(isAtm ? 0x1e3a5f : 0x991b1b, 0.42, 0.3),
-      );
-      body.position.y = 0.88;
-      body.castShadow = true;
-      g.add(body);
-      const glow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.66, 0.52, 0.66),
-        new THREE.MeshStandardMaterial({
-          color: isAtm ? 0x93c5fd : 0xfef3c7,
-          emissive: isAtm ? 0x3b82f6 : 0xfbbf24,
-          emissiveIntensity: 0.55,
-        }),
-      );
-      glow.position.y = 1.12;
-      g.add(glow);
-      return g;
-    }
-    case 'wood_fence':
-    case 'iron_fence':
-    case 'brick_wall':
-    case 'hedge': {
-      const color =
-        prop.kind === 'hedge'
-          ? 0x36682f
-          : prop.kind === 'brick_wall'
-            ? 0x8f5242
-            : prop.kind === 'iron_fence'
-              ? 0x262c34
-              : 0x8a5d3b;
-      const height = prop.kind === 'hedge' ? 0.92 : 1.05;
-      const wall = new THREE.Mesh(
-        new THREE.BoxGeometry(TILE_WORLD_SIZE * 0.96, height, 0.24),
-        makeStandardMat(color, 0.88),
-      );
-      wall.position.y = height * 0.5;
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      g.add(wall);
-      return g;
-    }
-    case 'planter': {
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.9, 0.52, 0.9),
-        makeStandardMat(0x9a8f82, 0.85),
-      );
-      box.position.y = 0.26;
-      box.castShadow = true;
-      g.add(box);
-      const bush = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.42, 1),
-        makeStandardMat(0x478038, 0.9),
-      );
-      bush.position.y = 0.65;
-      g.add(bush);
-      return g;
-    }
-    case 'street_sign':
-    case 'welcome_sign':
-    case 'notice_board':
-    case 'traffic_sign':
-    case 'power_pole':
-    case 'bike_rack':
-    case 'bollard':
-    case 'water_fountain': {
-      if (prop.kind === 'power_pole') {
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.12, 5.8, 7),
-          makeStandardMat(0x5b4230, 0.9),
-        );
-        pole.position.y = 2.9;
-        pole.castShadow = true;
-        g.add(pole);
-        const cross = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.12, 1.8),
-          makeStandardMat(0x4b3526, 0.88),
-        );
-        cross.position.set(0, 5.3, 0);
-        g.add(cross);
-        for (const oz of [-0.72, 0, 0.72]) {
-          const ins = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.05, 0.06, 0.16, 6),
-            makeStandardMat(0xd1d5db, 0.35, 0.3),
-          );
-          ins.position.set(0, 5.44, oz);
-          g.add(ins);
-        }
-        return g;
-      }
-      if (prop.kind === 'street_sign') {
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.04, 0.045, 2.7, 6),
-          makeStandardMat(0x64748b, 0.4, 0.7),
-        );
-        pole.position.y = 1.35;
-        pole.castShadow = true;
-        g.add(pole);
-        const blade1 = new THREE.Mesh(
-          new THREE.BoxGeometry(0.86, 0.2, 0.05),
-          makeStandardMat(0x15803d, 0.45),
-        );
-        blade1.position.set(0, 2.6, 0);
-        const blade2 = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 0.2, 0.86),
-          makeStandardMat(0x15803d, 0.45),
-        );
-        blade2.position.set(0, 2.42, 0);
-        g.add(blade1, blade2);
-        return g;
-      }
-      if (prop.kind === 'traffic_sign') {
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.035, 0.04, 2.3, 6),
-          makeStandardMat(0x64748b, 0.4, 0.7),
-        );
-        pole.position.y = 1.15;
-        g.add(pole);
-        const plate = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.28, 0.28, 0.05, 8),
-          makeStandardMat(0xdc2626, 0.45),
-        );
-        plate.rotation.z = Math.PI / 2;
-        plate.position.set(0, 2.3, 0);
-        g.add(plate);
-        return g;
-      }
-      if (prop.kind === 'welcome_sign' || prop.kind === 'notice_board') {
-        for (const oz of [-0.45, 0.45]) {
-          const p = new THREE.Mesh(
-            new THREE.BoxGeometry(0.1, 1.85, 0.1),
-            makeStandardMat(0x5c3e28, 0.88),
-          );
-          p.position.set(0, 0.92, oz);
-          g.add(p);
-        }
-        const board = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.78, 1.25),
-          makeStandardMat(prop.kind === 'welcome_sign' ? 0x1e3a5f : 0x7c5332, 0.65),
-        );
-        board.position.set(0, 1.48, 0);
-        board.castShadow = true;
-        g.add(board);
-        return g;
-      }
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, prop.kind === 'bollard' ? 0.65 : 0.95, 0.24),
-        makeStandardMat(
-          prop.kind === 'bollard'
-            ? 0x475569
-            : prop.kind === 'water_fountain'
-              ? 0x94a3b8
-              : 0x334155,
-          0.62,
-          0.35,
-        ),
-      );
-      mesh.position.y = prop.kind === 'bollard' ? 0.32 : 0.48;
-      mesh.castShadow = true;
-      g.add(mesh);
-      return g;
-    }
-    case 'gazebo': {
-      const floor = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.75, 1.85, 0.28, 8),
-        makeStandardMat(0xd6cfc5, 0.85),
-      );
-      floor.position.y = 0.14;
-      g.add(floor);
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(1.95, 1.2, 8),
-        makeStandardMat(0x8c4a32, 0.78),
-      );
-      roof.position.y = 3.1;
-      roof.castShadow = true;
-      g.add(roof);
-      for (let i = 0; i < 6; i += 1) {
-        const a = (i / 6) * Math.PI * 2;
-        const p = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.08, 2.5, 6),
-          makeStandardMat(0xf1ece3, 0.75),
-        );
-        p.position.set(Math.cos(a) * 1.45, 1.45, Math.sin(a) * 1.45);
-        g.add(p);
-      }
-      return g;
-    }
+
     case 'pond': {
-      const pond = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.5, 1.5, 0.12, 16),
-        new THREE.MeshStandardMaterial({
-          color: 0x2a7ea8,
-          roughness: 0.14,
-          metalness: 0.3,
-        }),
-      );
-      pond.position.y = 0.02;
-      g.add(pond);
+      // Stone-rimmed pond + animated water + lily pads + reeds
+      const pond = addM(g, pCyl(1.62, 1.62, 0.08, 18), lib.water, 0, 0.02, 0);
+      void pond;
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2;
+        const r = 1.56 + (i % 2) * 0.14;
+        const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24 + (i % 3) * 0.08, 0), lib.stoneTrim);
+        stone.scale.set(1.2, 0.55, 1.0);
+        stone.position.set(Math.cos(a) * r, 0.06, Math.sin(a) * r);
+        g.add(stone);
+      }
+      for (const [lx, lz] of [
+        [-0.45, 0.32],
+        [0.52, -0.25],
+        [-0.18, -0.68],
+      ] as const) {
+        addM(g, pCyl(0.22, 0.22, 0.025, 9), cMat(0x3f7b38, 0.72), lx, 0.07, lz);
+      }
       return g;
     }
+
     default:
       return null;
   }
@@ -621,11 +754,6 @@ export function updateStreetscapeAtmosphere(
   lightsOnFactor: number,
 ): void {
   for (const b of built) {
-    for (let i = 0; i < b.swayTrees.length; i += 1) {
-      const t = b.swayTrees[i]!;
-      t.rotation.z = Math.sin(simTime * 1.15 + i * 0.9) * 0.035;
-      t.rotation.x = Math.cos(simTime * 0.85 + i * 1.3) * 0.02;
-    }
     for (const sl of b.streetLights) {
       sl.bulbMat.emissiveIntensity = lightsOnFactor > 0.5 ? 2.4 : 0.12;
     }

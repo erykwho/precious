@@ -65,13 +65,13 @@ export class LightingAtmosphere3D {
     this.sunLight.shadow.camera.right = frustum;
     this.sunLight.shadow.camera.top = frustum;
     this.sunLight.shadow.camera.bottom = -frustum;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = isMobile ? 0.06 : 0.045;
-    this.sunLight.shadow.radius = 2.0;
+    this.sunLight.shadow.bias = -0.0002;
+    this.sunLight.shadow.normalBias = isMobile ? 0.032 : 0.022;
+    this.sunLight.shadow.radius = 2.2;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    this.fog = new THREE.FogExp2(0xbfd9ea, 0.0075);
+    this.fog = new THREE.FogExp2(0xbfd9ea, 0.0024);
     scene.fog = this.fog;
 
     // Pooled warm streetlights (6 nearest active lights at dusk/night)
@@ -333,21 +333,21 @@ export class LightingAtmosphere3D {
     this.fog.color.copy(this.fogTargetColor);
     this.fog.density =
       weatherKind === 'storm'
-        ? 0.0145
+        ? 0.0095
         : weatherKind === 'rain'
-          ? 0.0115
+          ? 0.0072
           : isNight
-            ? 0.0105
-            : 0.0068;
+            ? 0.0052
+            : 0.0024;
 
-    // Position sun/moon snapped to shadow texel grid around player to eliminate shimmering
+    // Position sun/moon snapped to exact shadow texel grid around player to eliminate shimmering & acne
     const sunArc = ((tHour - 6) / 12) * Math.PI;
     const elev = isNight ? 0.55 : Math.max(0.28, Math.sin(sunArc) * 1.15);
     const sx = isNight ? -18 : Math.cos(sunArc) * 34;
     const sz = isNight ? -22 : 22;
-    const snap = 1.0;
-    const fx = Math.round(focusX / snap) * snap;
-    const fz = Math.round(focusZ / snap) * snap;
+    const texelSize = (36 * 2) / Math.max(1, this.sunLight.shadow.mapSize.x);
+    const fx = Math.round(focusX / texelSize) * texelSize;
+    const fz = Math.round(focusZ / texelSize) * texelSize;
     this.sunLight.position.set(fx + sx, elev * 42, fz + sz);
     this.sunLight.target.position.set(fx, 0, fz);
     this.sunLight.target.updateMatrixWorld();

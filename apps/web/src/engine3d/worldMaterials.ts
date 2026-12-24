@@ -1,0 +1,625 @@
+import * as THREE from 'three';
+import type { MaterialLibrary3D } from './proceduralTextures';
+import {
+  PbrTextureSet,
+  generateAlpineStoneSet,
+  generateAsphaltSet,
+  generateBarkSet,
+  generateBrickSet,
+  generateBrushedMetalSet,
+  generateCarpetSet,
+  generateCeramicTileSet,
+  generateClapboardSet,
+  generateCoastalSlateSet,
+  generateDrywallSet,
+  generateFoliageSet,
+  generateGravelSet,
+  generateOrganicGroundSet,
+  generateRoofCedarSet,
+  generateRoofShingleSet,
+  generateRoofTerracottaSet,
+  generateSidewalkSet,
+  generateStuccoSet,
+  generateWaterSet,
+  generateWoodPlankSet,
+  makeAtmScreenTexture,
+  makeAwningTexture,
+  makeBusStopSignTexture,
+  makeFuelPumpScreenTexture,
+  makeNoticeBoardTexture,
+  makePosScreenTexture,
+  makeRugTexture,
+  makeShopSignTexture,
+  makeStreetSignTexture,
+  makeTrafficSignTexture,
+  makeVendingFrontTexture,
+  makeWelcomeSignTexture,
+  makeWindshieldCrackTexture,
+  makeWindshieldRainTexture,
+} from './worldTextures';
+
+export type FacadeKind = 'stucco' | 'brick' | 'clapboard' | 'coastal_slate' | 'alpine_stone';
+export type RoofMaterialKind = 'terracotta' | 'shingle' | 'cedar';
+
+export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
+  gravel: THREE.MeshStandardMaterial;
+  roadRibbon: THREE.MeshStandardMaterial;
+  curb: THREE.MeshStandardMaterial;
+  bridgeDeck: THREE.MeshStandardMaterial;
+  waterFoam: THREE.MeshStandardMaterial;
+  roadLineYellow: THREE.MeshBasicMaterial;
+  roadLineWhite: THREE.MeshBasicMaterial;
+  drywall: THREE.MeshStandardMaterial;
+  brushedMetal: THREE.MeshStandardMaterial;
+  barkOak: THREE.MeshStandardMaterial;
+  barkBirch: THREE.MeshStandardMaterial;
+  foliageOpaque: THREE.MeshStandardMaterial;
+  foliageBlossom: THREE.MeshStandardMaterial;
+  glassArchitectural: THREE.MeshStandardMaterial;
+  darkTrim: THREE.MeshStandardMaterial;
+  woodTrim: THREE.MeshStandardMaterial;
+  cedarTimber: THREE.MeshStandardMaterial;
+  stoneTrim: THREE.MeshStandardMaterial;
+  ironDark: THREE.MeshStandardMaterial;
+  whiteTrim: THREE.MeshStandardMaterial;
+  terracottaPot: THREE.MeshStandardMaterial;
+  roofFlat: THREE.MeshStandardMaterial;
+  concreteDark: THREE.MeshStandardMaterial;
+  alpineStoneBase: THREE.MeshStandardMaterial;
+  brickBase: THREE.MeshStandardMaterial;
+
+  // Shared PBR texture sets (available for inspection & direct material creation)
+  pbrSets: Record<string, PbrTextureSet>;
+
+  // Cached reusable lookups (all marked userData.shared = true)
+  getFacadeMaterial: (kind: FacadeKind, colorHex: number) => THREE.MeshStandardMaterial;
+  getRoofMaterial: (kind: RoofMaterialKind, colorHex: number) => THREE.MeshStandardMaterial;
+  getColorMaterial: (
+    colorHex: number,
+    roughness?: number,
+    metalness?: number,
+  ) => THREE.MeshStandardMaterial;
+  getSignTexture: (key: string, factory: () => THREE.CanvasTexture) => THREE.CanvasTexture;
+  getAwningTexture: (colorA: number, colorB: number) => THREE.CanvasTexture;
+  getShopSignTexture: (label: string, bgHex: number, accentHex?: number) => THREE.CanvasTexture;
+  getStreetSignTexture: (streetName: string) => THREE.CanvasTexture;
+  getWelcomeSignTexture: (title: string, subtitle: string, bgHex?: number) => THREE.CanvasTexture;
+  getNoticeBoardTexture: (title: string, notices: ReadonlyArray<string>) => THREE.CanvasTexture;
+  getTrafficSignTexture: (isStop: boolean) => THREE.CanvasTexture;
+  getBusStopSignTexture: () => THREE.CanvasTexture;
+  getAtmScreenTexture: () => THREE.CanvasTexture;
+  getVendingFrontTexture: () => THREE.CanvasTexture;
+  getFuelPumpScreenTexture: () => THREE.CanvasTexture;
+  getPosScreenTexture: () => THREE.CanvasTexture;
+  getRugTexture: (baseHex?: number, accentHex?: number) => THREE.CanvasTexture;
+
+  // GPU wind sway time uniform (frozen when paused)
+  windTimeUniform: { value: number };
+  setWindTime: (simTime: number) => void;
+  updateWaterScroll: (simTime: number) => void;
+}
+
+const MAX_SIGN_CACHE = 96;
+
+function attachMacroGroundVariation(mat: THREE.MeshStandardMaterial, strength = 0.095): void {
+  mat.customProgramCacheKey = () => `precious-macro-ground-v1-${strength.toFixed(3)}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vPreciousWorldPos;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 preciousWp = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  preciousWp = instanceMatrix * preciousWp;
+#endif
+vPreciousWorldPos = (modelMatrix * preciousWp).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vPreciousWorldPos;
+float preciousMacroWave(vec2 p) {
+  float a = sin(p.x * 0.043 + p.y * 0.029) * cos(p.x * 0.021 - p.y * 0.051);
+  float b = sin(p.x * 0.117 - p.y * 0.093 + 1.7) * 0.5;
+  return (a + b) * 0.66;
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float pMacro = preciousMacroWave(vPreciousWorldPos.xz);
+float pShift = 1.0 + pMacro * ${strength.toFixed(4)};
+diffuseColor.rgb *= vec3(pShift * (1.0 + pMacro * 0.02), pShift, pShift * (1.0 - pMacro * 0.015));`,
+      );
+  };
+}
+
+function attachFoliageWindSway(
+  mat: THREE.MeshStandardMaterial,
+  windTimeUniform: { value: number },
+  swayAmp = 0.11,
+): void {
+  mat.customProgramCacheKey = () => `precious-wind-sway-v1-${swayAmp.toFixed(3)}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWindTime;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vec4 instOrigin = vec4(0.0, 0.0, 0.0, 1.0);
+#ifdef USE_INSTANCING
+  instOrigin = instanceMatrix * instOrigin;
+#endif
+vec4 wOrigin = modelMatrix * instOrigin;
+float swayWeight = clamp((transformed.y - 0.15) * 0.35, 0.0, 1.35);
+float wPhase = uWindTime * 1.35 + wOrigin.x * 0.21 + wOrigin.z * 0.17;
+transformed.x += sin(wPhase) * swayWeight * ${swayAmp.toFixed(4)};
+transformed.z += cos(wPhase * 0.78 + 0.9) * swayWeight * ${(swayAmp * 0.72).toFixed(4)};`,
+      );
+  };
+}
+
+function makeStandardFromSet(
+  set: PbrTextureSet | undefined,
+  opts: {
+    color?: number;
+    roughness?: number;
+    metalness?: number;
+    normalScale?: number;
+    aoIntensity?: number;
+    transparent?: boolean;
+    opacity?: number;
+    side?: THREE.Side;
+    vertexColors?: boolean;
+  } = {},
+): THREE.MeshStandardMaterial {
+  const params: THREE.MeshStandardMaterialParameters = {
+    color: opts.color ?? 0xffffff,
+    map: set?.map ?? null,
+    normalMap: set?.normalMap ?? null,
+    roughnessMap: set?.roughnessMap ?? null,
+    roughness: set ? 1.0 : (opts.roughness ?? 0.84),
+    metalness: opts.metalness ?? 0.02,
+    aoMap: set?.aoMap ?? null,
+    aoMapIntensity: opts.aoIntensity ?? 0.65,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1.0,
+    side: opts.side ?? THREE.FrontSide,
+    vertexColors: opts.vertexColors ?? false,
+  };
+  if (set) {
+    params.normalScale = new THREE.Vector2(opts.normalScale ?? 0.85, opts.normalScale ?? 0.85);
+  }
+  const mat = new THREE.MeshStandardMaterial(params);
+  mat.userData.shared = true;
+  return mat;
+}
+
+export function createWorldMaterialLibrary3D(
+  maxAnisotropy = 4,
+  isMobile = false,
+): WorldMaterialLibrary3D {
+  const hasDom = typeof document !== 'undefined';
+  const aniso = Math.max(1, Math.min(isMobile ? 2 : 8, maxAnisotropy));
+
+  const textures: THREE.Texture[] = [];
+  const materials: THREE.Material[] = [];
+  const pbrSets: Record<string, PbrTextureSet> = {};
+  const facadeCache = new Map<string, THREE.MeshStandardMaterial>();
+  const roofCache = new Map<string, THREE.MeshStandardMaterial>();
+  const colorMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const signTexCache = new Map<string, THREE.CanvasTexture>();
+  const windTimeUniform = { value: 0 };
+
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    m.userData.shared = true;
+    materials.push(m);
+    return m;
+  };
+  const trackTex = (t: THREE.CanvasTexture): THREE.CanvasTexture => {
+    t.userData.shared = true;
+    textures.push(t);
+    return t;
+  };
+  const addSet = (key: string, gen: () => PbrTextureSet): PbrTextureSet | undefined => {
+    if (!hasDom) return undefined;
+    const set = gen();
+    pbrSets[key] = set;
+    textures.push(set.map, set.normalMap, set.roughnessMap);
+    if (set.aoMap) textures.push(set.aoMap);
+    return set;
+  };
+
+  const dummyCanvasTex = (): THREE.CanvasTexture => {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    const t = new THREE.DataTexture(data, 1, 1) as unknown as THREE.CanvasTexture;
+    t.userData.shared = true;
+    t.needsUpdate = true;
+    textures.push(t);
+    return t;
+  };
+
+  const asphaltSet = addSet('asphalt', () => generateAsphaltSet(aniso));
+  const sidewalkSet = addSet('sidewalk', () => generateSidewalkSet(aniso));
+  const grassSet = addSet('grass', () =>
+    generateOrganicGroundSet(
+      303,
+      [78, 120, 58],
+      ['rgba(96,144,68,0.72)', 'rgba(62,102,46,0.68)', 'rgba(114,158,78,0.65)', 'rgba(54,88,40,0.65)'],
+      aniso,
+    ),
+  );
+  const parkSet = addSet('park', () =>
+    generateOrganicGroundSet(
+      304,
+      [84, 134, 66],
+      ['rgba(108,162,82,0.72)', 'rgba(72,118,54,0.66)', 'rgba(124,174,90,0.62)'],
+      aniso,
+    ),
+  );
+  const forestSet = addSet('forest', () =>
+    generateOrganicGroundSet(
+      305,
+      [58, 86, 46],
+      ['rgba(70,104,52,0.72)', 'rgba(46,72,36,0.72)', 'rgba(92,84,56,0.66)'],
+      aniso,
+      true,
+    ),
+  );
+  const gravelSet = addSet('gravel', () => generateGravelSet(aniso));
+  const brickSet = addSet('brick', () => generateBrickSet(aniso));
+  const stuccoSet = addSet('stucco', () => generateStuccoSet(aniso));
+  const clapboardSet = addSet('clapboard', () => generateClapboardSet(aniso));
+  const coastalSlateSet = addSet('coastalSlate', () => generateCoastalSlateSet(aniso));
+  const alpineStoneSet = addSet('alpineStone', () => generateAlpineStoneSet(aniso));
+  const roofTerracottaSet = addSet('roofTerracotta', () => generateRoofTerracottaSet(aniso));
+  const roofShingleSet = addSet('roofShingle', () => generateRoofShingleSet(aniso));
+  const roofCedarSet = addSet('roofCedar', () => generateRoofCedarSet(aniso));
+  const drywallSet = addSet('drywall', () => generateDrywallSet(aniso));
+  const floorWoodSet = addSet('floorWood', () =>
+    generateWoodPlankSet(601, [0x9e7146, 0xaa7d51, 0x8e633c, 0xb4865a], aniso, false),
+  );
+  const floorParquetSet = addSet('floorParquet', () =>
+    generateWoodPlankSet(602, [0xb88b5d, 0xa87c4e, 0xc29668, 0x9b6f45], aniso, true),
+  );
+  const floorTileSet = addSet('floorTile', () => generateCeramicTileSet(611, false, aniso));
+  const floorCheckeredSet = addSet('floorCheckered', () => generateCeramicTileSet(612, true, aniso));
+  const floorCarpetSet = addSet('floorCarpet', () => generateCarpetSet(aniso));
+  const floorConcreteSet = addSet('floorConcrete', () => generateSidewalkSet(aniso));
+  const brushedMetalSet = addSet('brushedMetal', () => generateBrushedMetalSet(aniso));
+  const barkOakSet = addSet('barkOak', () => generateBarkSet(false, aniso));
+  const barkBirchSet = addSet('barkBirch', () => generateBarkSet(true, aniso));
+  const foliageSet = addSet('foliage', () => generateFoliageSet(aniso));
+  const waterSet = addSet('water', () => generateWaterSet(aniso));
+
+  const grass = trackMat(makeStandardFromSet(grassSet, { color: grassSet ? 0xffffff : 0x4e783a, normalScale: 0.65, aoIntensity: 0.55 }));
+  attachMacroGroundVariation(grass, 0.11);
+
+  const park = trackMat(makeStandardFromSet(parkSet, { color: parkSet ? 0xffffff : 0x548642, normalScale: 0.6, aoIntensity: 0.5 }));
+  attachMacroGroundVariation(park, 0.085);
+
+  const forest = trackMat(makeStandardFromSet(forestSet, { color: forestSet ? 0xffffff : 0x3a562e, normalScale: 0.72, aoIntensity: 0.6 }));
+  attachMacroGroundVariation(forest, 0.12);
+
+  const gravel = trackMat(makeStandardFromSet(gravelSet, { color: gravelSet ? 0xffffff : 0x8a7a62, normalScale: 0.9, aoIntensity: 0.55 }));
+  attachMacroGroundVariation(gravel, 0.09);
+
+  const road = trackMat(makeStandardFromSet(asphaltSet, { color: asphaltSet ? 0xffffff : 0x343840, metalness: 0.04, normalScale: 0.85, aoIntensity: 0.5 }));
+  attachMacroGroundVariation(road, 0.075);
+
+  const roadRibbon = trackMat(makeStandardFromSet(asphaltSet, {
+    color: asphaltSet ? 0xffffff : 0x343840,
+    metalness: 0.04,
+    normalScale: 0.9,
+    aoIntensity: 0.55,
+  }));
+  roadRibbon.polygonOffset = true;
+  roadRibbon.polygonOffsetFactor = -1;
+  roadRibbon.polygonOffsetUnits = -1;
+  attachMacroGroundVariation(roadRibbon, 0.07);
+
+  const bridge = trackMat(makeStandardFromSet(asphaltSet, { color: 0xadb5bd, metalness: 0.06, normalScale: 0.8, aoIntensity: 0.55 }));
+  const bridgeDeck = trackMat(makeStandardFromSet(asphaltSet, { color: 0xb7bfc7, metalness: 0.06, normalScale: 0.85, aoIntensity: 0.5 }));
+
+  const sidewalk = trackMat(makeStandardFromSet(sidewalkSet, { color: sidewalkSet ? 0xffffff : 0xb9bcc0, normalScale: 0.48, aoIntensity: 0.32 }));
+  attachMacroGroundVariation(sidewalk, 0.055);
+
+  const curb = trackMat(makeStandardFromSet(sidewalkSet, { color: 0xaab0b7, normalScale: 0.5, aoIntensity: 0.35 }));
+
+  const water = trackMat(
+    makeStandardFromSet(waterSet, {
+      color: waterSet ? 0xffffff : 0x2a7ea8,
+      metalness: 0.32,
+      roughness: 0.14,
+      normalScale: 0.9,
+      transparent: true,
+      opacity: 0.86,
+    }),
+  );
+  const waterFoam = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdcf2ff,
+      roughness: 0.45,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    }),
+  );
+  const roadLineYellow = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf4c430,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    }),
+  );
+  const roadLineWhite = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xeff3f7,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    }),
+  );
+
+  const floorWood = trackMat(makeStandardFromSet(floorWoodSet, { color: floorWoodSet ? 0xffffff : 0x9c6f44, normalScale: 0.42, aoIntensity: 0.28 }));
+  const floorParquet = trackMat(makeStandardFromSet(floorParquetSet, { color: floorParquetSet ? 0xffffff : 0xb68a5c, normalScale: 0.4, aoIntensity: 0.25 }));
+  const floorTile = trackMat(makeStandardFromSet(floorTileSet, { color: floorTileSet ? 0xffffff : 0xd8dde2, metalness: 0.05, normalScale: 0.5, aoIntensity: 0.3 }));
+  const floorCheckered = trackMat(makeStandardFromSet(floorCheckeredSet, { color: floorCheckeredSet ? 0xffffff : 0xc8ccd0, metalness: 0.05, normalScale: 0.5, aoIntensity: 0.3 }));
+  const floorCarpet = trackMat(makeStandardFromSet(floorCarpetSet, { color: floorCarpetSet ? 0xffffff : 0x6d7889, normalScale: 0.45 }));
+  const floorConcrete = trackMat(makeStandardFromSet(floorConcreteSet, { color: 0x9aa2aa, normalScale: 0.48, aoIntensity: 0.32 }));
+
+  const drywall = trackMat(makeStandardFromSet(drywallSet, { color: 0xf2eee6, normalScale: 0.22 }));
+  const brushedMetal = trackMat(makeStandardFromSet(brushedMetalSet, { color: 0xd8dfe6, metalness: 0.82, normalScale: 0.4 }));
+  const barkOak = trackMat(makeStandardFromSet(barkOakSet, { color: barkOakSet ? 0xffffff : 0x5c3e28, normalScale: 0.85, aoIntensity: 0.45 }));
+  const barkBirch = trackMat(makeStandardFromSet(barkBirchSet, { color: barkBirchSet ? 0xffffff : 0xdcd6cb, normalScale: 0.65, aoIntensity: 0.35 }));
+
+  const foliageOpaque = trackMat(
+    makeStandardFromSet(foliageSet, {
+      color: 0xffffff,
+      normalScale: 0.55,
+      roughness: 0.86,
+      vertexColors: true,
+    }),
+  );
+  attachFoliageWindSway(foliageOpaque, windTimeUniform, 0.11);
+
+  const foliageBlossom = trackMat(
+    makeStandardFromSet(foliageSet, {
+      color: 0xffffff,
+      normalScale: 0.45,
+      roughness: 0.8,
+      vertexColors: true,
+    }),
+  );
+  attachFoliageWindSway(foliageBlossom, windTimeUniform, 0.14);
+
+  const glassArchitectural = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9cc7e4,
+      emissive: 0xffd280,
+      emissiveIntensity: 0.05,
+      roughness: 0.09,
+      metalness: 0.32,
+      transparent: true,
+      opacity: 0.56,
+    }),
+  );
+  const darkTrim = trackMat(new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.55, metalness: 0.32 }));
+  const woodTrim = trackMat(new THREE.MeshStandardMaterial({ color: 0x5b3b24, roughness: 0.74, metalness: 0.02 }));
+  const cedarTimber = trackMat(new THREE.MeshStandardMaterial({ color: 0x4b2f1c, roughness: 0.82, metalness: 0.02 }));
+  const stoneTrim = trackMat(new THREE.MeshStandardMaterial({ color: 0xa4a9ae, roughness: 0.88, metalness: 0.02 }));
+  const ironDark = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.42, metalness: 0.72 }));
+  const whiteTrim = trackMat(new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.7, metalness: 0.02 }));
+  const terracottaPot = trackMat(new THREE.MeshStandardMaterial({ color: 0xa25034, roughness: 0.88, metalness: 0.02 }));
+  const roofFlat = trackMat(makeStandardFromSet(gravelSet, { color: 0x5b6269, normalScale: 0.5, aoIntensity: 0.35 }));
+  const concreteDark = trackMat(makeStandardFromSet(sidewalkSet, { color: 0x767d85, normalScale: 0.5, aoIntensity: 0.4 }));
+  const alpineStoneBase = trackMat(makeStandardFromSet(alpineStoneSet, { color: 0xffffff, normalScale: 0.8, aoIntensity: 0.45 }));
+  const brickBase = trackMat(makeStandardFromSet(brickSet, { color: 0xb67056, normalScale: 0.55, aoIntensity: 0.35 }));
+
+  const stuccoMap = stuccoSet?.map ?? dummyCanvasTex();
+  const brickMap = brickSet?.map ?? dummyCanvasTex();
+  const roofTileMap = roofTerracottaSet?.map ?? dummyCanvasTex();
+  const shingleMap = roofShingleSet?.map ?? dummyCanvasTex();
+  const asphaltMap = asphaltSet?.map ?? dummyCanvasTex();
+  const windshieldCrackTex = hasDom ? trackTex(makeWindshieldCrackTexture()) : dummyCanvasTex();
+  const windshieldRainTex = hasDom ? trackTex(makeWindshieldRainTexture()) : dummyCanvasTex();
+
+  const getSignTexture = (key: string, factory: () => THREE.CanvasTexture): THREE.CanvasTexture => {
+    const existing = signTexCache.get(key);
+    if (existing) return existing;
+    if (!hasDom) return dummyCanvasTex();
+    if (signTexCache.size >= MAX_SIGN_CACHE) {
+      const oldest = signTexCache.keys().next().value;
+      if (oldest) {
+        signTexCache.get(oldest)?.dispose();
+        signTexCache.delete(oldest);
+      }
+    }
+    const tex = factory();
+    tex.userData.shared = true;
+    signTexCache.set(key, tex);
+    return tex;
+  };
+
+  const getFacadeMaterial = (kind: FacadeKind, colorHex: number): THREE.MeshStandardMaterial => {
+    const k = `${kind}:${colorHex.toString(16)}`;
+    const existing = facadeCache.get(k);
+    if (existing) return existing;
+    const set =
+      kind === 'brick'
+        ? brickSet
+        : kind === 'clapboard'
+          ? clapboardSet
+          : kind === 'coastal_slate'
+            ? coastalSlateSet
+            : kind === 'alpine_stone'
+              ? alpineStoneSet
+              : stuccoSet;
+    const mat = trackMat(
+      makeStandardFromSet(set, {
+        color: colorHex,
+        normalScale: kind === 'stucco' ? 0.4 : kind === 'brick' ? 0.55 : 0.72,
+        aoIntensity: 0.34,
+        metalness: kind === 'coastal_slate' ? 0.08 : 0.02,
+      }),
+    );
+    facadeCache.set(k, mat);
+    return mat;
+  };
+
+  const getRoofMaterial = (kind: RoofMaterialKind, colorHex: number): THREE.MeshStandardMaterial => {
+    const k = `${kind}:${colorHex.toString(16)}`;
+    const existing = roofCache.get(k);
+    if (existing) return existing;
+    const set =
+      kind === 'cedar'
+        ? roofCedarSet
+        : kind === 'shingle'
+          ? roofShingleSet
+          : roofTerracottaSet;
+    const mat = trackMat(
+      makeStandardFromSet(set, {
+        color: colorHex,
+        normalScale: kind === 'terracotta' ? 0.68 : 0.62,
+        aoIntensity: 0.36,
+        side: THREE.FrontSide,
+      }),
+    );
+    roofCache.set(k, mat);
+    return mat;
+  };
+
+  const getColorMaterial = (
+    colorHex: number,
+    roughness = 0.72,
+    metalness = 0.05,
+  ): THREE.MeshStandardMaterial => {
+    const k = `${colorHex.toString(16)}:${roughness.toFixed(2)}:${metalness.toFixed(2)}`;
+    const existing = colorMatCache.get(k);
+    if (existing) return existing;
+    const mat = trackMat(new THREE.MeshStandardMaterial({ color: colorHex, roughness, metalness }));
+    colorMatCache.set(k, mat);
+    return mat;
+  };
+
+  return {
+    grass,
+    park,
+    forest,
+    gravel,
+    road,
+    roadRibbon,
+    bridge,
+    bridgeDeck,
+    sidewalk,
+    curb,
+    water,
+    waterFoam,
+    roadLineYellow,
+    roadLineWhite,
+    floorWood,
+    floorParquet,
+    floorTile,
+    floorCheckered,
+    floorCarpet,
+    floorConcrete,
+    drywall,
+    brushedMetal,
+    barkOak,
+    barkBirch,
+    foliageOpaque,
+    foliageBlossom,
+    glassArchitectural,
+    darkTrim,
+    woodTrim,
+    cedarTimber,
+    stoneTrim,
+    ironDark,
+    whiteTrim,
+    terracottaPot,
+    roofFlat,
+    concreteDark,
+    alpineStoneBase,
+    brickBase,
+    stuccoMap,
+    brickMap,
+    roofTileMap,
+    shingleMap,
+    asphaltMap,
+    windshieldCrackTex,
+    windshieldRainTex,
+    pbrSets,
+    textures,
+    materials,
+    windTimeUniform,
+    setWindTime(simTime: number) {
+      windTimeUniform.value = simTime;
+    },
+    updateWaterScroll(simTime: number) {
+      if (water.map) {
+        water.map.offset.y = (simTime * 0.075) % 1;
+        water.map.offset.x = (simTime * 0.018) % 1;
+      }
+      if (water.normalMap) {
+        water.normalMap.offset.y = (simTime * 0.11) % 1;
+        water.normalMap.offset.x = (-simTime * 0.032) % 1;
+      }
+    },
+    getFacadeMaterial,
+    getRoofMaterial,
+    getColorMaterial,
+    getSignTexture,
+    getAwningTexture: (a, b) => getSignTexture(`awning:${a}:${b}`, () => makeAwningTexture(a, b)),
+    getShopSignTexture: (label, bg, accent) =>
+      getSignTexture(`shop:${label}:${bg}:${accent ?? 0}`, () => makeShopSignTexture(label, bg, accent)),
+    getStreetSignTexture: (streetName) =>
+      getSignTexture(`street:${streetName}`, () => makeStreetSignTexture(streetName)),
+    getWelcomeSignTexture: (title, subtitle, bg) =>
+      getSignTexture(`welcome:${title}:${subtitle}:${bg ?? 0}`, () =>
+        makeWelcomeSignTexture(title, subtitle, bg),
+      ),
+    getNoticeBoardTexture: (title, notices) =>
+      getSignTexture(`notice:${title}`, () => makeNoticeBoardTexture(title, notices)),
+    getTrafficSignTexture: (isStop) =>
+      getSignTexture(`traffic:${isStop ? 'stop' : 'warn'}`, () => makeTrafficSignTexture(isStop)),
+    getBusStopSignTexture: () => getSignTexture('bus_stop', () => makeBusStopSignTexture()),
+    getAtmScreenTexture: () => getSignTexture('atm_screen', () => makeAtmScreenTexture()),
+    getVendingFrontTexture: () => getSignTexture('vending_front', () => makeVendingFrontTexture()),
+    getFuelPumpScreenTexture: () => getSignTexture('fuel_pump', () => makeFuelPumpScreenTexture()),
+    getPosScreenTexture: () => getSignTexture('pos_screen', () => makePosScreenTexture()),
+    getRugTexture: (baseHex = 0x8c3b32, accentHex = 0xe7d2a8) =>
+      getSignTexture(`rug:${baseHex}:${accentHex}`, () => makeRugTexture(baseHex, accentHex)),
+    dispose() {
+      const disposed = new Set<THREE.Texture>();
+      const killTex = (t: THREE.Texture | undefined) => {
+        if (t && !disposed.has(t)) {
+          disposed.add(t);
+          t.dispose();
+        }
+      };
+      for (const set of Object.values(pbrSets)) {
+        killTex(set.map);
+        killTex(set.normalMap);
+        killTex(set.roughnessMap);
+        killTex(set.aoMap);
+      }
+      for (const t of signTexCache.values()) killTex(t);
+      signTexCache.clear();
+      for (const t of textures) killTex(t);
+      for (const m of materials) m.dispose();
+    },
+  };
+}
