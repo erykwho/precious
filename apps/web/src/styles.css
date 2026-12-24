@@ -3884,9 +3884,8 @@ body,
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 28;
-  background: radial-gradient(circle, rgba(220, 38, 38, 0) 40%, rgba(185, 28, 28, 0.42) 100%);
-  backdrop-filter: blur(2px);
+  z-index: 5;
+  background: radial-gradient(circle, rgba(220, 38, 38, 0) 48%, rgba(165, 24, 24, 0.46) 100%);
   transition: opacity 0.25s ease-out;
 }
 

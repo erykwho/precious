@@ -159,6 +159,20 @@ export function computeWindshieldCrackState(windshieldHp: number): {
 }
 
 /**
+ * Pure helper mapping CarState to granular cockpit gear display ('P' | 'R' | 'N' | 'D' | 'D1'..'D5').
+ * Uses PR 6A `gearIndex` when driving forward, keeping deriveCarGearLabel compatible everywhere else.
+ */
+export function formatCockpitGearLabel(car: CarState): string {
+  const base = deriveCarGearLabel(car);
+  if (base !== 'D') return base;
+  const gi = car.gearIndex;
+  if (typeof gi === 'number' && Number.isFinite(gi) && gi >= 1 && gi <= 5) {
+    return `D${Math.round(gi)}`;
+  }
+  return 'D';
+}
+
+/**
  * Pure helper computing cockpit hood pop-up angle from min(front, engine) integrity.
  */
 export function computeCockpitHoodPopAngle(frontHp: number, engineHp: number): number {
@@ -295,39 +309,46 @@ function drawWindshieldCracks(ctx: CanvasRenderingContext2D, tier: 0 | 1 | 2 | 3
   const rand = createMulberry32(77310 + tier * 13);
 
   const drawRing = (radius: number, segs: number, jitter: number, alpha: number, lw: number) => {
-    ctx.strokeStyle = `rgba(226, 238, 250, ${alpha.toFixed(3)})`;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
+    const ringPts: Array<[number, number]> = [];
     for (let i = 0; i <= segs; i += 1) {
       const a = (i / segs) * Math.PI * 2;
       const r = radius + (rand() - 0.5) * jitter;
-      const px = cx + Math.cos(a) * r;
-      const py = cy + Math.sin(a) * r * 0.78;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      ringPts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.78]);
     }
+    ctx.strokeStyle = `rgba(15, 23, 42, ${(alpha * 0.75).toFixed(3)})`;
+    ctx.lineWidth = lw + 0.6;
+    ctx.beginPath();
+    ctx.moveTo(ringPts[0]![0], ringPts[0]![1]);
+    for (let i = 1; i < ringPts.length; i += 1) ctx.lineTo(ringPts[i]![0], ringPts[i]![1]);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(196, 214, 232, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(ringPts[0]![0], ringPts[0]![1]);
+    for (let i = 1; i < ringPts.length; i += 1) ctx.lineTo(ringPts[i]![0], ringPts[i]![1]);
     ctx.stroke();
   };
 
-  // Impact chip core
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+  // Subtle etched impact chip core (translucent frosted glass, never stark blinding white!)
+  ctx.fillStyle = 'rgba(186, 206, 226, 0.36)';
   ctx.beginPath();
-  ctx.arc(cx, cy, tier >= 3 ? 4.5 : 3.2, 0, Math.PI * 2);
+  ctx.arc(cx, cy, tier >= 3 ? 3.8 : 2.8, 0, Math.PI * 2);
   ctx.fill();
 
-  const spokeCount = tier === 1 ? 6 : tier === 2 ? 10 : 14;
-  const maxReach = tier === 1 ? 42 : tier === 2 ? 105 : 225;
+  const spokeCount = tier === 1 ? 6 : tier === 2 ? 10 : 13;
+  const maxReach = tier === 1 ? 40 : tier === 2 ? 98 : 210;
 
   for (let i = 0; i < spokeCount; i += 1) {
     const baseAngle = (i / spokeCount) * Math.PI * 2 + (rand() - 0.5) * 0.25;
-    const reach = maxReach * (0.55 + rand() * 0.55);
+    const reach = maxReach * (0.55 + rand() * 0.52);
     const steps = tier === 1 ? 3 : tier === 2 ? 5 : 8;
     let px = cx;
     let py = cy;
 
-    // Dark refraction shadow under crack for legibility against bright sky
-    ctx.strokeStyle = `rgba(15, 23, 42, ${tier >= 3 ? 0.5 : 0.32})`;
-    ctx.lineWidth = tier >= 3 ? 2.4 : 1.7;
+    // Subtle dark glass refraction shadow
+    ctx.strokeStyle = `rgba(15, 23, 42, ${tier >= 3 ? 0.36 : 0.24})`;
+    ctx.lineWidth = tier >= 3 ? 1.8 : 1.3;
     ctx.beginPath();
     ctx.moveTo(px, py);
     const pts: Array<[number, number]> = [];
@@ -342,8 +363,9 @@ function drawWindshieldCracks(ctx: CanvasRenderingContext2D, tier: 0 | 1 | 2 | 3
     }
     ctx.stroke();
 
-    ctx.strokeStyle = `rgba(232, 242, 252, ${tier === 1 ? 0.72 : 0.86})`;
-    ctx.lineWidth = tier >= 3 ? 1.35 : 1.0;
+    // Gentle low-opacity frosted specular edge (eliminates harsh cartoon-white night web!)
+    ctx.strokeStyle = `rgba(196, 214, 232, ${tier === 1 ? 0.30 : tier === 2 ? 0.38 : 0.44})`;
+    ctx.lineWidth = tier >= 3 ? 1.0 : 0.8;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     for (const [qx, qy] of pts) {
@@ -352,16 +374,24 @@ function drawWindshieldCracks(ctx: CanvasRenderingContext2D, tier: 0 | 1 | 2 | 3
     ctx.stroke();
   }
 
-  drawRing(16, 12, 5, 0.78, 1.1);
+  drawRing(16, 12, 5, 0.36, 0.9);
   if (tier >= 2) {
-    drawRing(38, 16, 9, 0.65, 1.0);
-    drawRing(68, 18, 14, 0.45, 0.85);
+    drawRing(38, 16, 9, 0.30, 0.8);
+    drawRing(68, 18, 14, 0.24, 0.72);
   }
   if (tier >= 3) {
-    drawRing(104, 22, 18, 0.48, 0.9);
-    // Secondary stress crack crossing upper-center glass
-    ctx.strokeStyle = 'rgba(232, 242, 252, 0.62)';
-    ctx.lineWidth = 1.0;
+    drawRing(104, 22, 18, 0.26, 0.75);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 48, cy - 12);
+    ctx.lineTo(w * 0.46, h * 0.28);
+    ctx.lineTo(w * 0.28, h * 0.44);
+    ctx.lineTo(w * 0.14, h * 0.36);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(196, 214, 232, 0.32)';
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(cx - 48, cy - 12);
     ctx.lineTo(w * 0.46, h * 0.28);
@@ -521,12 +551,15 @@ function drawGaugeCluster(
   const h = ctx.canvas.height; // 208
   const kmh = Math.round(Math.abs(car.speed) * 6.5);
   const gear = deriveCarGearLabel(car);
+  const gearDisplay = formatCockpitGearLabel(car);
   const speedRatio = Math.max(0, Math.min(1, Math.abs(car.speed) / 11.4));
-  // Simulated RPM arc (0.12 idle .. 0.94 redline)
+  // Live PR 6A RPM telemetry (fallback to simulated curve only if telemetry absent)
   const rpmRatio =
-    gear === 'P' || gear === 'N'
-      ? 0.11 + Math.sin(simTime * 11) * 0.01
-      : Math.max(0.16, Math.min(0.95, 0.18 + ((speedRatio * 3.2) % 1) * 0.52 + speedRatio * 0.25));
+    typeof car.rpmNormalized === 'number' && Number.isFinite(car.rpmNormalized)
+      ? Math.max(0.06, Math.min(1.0, car.rpmNormalized))
+      : gear === 'P' || gear === 'N'
+        ? 0.11 + Math.sin(simTime * 11) * 0.01
+        : Math.max(0.16, Math.min(0.95, 0.18 + ((speedRatio * 3.2) % 1) * 0.52 + speedRatio * 0.25));
 
   // Crisp dark obsidian cluster backing (kept below bloom threshold 1.48!)
   const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.55, 16, w * 0.5, h * 0.55, w * 0.56);
@@ -620,19 +653,20 @@ function drawGaugeCluster(
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText('KM/H', w * 0.5, 134);
 
-  // Gear pill
+  // Gear pill (shows live PR 6A D1..D5 / R / N / P!)
   const gearColor =
     gear === 'R' ? '#f97316' : gear === 'D' ? '#22c55e' : gear === 'P' ? '#38bdf8' : '#cbd5e1';
+  const pillW = gearDisplay.length > 1 ? 64 : 52;
   ctx.fillStyle = '#1e293b';
   ctx.beginPath();
-  ctx.roundRect(w * 0.5 - 26, 146, 52, 34, 8);
+  ctx.roundRect(w * 0.5 - pillW * 0.5, 146, pillW, 34, 8);
   ctx.fill();
   ctx.strokeStyle = gearColor;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = gearColor;
-  ctx.font = 'bold 24px sans-serif';
-  ctx.fillText(gear, w * 0.5, 171);
+  ctx.font = gearDisplay.length > 1 ? 'bold 21px sans-serif' : 'bold 24px sans-serif';
+  ctx.fillText(gearDisplay, w * 0.5, 171);
 
   // --- Right: Fuel (F) & Engine/Car Health (HP) Curved Arcs ---
   const rightCx = 400;
@@ -760,6 +794,32 @@ function drawGaugeCluster(
   ctx.fillRect(w * 0.5 - 16, 45, 4, 6);
   ctx.fillRect(w * 0.5 + 12, 45, 4, 6);
   ctx.fillRect(w * 0.5 - 5, 39, 10, 3);
+
+  // Coolant temperature indicator (live PR 6A engineTemp °C!)
+  const engTemp = typeof car.engineTemp === 'number' && Number.isFinite(car.engineTemp) ? car.engineTemp : 86;
+  const tempWarn = engTemp >= 108 ? '#ef4444' : engTemp >= 98 ? '#f59e0b' : '#38bdf8';
+  ctx.fillStyle = '#475569';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`${Math.round(engTemp)}°`, 34, 192);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(62, 184, 72, 6);
+  ctx.fillStyle = tempWarn;
+  ctx.fillRect(62, 184, Math.max(4, Math.min(72, ((engTemp - 50) / 70) * 72)), 6);
+
+  // TPMS low tire-pressure warning indicator driven by tireHealth[4]
+  const lowTire = car.tireHealth ? car.tireHealth.some((hp) => hp < 40) : false;
+  if (lowTire) {
+    ctx.strokeStyle = blinkOn ? '#f59e0b' : '#92400e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(460, 182, 8, 0.25 * Math.PI, 0.75 * Math.PI, true);
+    ctx.stroke();
+    ctx.fillStyle = blinkOn ? '#f59e0b' : '#92400e';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', 460, 185);
+  }
 }
 
 function makeStrut(
@@ -803,6 +863,12 @@ export interface CarCockpitRig3D {
   setHoodColor: (colorHex: number) => void;
   setVehicleTier: (tierId: VehicleTierId, colorHex: number) => void;
   getSeatDeltaY: () => number;
+  getArmContinuityState: () => {
+    leftGapM: number;
+    rightGapM: number;
+    leftSleeveLengthM: number;
+    rightSleeveLengthM: number;
+  };
   update: (
     car: CarState,
     carFuel: number,
@@ -1124,6 +1190,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const steeringWheel = new THREE.Group();
   steeringWheel.position.set(wCfg.hubX, wCfg.hubY, wCfg.hubZ);
+  // ZYX order tilts column first (Z), then spins wheel strictly around column shaft (local X)!
+  steeringWheel.rotation.order = 'ZYX';
   steeringWheel.rotation.z = wCfg.rotZ;
 
   const rim = new THREE.Mesh(
@@ -1133,7 +1201,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   rim.rotation.y = Math.PI / 2;
   steeringWheel.add(rim);
 
-  // Arc-wrapped top center marker (radius > rimTube wraps cleanly around tube — zero split nub!)
+  // Arc-wrapped top center marker
   const marker = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(wCfg.rimRadius, wCfg.markerTube, 10, 8, wCfg.markerArc)),
     markerMat,
@@ -1164,23 +1232,25 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   spokeV.position.set(0, -0.066, 0);
   steeringWheel.add(spokeV);
 
-  // Sculpted 10-and-2 driver hands + forearms synced to player appearance
+  // Sculpted 10-and-2 driver hands gripping wheel rim + exact wrist anchor coordinates
   const gripAngle = 0.96; // ±55° from top
+  const wristLocalTargets: Record<'left' | 'right', THREE.Vector3> = {
+    left: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+  };
   for (const side of [-1, 1] as const) {
     const handAnchor = new THREE.Group();
-    handAnchor.position.set(
-      0.008,
-      wCfg.rimRadius * Math.cos(gripAngle),
-      side * wCfg.rimRadius * Math.sin(gripAngle),
-    );
+    const hy = wCfg.rimRadius * Math.cos(gripAngle);
+    const hz = side * wCfg.rimRadius * Math.sin(gripAngle);
+    handAnchor.position.set(0.006, hy, hz);
     handAnchor.rotation.x = -side * gripAngle * 0.35;
 
-    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.034, 12, 10)), handSkinMat);
-    palm.scale.set(0.92, 0.85, 0.62);
-    palm.position.set(-0.012, 0, side * 0.008);
+    const palm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 12, 10)), handSkinMat);
+    palm.scale.set(0.95, 0.84, 0.65);
+    palm.position.set(-0.014, 0, side * 0.004);
     handAnchor.add(palm);
 
-    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.015, 0.034, 5, 8)), handSkinMat);
+    const fingers = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.014, 0.034, 5, 8)), handSkinMat);
     fingers.rotation.z = Math.PI * 0.5;
     fingers.position.set(0.018, 0.004, side * -0.004);
     handAnchor.add(fingers);
@@ -1190,22 +1260,78 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     thumb.position.set(-0.008, 0.014, side * -0.024);
     handAnchor.add(thumb);
 
-    const wrist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.021, 0.065, 10)), handSkinMat);
-    wrist.rotation.z = Math.PI / 2 - 0.34;
-    wrist.rotation.y = side * 0.32;
-    wrist.position.set(-0.042, -0.015, side * 0.016);
-    handAnchor.add(wrist);
-
-    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.032, 0.44, 12)), handSleeveMat);
-    sleeve.rotation.z = Math.PI / 2 - 0.34;
-    sleeve.rotation.y = side * 0.32;
-    sleeve.position.set(-0.245, -0.092, side * 0.088);
-    handAnchor.add(sleeve);
-
     steeringWheel.add(handAnchor);
+    wristLocalTargets[side === -1 ? 'left' : 'right'].set(0.006 - 0.026, hy - 0.006, hz + side * 0.01);
   }
 
   cabinGroup.add(steeringWheel);
+
+  // Dynamic continuous shoulder-to-wrist forearm/sleeve assemblies (ZERO floating mushroom stubs!)
+  const unitUp = new THREE.Vector3(0, 1, 0);
+  const armCuffMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78, metalness: 0.08 }),
+  );
+  const makeDynamicArm = (shoulderPos: THREE.Vector3) => {
+    const wristGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.026, 1, 12));
+    const wristMesh = new THREE.Mesh(wristGeo, handSkinMat);
+    const cuffGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.033, 0.024, 12));
+    const cuffMesh = new THREE.Mesh(cuffGeo, armCuffMat);
+    const sleeveGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.052, 1, 12));
+    const sleeveMesh = new THREE.Mesh(sleeveGeo, handSleeveMat);
+    cabinGroup.add(wristMesh, cuffMesh, sleeveMesh);
+    return { shoulderPos, wristMesh, cuffMesh, sleeveMesh, gapM: 0, sleeveLenM: 0 };
+  };
+  // Anchored inside lower torso edge so sleeves stay continuous across both 1280×720 and 390×844!
+  const leftArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.58));
+  const rightArm = makeDynamicArm(new THREE.Vector3(-0.46, 0.60, -0.10));
+
+  const _armWristPos = new THREE.Vector3();
+  const _armDir = new THREE.Vector3();
+  const _armCuffPos = new THREE.Vector3();
+  const _armQuat = new THREE.Quaternion();
+  const syncDynamicArm = (
+    arm: ReturnType<typeof makeDynamicArm>,
+    localWristOnWheel: THREE.Vector3,
+  ) => {
+    _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
+    _armDir.subVectors(arm.shoulderPos, _armWristPos);
+    const totalLen = Math.max(0.08, _armDir.length());
+    _armDir.divideScalar(totalLen);
+    // Point cylinder +Y from wrist toward shoulder? Actually radiusTop=narrow(wrist) -> radiusBottom=wide(shoulder),
+    // so align +Y from shoulder toward wrist!
+    const wristToShoulderDir = _armDir;
+    const shoulderToWristDir = wristToShoulderDir.clone().negate();
+    _armQuat.setFromUnitVectors(unitUp, shoulderToWristDir);
+
+    const wristSegLen = Math.min(0.055, totalLen * 0.22);
+    arm.wristMesh.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.5);
+    arm.wristMesh.quaternion.copy(_armQuat);
+    arm.wristMesh.scale.set(1, wristSegLen, 1);
+
+    _armCuffPos.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen);
+    arm.cuffMesh.position.copy(_armCuffPos);
+    arm.cuffMesh.quaternion.copy(_armQuat);
+
+    const sleeveStart = wristSegLen - 0.01;
+    const sleeveLen = Math.max(0.06, totalLen - sleeveStart);
+    arm.sleeveMesh.position
+      .copy(_armWristPos)
+      .addScaledVector(wristToShoulderDir, sleeveStart + sleeveLen * 0.5);
+    arm.sleeveMesh.quaternion.copy(_armQuat);
+    arm.sleeveMesh.scale.set(1, sleeveLen, 1);
+
+    const expectedEnd = _armWristPos
+      .clone()
+      .addScaledVector(wristToShoulderDir, wristSegLen);
+    const sleeveTopEnd = arm.sleeveMesh.position
+      .clone()
+      .addScaledVector(shoulderToWristDir, sleeveLen * 0.5);
+    arm.gapM = Math.max(0, expectedEnd.distanceTo(sleeveTopEnd) - 0.012);
+    arm.sleeveLenM = sleeveLen;
+  };
+  steeringWheel.updateMatrix();
+  syncDynamicArm(leftArm, wristLocalTargets.left);
+  syncDynamicArm(rightArm, wristLocalTargets.right);
 
   // --- Full Cabin Enclosure: A-pillars, B-pillars, Headliner, Door Cards & Window Rails ---
   for (const side of [-1, 1] as const) {
@@ -1416,12 +1542,23 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     getSeatDeltaY() {
       return currentSeatDeltaY;
     },
+    getArmContinuityState() {
+      return {
+        leftGapM: leftArm.gapM,
+        rightGapM: rightArm.gapM,
+        leftSleeveLengthM: leftArm.sleeveLenM,
+        rightSleeveLengthM: rightArm.sleeveLenM,
+      };
+    },
     update(car, carFuel, carHealth, weatherKind, simTime, visible, opts) {
       root.visible = visible;
       if (!visible) return;
 
-      // Steering wheel + attached 10-and-2 driver hands rotate smoothly with steeringAngle
+      // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
       steeringWheel.rotation.x = car.steeringAngle * 4.4;
+      steeringWheel.updateMatrix();
+      syncDynamicArm(leftArm, wristLocalTargets.left);
+      syncDynamicArm(rightArm, wristLocalTargets.right);
 
       // Sync driver hands skin & sleeve color with active player appearance
       if (opts?.appearance) {
@@ -1435,6 +1572,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
       // Shifter position & animated handbrake lever synced identically to gear / handbrake state
       const gear = deriveCarGearLabel(car);
+      const gearDisplay = formatCockpitGearLabel(car);
       shifterPivot.rotation.z =
         gear === 'R' ? 0.16 : gear === 'D' ? -0.14 : gear === 'P' ? -0.22 : 0;
       const hbUp = Boolean(car.handbrakeActive) || !car.inCar;
@@ -1445,20 +1583,20 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       const engineHp = car.damageZones?.engine ?? carHealth;
       hoodPivot.rotation.z = computeCockpitHoodPopAngle(frontHp, engineHp);
 
-      // Refresh live 512x208 instrument cluster (~20Hz idle, instant whenever km/h or gear changes!)
+      // Refresh live 512x208 instrument cluster (~20Hz idle, instant whenever km/h or D1..D5 gear changes!)
       const currentKmh = Math.round(Math.abs(car.speed) * 6.5);
       if (
         gaugeCanvasRes &&
         gaugeTex &&
         (lastGaugeUpdate < 0 ||
           currentKmh !== lastGaugeKmh ||
-          gear !== lastGaugeGear ||
+          gearDisplay !== lastGaugeGear ||
           simTime - lastGaugeUpdate > 0.05 ||
           simTime < lastGaugeUpdate)
       ) {
         lastGaugeUpdate = simTime;
         lastGaugeKmh = currentKmh;
-        lastGaugeGear = gear;
+        lastGaugeGear = gearDisplay;
         drawGaugeCluster(gaugeCanvasRes.ctx, car, carFuel, carHealth, simTime);
         gaugeTex.needsUpdate = true;
       }

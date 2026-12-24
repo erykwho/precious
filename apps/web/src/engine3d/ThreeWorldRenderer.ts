@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CHUNK_SIZE,
   Chunk,
+  CollisionFeedbackEvent,
   GameSnapshot,
   ParkedVehicleKind,
   PlayerPosture,
@@ -34,7 +35,7 @@ import {
   computeTwoFingerGestureDelta,
   snapshotTwoFingerGesture,
 } from './gestureMath';
-import { LightingAtmosphere3D } from './lightingAtmosphere3d';
+import { ImpactBurstOptions, LightingAtmosphere3D } from './lightingAtmosphere3d';
 import {
   MENU_SHOWCASE_CENTER_TX,
   MENU_SHOWCASE_CENTER_TY,
@@ -58,7 +59,9 @@ import {
 } from './streetscapeBuilder3d';
 import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
+import { SkidMarkRibbonPool } from './skidMarks3d';
 import {
+  VEHICLE_SPECS,
   VehicleAssetLibrary3D,
   createVehicleAssetLibrary3D,
 } from './vehicleAssets3d';
@@ -74,7 +77,7 @@ import {
 import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
 import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMaterials';
 
-const SKID_POOL_SIZE = 120;
+const MAX_SEEN_COLLISION_IDS = 128;
 const NPC_LOD1_ENTER_M = 13.0;
 const NPC_LOD2_ENTER_M = 15.0;
 
@@ -173,11 +176,10 @@ export class ThreeWorldRenderer {
   private carCockpitRig: CarCockpitRig3D | null = null;
   private currentVehicleTierId: VehicleTierId = 'compact_sedan';
 
-  private skidMesh: THREE.InstancedMesh | null = null;
-  private skidCursor = 0;
-  private skidDummy = new THREE.Object3D();
-  private skidCooldown = 0;
+  private skidPool: SkidMarkRibbonPool | null = null;
   private seenCollisionIds = new Set<number>();
+  private seenCollisionIdQueue: number[] = [];
+  private lastSnapshotSeed = '';
 
   private npcRigs = new Map<string, CharacterRig3D>();
   private trafficRigs = new Map<string, { kind: ParkedVehicleKind; rig: VehicleRig3D }>();
@@ -186,6 +188,8 @@ export class ThreeWorldRenderer {
   private lastCarHealth: number | null = null;
   private simTime = 0;
   private smokeTimer = 0;
+  private trafficSmokeTimer = 0;
+  private tireSmokeTimer = 0;
   private mapNavMode = false;
   private menuShowcaseMode = false;
   private menuShowcaseElapsed = 0;
@@ -286,28 +290,8 @@ export class ThreeWorldRenderer {
     carCockpitRig.setVehicleTier(starterTier.id, starterTier.colorHex);
     playerCarRig.root.add(carCockpitRig.root);
 
-    // Pooled asphalt tire skid/scuff marks
-    const skidGeo = new THREE.PlaneGeometry(0.45, 0.24);
-    skidGeo.rotateX(-Math.PI / 2);
-    const skidMat = new THREE.MeshBasicMaterial({
-      color: 0x111317,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-    });
-    const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_POOL_SIZE);
-    skidMesh.frustumCulled = false;
-    skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < SKID_POOL_SIZE; i += 1) {
-      this.skidDummy.position.set(0, -100, 0);
-      this.skidDummy.scale.set(0, 0, 0);
-      this.skidDummy.updateMatrix();
-      skidMesh.setMatrixAt(i, this.skidDummy.matrix);
-    }
-    skidMesh.instanceMatrix.needsUpdate = true;
-    scene.add(skidMesh);
+    // Continuous single-draw-call surface-aware tire skid-mark ribbon pool
+    const skidPool = new SkidMarkRibbonPool(scene, isMobile);
 
     const postProcessing = new PostProcessing3D({
       renderer,
@@ -340,7 +324,7 @@ export class ThreeWorldRenderer {
     this.chunkGroup = chunkGroup;
     this.playerCarRig = playerCarRig;
     this.carCockpitRig = carCockpitRig;
-    this.skidMesh = skidMesh;
+    this.skidPool = skidPool;
 
     this.bindEvents(renderer.domElement);
 
@@ -666,34 +650,63 @@ export class ThreeWorldRenderer {
     return cameraForwardRightToTileVector(forward, right, heading);
   }
 
-  public triggerImpactEffect(tx: number, ty: number, intensity = 0.8): void {
-    this.cameraController.triggerShake(Math.min(1.2, intensity), 0.34);
-    this.cameraController.triggerHitStop(intensity > 0.65 ? 0.04 : 0.018);
+  public triggerImpactEffect(
+    tx: number,
+    ty: number,
+    intensity = 0.8,
+    event?: Partial<CollisionFeedbackEvent>,
+  ): void {
+    const snap = this.lastSnapshot;
+    const inCar = snap?.car.inCar ?? false;
+    const isCockpit = inCar && this.getCameraMode() === 'first_person';
+    const clampedIntensity = Math.min(1.35, Math.max(0.2, intensity));
+    const dirX = event?.normalX ?? 0;
+    const dirZ = event?.normalY ?? 0;
+    this.cameraController.triggerShake(
+      Math.min(1.2, clampedIntensity),
+      0.34,
+      dirX,
+      dirZ,
+      {
+        isInCarCockpit: isCockpit,
+        seatbeltFastened: snap?.car.seatbeltFastened ?? false,
+      },
+    );
+    const hitStop =
+      clampedIntensity > 0.85
+        ? 0.052
+        : clampedIntensity > 0.55
+          ? 0.036
+          : 0.02;
+    this.cameraController.triggerHitStop(hitStop);
     if (this.lighting) {
-      const p = tileToWorld3D(tx, ty, 0.9);
-      this.lighting.spawnImpactBurst(p.x, p.y, p.z, intensity);
+      const p = tileToWorld3D(tx, ty, 0.82);
+      const burstOpts: ImpactBurstOptions = {
+        normalX: event?.normalX,
+        normalZ: event?.normalY,
+        material: event?.material,
+        glassBroken: event?.glassBroken,
+        brokenPropKind: event?.brokenPropKind,
+        sparkCount: event?.sparkCount,
+        carColorHex: this.playerCarRig?.bodyPaintMat.color.getHex(),
+      };
+      this.lighting.spawnImpactBurst(p.x, p.y, p.z, clampedIntensity, burstOpts);
     }
   }
 
   /**
-   * Resets transient life visuals (skid marks, impact IDs, smoke timer, cached character/NPC/traffic rigs)
+   * Resets transient life visuals (skid ribbons, impact IDs, smoke timers, cached character/NPC/traffic rigs)
    * when starting a new life so zero stale visuals carry over.
    */
   public resetLifeVisuals(): void {
     this.seenCollisionIds.clear();
+    this.seenCollisionIdQueue.length = 0;
+    this.lastSnapshotSeed = '';
     this.smokeTimer = 0;
+    this.trafficSmokeTimer = 0;
+    this.tireSmokeTimer = 0;
     this.lastCarHealth = null;
-    this.skidCooldown = 0;
-    this.skidCursor = 0;
-    if (this.skidMesh) {
-      this.skidDummy.position.set(0, -100, 0);
-      this.skidDummy.scale.set(0, 0, 0);
-      this.skidDummy.updateMatrix();
-      for (let i = 0; i < SKID_POOL_SIZE; i += 1) {
-        this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
-      }
-      this.skidMesh.instanceMatrix.needsUpdate = true;
-    }
+    this.skidPool?.clear();
     if (this.scene && this.playerRig) {
       this.scene.remove(this.playerRig.root);
       disposeCharacterRig3D(this.playerRig);
@@ -888,22 +901,23 @@ export class ThreeWorldRenderer {
       return;
     }
 
+    if (snapshot.seed !== this.lastSnapshotSeed) {
+      this.lastSnapshotSeed = snapshot.seed;
+      this.seenCollisionIds.clear();
+      this.seenCollisionIdQueue.length = 0;
+    }
     this.lastSnapshot = snapshot;
     const isShowcase = this.menuShowcaseMode;
     const paused = !isShowcase && (snapshot.speed === 0 || snapshot.status === 'dead');
-    const dt = this.cameraController.consumeHitStop(Math.min(0.1, Math.max(0.001, rawDt)));
+    const dt = this.cameraController.consumeHitStop(
+      Math.min(0.1, Math.max(0.001, rawDt)),
+      paused,
+    );
     if (isShowcase) {
       this.menuShowcaseElapsed += Math.min(0.05, Math.max(0.001, rawDt));
     } else if (!paused) {
       this.simTime += dt;
     }
-
-    // Detect vehicle impact via carHealth delta to fire shake & spark burst immediately
-    if (this.lastCarHealth !== null && snapshot.carHealth < this.lastCarHealth - 0.8) {
-      const dmg = this.lastCarHealth - snapshot.carHealth;
-      this.triggerImpactEffect(snapshot.car.x, snapshot.car.y, Math.min(1.15, 0.35 + dmg * 0.06));
-    }
-    this.lastCarHealth = snapshot.carHealth;
 
     this.syncChunks(chunks);
 
@@ -969,6 +983,9 @@ export class ThreeWorldRenderer {
         });
     this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+    if ('rollOffset' in pose && pose.rollOffset && Math.abs(pose.rollOffset) > 1e-5) {
+      this.camera.rotation.z += pose.rollOffset;
+    }
     if (Math.abs(this.camera.fov - pose.fov) > 0.05) {
       this.camera.fov = pose.fov;
       this.camera.updateProjectionMatrix();
@@ -1172,6 +1189,12 @@ export class ThreeWorldRenderer {
         carHealth: snapshot.carHealth,
         frontHealth: snapshot.car.damageZones?.front,
         damageZones: snapshot.car.damageZones,
+        tireHealth: snapshot.car.tireHealth,
+        headlightDamaged: snapshot.car.headlightDamaged,
+        taillightDamaged: snapshot.car.taillightDamaged,
+        hazardLightsOn: snapshot.carHealth <= 20,
+        simTime: this.simTime,
+        sharedAssets: this.vehicleAssets,
       });
 
       // Soft billowing engine damage smoke (scales darkness/density/embers with health & engine zone!)
@@ -1239,7 +1262,36 @@ export class ThreeWorldRenderer {
             'exhaust',
           );
         }
-        if (carSpeedAbs > 1.8 && Math.sin(this.simTime * 28) > 0.72) {
+        const skidVal = Math.max(
+          snapshot.car.skidIntensity ?? 0,
+          Math.abs(snapshot.car.lateralVelocity) > 1.15 ? Math.min(1, Math.abs(snapshot.car.lateralVelocity) / 3.5) : 0,
+          snapshot.car.brakeLightsOn && carSpeedAbs > 2.4 ? 0.55 : 0,
+        );
+        const roadWet = snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0);
+        if (skidVal > 0.22 && carSpeedAbs > 1.2) {
+          this.tireSmokeTimer -= dt;
+          if (this.tireSmokeTimer <= 0) {
+            this.tireSmokeTimer = Math.max(0.035, 0.11 - skidVal * 0.065);
+            const wetSpray = roadWet > 0.35;
+            for (const side of [-0.72, 0.72]) {
+              this.lighting.spawnParticle(
+                cPos.x - cosH * 1.32 + rx * side,
+                0.22,
+                cPos.z - sinH * 1.32 + rz * side,
+                -cosH * 1.1 + rx * side * 0.35,
+                wetSpray ? 1.15 : 0.75,
+                -sinH * 1.1 + rz * side * 0.35,
+                (wetSpray ? 0.65 : 0.92) * (0.65 + skidVal * 0.6),
+                wetSpray ? 0.42 : 0.85,
+                wetSpray ? 'spray' : 'smoke',
+                {
+                  colorHex: wetSpray ? 0xd8ecff : 0xd1d5db,
+                  opacity: wetSpray ? 0.24 + skidVal * 0.18 : 0.22 + skidVal * 0.26,
+                },
+              );
+            }
+          }
+        } else if (carSpeedAbs > 1.8 && Math.sin(this.simTime * 28) > 0.72) {
           const offRoad = snapshot.car.surface === 'grass' || snapshot.car.surface === 'park';
           if (isRaining || offRoad) {
             for (const side of [-0.72, 0.72]) {
@@ -1371,6 +1423,14 @@ export class ThreeWorldRenderer {
     }
 
     // Update dynamic NPC traffic vehicles with sculpted driver busts & clean GPU disposal on eviction
+    let emitTrafficSmokeThisFrame = false;
+    if (!paused) {
+      this.trafficSmokeTimer -= dt;
+      if (this.trafficSmokeTimer <= 0) {
+        this.trafficSmokeTimer = 0.22;
+        emitTrafficSmokeThisFrame = true;
+      }
+    }
     const activeTrafficIds = new Set<string>();
     for (const tv of snapshot.trafficVehicles) {
       activeTrafficIds.add(tv.id);
@@ -1417,10 +1477,76 @@ export class ThreeWorldRenderer {
         reverseLightsOn: false,
         hasDriver: true,
         headlightNightFactor,
+        carHealth: tv.health,
+        damageZones: tv.damageZones,
+        hazardLightsOn: tv.hazardLightsOn,
+        turnSignal: tv.turnSignal,
+        isCrashed: tv.isCrashed,
+        simTime: this.simTime,
+        sharedAssets: this.vehicleAssets,
       });
+
+      // Emit wreck/engine hood smoke from crashed or severely damaged traffic cars (once per frame interval)
+      if (emitTrafficSmokeThisFrame && (tv.isCrashed || (tv.health ?? 100) < 48)) {
+        const a = entry.rig.hoodWorldAnchor;
+        this.lighting.spawnParticle(
+          a.x + Math.sin(this.simTime * 9 + a.z) * 0.14,
+          a.y,
+          a.z + Math.cos(this.simTime * 11 + a.x) * 0.14,
+          0.12,
+          1.15,
+          0.08,
+          tv.isCrashed ? 1.4 : 1.05,
+          1.4,
+          'smoke',
+          { colorHex: (tv.health ?? 100) < 25 ? 0x222730 : 0x64748b, opacity: 0.52 },
+        );
+      }
+
+      // Emit continuous skid ribbons for braking/skidding traffic vehicles
+      if (!paused && this.skidPool) {
+        const tvSkid = tv.skidIntensity ?? 0;
+        const tvSpec = VEHICLE_SPECS[tv.kind];
+        const tvGroundY = this.getVehicleGroundY(tv.x, tv.y) + 0.022;
+        if (tvSkid > 0.15) {
+          const tCos = Math.cos(tv.heading);
+          const tSin = Math.sin(tv.heading);
+          const tRx = -tSin;
+          const tRz = tCos;
+          const tPos = tileToWorld3D(tv.x, tv.y, tvGroundY);
+          const tTrack = tvSpec.width * 0.5 - tvSpec.tireWidth * 0.5;
+          this.skidPool.emitWheelSample(
+            `tv:${tv.id}:RL`,
+            tPos.x + tCos * tvSpec.rearAxleX - tRx * tTrack,
+            tvGroundY,
+            tPos.z + tSin * tvSpec.rearAxleX - tRz * tTrack,
+            tvSpec.tireWidth,
+            'road',
+            snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0),
+            tvSkid,
+            paused,
+            tv.heading,
+          );
+          this.skidPool.emitWheelSample(
+            `tv:${tv.id}:RR`,
+            tPos.x + tCos * tvSpec.rearAxleX + tRx * tTrack,
+            tvGroundY,
+            tPos.z + tSin * tvSpec.rearAxleX + tRz * tTrack,
+            tvSpec.tireWidth,
+            'road',
+            snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0),
+            tvSkid,
+            paused,
+            tv.heading,
+          );
+        } else {
+          this.skidPool.breakVehicle(`tv:${tv.id}`);
+        }
+      }
     }
     for (const [id, entry] of this.trafficRigs.entries()) {
       if (!activeTrafficIds.has(id)) {
+        this.skidPool?.breakVehicle(`tv:${id}`);
         this.scene.remove(entry.rig.root);
         disposeVehicleRig3D(entry.rig);
         this.trafficRigs.delete(id);
@@ -1455,45 +1581,85 @@ export class ThreeWorldRenderer {
       paused,
     );
 
-    // Fire rich proportional shake, micro hit-stop, and spark bursts for each new CollisionFeedbackEvent
+    // Fire rich proportional directional shake, bounded hit-stop, shards & spark bursts ONCE per collision!
+    let firedCollisionEvent = false;
     for (const ev of snapshot.collisionEvents) {
       if (!this.seenCollisionIds.has(ev.id)) {
         this.seenCollisionIds.add(ev.id);
-        this.triggerImpactEffect(ev.x, ev.y, Math.min(1.35, ev.magnitude / 6.0));
+        this.seenCollisionIdQueue.push(ev.id);
+        while (this.seenCollisionIdQueue.length > MAX_SEEN_COLLISION_IDS) {
+          const oldest = this.seenCollisionIdQueue.shift();
+          if (oldest !== undefined) this.seenCollisionIds.delete(oldest);
+        }
+        const impIntensity =
+          typeof ev.impulseMagnitude === 'number' && Number.isFinite(ev.impulseMagnitude)
+            ? Math.min(1.35, Math.max(0.28, ev.impulseMagnitude / 4.2))
+            : Math.min(1.35, ev.magnitude / 6.0);
+        this.triggerImpactEffect(ev.x, ev.y, impIntensity, ev);
+        firedCollisionEvent = true;
       }
     }
-    if (this.seenCollisionIds.size > 128) {
-      this.seenCollisionIds.clear();
+    // Safety fallback ONLY when NO unseen CollisionFeedbackEvent fired (eliminates double-trigger!)
+    if (
+      !firedCollisionEvent &&
+      this.lastCarHealth !== null &&
+      snapshot.carHealth < this.lastCarHealth - 1.5 &&
+      Math.abs(snapshot.car.speed) > 0.35
+    ) {
+      const dmg = this.lastCarHealth - snapshot.carHealth;
+      this.triggerImpactEffect(snapshot.car.x, snapshot.car.y, Math.min(1.15, 0.35 + dmg * 0.06));
     }
+    this.lastCarHealth = snapshot.carHealth;
 
-    // Stamp dark asphalt skid marks behind rear tires during hard braking or lateral drift
-    if (!paused && this.skidMesh && snapshot.car.inCar) {
-      this.skidCooldown -= dt;
-      const skidding =
-        (snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.4) ||
-        Math.abs(snapshot.car.lateralVelocity) > 1.15;
-      if (skidding && this.skidCooldown <= 0) {
-        this.skidCooldown = 0.045;
+    // Emit continuous 4-wheel surface-aware tire skid ribbons for the player car (frozen when paused!)
+    if (this.skidPool) {
+      if (!paused && snapshot.car.inCar) {
+        const pSpec = VEHICLE_SPECS[this.currentVehicleTierId] ?? VEHICLE_SPECS.compact_sedan;
+        const pGroundY = this.getVehicleGroundY(snapshot.car.x, snapshot.car.y) + 0.022;
         const cosH = Math.cos(snapshot.car.heading);
         const sinH = Math.sin(snapshot.car.heading);
-        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, 0.03);
         const rx = -sinH;
         const rz = cosH;
-        for (const side of [-0.72, 0.72]) {
-          const idx = this.skidCursor;
-          this.skidCursor = (this.skidCursor + 1) % SKID_POOL_SIZE;
-          this.skidDummy.position.set(
-            cPos.x - cosH * 1.3 + rx * side,
-            0.032,
-            cPos.z - sinH * 1.3 + rz * side,
+        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, pGroundY);
+        const trackHalf = pSpec.width * 0.5 - pSpec.tireWidth * 0.5;
+        const fallbackSkid = Math.max(
+          snapshot.car.skidIntensity ?? 0,
+          (snapshot.car.brakeLightsOn && Math.abs(snapshot.car.speed) > 2.4)
+            ? 0.62
+            : Math.abs(snapshot.car.lateralVelocity) > 1.15
+              ? Math.min(1, Math.abs(snapshot.car.lateralVelocity) / 3.0)
+              : 0,
+        );
+        const globalWet = snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0);
+        const wheelsCfg = [
+          { key: 'player:FL', ax: pSpec.frontAxleX, side: -1, idx: 0 },
+          { key: 'player:FR', ax: pSpec.frontAxleX, side: 1, idx: 1 },
+          { key: 'player:RL', ax: pSpec.rearAxleX, side: -1, idx: 2 },
+          { key: 'player:RR', ax: pSpec.rearAxleX, side: 1, idx: 3 },
+        ] as const;
+        for (const wc of wheelsCfg) {
+          const wt = snapshot.car.wheels?.[wc.idx];
+          const wSkid = wt ? wt.skidIntensity : wc.idx >= 2 ? fallbackSkid : fallbackSkid * 0.45;
+          const wSurface = wt ? wt.contactSurface : snapshot.car.surface;
+          const wx = cPos.x + cosH * wc.ax + rx * wc.side * trackHalf;
+          const wz = cPos.z + sinH * wc.ax + rz * wc.side * trackHalf;
+          this.skidPool.emitWheelSample(
+            wc.key,
+            wx,
+            pGroundY,
+            wz,
+            pSpec.tireWidth,
+            wSurface,
+            globalWet,
+            wSkid,
+            paused,
+            snapshot.car.heading,
           );
-          this.skidDummy.rotation.set(0, -snapshot.car.heading, 0);
-          this.skidDummy.scale.set(1, 1, 1);
-          this.skidDummy.updateMatrix();
-          this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
         }
-        this.skidMesh.instanceMatrix.needsUpdate = true;
+      } else if (!paused) {
+        this.skidPool.breakVehicle('player');
       }
+      this.skidPool.update(dt, paused);
     }
 
     // GPU foliage wind sway & river water normal scrolling (gentle breeze in menu showcase; frozen when paused)
@@ -1607,11 +1773,9 @@ export class ThreeWorldRenderer {
       disposeGroup(this.roadSystem.group);
       this.roadSystem = null;
     }
-    if (this.skidMesh) {
-      this.scene?.remove(this.skidMesh);
-      this.skidMesh.geometry.dispose();
-      (this.skidMesh.material as THREE.Material).dispose();
-      this.skidMesh = null;
+    if (this.skidPool) {
+      this.skidPool.dispose(this.scene);
+      this.skidPool = null;
     }
     this.postProcessing?.dispose();
     this.postProcessing = null;

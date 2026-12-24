@@ -1452,15 +1452,24 @@ export function App() {
     onToggleCareerHub: handleToggleCareerHub,
   });
 
+  const crashBlurPx =
+    !menuOpen && snapshot && snapshot.crashDazeTimer > 0
+      ? Math.min(2.2, snapshot.crashDazeTimer * 0.95)
+      : 0;
+
   return (
     <div className="game-viewport">
-      <div ref={canvasHostRef} className="canvas-host" />
+      <div
+        ref={canvasHostRef}
+        className="canvas-host"
+        style={crashBlurPx > 0 ? { filter: `blur(${crashBlurPx.toFixed(2)}px)` } : undefined}
+      />
 
       {!menuOpen && snapshot && snapshot.crashDazeTimer > 0 && (
         <div
           className="crash-daze-overlay"
           aria-hidden="true"
-          style={{ opacity: Math.min(1, snapshot.crashDazeTimer * 0.45) }}
+          style={{ opacity: Math.min(0.82, snapshot.crashDazeTimer * 0.36) }}
         />
       )}
 

@@ -15,6 +15,7 @@ import {
   computeCockpitSeatDeltaY,
   computeWindshieldCrackState,
   createCarCockpitRig3D,
+  formatCockpitGearLabel,
 } from '../src/engine3d/cockpitRig3d';
 import { createFirstPersonHandsRig } from '../src/engine3d/characterBuilder3d';
 
@@ -135,6 +136,46 @@ describe('engine3d — Epoch 4 PR 4B CarCockpitRig3D & 1P Portrait Framing', () 
       expect(Math.abs(ndcX)).toBeLessThan(0.75);
     } finally {
       hands.dispose();
+    }
+  });
+
+  it('formats granular PR 6A gears (D1..D5/R/N/P), updates live RPM/temp/TPMS safely, and maintains continuous sleeves across steering angles', () => {
+    const car = createDefaultCarState(10, 12, 0, true, 'road');
+    car.handbrakeActive = true;
+    expect(formatCockpitGearLabel(car)).toBe('P');
+
+    car.handbrakeActive = false;
+    car.speed = 0;
+    expect(formatCockpitGearLabel(car)).toBe('N');
+
+    car.speed = -1.5;
+    expect(formatCockpitGearLabel(car)).toBe('R');
+
+    car.speed = 5.0;
+    for (const g of [1, 2, 3, 4, 5]) {
+      car.gearIndex = g;
+      expect(formatCockpitGearLabel(car)).toBe(`D${g}`);
+    }
+    delete car.gearIndex;
+    expect(formatCockpitGearLabel(car)).toBe('D');
+
+    const rig = createCarCockpitRig3D();
+    try {
+      car.rpmNormalized = 0.72;
+      car.gearIndex = 3;
+      car.engineTemp = 104;
+      car.tireHealth = [100, 22, 100, 100];
+      for (const steer of [-0.6, 0, 0.6]) {
+        car.steeringAngle = steer;
+        rig.update(car, 80, 75, 'clear', 1.0 + steer, true);
+        const arm = rig.getArmContinuityState();
+        expect(arm.leftGapM).toBeLessThan(0.005);
+        expect(arm.rightGapM).toBeLessThan(0.005);
+        expect(arm.leftSleeveLengthM).toBeGreaterThan(0.25);
+        expect(arm.rightSleeveLengthM).toBeGreaterThan(0.25);
+      }
+    } finally {
+      rig.dispose();
     }
   });
 });

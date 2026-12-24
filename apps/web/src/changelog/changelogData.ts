@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.7.0';
+export const APP_VERSION = '3.8.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.8.0',
+    date: '24/12/2026',
+    title: 'Dano Visual 3D, Marcas Contínuas de Pneu, Estilhaços, Câmera de Impacto e Cockpit Vivo',
+    highlights: [
+      'Dano externo real em 3D: amassados procedurais por zona (dianteira, traseira, laterais, capô e porta-malas/caçamba), riscos com metal exposto, porta-malas e capô entreabertos, para-choques caídos ou arrancados abaixo de 12%, placas tortas, faróis/lanternas estilhaçados visíveis de dia e inclinação correta da carroceria/pneus furados.',
+      'Tráfego reativo e marcas contínuas no asfalto: carros NPC exibem danos, pisca-alerta, setas e fumaça de motor, enquanto pneus derrapando desenham trilhas contínuas diferenciadas por superfície (asfalto seco, molhado ou grama/terra) acompanhadas de fumaça ou spray.',
+      'Impactos mais viscerais: novo pool 3D de estilhaços de vidro e fragmentos de pintura/metal/madeira com quique no chão, faíscas refletidas pela normal sem borrar o para-brisa, sacudida direcional de câmera com roll lateral, tranco amortecido pelo cinto e fim do disparo duplo de colisão.',
+      'Cockpit 3D atualizado com telemetria real (RPM, marchas D1–D5/R/N/P, temperatura do motor e alerta de pneu), braços/mangas contínuos conectados ao volante sem pulsos soltos, trincas foscas mais realistas e efeito de tontura após batida restrito ao cenário 3D (HUD, pedais e avisos sempre nítidos).',
+    ],
+  },
   {
     version: '3.7.0',
     date: '24/12/2026',

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WeatherKind } from '@precious/core';
+import type { ObstacleMaterial, StreetPropKind, WeatherKind } from '@precious/core';
 
 export type ParticleKind = 'smoke' | 'spark' | 'dust' | 'debris' | 'steam' | 'exhaust' | 'spray';
 
@@ -8,6 +8,16 @@ export interface ParticleSpawnOptions {
   opacity?: number;
   gravity?: number;
   drag?: number;
+}
+
+export interface ImpactBurstOptions {
+  normalX?: number;
+  normalZ?: number;
+  material?: ObstacleMaterial;
+  glassBroken?: boolean;
+  brokenPropKind?: StreetPropKind;
+  sparkCount?: number;
+  carColorHex?: number;
 }
 
 interface PuffSlot {
@@ -29,7 +39,7 @@ interface PuffSlot {
   baseOpacity: number;
   gravity: number;
   drag: number;
-  kind: Exclude<ParticleKind, 'spark'>;
+  kind: Exclude<ParticleKind, 'spark' | 'debris'>;
 }
 
 interface EmberSlot {
@@ -48,6 +58,28 @@ interface EmberSlot {
   b: number;
 }
 
+interface ShardSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  life: number;
+  maxLife: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  grounded: boolean;
+}
+
 function makeSoftPuffTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
     const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 200]), 1, 1);
@@ -62,7 +94,6 @@ function makeSoftPuffTexture(): THREE.Texture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  // Soft overlapping multi-lobe cloud puff — zero hard polygon corners
   const lobes: Array<[number, number, number, number]> = [
     [64, 64, 48, 0.58],
     [48, 56, 34, 0.44],
@@ -110,7 +141,6 @@ function makeEmberStreakTexture(): THREE.Texture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft vertical Gaussian falloff mask
   ctx.globalCompositeOperation = 'destination-in';
   const vGrad = ctx.createLinearGradient(0, 0, 0, h);
   vGrad.addColorStop(0, 'rgba(255,255,255,0)');
@@ -154,6 +184,47 @@ function makeMoteGlowTexture(): THREE.Texture {
   tex.userData.shared = true;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Real sharp faceted 3D triangular shard wedge for tumbling glass/paint/metal/wood debris! */
+function makeShardWedgeGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const t = 0.012;
+  const verts = new Float32Array([
+    // Top face
+    -0.06, t, -0.03,
+    0.075, t, 0.0,
+    -0.02, t, 0.055,
+    // Bottom face
+    -0.06, -t, -0.03,
+    -0.02, -t, 0.055,
+    0.075, -t, 0.0,
+    // Side 0
+    -0.06, t, -0.03,
+    -0.06, -t, -0.03,
+    0.075, -t, 0.0,
+    -0.06, t, -0.03,
+    0.075, -t, 0.0,
+    0.075, t, 0.0,
+    // Side 1
+    0.075, t, 0.0,
+    0.075, -t, 0.0,
+    -0.02, -t, 0.055,
+    0.075, t, 0.0,
+    -0.02, -t, 0.055,
+    -0.02, t, 0.055,
+    // Side 2
+    -0.02, t, 0.055,
+    -0.02, -t, 0.055,
+    -0.06, -t, -0.03,
+    -0.02, t, 0.055,
+    -0.06, -t, -0.03,
+    -0.06, t, -0.03,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 const PUFF_VERT = /* glsl */ `
@@ -204,8 +275,11 @@ varying vec4 vColorAlpha;
 
 void main() {
   vUv = uv;
-  vColorAlpha = aColorAlpha;
-  if (aPosSize.w <= 0.001 || aColorAlpha.a <= 0.002) {
+  float camDist = length(cameraPosition - aPosSize.xyz);
+  // Softly fade sparks extremely close to camera so windshield impacts never create huge amber smears
+  float nearFade = smoothstep(0.65, 2.1, camDist);
+  vColorAlpha = vec4(aColorAlpha.rgb, aColorAlpha.a * nearFade);
+  if (aPosSize.w <= 0.001 || vColorAlpha.a <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -215,7 +289,7 @@ void main() {
   float vLen = length(velScreen);
   vec2 dir = vLen > 0.05 ? velScreen / vLen : vec2(0.0, 1.0);
   vec2 perp = vec2(-dir.y, dir.x);
-  float streak = aVelLen.w * (1.0 + clamp(vLen * 0.14, 0.0, 1.8));
+  float streak = aVelLen.w * (1.0 + clamp(vLen * 0.11, 0.0, 1.35));
   float thick = aPosSize.w;
   vec2 off = dir * (position.x * streak) + perp * (position.y * thick);
   vec3 worldPos = aPosSize.xyz + camRight * off.x + camUp * off.y;
@@ -231,7 +305,7 @@ attribute float aSize;
 uniform float uSimTime;
 uniform vec3 uFocusPos;
 uniform float uSpread;
-uniform float uMode; // 0 = off, 1 = golden pollen, 2 = night fireflies
+uniform float uMode;
 
 varying vec2 vUv;
 varying float vPulse;
@@ -276,10 +350,36 @@ void main() {
 }
 `;
 
+const SHARD_GRAVITY = 14.5;
+const SHARD_DEFAULT_LIFE = 3.4;
+
+function propDebrisColor(kind: StreetPropKind | undefined): number {
+  switch (kind) {
+    case 'wood_fence':
+    case 'bench':
+    case 'power_pole':
+      return 0x7c4a2d;
+    case 'mailbox':
+      return 0x2563eb;
+    case 'fire_hydrant':
+      return 0xdc2626;
+    case 'traffic_sign':
+    case 'street_sign':
+    case 'welcome_sign':
+      return 0xe2e8f0;
+    case 'trash_bin':
+    case 'bollard':
+      return 0x4b5563;
+    default:
+      return 0x64748b;
+  }
+}
+
 export class Particles3D {
   public readonly group: THREE.Group;
   public readonly maxPuffs: number;
   public readonly maxEmbers: number;
+  public readonly maxShards: number;
 
   private readonly puffTex: THREE.Texture;
   private readonly emberTex: THREE.Texture;
@@ -299,6 +399,11 @@ export class Particles3D {
   private readonly emberColorAlphaAttr: THREE.InstancedBufferAttribute;
   private emberCursor = 0;
 
+  private readonly shardMesh: THREE.InstancedMesh;
+  private readonly shardSlots: ShardSlot[] = [];
+  private readonly shardDummy = new THREE.Object3D();
+  private shardCursor = 0;
+
   private readonly moteMesh: THREE.Mesh;
   private readonly moteUniforms: Record<string, THREE.IUniform>;
   private readonly tmpColor = new THREE.Color();
@@ -309,12 +414,13 @@ export class Particles3D {
     this.group.name = 'PreciousParticles';
     this.maxPuffs = isMobile ? 96 : 160;
     this.maxEmbers = isMobile ? 48 : 80;
+    this.maxShards = isMobile ? 64 : 120;
 
     this.puffTex = makeSoftPuffTexture();
     this.emberTex = makeEmberStreakTexture();
     this.moteTex = makeMoteGlowTexture();
 
-    // 1) Soft procedural billboard puff system (smoke, steam, exhaust, dust, spray, debris)
+    // 1) Soft procedural billboard puff system (smoke, steam, exhaust, dust, spray)
     const pBase = new THREE.PlaneGeometry(1, 1);
     const pGeo = new THREE.InstancedBufferGeometry();
     pGeo.index = pBase.index;
@@ -369,7 +475,7 @@ export class Particles3D {
       });
     }
 
-    // 2) Velocity-stretched HDR additive metallic spark/ember streaks
+    // 2) Velocity-stretched HDR additive metallic spark/ember streaks (crisp, non-smearing!)
     const eGeo = new THREE.InstancedBufferGeometry();
     eGeo.index = pBase.index;
     eGeo.setAttribute('position', pBase.getAttribute('position'));
@@ -411,13 +517,61 @@ export class Particles3D {
         life: 0,
         maxLife: 1,
         size: 0,
-        r: 1.8,
-        g: 1.1,
-        b: 0.3,
+        r: 1.65,
+        g: 0.98,
+        b: 0.26,
       });
     }
 
-    // 3) GPU ambient motes (golden-hour pollen & park night fireflies)
+    // 3) Real 3D tumbling faceted shard pool (cyan glass shards + paint/metal/wood debris chunks!)
+    const shardGeo = makeShardWedgeGeometry();
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.22,
+      metalness: 0.35,
+      side: THREE.DoubleSide,
+    });
+    this.shardMesh = new THREE.InstancedMesh(shardGeo, shardMat, this.maxShards);
+    this.shardMesh.name = 'PreciousShards';
+    this.shardMesh.frustumCulled = false;
+    this.shardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.shardMesh.castShadow = false;
+    this.shardMesh.receiveShadow = false;
+    this.shardMesh.renderOrder = 13;
+    this.tmpColor.setHex(0xffffff);
+    for (let i = 0; i < this.maxShards; i += 1) {
+      this.shardDummy.position.set(0, -100, 0);
+      this.shardDummy.scale.set(0, 0, 0);
+      this.shardDummy.updateMatrix();
+      this.shardMesh.setMatrixAt(i, this.shardDummy.matrix);
+      this.shardMesh.setColorAt(i, this.tmpColor);
+      this.shardSlots.push({
+        active: false,
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        life: 0,
+        maxLife: SHARD_DEFAULT_LIFE,
+        scaleX: 1,
+        scaleY: 1,
+        scaleZ: 1,
+        grounded: false,
+      });
+    }
+    this.shardMesh.instanceMatrix.needsUpdate = true;
+    if (this.shardMesh.instanceColor) this.shardMesh.instanceColor.needsUpdate = true;
+    this.group.add(this.shardMesh);
+
+    // 4) GPU ambient motes (golden-hour pollen & park night fireflies)
     const moteCount = isMobile ? 36 : 64;
     const mGeo = new THREE.InstancedBufferGeometry();
     mGeo.index = pBase.index;
@@ -474,11 +628,60 @@ export class Particles3D {
     let n = 0;
     for (const s of this.puffSlots) if (s.active) n += 1;
     for (const s of this.emberSlots) if (s.active) n += 1;
+    for (const s of this.shardSlots) if (s.active) n += 1;
+    return n;
+  }
+
+  public getActiveShardCount(): number {
+    let n = 0;
+    for (const s of this.shardSlots) if (s.active) n += 1;
     return n;
   }
 
   public getPuffCursor(): number {
     return this.puffCursor;
+  }
+
+  public spawnShard(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    scale: number,
+    maxLife: number,
+    colorHex: number,
+  ): void {
+    const idx = this.shardCursor;
+    this.shardCursor = (this.shardCursor + 1) % this.maxShards;
+    const s = this.shardSlots[idx]!;
+    s.active = true;
+    s.x = x;
+    s.y = y;
+    s.z = z;
+    s.vx = vx;
+    s.vy = vy;
+    s.vz = vz;
+    s.rx = this.nextRand() * Math.PI * 2;
+    s.ry = this.nextRand() * Math.PI * 2;
+    s.rz = this.nextRand() * Math.PI * 2;
+    s.vrx = (this.nextRand() - 0.5) * 18;
+    s.vry = (this.nextRand() - 0.5) * 16;
+    s.vrz = (this.nextRand() - 0.5) * 18;
+    s.life = 0;
+    s.maxLife = Math.max(0.5, maxLife);
+    const sc = Math.max(0.4, scale);
+    s.scaleX = sc * (0.7 + this.nextRand() * 0.9);
+    s.scaleY = sc * (0.65 + this.nextRand() * 0.7);
+    s.scaleZ = sc * (0.65 + this.nextRand() * 0.9);
+    s.grounded = false;
+
+    this.tmpColor.setHex(colorHex);
+    this.shardMesh.setColorAt(idx, this.tmpColor);
+    if (this.shardMesh.instanceColor) this.shardMesh.instanceColor.needsUpdate = true;
+    this.writeShard(idx, s, 1);
+    this.shardMesh.instanceMatrix.needsUpdate = true;
   }
 
   public spawn(
@@ -493,6 +696,22 @@ export class Particles3D {
     kind: ParticleKind,
     opts?: ParticleSpawnOptions,
   ): void {
+    // Route 'debris' to real 3D tumbling shard geometry instead of soft cloud puff texture!
+    if (kind === 'debris') {
+      this.spawnShard(
+        x,
+        y,
+        z,
+        vx,
+        vy,
+        vz,
+        Math.max(0.65, size * 1.15),
+        Math.max(1.8, maxLife * 2.2),
+        opts?.colorHex ?? 0x5c4f44,
+      );
+      return;
+    }
+
     if (kind === 'spark') {
       const idx = this.emberCursor;
       this.emberCursor = (this.emberCursor + 1) % this.maxEmbers;
@@ -506,17 +725,17 @@ export class Particles3D {
       slot.vz = vz;
       slot.life = 0;
       slot.maxLife = Math.max(0.08, maxLife);
-      slot.size = Math.max(0.06, size * 0.16);
-      // HDR warm metallic amber-gold for selective bloom sparkle
+      // Thinner, crisper metallic sparks (no chunky blooming rectangles!)
+      slot.size = Math.max(0.024, size * 0.068);
       if (opts?.colorHex !== undefined) {
         this.tmpColor.setHex(opts.colorHex);
-        slot.r = this.tmpColor.r * 2.1;
-        slot.g = this.tmpColor.g * 2.1;
-        slot.b = this.tmpColor.b * 2.1;
+        slot.r = this.tmpColor.r * 1.65;
+        slot.g = this.tmpColor.g * 1.65;
+        slot.b = this.tmpColor.b * 1.65;
       } else {
-        slot.r = 2.1;
-        slot.g = 1.25;
-        slot.b = 0.36;
+        slot.r = 1.65;
+        slot.g = 0.98;
+        slot.b = 0.26;
       }
       this.writeEmber(idx, slot, 1);
       this.emberPosSizeAttr.needsUpdate = true;
@@ -539,7 +758,7 @@ export class Particles3D {
     slot.maxLife = Math.max(0.12, maxLife);
     slot.size = Math.max(0.12, size * 0.42);
     slot.rot = this.nextRand() * Math.PI * 2;
-    slot.rotSpeed = (this.nextRand() - 0.5) * (kind === 'debris' ? 4.2 : 1.15);
+    slot.rotSpeed = (this.nextRand() - 0.5) * 1.15;
     slot.kind = kind;
 
     if (kind === 'smoke') {
@@ -557,11 +776,6 @@ export class Particles3D {
       slot.baseOpacity = opts?.opacity ?? 0.44;
       slot.gravity = opts?.gravity ?? 7.8;
       slot.drag = opts?.drag ?? 1.3;
-    } else if (kind === 'debris') {
-      this.tmpColor.setHex(opts?.colorHex ?? 0x5c4f44);
-      slot.baseOpacity = opts?.opacity ?? 0.85;
-      slot.gravity = opts?.gravity ?? 12.0;
-      slot.drag = opts?.drag ?? 0.45;
     } else {
       // dust
       this.tmpColor.setHex(opts?.colorHex ?? 0xb8a488);
@@ -579,36 +793,123 @@ export class Particles3D {
     this.puffRotAttr.needsUpdate = true;
   }
 
-  public spawnImpactBurst(x: number, y: number, z: number, intensity: number): void {
+  public spawnImpactBurst(
+    x: number,
+    y: number,
+    z: number,
+    intensity: number,
+    opts?: ImpactBurstOptions,
+  ): void {
     const clamped = Math.max(0.2, Math.min(1.5, intensity));
-    const count = Math.min(24, Math.max(8, Math.round(clamped * 16)));
-    for (let i = 0; i < count; i += 1) {
-      const a = this.nextRand() * Math.PI * 2;
-      const spd = 2.6 + this.nextRand() * 6.5 * clamped;
-      if (i % 3 !== 0) {
-        this.spawn(
-          x,
-          y,
-          z,
+    const hasNormal =
+      opts?.normalX !== undefined &&
+      opts?.normalZ !== undefined &&
+      Math.hypot(opts.normalX, opts.normalZ) > 0.1;
+    const baseAngle = hasNormal ? Math.atan2(opts!.normalZ!, opts!.normalX!) : 0;
+    const isDeformable = opts?.material === 'deformable_prop';
+
+    const sparkTotal =
+      opts?.sparkCount !== undefined
+        ? Math.min(20, Math.max(0, opts.sparkCount))
+        : isDeformable
+          ? Math.round(clamped * 4)
+          : Math.min(18, Math.max(6, Math.round(clamped * 12)));
+
+    // 1) Normal-reflected metallic spark shower
+    for (let i = 0; i < sparkTotal; i += 1) {
+      const spread = hasNormal ? (this.nextRand() - 0.5) * 1.9 : this.nextRand() * Math.PI * 2;
+      const a = hasNormal ? baseAngle + spread : spread;
+      const spd = 2.6 + this.nextRand() * 5.8 * clamped;
+      this.spawn(
+        x,
+        y,
+        z,
+        Math.cos(a) * spd,
+        1.4 + this.nextRand() * 3.8 * clamped,
+        Math.sin(a) * spd,
+        0.75 + this.nextRand() * 0.45,
+        0.22 + this.nextRand() * 0.2,
+        'spark',
+      );
+    }
+
+    // 2) Dust / brake-plaster puff
+    const dustCount = Math.min(6, Math.max(2, Math.round(clamped * 4)));
+    for (let i = 0; i < dustCount; i += 1) {
+      const a = hasNormal ? baseAngle + (this.nextRand() - 0.5) * 2.2 : this.nextRand() * Math.PI * 2;
+      const spd = 1.0 + this.nextRand() * 2.4 * clamped;
+      this.spawn(
+        x,
+        y,
+        z,
+        Math.cos(a) * spd,
+        0.8 + this.nextRand() * 1.6 * clamped,
+        Math.sin(a) * spd,
+        1.1,
+        0.52 + this.nextRand() * 0.35,
+        'dust',
+        { colorHex: isDeformable ? 0xa39582 : 0x9ca3af, opacity: 0.42 },
+      );
+    }
+
+    // 3) Glittering pale-cyan glass shards when windshield/headlight/taillight breaks!
+    if (opts?.glassBroken) {
+      const glassCount = Math.min(18, Math.max(8, Math.round(clamped * 12)));
+      for (let i = 0; i < glassCount; i += 1) {
+        const a = hasNormal ? baseAngle + (this.nextRand() - 0.5) * 2.1 : this.nextRand() * Math.PI * 2;
+        const spd = 2.2 + this.nextRand() * 5.2 * clamped;
+        this.spawnShard(
+          x + (this.nextRand() - 0.5) * 0.25,
+          y + 0.15 + this.nextRand() * 0.25,
+          z + (this.nextRand() - 0.5) * 0.25,
           Math.cos(a) * spd,
-          2.0 + this.nextRand() * 4.8 * clamped,
+          1.8 + this.nextRand() * 3.8 * clamped,
           Math.sin(a) * spd,
-          0.95 + this.nextRand() * 0.45,
-          0.28 + this.nextRand() * 0.24,
-          'spark',
+          0.9 + this.nextRand() * 0.9,
+          SHARD_DEFAULT_LIFE + this.nextRand() * 1.0,
+          i % 3 === 0 ? 0xe0f2fe : 0xa5d8f3,
         );
-      } else {
+      }
+    }
+
+    // 4) Paint/metal/wood debris chunks differentiating vehicles, rigid walls & deformable props
+    const chunkCount = isDeformable
+      ? Math.min(14, Math.max(6, Math.round(clamped * 9)))
+      : Math.min(10, Math.max(4, Math.round(clamped * 6)));
+    const primaryChunkColor = isDeformable
+      ? propDebrisColor(opts?.brokenPropKind)
+      : opts?.carColorHex ?? 0x475569;
+    const secondaryChunkColor = isDeformable ? 0x3f3932 : 0x9ca3af;
+    for (let i = 0; i < chunkCount; i += 1) {
+      const a = hasNormal ? baseAngle + (this.nextRand() - 0.5) * 2.4 : this.nextRand() * Math.PI * 2;
+      const spd = 1.8 + this.nextRand() * 4.5 * clamped;
+      this.spawnShard(
+        x + (this.nextRand() - 0.5) * 0.2,
+        y + (this.nextRand() - 0.5) * 0.15,
+        z + (this.nextRand() - 0.5) * 0.2,
+        Math.cos(a) * spd,
+        1.6 + this.nextRand() * 3.4 * clamped,
+        Math.sin(a) * spd,
+        1.0 + this.nextRand() * 1.05,
+        2.6 + this.nextRand() * 1.2,
+        i % 2 === 0 ? primaryChunkColor : secondaryChunkColor,
+      );
+    }
+
+    // Hydrant burst adds immediate water splash puffs
+    if (opts?.brokenPropKind === 'fire_hydrant') {
+      for (let i = 0; i < 6; i += 1) {
         this.spawn(
           x,
-          y,
+          y + 0.2,
           z,
-          Math.cos(a) * spd * 0.45,
-          1.4 + this.nextRand() * 2.2 * clamped,
-          Math.sin(a) * spd * 0.45,
-          1.15,
-          0.55 + this.nextRand() * 0.35,
-          'dust',
-          { colorHex: 0x9ca3af, opacity: 0.42 },
+          (this.nextRand() - 0.5) * 2.4,
+          3.2 + this.nextRand() * 2.8,
+          (this.nextRand() - 0.5) * 2.4,
+          0.95,
+          0.65,
+          'spray',
+          { opacity: 0.48 },
         );
       }
     }
@@ -642,11 +943,20 @@ export class Particles3D {
     vl[o4] = s.vx;
     vl[o4 + 1] = s.vy;
     vl[o4 + 2] = s.vz;
-    vl[o4 + 3] = 0.24;
+    vl[o4 + 3] = 0.16;
     ca[o4] = s.r;
     ca[o4 + 1] = s.g;
     ca[o4 + 2] = s.b;
     ca[o4 + 3] = alpha;
+  }
+
+  private writeShard(idx: number, s: ShardSlot, fade: number): void {
+    this.shardDummy.position.set(s.x, s.y, s.z);
+    this.shardDummy.rotation.set(s.rx, s.ry, s.rz);
+    const sc = Math.max(0, fade);
+    this.shardDummy.scale.set(s.scaleX * sc, s.scaleY * sc, s.scaleZ * sc);
+    this.shardDummy.updateMatrix();
+    this.shardMesh.setMatrixAt(idx, this.shardDummy.matrix);
   }
 
   public clear(): void {
@@ -660,12 +970,19 @@ export class Particles3D {
       s.active = false;
       this.writeEmber(i, s, 0);
     }
+    for (let i = 0; i < this.maxShards; i += 1) {
+      const s = this.shardSlots[i]!;
+      s.active = false;
+      s.y = -100;
+      this.writeShard(i, s, 0);
+    }
     this.puffPosSizeAttr.needsUpdate = true;
     this.puffColorAlphaAttr.needsUpdate = true;
     this.puffRotAttr.needsUpdate = true;
     this.emberPosSizeAttr.needsUpdate = true;
     this.emberVelLenAttr.needsUpdate = true;
     this.emberColorAlphaAttr.needsUpdate = true;
+    this.shardMesh.instanceMatrix.needsUpdate = true;
   }
 
   public update(params: {
@@ -716,9 +1033,7 @@ export class Particles3D {
             ? 1 + frac * 2.15
             : s.kind === 'steam' || s.kind === 'exhaust'
               ? 1 + frac * 1.7
-              : s.kind === 'dust' || s.kind === 'spray'
-                ? 1 + frac * 1.35
-                : 1 - frac * 0.45;
+              : 1 + frac * 1.35;
         this.writePuff(i, s, s.size * grow, alpha);
         puffDirty = true;
       }
@@ -758,9 +1073,56 @@ export class Particles3D {
         this.emberVelLenAttr.needsUpdate = true;
         this.emberColorAlphaAttr.needsUpdate = true;
       }
+
+      let shardDirty = false;
+      for (let i = 0; i < this.maxShards; i += 1) {
+        const s = this.shardSlots[i]!;
+        if (!s.active) continue;
+        s.life += dt;
+        if (s.life >= s.maxLife) {
+          s.active = false;
+          s.y = -100;
+          this.writeShard(i, s, 0);
+          shardDirty = true;
+          continue;
+        }
+        if (!s.grounded) {
+          s.vy -= SHARD_GRAVITY * dt;
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.z += s.vz * dt;
+          s.rx += s.vrx * dt;
+          s.ry += s.vry * dt;
+          s.rz += s.vrz * dt;
+          if (s.y < 0.045) {
+            s.y = 0.045;
+            if (Math.abs(s.vy) < 0.55) {
+              s.grounded = true;
+              s.vy = 0;
+              s.vx = 0;
+              s.vz = 0;
+              s.rx = 0;
+              s.rz = 0;
+            } else {
+              s.vy = Math.abs(s.vy) * 0.42;
+              s.vx *= 0.58;
+              s.vz *= 0.58;
+              s.vrx *= 0.55;
+              s.vry *= 0.55;
+              s.vrz *= 0.55;
+            }
+          }
+        }
+        const frac = s.life / s.maxLife;
+        const settleFade = frac > 0.72 ? Math.max(0, 1 - (frac - 0.72) / 0.28) : 1;
+        this.writeShard(i, s, settleFade);
+        shardDirty = true;
+      }
+      if (shardDirty) {
+        this.shardMesh.instanceMatrix.needsUpdate = true;
+      }
     }
 
-    // Ambient motes: golden-hour pollen or night park fireflies (frozen when paused via simTime!)
     const tHour = hour + minute / 60;
     const isDry = weatherKind === 'clear' || weatherKind === 'overcast';
     const isGolden = tHour >= 16.25 && tHour <= 18.85;
@@ -780,7 +1142,6 @@ export class Particles3D {
       (this.moteUniforms.uColor!.value as THREE.Color).setRGB(1.0, 0.88, 0.62);
       this.moteUniforms.uOpacity!.value = 0.22;
     } else if (moteMode === 2) {
-      // Twinkling HDR fireflies brighter near parks/forests
       const parkBoost = params.isNearPark ? 1.48 : 0.85;
       (this.moteUniforms.uColor!.value as THREE.Color).setRGB(
         0.78 * parkBoost,
@@ -799,6 +1160,8 @@ export class Particles3D {
     (this.puffMesh.material as THREE.Material).dispose();
     this.emberMesh.geometry.dispose();
     (this.emberMesh.material as THREE.Material).dispose();
+    this.shardMesh.geometry.dispose();
+    (this.shardMesh.material as THREE.Material).dispose();
     this.moteMesh.geometry.dispose();
     (this.moteMesh.material as THREE.Material).dispose();
     this.puffTex.dispose();

@@ -571,6 +571,7 @@ export interface ComputedCameraPose {
   position: Vec3;
   target: Vec3;
   fov: number;
+  rollOffset?: number;
   mode: CameraMode;
   lookHeading: number;
 }
@@ -626,6 +627,11 @@ export class CameraController {
   private shakeIntensity = 0;
   private shakeTimer = 0;
   private shakeDuration = 0;
+  private shakeDirX = 0;
+  private shakeDirZ = 0;
+  private shakeRollAmp = 0;
+  private shakeJoltAmp = 0;
+  private shakeSimPhase = 0;
   private hitStopTimer = 0;
 
   constructor(initialPrefs: Partial<CameraPreferences> = {}) {
@@ -731,21 +737,40 @@ export class CameraController {
     this.isoPanOffsetZ = 0;
   }
 
-  public triggerShake(intensity: number, durationSeconds = 0.3): void {
+  public triggerShake(
+    intensity: number,
+    durationSeconds = 0.3,
+    dirX = 0,
+    dirZ = 0,
+    options?: { isInCarCockpit?: boolean; seatbeltFastened?: boolean },
+  ): void {
     const safeIntensity = clamp(intensity, 0, 1.5);
     if (safeIntensity >= this.shakeIntensity || this.shakeTimer <= 0) {
       this.shakeIntensity = safeIntensity;
       this.shakeDuration = Math.max(0.05, durationSeconds);
       this.shakeTimer = this.shakeDuration;
+      const dLen = Math.hypot(dirX, dirZ);
+      if (dLen > 1e-4) {
+        this.shakeDirX = dirX / dLen;
+        this.shakeDirZ = dirZ / dLen;
+      } else {
+        this.shakeDirX = 0;
+        this.shakeDirZ = 0;
+      }
+      const beltDamp = options?.seatbeltFastened ? 0.45 : 1.0;
+      this.shakeRollAmp = Math.min(0.038, safeIntensity * 0.028) * beltDamp;
+      this.shakeJoltAmp = options?.isInCarCockpit ? Math.min(0.18, safeIntensity * 0.14) * beltDamp : 0;
+      this.shakeSimPhase = 0;
     }
   }
 
   public triggerHitStop(seconds: number): void {
-    this.hitStopTimer = Math.max(this.hitStopTimer, clamp(seconds, 0, 0.12));
+    // Crisp bounded hitstop (<= 0.058s) so slams feel heavy without feeling frozen
+    this.hitStopTimer = Math.max(this.hitStopTimer, clamp(seconds, 0, 0.058));
   }
 
-  public consumeHitStop(dt: number): number {
-    if (this.hitStopTimer <= 0) return dt;
+  public consumeHitStop(dt: number, paused = false): number {
+    if (paused || this.hitStopTimer <= 0) return dt;
     this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
     return dt * 0.15;
   }
@@ -1066,19 +1091,54 @@ export class CameraController {
       this.currentFov = desiredFov;
     }
 
-    // Apply camera shake offset deterministically using simTime/phase
+    // Apply directional impulse camera shake + subtle roll kick + cockpit seatbelt jolt (FROZEN when paused: INV-SIM-01!)
     let shakeX = 0;
     let shakeY = 0;
     let shakeZ = 0;
-    if (this.shakeTimer > 0) {
+    let rollOffset = 0;
+    if (this.shakeTimer > 0 && !isSpeedPaused) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      this.shakeSimPhase += dt;
       const decay = this.shakeDuration > 0 ? this.shakeTimer / this.shakeDuration : 0;
-      const amp = this.shakeIntensity * decay * decay;
-      shakeX = Math.sin(simTime * 57.3) * amp * 0.25;
-      shakeY = Math.cos(simTime * 63.1) * amp * 0.2;
-      shakeZ = Math.sin(simTime * 49.7 + 1.1) * amp * 0.25;
+      const env = decay * decay;
+      const amp = this.shakeIntensity * env;
+      const highOscX = Math.sin(simTime * 57.3 + this.shakeSimPhase * 22);
+      const highOscY = Math.cos(simTime * 63.1 + this.shakeSimPhase * 19);
+      const highOscZ = Math.sin(simTime * 49.7 + 1.1);
+
+      // Initial directional impulse punch along impact normal + decaying chatter
+      const punch = Math.sin(Math.min(1, this.shakeSimPhase / 0.045) * Math.PI) * amp * 0.34;
+      shakeX = this.shakeDirX * punch + highOscX * amp * 0.22;
+      shakeY = highOscY * amp * 0.18;
+      shakeZ = this.shakeDirZ * punch + highOscZ * amp * 0.22;
+
+      // Lateral roll kick relative to ACTUAL active camera view heading (cockpit uses car.heading!)
+      const shakeBasisHeading =
+        inCar && mode === 'first_person'
+          ? wrapAngleRad(car.heading + this.vehicleHeadYawOffset)
+          : inCar && mode === 'third_person'
+            ? this.chaseYaw
+            : this.getMovementHeading(inCar);
+      const fwd = coreHeadingToForwardXZ(shakeBasisHeading);
+      const right = coreHeadingToRightXZ(shakeBasisHeading);
+      const latDot = this.shakeDirX * right.x + this.shakeDirZ * right.z;
+      const fwdDot = this.shakeDirX * fwd.x + this.shakeDirZ * fwd.z;
+      const latSign = Math.abs(latDot) > 0.08 ? latDot : highOscX * 0.4;
+      rollOffset = latSign * this.shakeRollAmp * env;
+
+      // Seatbelt-damped forward head jolt inside 1P cockpit
+      if (this.shakeJoltAmp > 0 && inCar && mode === 'first_person') {
+        const joltEnv = Math.sin(Math.min(1, this.shakeSimPhase / 0.08) * Math.PI * 0.5) * env;
+        const joltPush = (Math.abs(fwdDot) > 0.15 ? -fwdDot : 0.7) * this.shakeJoltAmp * joltEnv;
+        shakeX += fwd.x * joltPush;
+        shakeZ += fwd.z * joltPush;
+        shakeY -= Math.abs(joltPush) * 0.35;
+      }
+
       if (this.shakeTimer === 0) {
         this.shakeIntensity = 0;
+        this.shakeRollAmp = 0;
+        this.shakeJoltAmp = 0;
       }
     }
 
@@ -1094,6 +1154,7 @@ export class CameraController {
         z: this.currentTarget.z + shakeZ * 0.35,
       },
       fov: this.currentFov,
+      rollOffset,
       mode,
       lookHeading: this.getMovementHeading(inCar),
     };

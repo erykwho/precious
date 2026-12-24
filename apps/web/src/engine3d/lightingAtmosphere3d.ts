@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import type { Chunk, WeatherKind } from '@precious/core';
-import { ParticleKind, ParticleSpawnOptions, Particles3D } from './particles3d';
+import {
+  ImpactBurstOptions,
+  ParticleKind,
+  ParticleSpawnOptions,
+  Particles3D,
+} from './particles3d';
 import { SkyDome3D, SkyMood } from './skyDome3d';
 import { WetWeather3D } from './wetWeather3d';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 
-export type { ParticleKind, ParticleSpawnOptions } from './particles3d';
+export type { ImpactBurstOptions, ParticleKind, ParticleSpawnOptions } from './particles3d';
 
 export interface ParticleSlot {
   active: boolean;
@@ -154,8 +159,14 @@ export class LightingAtmosphere3D {
     this.particles.spawn(x, y, z, vx, vy, vz, size, maxLife, kind, opts);
   }
 
-  public spawnImpactBurst(x: number, y: number, z: number, intensity: number): void {
-    this.particles.spawnImpactBurst(x, y, z, intensity);
+  public spawnImpactBurst(
+    x: number,
+    y: number,
+    z: number,
+    intensity: number,
+    opts?: ImpactBurstOptions,
+  ): void {
+    this.particles.spawnImpactBurst(x, y, z, intensity, opts);
   }
 
   public clearParticles(): void {
