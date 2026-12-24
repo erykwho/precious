@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.16.0';
+export const APP_VERSION = '3.17.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.17.0',
+    date: '24/12/2026',
+    title: 'Otimização Térmica e de GPU sem Perda Visual: Draw Calls, Sombras Sob Demanda, Instancing e Telemetria',
+    highlights: [
+      'Redução drástica de draw calls nas edificações e ruas: paredes, rodapés, molduras, beirais, telhados, toldos e portas deixam de usar múltiplos sub-grupos por parede e passam a ser agrupados por material preservando exatamente UVs, normais e cutaway isométrico; postes, lanternas, bancos, postes de energia, bicicletários, lixeiras fixas, floreiras e bebedouros agora usam instancing na GPU (mantendo intacta a quebra de hidrantes, cercas e placas).',
+      'Interiores e iluminação mais leves sem mudar o visual: mobília dentro de casas fechadas só é renderizada quando o jogador entra ou ativa o cutaway, luzes internas usam um pool fixo de 3 PointLights (sem recompilações de shader ao trocar de quarteirão), vidros de janela e materiais de móveis são compartilhados e sombras desnecessárias em detalhes sub-pixel foram desligadas.',
+      'Sombras sob demanda e culling inteligente: o shadow map deixa de redesenhar em todo quadro e atualiza apenas sob movimento (30 Hz desktop / 20 Hz mobile), a 5 Hz na câmera lenta do Menu Principal e 0 Hz na pausa ou parado; chunks fora da câmera, o oceano de Porto Sol quando visto do interior, a atualização do cockpit fora de 1ª pessoa e o retrovisor com o carro parado são ignorados com segurança.',
+      'Menor largura de banda e telemetria ao vivo: backbuffer sem MSAA redundante quando o EffectComposer está ativo, bypass direto do FBO HalfFloat quando o bloom está desativado, deduplicação de textura PBR na inicialização, correção de double-dispose em carros estacionados e novo diagnóstico de leitura window.__preciousPerfDebug().',
+    ],
+  },
   {
     version: '3.16.0',
     date: '24/12/2026',

@@ -16,6 +16,7 @@ import {
   isFloraSpecies,
   pickFloraColor,
 } from './treeBuilder3d';
+import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 
@@ -46,6 +47,7 @@ export interface StreetLightAnchor {
   z: number;
   bulbMat: THREE.MeshStandardMaterial;
   spillMat?: THREE.MeshBasicMaterial;
+  spillMesh?: THREE.Object3D;
 }
 
 export interface EmissiveSignEntry {
@@ -57,6 +59,9 @@ export interface EmissiveSignEntry {
 export interface BuiltChunkStreetscape {
   group: THREE.Group;
   streetLights: StreetLightAnchor[];
+  streetLightBulbMat: THREE.MeshStandardMaterial | null;
+  streetLightSpillMat: THREE.MeshBasicMaterial | null;
+  streetLightSpillMeshes: THREE.Object3D[];
   trafficLights: TrafficLightEntry[];
   emissiveSigns: EmissiveSignEntry[];
   waterJets: THREE.Mesh[];
@@ -99,6 +104,23 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
 }
 
 const geoPool = new Map<string, THREE.BufferGeometry>();
+
+/** Disposes shared streetscape pooled geometries and spill assets (lazily rebuilt on next use). */
+export function disposeStreetscapeSharedCaches(): void {
+  for (const g of geoPool.values()) {
+    g.dispose();
+  }
+  geoPool.clear();
+  if (sharedStreetSpillGeo) {
+    sharedStreetSpillGeo.dispose();
+    sharedStreetSpillGeo = null;
+  }
+  if (sharedStreetSpillTex) {
+    sharedStreetSpillTex.dispose();
+    sharedStreetSpillTex = null;
+  }
+}
+
 function pBox(w: number, h: number, d: number): THREE.BoxGeometry {
   const k = `b:${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}`;
   let g = geoPool.get(k) as THREE.BoxGeometry | undefined;
@@ -118,6 +140,92 @@ function pCyl(rt: number, rb: number, h: number, seg = 8): THREE.CylinderGeometr
     geoPool.set(k, g);
   }
   return g;
+}
+function pCone(r: number, h: number, seg = 8): THREE.ConeGeometry {
+  const k = `cn:${r.toFixed(3)}:${h.toFixed(3)}:${seg}`;
+  let g = geoPool.get(k) as THREE.ConeGeometry | undefined;
+  if (!g) {
+    g = new THREE.ConeGeometry(r, h, seg);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pSphere(
+  r: number,
+  ws = 8,
+  hs = 6,
+  phiLen = Math.PI * 2,
+  thetaLen = Math.PI,
+): THREE.SphereGeometry {
+  const k = `s:${r.toFixed(3)}:${ws}:${hs}:${phiLen.toFixed(2)}:${thetaLen.toFixed(2)}`;
+  let g = geoPool.get(k) as THREE.SphereGeometry | undefined;
+  if (!g) {
+    g = new THREE.SphereGeometry(r, ws, hs, 0, phiLen, 0, thetaLen);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pIco(r: number, detail = 0): THREE.IcosahedronGeometry {
+  const k = `i:${r.toFixed(3)}:${detail}`;
+  let g = geoPool.get(k) as THREE.IcosahedronGeometry | undefined;
+  if (!g) {
+    g = new THREE.IcosahedronGeometry(r, detail);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pPlane(w: number, h: number): THREE.PlaneGeometry {
+  const k = `p:${w.toFixed(3)}:${h.toFixed(3)}`;
+  let g = geoPool.get(k) as THREE.PlaneGeometry | undefined;
+  if (!g) {
+    g = new THREE.PlaneGeometry(w, h);
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+
+interface InstancedPartSpec {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  localMatrix: THREE.Matrix4;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+  visible?: boolean;
+  renderOrder?: number;
+}
+
+function mkLocalMat(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+}
+
+function emitInstancedParts(
+  group: THREE.Group,
+  bases: ReadonlyArray<THREE.Matrix4>,
+  parts: ReadonlyArray<InstancedPartSpec>,
+): THREE.InstancedMesh[] {
+  if (bases.length === 0) return [];
+  const created: THREE.InstancedMesh[] = [];
+  const tmp = new THREE.Matrix4();
+  for (const part of parts) {
+    const inst = new THREE.InstancedMesh(part.geo, part.mat, bases.length);
+    for (let i = 0; i < bases.length; i += 1) {
+      tmp.multiplyMatrices(bases[i]!, part.localMatrix);
+      inst.setMatrixAt(i, tmp);
+    }
+    inst.castShadow = part.castShadow ?? false;
+    inst.receiveShadow = part.receiveShadow ?? true;
+    if (part.visible !== undefined) inst.visible = part.visible;
+    if (part.renderOrder !== undefined) inst.renderOrder = part.renderOrder;
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+    created.push(inst);
+  }
+  return created;
 }
 
 function addM(
@@ -161,7 +269,45 @@ export function buildChunkStreetscape3D(
   const brickWallCoords = new Set<string>();
   const brickWallItems: Array<{ tx: number; ty: number; yaw: number; matrix: THREE.Matrix4 }> = [];
   const ironFenceMats: THREE.Matrix4[] = [];
+  const streetlampBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
+  const lanternBases: Array<{ mat: THREE.Matrix4; tipX: number; tipY: number; tipZ: number; spillMat: THREE.Matrix4 }> = [];
+  const benchBases: THREE.Matrix4[] = [];
+  const powerPoleBases: THREE.Matrix4[] = [];
+  const dumpsterBases: THREE.Matrix4[] = [];
+  const bikeRackBases: THREE.Matrix4[] = [];
+  const planterBases: THREE.Matrix4[] = [];
+  const waterFountainBases: THREE.Matrix4[] = [];
+  const streetLightSpillMeshes: THREE.Object3D[] = [];
+  let streetLightBulbMat: THREE.MeshStandardMaterial | null = null;
+  let streetLightSpillMat: THREE.MeshBasicMaterial | null = null;
+
+  const ensureChunkStreetLightMats = () => {
+    if (!streetLightBulbMat) {
+      streetLightBulbMat = new THREE.MeshStandardMaterial({
+        color: 0xfde2a8,
+        emissive: 0xffaa44,
+        emissiveIntensity: 0.1,
+        roughness: 0.32,
+      });
+    }
+    if (!streetLightSpillMat) {
+      const spillAssets = getStreetSpillAssets();
+      streetLightSpillMat = new THREE.MeshBasicMaterial({
+        map: spillAssets.tex,
+        color: 0xffd28a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+    }
+    return { bulbMat: streetLightBulbMat, spillMat: streetLightSpillMat };
+  };
+
   const dummy = new THREE.Object3D();
+  const cMat = (hex: number, r = 0.72, m = 0.05) => lib.getColorMaterial(hex, r, m);
   for (const p of chunk.streetProps) {
     if (p.kind === 'brick_wall') {
       brickWallCoords.add(`${p.tx},${p.ty}`);
@@ -212,7 +358,51 @@ export function buildChunkStreetscape3D(
       continue;
     }
 
-    const built = buildPropMesh(prop, pos, lib, streetLights, trafficLights, emissiveSigns, waterJets);
+    // Batch non-deformable repeating rigid urban props into per-chunk InstancedMeshes!
+    if (prop.kind === 'streetlamp' || prop.kind === 'lantern_post') {
+      const isLantern = prop.kind === 'lantern_post';
+      const yaw = facingToYaw(prop.facing);
+      const h = isLantern ? 3.2 : 4.2;
+      const reach = isLantern ? 0.0 : 0.62;
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      const base = dummy.matrix.clone();
+      const tipX = pos.x + reach * Math.cos(yaw);
+      const tipZ = pos.z - reach * Math.sin(yaw);
+      const spillMat = new THREE.Matrix4().makeTranslation(tipX, 0.052, tipZ);
+      const entry = { mat: base, tipX, tipY: pos.y + h - 0.18, tipZ, spillMat };
+      if (isLantern) {
+        lanternBases.push(entry);
+      } else {
+        streetlampBases.push(entry);
+      }
+      continue;
+    }
+    if (
+      prop.kind === 'bench' ||
+      prop.kind === 'power_pole' ||
+      prop.kind === 'dumpster' ||
+      prop.kind === 'bike_rack' ||
+      prop.kind === 'planter' ||
+      prop.kind === 'water_fountain'
+    ) {
+      dummy.position.set(pos.x, pos.y, pos.z);
+      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      const base = dummy.matrix.clone();
+      if (prop.kind === 'bench') benchBases.push(base);
+      else if (prop.kind === 'power_pole') powerPoleBases.push(base);
+      else if (prop.kind === 'dumpster') dumpsterBases.push(base);
+      else if (prop.kind === 'bike_rack') bikeRackBases.push(base);
+      else if (prop.kind === 'planter') planterBases.push(base);
+      else waterFountainBases.push(base);
+      continue;
+    }
+
+    const built = buildPropMesh(prop, pos, lib, trafficLights, emissiveSigns, waterJets);
     if (built) {
       built.userData.propId = prop.id;
       built.userData.propKind = prop.kind;
@@ -223,6 +413,164 @@ export function buildChunkStreetscape3D(
 
   // Emit all chunk flora via shared GPU-wind InstancedMeshes
   appendInstancedFlora(group, floraBuckets, lib);
+
+  // Emit instanced streetlamps & lantern posts sharing 1 bulbMat + 1 spillMat per chunk
+  if (streetlampBases.length > 0 || lanternBases.length > 0) {
+    const { bulbMat, spillMat } = ensureChunkStreetLightMats();
+    const spillAssets = getStreetSpillAssets();
+    const allSpillMatrices: THREE.Matrix4[] = [];
+
+    const emitLampGroup = (
+      entries: typeof streetlampBases,
+      isLantern: boolean,
+    ) => {
+      if (entries.length === 0) return;
+      const h = isLantern ? 3.2 : 4.2;
+      const reach = isLantern ? 0.0 : 0.62;
+      const capY = h + (isLantern ? 0.31 : -0.06);
+      const parts: InstancedPartSpec[] = [
+        { geo: pCyl(0.11, 0.16, 0.55, 8), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.275, 0), castShadow: true },
+        { geo: pCyl(0.055, 0.085, h, 8), mat: lib.ironDark, localMatrix: mkLocalMat(0, h * 0.5, 0), castShadow: true },
+        { geo: pCyl(0.095, 0.075, 0.1, 8), mat: lib.ironDark, localMatrix: mkLocalMat(0, h - 0.1, 0) },
+        {
+          geo: pCyl(0.14, 0.11, 0.24, 6),
+          mat: bulbMat,
+          localMatrix: mkLocalMat(reach, h - (isLantern ? -0.14 : 0.22), 0),
+          receiveShadow: false,
+        },
+        { geo: pCone(0.21, 0.16, 6), mat: lib.ironDark, localMatrix: mkLocalMat(reach, capY, 0) },
+        { geo: pCyl(0.025, 0.035, 0.1, 6), mat: lib.ironDark, localMatrix: mkLocalMat(reach, capY + 0.1, 0) },
+      ];
+      if (!isLantern) {
+        parts.push(
+          { geo: pBox(0.68, 0.06, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(0.34, h, 0) },
+          { geo: pBox(0.54, 0.04, 0.04), mat: lib.ironDark, localMatrix: mkLocalMat(0.24, h - 0.24, 0, 0, 0, 0.72) },
+        );
+      }
+      emitInstancedParts(group, entries.map((e) => e.mat), parts);
+      for (const e of entries) {
+        allSpillMatrices.push(e.spillMat);
+        streetLights.push({ x: e.tipX, y: e.tipY, z: e.tipZ, bulbMat, spillMat });
+      }
+    };
+
+    emitLampGroup(streetlampBases, false);
+    emitLampGroup(lanternBases, true);
+
+    if (allSpillMatrices.length > 0) {
+      const spillInst = new THREE.InstancedMesh(spillAssets.geo, spillMat, allSpillMatrices.length);
+      for (let i = 0; i < allSpillMatrices.length; i += 1) {
+        spillInst.setMatrixAt(i, allSpillMatrices[i]!);
+      }
+      spillInst.visible = false;
+      spillInst.receiveShadow = false;
+      spillInst.renderOrder = 2;
+      spillInst.instanceMatrix.needsUpdate = true;
+      group.add(spillInst);
+      streetLightSpillMeshes.push(spillInst);
+      for (const sl of streetLights) {
+        sl.spillMesh = spillInst;
+      }
+    }
+  }
+
+  // Emit instanced benches
+  if (benchBases.length > 0) {
+    const slatMatA = cMat(0x8a5630, 0.8);
+    const slatMatB = cMat(0x7c4b27, 0.82);
+    const parts: InstancedPartSpec[] = [];
+    for (const sz of [-0.62, 0.62]) {
+      parts.push(
+        { geo: pBox(0.46, 0.06, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.42, sz) },
+        { geo: pBox(0.06, 0.42, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(0.18, 0.21, sz), castShadow: true },
+        { geo: pBox(0.06, 0.86, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(-0.2, 0.43, sz), castShadow: true },
+        { geo: pBox(0.44, 0.05, 0.05), mat: lib.ironDark, localMatrix: mkLocalMat(-0.02, 0.64, sz) },
+      );
+    }
+    for (let i = 0; i < 4; i += 1) {
+      parts.push({ geo: pBox(0.1, 0.04, 1.48), mat: slatMatA, localMatrix: mkLocalMat(-0.14 + i * 0.115, 0.46, 0), castShadow: true });
+    }
+    for (let i = 0; i < 3; i += 1) {
+      parts.push({ geo: pBox(0.04, 0.11, 1.48), mat: slatMatB, localMatrix: mkLocalMat(-0.22, 0.62 + i * 0.14, 0), castShadow: true });
+    }
+    emitInstancedParts(group, benchBases, parts);
+  }
+
+  // Emit instanced power poles
+  if (powerPoleBases.length > 0) {
+    const insMat = cMat(0xdbe2ea, 0.25, 0.2);
+    const parts: InstancedPartSpec[] = [
+      { geo: pCyl(0.08, 0.13, 5.9, 8), mat: cMat(0x5b4230, 0.92), localMatrix: mkLocalMat(0, 2.95, 0), castShadow: true },
+      { geo: pBox(0.12, 0.12, 1.9), mat: lib.cedarTimber, localMatrix: mkLocalMat(0, 5.38, 0) },
+      { geo: pBox(0.04, 0.04, 0.56), mat: lib.ironDark, localMatrix: mkLocalMat(0, 5.16, -0.42, -0.68, 0, 0) },
+      { geo: pBox(0.04, 0.04, 0.56), mat: lib.ironDark, localMatrix: mkLocalMat(0, 5.16, 0.42, 0.68, 0, 0) },
+      { geo: pCyl(0.055, 0.065, 0.16, 7), mat: insMat, localMatrix: mkLocalMat(0, 5.52, -0.78) },
+      { geo: pCyl(0.055, 0.065, 0.16, 7), mat: insMat, localMatrix: mkLocalMat(0, 5.52, 0) },
+      { geo: pCyl(0.055, 0.065, 0.16, 7), mat: insMat, localMatrix: mkLocalMat(0, 5.52, 0.78) },
+      { geo: pCyl(0.24, 0.24, 0.62, 10), mat: cMat(0x64748b, 0.55, 0.45), localMatrix: mkLocalMat(0.28, 4.45, 0), castShadow: true },
+    ];
+    emitInstancedParts(group, powerPoleBases, parts);
+  }
+
+  // Emit instanced dumpsters
+  if (dumpsterBases.length > 0) {
+    const lidMat = cMat(0x1f2937, 0.55);
+    const parts: InstancedPartSpec[] = [
+      { geo: pBox(0.96, 0.98, 1.48), mat: cMat(0x2d5a3b, 0.68, 0.32), localMatrix: mkLocalMat(0, 0.56, 0), castShadow: true },
+      { geo: pBox(1.0, 0.06, 0.7), mat: lidMat, localMatrix: mkLocalMat(0, 1.08, -0.36, 0, 0, -0.06) },
+      { geo: pBox(1.0, 0.06, 0.7), mat: lidMat, localMatrix: mkLocalMat(0, 1.08, 0.36, 0, 0, -0.06) },
+      { geo: pBox(0.84, 0.12, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.62, -0.75) },
+      { geo: pBox(0.84, 0.12, 0.06), mat: lib.ironDark, localMatrix: mkLocalMat(0, 0.62, 0.75) },
+    ];
+    for (const [cx, cz] of [[-0.36, -0.58], [0.36, -0.58], [-0.36, 0.58], [0.36, 0.58]] as const) {
+      parts.push({ geo: pCyl(0.06, 0.06, 0.06, 8), mat: lib.ironDark, localMatrix: mkLocalMat(cx, 0.06, cz, Math.PI / 2, 0, 0) });
+    }
+    emitInstancedParts(group, dumpsterBases, parts);
+  }
+
+  // Emit instanced bike racks
+  if (bikeRackBases.length > 0) {
+    const parts: InstancedPartSpec[] = [
+      { geo: pBox(0.48, 0.04, 1.18), mat: lib.darkTrim, localMatrix: mkLocalMat(0, 0.02, 0) },
+    ];
+    for (const oz of [-0.38, 0, 0.38]) {
+      parts.push(
+        { geo: pCyl(0.025, 0.025, 0.68, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(-0.16, 0.36, oz) },
+        { geo: pCyl(0.025, 0.025, 0.68, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(0.16, 0.36, oz) },
+        { geo: pCyl(0.025, 0.025, 0.34, 7), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.7, oz, 0, 0, Math.PI / 2) },
+      );
+    }
+    emitInstancedParts(group, bikeRackBases, parts);
+  }
+
+  // Emit instanced planters
+  if (planterBases.length > 0) {
+    const leafMat = cMat(0x3d7d38, 0.85);
+    const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
+    const parts: InstancedPartSpec[] = [
+      { geo: pBox(0.96, 0.48, 0.96), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.24, 0), castShadow: true },
+      { geo: pBox(1.04, 0.08, 1.04), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.5, 0) },
+      { geo: pBox(0.84, 0.06, 0.84), mat: cMat(0x3e2d1e, 0.96), localMatrix: mkLocalMat(0, 0.52, 0) },
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      parts.push(
+        { geo: pIco(0.24, 1), mat: leafMat, localMatrix: mkLocalMat(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2) },
+        { geo: pSphere(0.06, 6, 5), mat: cMat(flowerColors[i]!, 0.75), localMatrix: mkLocalMat(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24) },
+      );
+    }
+    emitInstancedParts(group, planterBases, parts);
+  }
+
+  // Emit instanced water fountains
+  if (waterFountainBases.length > 0) {
+    const parts: InstancedPartSpec[] = [
+      { geo: pCyl(0.16, 0.2, 0.85, 10), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.425, 0), castShadow: true },
+      { geo: pCyl(0.24, 0.18, 0.12, 12), mat: lib.brushedMetal, localMatrix: mkLocalMat(0, 0.88, 0) },
+      { geo: pCyl(0.02, 0.02, 0.12, 6), mat: lib.brushedMetal, localMatrix: mkLocalMat(0.12, 0.98, 0, 0, 0, -0.5) },
+    ];
+    emitInstancedParts(group, waterFountainBases, parts);
+  }
 
   // Emit batched instanced brick walls & iron fences (with matching end piers on open terminations)
   if (brickFenceMats.length > 0) {
@@ -287,7 +635,17 @@ export function buildChunkStreetscape3D(
     group.add(plinth, topRail, botRail, pickets);
   }
 
-  return { group, streetLights, trafficLights, emissiveSigns, waterJets, propMeshMap };
+  return {
+    group,
+    streetLights,
+    streetLightBulbMat,
+    streetLightSpillMat,
+    streetLightSpillMeshes,
+    trafficLights,
+    emissiveSigns,
+    waterJets,
+    propMeshMap,
+  };
 }
 
 function createHydrantGeyserGroup(x: number, y: number, z: number): THREE.Group {
@@ -579,7 +937,6 @@ function buildPropMesh(
   prop: StreetProp,
   pos: { x: number; y: number; z: number },
   lib: WorldMaterialLibrary3D,
-  streetLights: StreetLightAnchor[],
   trafficLights: TrafficLightEntry[],
   emissiveSigns: EmissiveSignEntry[],
   waterJets: THREE.Mesh[],
@@ -593,60 +950,6 @@ function buildPropMesh(
   // Note: local +X ALWAYS faces the road/viewer when rotated by facingToYaw(prop.facing)!
 
   switch (prop.kind) {
-    case 'streetlamp':
-    case 'lantern_post': {
-      const isLantern = prop.kind === 'lantern_post';
-      const h = isLantern ? 3.2 : 4.2;
-      // Stepped cast-iron plinth + fluted tapered pole
-      addM(g, pCyl(0.11, 0.16, 0.55, 8), lib.ironDark, 0, 0.275, 0, true);
-      addM(g, pCyl(0.055, 0.085, h, 8), lib.ironDark, 0, h * 0.5, 0, true);
-      addM(g, pCyl(0.095, 0.075, 0.1, 8), lib.ironDark, 0, h - 0.1, 0);
-      // Curved bracket reaching toward road (+X)
-      const reach = isLantern ? 0.0 : 0.62;
-      if (!isLantern) {
-        addM(g, pBox(0.68, 0.06, 0.06), lib.ironDark, 0.34, h, 0);
-        const brace = addM(g, pBox(0.54, 0.04, 0.04), lib.ironDark, 0.24, h - 0.24, 0);
-        brace.rotation.z = 0.72;
-      }
-      // Hexagonal glass lantern housing + finial cap
-      const bulbMat = new THREE.MeshStandardMaterial({
-        color: 0xfde2a8,
-        emissive: 0xffaa44,
-        emissiveIntensity: 0.10,
-        roughness: 0.32,
-      });
-      addM(g, pCyl(0.14, 0.11, 0.24, 6), bulbMat, reach, h - (isLantern ? -0.14 : 0.22), 0);
-      const capY = h + (isLantern ? 0.31 : -0.06);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.16, 6), lib.ironDark);
-      cap.position.set(reach, capY, 0);
-      g.add(cap);
-      addM(g, pCyl(0.025, 0.035, 0.1, 6), lib.ironDark, reach, capY + 0.1, 0);
-
-      // Soft warm amber radial ground spill decal under every streetlamp (balanced against PointLight pool)
-      const spillAssets = getStreetSpillAssets();
-      const spillMat = new THREE.MeshBasicMaterial({
-        map: spillAssets.tex,
-        color: 0xffd28a,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-      });
-      const spill = new THREE.Mesh(spillAssets.geo, spillMat);
-      spill.position.set(reach, -pos.y + 0.052, 0);
-      spill.visible = false;
-      spill.renderOrder = 2;
-      g.add(spill);
-
-      // Rotate local bracket tip (+reach, 0, 0) into world space!
-      const tipX = pos.x + reach * Math.cos(yaw);
-      const tipZ = pos.z - reach * Math.sin(yaw);
-      streetLights.push({ x: tipX, y: pos.y + h - 0.18, z: tipZ, bulbMat, spillMat });
-      spillMat.userData.mesh = spill;
-      return g;
-    }
 
     case 'traffic_light': {
       addM(g, pCyl(0.06, 0.09, 3.85, 8), lib.darkTrim, 0, 1.92, 0, true);
@@ -660,7 +963,7 @@ function buildPropMesh(
         [3.55, yellowMat],
         [3.28, greenMat],
       ] as const) {
-        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), mat);
+        const lens = new THREE.Mesh(pSphere(0.085, 8, 8), mat);
         lens.position.set(0.46, oy, 0);
         g.add(lens);
         // Sun visor hood above lens
@@ -675,7 +978,7 @@ function buildPropMesh(
       addM(g, pCyl(0.19, 0.21, 0.08, 8), cMat(0x991b1b, 0.45, 0.45), 0, 0.04, 0);
       addM(g, pCyl(0.13, 0.15, 0.54, 10), cMat(0xc82333, 0.42, 0.35), 0, 0.32, 0, true);
       addM(g, pCyl(0.17, 0.17, 0.06, 10), cMat(0xdc2626, 0.4, 0.4), 0, 0.58, 0);
-      const bonnet = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), cMat(0xdc2626, 0.38, 0.4));
+      const bonnet = new THREE.Mesh(pSphere(0.135, 10, 8), cMat(0xdc2626, 0.38, 0.4));
       bonnet.position.y = 0.62;
       g.add(bonnet);
       addM(g, pCyl(0.04, 0.04, 0.07, 5), lib.brushedMetal, 0, 0.76, 0);
@@ -722,7 +1025,7 @@ function buildPropMesh(
       } else {
         addM(g, pCyl(0.24, 0.2, 0.62, 10), cMat(0x3f4854, 0.62, 0.42), 0, 0.31, 0, true);
         addM(g, pCyl(0.25, 0.25, 0.06, 10), lib.ironDark, 0, 0.63, 0);
-        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), cMat(0x4b5563, 0.58, 0.42));
+        const hood = new THREE.Mesh(pSphere(0.22, 10, 6, Math.PI * 2, Math.PI * 0.5), cMat(0x4b5563, 0.58, 0.42));
         hood.position.y = 0.65;
         g.add(hood);
       }
@@ -751,18 +1054,16 @@ function buildPropMesh(
       // Shift shelter 0.18m back from curb (-X local) so passing/parked cars & chase cams never clip the glass edge
       g.position.x -= Math.cos(yaw) * 0.18;
       g.position.z += Math.sin(yaw) * 0.18;
-      // Concrete curb pad
-      addM(g, pBox(1.18, 0.06, 1.98), lib.stoneTrim, 0, 0.03, 0);
-      // 4 REAL steel posts (2 rear + 2 front canopy supports — zero floating roof!)
-      for (const [px, pz] of [
-        [-0.48, -0.84],
-        [-0.48, 0.84],
-        [0.48, -0.84],
-        [0.48, 0.84],
-      ] as const) {
-        addM(g, pBox(0.08, 2.34, 0.08), lib.darkTrim, px, 1.18, pz, true);
+      const batch = new MaterialGeometryBatcher();
+      const bm = new THREE.Matrix4();
+      const addB = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, cast = false, rz = 0) => {
+        composeBoxMatrix(bm, x, y, z, 0, 0, rz);
+        batch.appendBoxFaces({ w, h, d, matrix: bm, materials: mat, cutaway: false, castShadow: cast, receiveShadow: true });
+      };
+      addB(1.18, 0.06, 1.98, lib.stoneTrim, 0, 0.03, 0);
+      for (const [px, pz] of [[-0.48, -0.84], [-0.48, 0.84], [0.48, -0.84], [0.48, 0.84]] as const) {
+        addB(0.08, 2.34, 0.08, lib.darkTrim, px, 1.18, pz, true);
       }
-      // Tempered glass wind panels on back (-X) and side ends (±Z)
       const windMat = new THREE.MeshStandardMaterial({
         color: 0xc2e2f8,
         transparent: true,
@@ -770,17 +1071,17 @@ function buildPropMesh(
         roughness: 0.08,
         metalness: 0.2,
       });
-      addM(g, pBox(0.04, 1.88, 1.64), windMat, -0.48, 1.14, 0);
-      addM(g, pBox(0.92, 1.88, 0.04), windMat, 0, 1.14, -0.84);
-      addM(g, pBox(0.92, 1.88, 0.04), windMat, 0, 1.14, 0.84);
-      // Slatted wooden waiting bench inside shelter facing road (+X)
-      addM(g, pBox(0.36, 0.06, 1.32), cMat(0x8a5630, 0.78), -0.22, 0.48, 0, true);
-      addM(g, pBox(0.06, 0.44, 0.06), lib.ironDark, -0.22, 0.24, -0.52);
-      addM(g, pBox(0.06, 0.44, 0.06), lib.ironDark, -0.22, 0.24, 0.52);
-      // Tinted curved canopy roof
-      const roof = addM(g, pBox(1.24, 0.12, 2.08), cMat(0x1d4ed8, 0.38, 0.35), 0.02, 2.38, 0, true);
-      roof.rotation.z = -0.06;
-      // Mounted route lightbox sign facing BOTH +X and -X
+      addB(0.04, 1.88, 1.64, windMat, -0.48, 1.14, 0);
+      addB(0.92, 1.88, 0.04, windMat, 0, 1.14, -0.84);
+      addB(0.92, 1.88, 0.04, windMat, 0, 1.14, 0.84);
+      addB(0.36, 0.06, 1.32, cMat(0x8a5630, 0.78), -0.22, 0.48, 0, true);
+      addB(0.06, 0.44, 0.06, lib.ironDark, -0.22, 0.24, -0.52);
+      addB(0.06, 0.44, 0.06, lib.ironDark, -0.22, 0.24, 0.52);
+      addB(1.24, 0.12, 2.08, cMat(0x1d4ed8, 0.38, 0.35), 0.02, 2.38, 0, true, -0.06);
+      addB(0.14, 0.36, 0.96, lib.darkTrim, 0.5, 2.58, 0, true);
+      for (const flushed of batch.flush()) {
+        g.add(flushed.mesh);
+      }
       const busTex = lib.getBusStopSignTexture();
       const signMat = new THREE.MeshStandardMaterial({
         map: busTex,
@@ -790,11 +1091,10 @@ function buildPropMesh(
         roughness: 0.35,
       });
       emissiveSigns.push({ mat: signMat, dayIntensity: 0.12, nightIntensity: 1.18 });
-      addM(g, pBox(0.14, 0.36, 0.96), lib.darkTrim, 0.5, 2.58, 0, true);
-      const sFront = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.3), signMat);
+      const sFront = new THREE.Mesh(pPlane(0.88, 0.3), signMat);
       sFront.position.set(0.575, 2.58, 0);
       sFront.rotation.y = Math.PI / 2;
-      const sBack = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.3), signMat);
+      const sBack = new THREE.Mesh(pPlane(0.88, 0.3), signMat);
       sBack.position.set(0.425, 2.58, 0);
       sBack.rotation.y = -Math.PI / 2;
       g.add(sFront, sBack);
@@ -816,7 +1116,7 @@ function buildPropMesh(
         roughness: 0.18,
       });
       emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.24 });
-      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), scrMat);
+      const scr = new THREE.Mesh(pPlane(0.5, 0.5), scrMat);
       scr.position.set(0.355, 1.32, -0.06);
       scr.rotation.y = Math.PI / 2;
       g.add(scr);
@@ -843,7 +1143,7 @@ function buildPropMesh(
         roughness: 0.16,
       });
       emissiveSigns.push({ mat: vfMat, dayIntensity: 0.14, nightIntensity: 1.26 });
-      const frontWin = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 1.18), vfMat);
+      const frontWin = new THREE.Mesh(pPlane(0.64, 1.18), vfMat);
       frontWin.position.set(0.345, 1.2, -0.09);
       frontWin.rotation.y = Math.PI / 2;
       g.add(frontWin);
@@ -868,7 +1168,7 @@ function buildPropMesh(
       });
       emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.15 });
       for (const sd of [-1, 1]) {
-        const s = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.34), scrMat);
+        const s = new THREE.Mesh(pPlane(0.56, 0.34), scrMat);
         s.position.set(sd * 0.236, 1.2, 0);
         s.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
         g.add(s);
@@ -897,10 +1197,10 @@ function buildPropMesh(
       addM(g, pCyl(0.036, 0.045, 2.35, 7), lib.brushedMetal, 0, 1.175, 0, true);
       const tex = lib.getTrafficSignTexture(isStop);
       const signMat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.25, roughness: 0.35 });
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.66), signMat);
+      const plate = new THREE.Mesh(pPlane(0.66, 0.66), signMat);
       plate.position.set(0.04, 2.35, 0);
       plate.rotation.y = Math.PI / 2;
-      const backPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.66), cMat(0xdbe2ea, 0.4, 0.5));
+      const backPlate = new THREE.Mesh(pPlane(0.66, 0.66), cMat(0xdbe2ea, 0.4, 0.5));
       backPlate.position.set(0.015, 2.35, 0);
       backPlate.rotation.y = -Math.PI / 2;
       g.add(plate, backPlate);
@@ -919,12 +1219,12 @@ function buildPropMesh(
       addM(g, pBox(0.16, 0.84, 1.38), lib.woodTrim, 0, 1.52, 0, true);
       const wMat = new THREE.MeshStandardMaterial({ map: wTex, roughness: 0.42 });
       for (const sd of [-1, 1]) {
-        const f = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.72), wMat);
+        const f = new THREE.Mesh(pPlane(1.28, 0.72), wMat);
         f.position.set(sd * 0.086, 1.52, 0);
         f.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
         g.add(f);
       }
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.36, 4), lib.cedarTimber);
+      const cap = new THREE.Mesh(pCone(0.95, 0.36, 4), lib.cedarTimber);
       cap.scale.set(0.42, 1, 1.25);
       cap.rotation.y = Math.PI / 4;
       cap.position.set(0, 2.16, 0);
@@ -945,10 +1245,10 @@ function buildPropMesh(
       }
       addM(g, pBox(0.14, 0.9, 1.28), lib.woodTrim, 0, 1.48, 0, true);
       const nMat = new THREE.MeshStandardMaterial({ map: nTex, roughness: 0.65 });
-      const front = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.76), nMat);
+      const front = new THREE.Mesh(pPlane(1.16, 0.76), nMat);
       front.position.set(0.075, 1.48, 0);
       front.rotation.y = Math.PI / 2;
-      const back = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.76), nMat);
+      const back = new THREE.Mesh(pPlane(1.16, 0.76), nMat);
       back.position.set(-0.075, 1.48, 0);
       back.rotation.y = -Math.PI / 2;
       g.add(front, back);
@@ -986,7 +1286,7 @@ function buildPropMesh(
     case 'bollard': {
       addM(g, pCyl(0.09, 0.11, 0.68, 10), lib.ironDark, 0, 0.34, 0, true);
       addM(g, pCyl(0.095, 0.095, 0.08, 10), cMat(0xfacc15, 0.35), 0, 0.56, 0);
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 6), lib.ironDark);
+      const dome = new THREE.Mesh(pSphere(0.09, 10, 6), lib.ironDark);
       dome.position.y = 0.68;
       g.add(dome);
       return g;
@@ -1000,14 +1300,24 @@ function buildPropMesh(
     }
 
     case 'wood_fence': {
-      // Multi-part picket fence (remains individual so INV-BIZ-19 vehicles can knock panels down!)
+      // Multi-part picket fence batched to 2 meshes per panel (remains individually knockable!)
+      const batch = new MaterialGeometryBatcher();
+      const bm = new THREE.Matrix4();
+      const picketMat = cMat(0x9a6d45, 0.84);
       for (const px of [-0.9, 0.9]) {
-        addM(g, pBox(0.12, 1.08, 0.12), lib.woodTrim, px, 0.54, 0, true);
+        composeBoxMatrix(bm, px, 0.54, 0);
+        batch.appendBoxFaces({ w: 0.12, h: 1.08, d: 0.12, matrix: bm, materials: lib.woodTrim, cutaway: false, castShadow: true, receiveShadow: true });
       }
-      addM(g, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), lib.woodTrim, 0, 0.3, 0);
-      addM(g, pBox(TILE_WORLD_SIZE * 0.96, 0.07, 0.06), lib.woodTrim, 0, 0.78, 0);
+      for (const ry of [0.3, 0.78]) {
+        composeBoxMatrix(bm, 0, ry, 0);
+        batch.appendBoxFaces({ w: TILE_WORLD_SIZE * 0.96, h: 0.07, d: 0.06, matrix: bm, materials: lib.woodTrim, cutaway: false, castShadow: false, receiveShadow: true });
+      }
       for (let i = -3; i <= 3; i += 1) {
-        addM(g, pBox(0.14, 0.98, 0.04), cMat(0x9a6d45, 0.84), i * 0.24, 0.52, 0.04, true);
+        composeBoxMatrix(bm, i * 0.24, 0.52, 0.04);
+        batch.appendBoxFaces({ w: 0.14, h: 0.98, d: 0.04, matrix: bm, materials: picketMat, cutaway: false, castShadow: true, receiveShadow: true });
+      }
+      for (const flushed of batch.flush()) {
+        g.add(flushed.mesh);
       }
       return g;
     }
@@ -1044,7 +1354,7 @@ function buildPropMesh(
           rail.rotation.y = -(a + nextA) * 0.5 + Math.PI / 2;
         }
       }
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.12, 1.35, 8), lib.getRoofMaterial('terracotta', 0x8c4a32));
+      const roof = new THREE.Mesh(pCone(2.12, 1.35, 8), lib.getRoofMaterial('terracotta', 0x8c4a32));
       roof.position.y = 3.45;
       roof.castShadow = true;
       g.add(roof);
@@ -1060,7 +1370,7 @@ function buildPropMesh(
       addM(g, pCyl(0.68, 0.46, 0.24, 14), lib.stoneTrim, 0, 1.18, 0, true);
       addM(g, pCyl(0.58, 0.58, 0.06, 14), lib.water, 0, 1.28, 0);
       const jet = new THREE.Mesh(
-        new THREE.ConeGeometry(0.22, 0.95, 10),
+        pCone(0.22, 0.95, 10),
         new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.68 }),
       );
       jet.position.y = 1.65;
@@ -1076,7 +1386,7 @@ function buildPropMesh(
       for (let i = 0; i < 12; i += 1) {
         const a = (i / 12) * Math.PI * 2;
         const r = 1.56 + (i % 2) * 0.14;
-        const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24 + (i % 3) * 0.08, 0), lib.stoneTrim);
+        const stone = new THREE.Mesh(pIco(0.24 + (i % 3) * 0.08, 0), lib.stoneTrim);
         stone.scale.set(1.2, 0.55, 1.0);
         stone.position.set(Math.cos(a) * r, 0.06, Math.sin(a) * r);
         g.add(stone);
@@ -1103,14 +1413,16 @@ export function updateStreetscapeAtmosphere(
   lightsOnFactor: number,
 ): void {
   const f = Math.max(0, Math.min(1, lightsOnFactor));
+  const showSpill = f > 0.02;
   for (const b of built) {
-    for (const sl of b.streetLights) {
-      sl.bulbMat.emissiveIntensity = 0.10 + f * 1.48; // -> 1.58 crisp warm-amber glow
-      if (sl.spillMat) {
-        sl.spillMat.opacity = f * 0.16;
-        const m = sl.spillMat.userData.mesh as THREE.Mesh | undefined;
-        if (m) m.visible = f > 0.02;
-      }
+    if (b.streetLightBulbMat) {
+      b.streetLightBulbMat.emissiveIntensity = 0.1 + f * 1.48;
+    }
+    if (b.streetLightSpillMat) {
+      b.streetLightSpillMat.opacity = f * 0.16;
+    }
+    for (const m of b.streetLightSpillMeshes) {
+      m.visible = showSpill;
     }
     for (const tl of b.trafficLights) {
       const phase = getTrafficLightPhase(elapsedMinutes, tl.axis);

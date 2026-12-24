@@ -81,6 +81,9 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
     const sc: BuiltChunkStreetscape = {
       group,
       streetLights: [],
+      streetLightBulbMat: null,
+      streetLightSpillMat: null,
+      streetLightSpillMeshes: [],
       trafficLights: [],
       emissiveSigns: [],
       waterJets: [],

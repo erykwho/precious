@@ -9,6 +9,7 @@ import {
   isResidentialBuildingKind,
 } from '@precious/core';
 import { buildFurnitureMesh3D } from './furnitureBuilder3d';
+import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
 import type { FacadeKind, RoofMaterialKind, WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE } from './worldCoords';
 
@@ -35,21 +36,35 @@ export interface WindowNightMeta {
   nightIntensity: number;
 }
 
+export interface InteriorLightAnchor {
+  x: number;
+  y: number;
+  z: number;
+  distance: number;
+  intensity: number;
+  targetIntensity: number;
+}
+
 export interface BuiltBuilding3D {
   id: string;
   footprint: BuildingFootprint;
   root: THREE.Group;
   roofGroup: THREE.Group;
+  interiorGroup: THREE.Group;
   cutawayWalls: THREE.Object3D[];
   fullWalls: THREE.Object3D[];
+  wallBayCount: number;
   interiorLight: THREE.PointLight | null;
+  interiorLightAnchor: InteriorLightAnchor | null;
   interiorLightSpill: THREE.MeshBasicMaterial | null;
+  interiorLightSpillMesh: THREE.Mesh | null;
   interiorBulbs: THREE.MeshStandardMaterial[];
   ceilMat: THREE.MeshStandardMaterial;
   windowGlassMats: THREE.MeshStandardMaterial[];
   windowNightMeta: WindowNightMeta[];
   sconceMats: THREE.MeshStandardMaterial[];
   sconceSpillMats: THREE.MeshBasicMaterial[];
+  sconceSpillMeshes: THREE.Mesh[];
   shopSignMats: THREE.MeshStandardMaterial[];
   canopyLedMats: THREE.MeshStandardMaterial[];
   doors: BuiltDoorRef[];
@@ -187,6 +202,18 @@ function getWarmSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture } 
   return { geo: sharedSpillGeo, tex: sharedSpillTex };
 }
 
+/** Disposes shared building spill plane geometry/texture (lazily recreated on next build). */
+export function disposeBuildingSharedCaches(): void {
+  if (sharedSpillGeo) {
+    sharedSpillGeo.dispose();
+    sharedSpillGeo = null;
+  }
+  if (sharedSpillTex) {
+    sharedSpillTex.dispose();
+    sharedSpillTex = null;
+  }
+}
+
 let cachedFurnitureIndex: Map<string, FurnitureProp[]> | null = null;
 function getFurnitureForBuilding(buildingId: string): FurnitureProp[] {
   if (!cachedFurnitureIndex) {
@@ -204,44 +231,7 @@ function getFurnitureForBuilding(buildingId: string): FurnitureProp[] {
   return cachedFurnitureIndex.get(buildingId) ?? [];
 }
 
-/**
- * Scales BoxGeometry UVs proportionally to physical face dimensions in meters with
- * world-space (uvOffsetU, uvOffsetV) offsets so adjacent wall bays & window piers
- * share seamless continuous brick/stucco/stone grain without panel seams.
- */
-function makeWorldUvBox(
-  w: number,
-  h: number,
-  d: number,
-  uvScale = 0.42,
-  uvOffsetU = 0,
-  uvOffsetV = 0,
-): THREE.BoxGeometry {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
-  // Face order in BoxGeometry: +X (d×h), -X (d×h), +Y (w×d), -Y (w×d), +Z (w×h), -Z (w×h)
-  const dims: Array<[number, number]> = [
-    [d, h],
-    [d, h],
-    [w, d],
-    [w, d],
-    [w, h],
-    [w, h],
-  ];
-  for (let f = 0; f < 6; f += 1) {
-    const [fw, fh] = dims[f]!;
-    for (let v = 0; v < 4; v += 1) {
-      const idx = f * 4 + v;
-      uv.setXY(
-        idx,
-        uv.getX(idx) * fw * uvScale + uvOffsetU,
-        uv.getY(idx) * fh * uvScale + uvOffsetV,
-      );
-    }
-  }
-  geo.setAttribute('uv1', uv.clone());
-  return geo;
-}
+// World-space box UV generation lives in geometryBatch.ts (MaterialGeometryBatcher.appendBoxFaces).
 
 /**
  * Builds an open-ended 4-slope hip roof (ZERO bottom cap penetrating interior ceiling!).
@@ -526,6 +516,13 @@ export function buildChunkBuildings3D(
   const fixed = getFixedWorld();
   const W = fixed.width;
   const H = fixed.height;
+  const matLocal = new THREE.Matrix4();
+  const matParent = new THREE.Matrix4();
+  const matCombined = new THREE.Matrix4();
+  const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3(1, 1, 1);
 
   for (const fp of chunk.buildings) {
     const isRes = isResidentialBuildingKind(fp.kind);
@@ -537,14 +534,23 @@ export function buildChunkBuildings3D(
     const roofGroup = new THREE.Group();
     roofGroup.userData.ceilingY = ceilingY;
     roofGroup.userData.roofMinY = roofMinY;
+    const interiorGroup = new THREE.Group();
+    // Closed neighbor buildings hide interior furniture until entered or cutaway in Isometric view.
+    interiorGroup.visible = false;
+
+    const rootBatcher = new MaterialGeometryBatcher();
+    const roofBatcher = new MaterialGeometryBatcher();
 
     const cutawayWalls: THREE.Object3D[] = [];
     const fullWalls: THREE.Object3D[] = [];
+    let wallBayCount = 0;
     const interiorBulbs: THREE.MeshStandardMaterial[] = [];
     const windowGlassMats: THREE.MeshStandardMaterial[] = [];
+    const windowGlassByKey = new Map<string, THREE.MeshStandardMaterial>();
     const windowNightMeta: WindowNightMeta[] = [];
     const sconceMats: THREE.MeshStandardMaterial[] = [];
     const sconceSpillMats: THREE.MeshBasicMaterial[] = [];
+    const sconceSpillMeshes: THREE.Mesh[] = [];
     const shopSignMats: THREE.MeshStandardMaterial[] = [];
     const canopyLedMats: THREE.MeshStandardMaterial[] = [];
     const doors: BuiltDoorRef[] = [];
@@ -563,11 +569,42 @@ export function buildChunkBuildings3D(
           ? 0x334155
           : 0x694225;
     const doorMat = lib.getColorMaterial(doorHex, 0.56, 0.05);
+    const doorPanelMat = lib.getColorMaterial(doorHex, 0.64, 0.04);
+    const brassMat = lib.getColorMaterial(0xdca848, 0.25, 0.88);
     const shutterMat = lib.getColorMaterial(
       city === 'serra_verde' ? 0x3d4d3a : city === 'porto_sol' ? 0x3b5875 : 0x2f5f4f,
       0.74,
     );
     const baseboardMat = lib.getColorMaterial(city === 'serra_verde' ? 0x5c3c24 : 0xdad2c4, 0.65);
+
+    // Share at most 1 sconce emissive material + 1 sconce ground spill material per building
+    let sharedBuildingSconceMat: THREE.MeshStandardMaterial | null = null;
+    let sharedBuildingSconceSpillMat: THREE.MeshBasicMaterial | null = null;
+    const ensureBuildingSconceMats = () => {
+      if (!sharedBuildingSconceMat) {
+        sharedBuildingSconceMat = new THREE.MeshStandardMaterial({
+          color: 0xfef3c7,
+          emissive: 0xffc864,
+          emissiveIntensity: 0.1,
+        });
+        sconceMats.push(sharedBuildingSconceMat);
+      }
+      if (!sharedBuildingSconceSpillMat) {
+        const spillAssets = getWarmSpillAssets();
+        sharedBuildingSconceSpillMat = new THREE.MeshBasicMaterial({
+          map: spillAssets.tex,
+          color: 0xffc868,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+        });
+        sconceSpillMats.push(sharedBuildingSconceSpillMat);
+      }
+      return { sconceMat: sharedBuildingSconceMat, spillMat: sharedBuildingSconceSpillMat };
+    };
 
     const minX = (fp.minTx - 0.5) * TILE_WORLD_SIZE;
     const maxX = (fp.maxTx + 0.5) * TILE_WORLD_SIZE;
@@ -587,13 +624,106 @@ export function buildChunkBuildings3D(
       isInterior: boolean,
       inA: boolean,
       inB: boolean,
-    ): THREE.Material | THREE.Material[] => {
+    ): THREE.Material | ReadonlyArray<THREE.Material> => {
       if (isInterior) return intWallMat;
       // BoxGeometry faces: [+X, -X, +Y, -Y, +Z, -Z]
-      // For both 'north' (rotY=0) and 'west' (rotY=+PI/2): A lies on local -Z, B lies on local +Z.
       const matPlusZ = inB && !inA ? intWallMat : extWallMat;
       const matMinusZ = inA && !inB ? intWallMat : extWallMat;
       return [extWallMat, extWallMat, trimMat, trimMat, matPlusZ, matMinusZ];
+    };
+
+    const getWindowGlassMat = (
+      isCommercialStorefront: boolean,
+      litAtNight: boolean,
+      warmBucket: 0 | 1,
+    ): THREE.MeshStandardMaterial => {
+      const k = `${isCommercialStorefront ? 'C' : 'R'}:${litAtNight ? 1 : 0}:${warmBucket}`;
+      let mat = windowGlassByKey.get(k);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
+          emissive: warmBucket === 1 ? 0xffe2a8 : 0xffca6e,
+          emissiveIntensity: 0.04,
+          roughness: 0.08,
+          metalness: 0.32,
+          envMapIntensity: 1.35,
+          transparent: true,
+          opacity: isCommercialStorefront ? 0.46 : 0.62,
+        });
+        windowGlassByKey.set(k, mat);
+        windowGlassMats.push(mat);
+        windowNightMeta.push({
+          mat,
+          litAtNight,
+          nightIntensity: isCommercialStorefront ? 1.3 : 1.31,
+        });
+      }
+      return mat;
+    };
+
+    const addBatchedBox = (
+      batcher: MaterialGeometryBatcher,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: THREE.Material | ReadonlyArray<THREE.Material>,
+      opts: {
+        rx?: number;
+        ry?: number;
+        rz?: number;
+        uvScale?: number;
+        uvOffsetU?: number;
+        uvOffsetV?: number;
+        cutaway?: boolean;
+        castShadow?: boolean;
+        receiveShadow?: boolean;
+      } = {},
+    ) => {
+      composeBoxMatrix(matLocal, x, y, z, opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
+      batcher.appendBoxFaces({
+        w,
+        h,
+        d,
+        uvScale: opts.uvScale,
+        uvOffsetU: opts.uvOffsetU,
+        uvOffsetV: opts.uvOffsetV,
+        matrix: matLocal,
+        materials: mat,
+        cutaway: opts.cutaway ?? false,
+        castShadow: opts.castShadow ?? false,
+        receiveShadow: opts.receiveShadow ?? false,
+      });
+    };
+
+    const addLocalBoxToParent = (
+      batcher: MaterialGeometryBatcher,
+      parentMat: THREE.Matrix4,
+      w: number,
+      h: number,
+      d: number,
+      lx: number,
+      ly: number,
+      lz: number,
+      mat: THREE.Material | ReadonlyArray<THREE.Material>,
+      cutaway: boolean,
+      castShadow = false,
+      receiveShadow = false,
+    ) => {
+      composeBoxMatrix(matLocal, lx, ly, lz);
+      matCombined.multiplyMatrices(parentMat, matLocal);
+      batcher.appendBoxFaces({
+        w,
+        h,
+        d,
+        matrix: matCombined,
+        materials: mat,
+        cutaway,
+        castShadow,
+        receiveShadow,
+      });
     };
 
     const addEdgeWall = (
@@ -613,18 +743,20 @@ export function buildChunkBuildings3D(
       const baseRotY = isNorth ? 0 : Math.PI / 2;
       const isExteriorSouthOrEast = !isInterior && inA && !inB;
       const wallMats = makeWallMaterials(isInterior, inA, inB);
-      const outSign = inA && !inB ? 1 : -1; // local Z direction facing outdoors
+      const outSign = inA && !inB ? 1 : -1;
 
       const addTrimOnInterior = (localZ: number, len: number, h: number, y: number, m: THREE.Material) => {
-        const piece = new THREE.Mesh(new THREE.BoxGeometry(len, h, 0.04), m);
-        piece.position.set(
+        addBatchedBox(
+          rootBatcher,
+          len,
+          h,
+          0.04,
           ex + (isNorth ? 0 : localZ),
           FLOOR_Y + y,
           ez + (isNorth ? localZ : 0),
+          m,
+          { ry: baseRotY, cutaway: isExteriorSouthOrEast },
         );
-        piece.rotation.y = baseRotY;
-        root.add(piece);
-        if (isExteriorSouthOrEast) cutawayWalls.push(piece);
       };
 
       const hasEdgeAt = (ntx: number, nty: number, nSide: 'north' | 'west'): boolean => {
@@ -657,17 +789,25 @@ export function buildChunkBuildings3D(
               : lib.stoneTrim;
         const wh = cityMats.wainscotH;
         const uOff = ((isNorth ? ex : ez) + xShift - len * 0.5) * 0.45;
-        const band = new THREE.Mesh(makeWorldUvBox(len, wh, 0.05, 0.45, uOff, 0), wMat);
         const lz = outSign * (WALL_THICK * 0.5 + 0.015);
-        band.position.set(
+        addBatchedBox(
+          rootBatcher,
+          len,
+          wh,
+          0.05,
           ex + (isNorth ? xShift : lz),
           FLOOR_Y + wh * 0.5,
           ez + (isNorth ? lz : xShift),
+          wMat,
+          {
+            ry: baseRotY,
+            uvScale: 0.45,
+            uvOffsetU: uOff,
+            uvOffsetV: 0,
+            cutaway: isExteriorSouthOrEast,
+            receiveShadow: true,
+          },
         );
-        band.rotation.y = baseRotY;
-        band.receiveShadow = true;
-        root.add(band);
-        if (isExteriorSouthOrEast) cutawayWalls.push(band);
       };
 
       const addWallBay = (
@@ -676,25 +816,30 @@ export function buildChunkBuildings3D(
         yBottom: number,
         xShift = 0,
         addMolding = false,
-        customMats?: THREE.Material | THREE.Material[],
+        customMats?: THREE.Material | ReadonlyArray<THREE.Material>,
       ) => {
         const uOff = ((isNorth ? ex : ez) + xShift - wLen * 0.5) * 0.42;
         const vOff = yBottom * 0.42;
-        const mesh = new THREE.Mesh(
-          makeWorldUvBox(wLen, h, WALL_THICK, 0.42, uOff, vOff),
-          customMats ?? wallMats,
-        );
-        mesh.position.set(
+        wallBayCount += 1;
+        addBatchedBox(
+          rootBatcher,
+          wLen,
+          h,
+          WALL_THICK,
           ex + (isNorth ? xShift : 0),
           FLOOR_Y + yBottom + h * 0.5,
           ez + (isNorth ? 0 : xShift),
+          customMats ?? wallMats,
+          {
+            ry: baseRotY,
+            uvScale: 0.42,
+            uvOffsetU: uOff,
+            uvOffsetV: vOff,
+            cutaway: isExteriorSouthOrEast,
+            castShadow: true,
+            receiveShadow: true,
+          },
         );
-        mesh.rotation.y = baseRotY;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        root.add(mesh);
-        fullWalls.push(mesh);
-        if (isExteriorSouthOrEast) cutawayWalls.push(mesh);
 
         if (addMolding) {
           if (isInterior) {
@@ -711,7 +856,6 @@ export function buildChunkBuildings3D(
       };
 
       if (edge === 'wall') {
-        // Exact TILE_WORLD_SIZE on collinear contiguous bays (extend only at exterior corners -> zero Z-fighting!)
         addWallBay(cornerSegLen, wallH, 0, cornerShift, true);
         addWainscotExterior(cornerSegLen, cornerShift);
       } else if (edge === 'window') {
@@ -732,26 +876,15 @@ export function buildChunkBuildings3D(
           addWainscotExterior(cornerSegLen, cornerShift);
         }
 
-        // Recessed window glass + deterministic warm night glow (keep ~20% neighbor windows dark!)
         const wHash = (((tx * 73856093) ^ (ty * 19349663) ^ (isNorth ? 11 : 37)) >>> 0) / 4294967296;
         const alwaysLit = fp.kind === 'player_home' || !isRes;
         const litAtNight = alwaysLit || wHash > 0.22;
-        const warmthHex = wHash > 0.6 ? 0xffe2a8 : 0xffca6e;
-        const nightIntensity = isCommercialStorefront ? 1.18 + wHash * 0.24 : 1.2 + wHash * 0.22;
-        const glassMat = new THREE.MeshStandardMaterial({
-          color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
-          emissive: warmthHex,
-          emissiveIntensity: 0.04,
-          roughness: 0.08,
-          metalness: 0.32,
-          envMapIntensity: 1.35,
-          transparent: true,
-          opacity: isCommercialStorefront ? 0.46 : 0.62,
-        });
-        windowGlassMats.push(glassMat);
-        windowNightMeta.push({ mat: glassMat, litAtNight, nightIntensity });
+        const warmBucket: 0 | 1 = wHash > 0.6 ? 1 : 0;
+        const glassMat = getWindowGlassMat(isCommercialStorefront, litAtNight, warmBucket);
 
         const winCenterY = FLOOR_Y + winBot + winH * 0.5;
+        composeBoxMatrix(matParent, ex, winCenterY, ez, 0, baseRotY, 0);
+
         const glassGroup = new THREE.Group();
         glassGroup.position.set(ex, winCenterY, ez);
         glassGroup.rotation.y = baseRotY;
@@ -760,77 +893,162 @@ export function buildChunkBuildings3D(
         glass.position.z = -outSign * 0.03;
         glassGroup.add(glass);
 
-        // Dark storefront display interior alcove backing
+        // Batch static storefront display alcove & merchandise boxes into rootBatcher
         if (isCommercialStorefront) {
-          const alcove = new THREE.Mesh(
-            new THREE.BoxGeometry(winW - 0.08, winH - 0.08, 0.02),
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            winW - 0.08,
+            winH - 0.08,
+            0.02,
+            0,
+            0,
+            -outSign * 0.16,
             lib.getColorMaterial(0x1f2630, 0.85),
+            isExteriorSouthOrEast,
           );
-          alcove.position.z = -outSign * 0.16;
-          glassGroup.add(alcove);
-          const shelf = new THREE.Mesh(
-            new THREE.BoxGeometry(winW - 0.16, 0.06, 0.12),
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            winW - 0.16,
+            0.06,
+            0.12,
+            0,
+            -0.35,
+            -outSign * 0.11,
             lib.woodTrim,
+            isExteriorSouthOrEast,
           );
-          shelf.position.set(0, -0.35, -outSign * 0.11);
-          glassGroup.add(shelf);
           for (const bx of [-0.36, 0, 0.36]) {
-            const box = new THREE.Mesh(
-              new THREE.BoxGeometry(0.18, 0.28, 0.08),
+            addLocalBoxToParent(
+              rootBatcher,
+              matParent,
+              0.18,
+              0.28,
+              0.08,
+              bx,
+              -0.18,
+              -outSign * 0.1,
               lib.getColorMaterial(bx < 0 ? 0xd97706 : bx > 0 ? 0x2563eb : 0x16a34a, 0.65),
+              isExteriorSouthOrEast,
             );
-            box.position.set(bx, -0.18, -outSign * 0.1);
-            glassGroup.add(box);
           }
         }
 
-        // Frame: projecting sill ledge, lintel header, side jambs, mullions
-        const sill = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.16, 0.09, WALL_THICK + 0.12), trimMat);
-        sill.position.set(0, -winH * 0.5 - 0.02, outSign * 0.04);
-        sill.castShadow = true;
-        glassGroup.add(sill);
-
-        const lintel = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.16, 0.12, WALL_THICK + 0.08), trimMat);
-        lintel.position.set(0, winH * 0.5 + 0.03, outSign * 0.02);
-        lintel.castShadow = true;
-        glassGroup.add(lintel);
-
+        // Batch static window frame (sill, lintel, jambs, mullions, shutters) into rootBatcher
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          winW + 0.16,
+          0.09,
+          WALL_THICK + 0.12,
+          0,
+          -winH * 0.5 - 0.02,
+          outSign * 0.04,
+          trimMat,
+          isExteriorSouthOrEast,
+          false,
+          true,
+        );
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          winW + 0.16,
+          0.12,
+          WALL_THICK + 0.08,
+          0,
+          winH * 0.5 + 0.03,
+          outSign * 0.02,
+          trimMat,
+          isExteriorSouthOrEast,
+          false,
+          true,
+        );
         for (const sx of [-winW * 0.5, winW * 0.5]) {
-          const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.08, winH, WALL_THICK + 0.03), trimMat);
-          jamb.position.set(sx, 0, 0);
-          glassGroup.add(jamb);
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            0.08,
+            winH,
+            WALL_THICK + 0.03,
+            sx,
+            0,
+            0,
+            trimMat,
+            isExteriorSouthOrEast,
+          );
         }
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          winW,
+          0.05,
+          0.06,
+          0,
+          0,
+          0,
+          trimMat,
+          isExteriorSouthOrEast,
+        );
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          0.05,
+          winH,
+          0.06,
+          0,
+          0,
+          0,
+          trimMat,
+          isExteriorSouthOrEast,
+        );
 
-        // Mullions
-        const hBar = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.05, 0.06), trimMat);
-        glassGroup.add(hBar);
-        const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, winH, 0.06), trimMat);
-        glassGroup.add(vBar);
-
-        // Louvered exterior shutters (Vila Aurora / 'shuttered' style)
         if (!isInterior && !isCommercialStorefront && (fp.style?.windowStyle === 'shuttered' || city === 'vila_aurora')) {
           for (const sideDir of [-1, 1]) {
-            const sh = new THREE.Mesh(new THREE.BoxGeometry(0.28, winH + 0.04, 0.045), shutterMat);
-            sh.position.set(sideDir * (winW * 0.5 + 0.18), 0, outSign * (WALL_THICK * 0.5 + 0.025));
-            sh.castShadow = true;
-            glassGroup.add(sh);
+            addLocalBoxToParent(
+              rootBatcher,
+              matParent,
+              0.28,
+              winH + 0.04,
+              0.045,
+              sideDir * (winW * 0.5 + 0.18),
+              0,
+              outSign * (WALL_THICK * 0.5 + 0.025),
+              shutterMat,
+              isExteriorSouthOrEast,
+              false,
+              true,
+            );
           }
         }
 
-        // Natural flower box under Vila Aurora residential south windows (dark soil + irregular foliage + soft blossoms)
+        // Batch flower boxes under Vila Aurora residential south windows
         if (!isInterior && isRes && city === 'vila_aurora' && inA && !inB && tx % 2 === 0) {
           const boxZ = outSign * (WALL_THICK * 0.5 + 0.1);
-          const fBox = new THREE.Mesh(new THREE.BoxGeometry(winW * 0.86, 0.18, 0.22), frameMat);
-          fBox.position.set(0, -winH * 0.5 - 0.1, boxZ);
-          glassGroup.add(fBox);
-
-          // Dark soil bed seated neatly inside the top of the wooden box
-          const soil = new THREE.Mesh(
-            new THREE.BoxGeometry(winW * 0.78, 0.05, 0.16),
-            lib.getColorMaterial(0x3a2a1e, 0.96),
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            winW * 0.86,
+            0.18,
+            0.22,
+            0,
+            -winH * 0.5 - 0.1,
+            boxZ,
+            frameMat,
+            isExteriorSouthOrEast,
           );
-          soil.position.set(0, -winH * 0.5 - 0.015, boxZ);
-          glassGroup.add(soil);
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            winW * 0.78,
+            0.05,
+            0.16,
+            0,
+            -winH * 0.5 - 0.015,
+            boxZ,
+            lib.getColorMaterial(0x3a2a1e, 0.96),
+            isExteriorSouthOrEast,
+          );
 
           const leafPal = [0x3d6938, 0x4a7842, 0x34592e];
           const petalPal = [0xf5efe2, 0xc6b6d8, 0xe2927d, 0xc86b51];
@@ -838,50 +1056,77 @@ export function buildChunkBuildings3D(
             const h = Math.abs(Math.imul(tx * 17 + ty * 31 + fi * 13, 2654435761)) % 100;
             const fx = -winW * 0.34 + (fi / 5) * winW * 0.68 + ((h % 9) - 4) * 0.012;
             const fz = boxZ + (((h >> 2) % 7) - 3) * 0.014;
-            const foliage = new THREE.Mesh(
-              new THREE.DodecahedronGeometry(0.068 + (h % 5) * 0.008, 0),
-              lib.getColorMaterial(leafPal[fi % leafPal.length]!, 0.88),
-            );
-            foliage.scale.set(1.25, 0.82, 0.95);
-            foliage.rotation.set(h * 0.07, h * 0.13, h * 0.05);
-            foliage.position.set(fx, -winH * 0.5 + 0.025 + (h % 3) * 0.01, fz);
-            glassGroup.add(foliage);
+            const foliageGeo = new THREE.DodecahedronGeometry(0.068 + (h % 5) * 0.008, 0);
+            tmpPos.set(fx, -winH * 0.5 + 0.025 + (h % 3) * 0.01, fz);
+            tmpEuler.set(h * 0.07, h * 0.13, h * 0.05, 'XYZ');
+            tmpQuat.setFromEuler(tmpEuler);
+            tmpScale.set(1.25, 0.82, 0.95);
+            matLocal.compose(tmpPos, tmpQuat, tmpScale);
+            matCombined.multiplyMatrices(matParent, matLocal);
+            rootBatcher.appendGeometry({
+              geometry: foliageGeo,
+              material: lib.getColorMaterial(leafPal[fi % leafPal.length]!, 0.88),
+              matrix: matCombined,
+              cutaway: isExteriorSouthOrEast,
+              castShadow: false,
+              receiveShadow: false,
+              disposeSource: true,
+            });
 
             if (fi % 2 === 0 || h % 3 === 0) {
               const pColor = petalPal[(tx + fi + (h % 4)) % petalPal.length]!;
               const blossomMat = lib.getColorMaterial(pColor, 0.78);
               for (let bp = 0; bp < 2; bp += 1) {
-                const bud = new THREE.Mesh(new THREE.SphereGeometry(0.028 + bp * 0.005, 5, 4), blossomMat);
-                bud.position.set(
+                const budGeo = new THREE.SphereGeometry(0.028 + bp * 0.005, 5, 4);
+                tmpPos.set(
                   fx + (bp === 0 ? -0.028 : 0.026),
                   -winH * 0.5 + 0.068 + bp * 0.014,
                   fz + (bp === 0 ? 0.02 : -0.018),
                 );
-                glassGroup.add(bud);
+                tmpQuat.identity();
+                tmpScale.set(1, 1, 1);
+                matLocal.compose(tmpPos, tmpQuat, tmpScale);
+                matCombined.multiplyMatrices(matParent, matLocal);
+                rootBatcher.appendGeometry({
+                  geometry: budGeo,
+                  material: blossomMat,
+                  matrix: matCombined,
+                  cutaway: isExteriorSouthOrEast,
+                  castShadow: false,
+                  receiveShadow: false,
+                  disposeSource: true,
+                });
               }
             }
           }
         }
 
-        // Arched molding accent
         if (fp.style?.windowStyle === 'arched' && !isCommercialStorefront) {
-          const arch = new THREE.Mesh(
-            new THREE.CylinderGeometry(winW * 0.52, winW * 0.52, 0.06, 12, 1, false, 0, Math.PI),
-            trimMat,
-          );
-          arch.rotation.x = Math.PI / 2;
-          arch.rotation.z = Math.PI / 2;
-          arch.position.set(0, winH * 0.45, outSign * 0.07);
-          glassGroup.add(arch);
+          const archGeo = new THREE.CylinderGeometry(winW * 0.52, winW * 0.52, 0.06, 12, 1, false, 0, Math.PI);
+          tmpPos.set(0, winH * 0.45, outSign * 0.07);
+          tmpEuler.set(Math.PI / 2, 0, Math.PI / 2, 'XYZ');
+          tmpQuat.setFromEuler(tmpEuler);
+          tmpScale.set(1, 1, 1);
+          matLocal.compose(tmpPos, tmpQuat, tmpScale);
+          matCombined.multiplyMatrices(matParent, matLocal);
+          rootBatcher.appendGeometry({
+            geometry: archGeo,
+            material: trimMat,
+            matrix: matCombined,
+            cutaway: isExteriorSouthOrEast,
+            castShadow: false,
+            receiveShadow: false,
+            disposeSource: true,
+          });
         }
 
-        // Interior 3D curtain panels (visible & expanded when edge is in closedCurtains)
         const curtains: THREE.Mesh[] = [];
         const curtainMat = lib.getColorMaterial(0xe6dccb, 0.94);
         for (const sideDir of [-1, 1]) {
           const c = new THREE.Mesh(new THREE.BoxGeometry(winW * 0.48, winH + 0.1, 0.03), curtainMat);
           c.position.set(sideDir * (winW * 0.38), -0.02, -outSign * (WALL_THICK * 0.5 + 0.04));
-          c.scale.x = 0.35; // tucked neatly open by default
+          c.scale.x = 0.35;
+          c.visible = false;
           glassGroup.add(c);
           curtains.push(c);
         }
@@ -894,7 +1139,6 @@ export function buildChunkBuildings3D(
         const doorH = 2.18;
         const sideW = DOOR_SIDE_WIDTH;
         const shift = DOOR_PIER_SHIFT;
-        // Paint inner X-cap faces with frameMat and keep pier edges strictly behind jamb (0.56m vs 0.515m -> zero white slivers!)
         const matPlusZ = !isInterior && inB && !inA ? intWallMat : isInterior ? intWallMat : extWallMat;
         const matMinusZ = !isInterior && inA && !inB ? intWallMat : isInterior ? intWallMat : extWallMat;
         const leftPierMats = [frameMat, extWallMat, trimMat, trimMat, matPlusZ, matMinusZ];
@@ -909,73 +1153,100 @@ export function buildChunkBuildings3D(
           addWainscotExterior(sideW, shift);
         }
 
-        // 3-piece solid door casing + threshold sill
-        const casingGroup = new THREE.Group();
-        casingGroup.position.set(ex, FLOOR_Y, ez);
-        casingGroup.rotation.y = baseRotY;
-        const header = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, 0.11, WALL_THICK + 0.08), frameMat);
-        header.position.set(0, doorH + 0.03, 0);
-        header.castShadow = true;
-        casingGroup.add(header);
+        composeBoxMatrix(matParent, ex, FLOOR_Y, ez, 0, baseRotY, 0);
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          doorW + 0.2,
+          0.11,
+          WALL_THICK + 0.08,
+          0,
+          doorH + 0.03,
+          0,
+          frameMat,
+          isExteriorSouthOrEast,
+          false,
+          true,
+        );
         for (const sd of [-1, 1]) {
-          const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.09, doorH + 0.04, WALL_THICK + 0.06), frameMat);
-          jamb.position.set(sd * (doorW * 0.5 + 0.02), doorH * 0.5, 0);
-          casingGroup.add(jamb);
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            0.09,
+            doorH + 0.04,
+            WALL_THICK + 0.06,
+            sd * (doorW * 0.5 + 0.02),
+            doorH * 0.5,
+            0,
+            frameMat,
+            isExteriorSouthOrEast,
+          );
         }
-        const sill = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, 0.04, WALL_THICK + 0.12), lib.stoneTrim);
-        sill.position.set(0, 0.02, 0);
-        casingGroup.add(sill);
+        addLocalBoxToParent(
+          rootBatcher,
+          matParent,
+          doorW + 0.2,
+          0.04,
+          WALL_THICK + 0.12,
+          0,
+          0.02,
+          0,
+          lib.stoneTrim,
+          isExteriorSouthOrEast,
+          false,
+          true,
+        );
 
-        // Warm iron wall-lantern sconces flanking exterior entry door (Serra Verde & Aurora)
         if (!isInterior && inA && !inB && (city === 'serra_verde' || fp.kind === 'player_home')) {
           const sx = doorW * 0.5 + 0.28;
           const sz = WALL_THICK * 0.5 + 0.12;
-          const backplate = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.04), lib.ironDark);
-          backplate.position.set(sx, 1.85, WALL_THICK * 0.5 + 0.02);
-          casingGroup.add(backplate);
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.16), lib.ironDark);
-          cap.position.set(sx, 1.95, sz);
-          casingGroup.add(cap);
-          const sconceMat = new THREE.MeshStandardMaterial({
-            color: 0xfef3c7,
-            emissive: 0xffc864,
-            emissiveIntensity: 0.1,
-          });
-          sconceMats.push(sconceMat);
-          const lens = new THREE.Mesh(
-            new THREE.BoxGeometry(0.1, 0.15, 0.1),
-            sconceMat,
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            0.12,
+            0.24,
+            0.04,
+            sx,
+            1.85,
+            WALL_THICK * 0.5 + 0.02,
+            lib.ironDark,
+            isExteriorSouthOrEast,
           );
-          lens.position.set(sx, 1.85, sz);
-          casingGroup.add(lens);
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            0.16,
+            0.04,
+            0.16,
+            sx,
+            1.95,
+            sz,
+            lib.ironDark,
+            isExteriorSouthOrEast,
+          );
 
-          // Small warm amber ground spill decal on porch/walkway below sconce
+          const { sconceMat, spillMat } = ensureBuildingSconceMats();
+          const sconceGroup = new THREE.Group();
+          sconceGroup.position.set(ex, FLOOR_Y, ez);
+          sconceGroup.rotation.y = baseRotY;
+
+          const lens = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.15, 0.1), sconceMat);
+          lens.position.set(sx, 1.85, sz);
+          sconceGroup.add(lens);
+
           const spillAssets = getWarmSpillAssets();
-          const spillMat = new THREE.MeshBasicMaterial({
-            map: spillAssets.tex,
-            color: 0xffc868,
-            transparent: true,
-            opacity: 0,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -3,
-          });
-          sconceSpillMats.push(spillMat);
           const spill = new THREE.Mesh(spillAssets.geo, spillMat);
           spill.scale.set(2.6, 1, 2.6);
           spill.position.set(sx, 0.06, sz + 0.55);
           spill.visible = false;
           spill.renderOrder = 2;
-          casingGroup.add(spill);
-          spillMat.userData.mesh = spill;
+          sconceGroup.add(spill);
+          sconceSpillMeshes.push(spill);
+
+          root.add(sconceGroup);
+          if (isExteriorSouthOrEast) cutawayWalls.push(sconceGroup);
         }
 
-        root.add(casingGroup);
-        if (isExteriorSouthOrEast) cutawayWalls.push(casingGroup);
-
-        // Hinged door pivot — flip player_home front door hinge to RIGHT side (+doorW*0.5)
-        // so opening inward clears the living-room bookcase at (5, 8)!
         const flipHingeRight =
           fp.kind === 'player_home' && isNorth && tx === fp.doorTile.tx && ty === fp.doorTile.ty;
         const hDir = flipHingeRight ? -1 : 1;
@@ -989,46 +1260,88 @@ export function buildChunkBuildings3D(
         );
         pivot.rotation.y = baseRotY;
 
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.02, doorH - 0.02, 0.075), doorMat);
-        leaf.position.set(hDir * doorW * 0.5, doorH * 0.5, 0);
-        leaf.castShadow = true;
-        pivot.add(leaf);
+        // Batch static door leaf/panels/hinges/handles into 2-3 meshes per door (instead of 14!)
+        const doorBatcher = new MaterialGeometryBatcher();
+        composeBoxMatrix(matLocal, hDir * doorW * 0.5, doorH * 0.5, 0);
+        doorBatcher.appendBoxFaces({
+          w: doorW - 0.02,
+          h: doorH - 0.02,
+          d: 0.075,
+          matrix: matLocal,
+          materials: doorMat,
+          cutaway: false,
+          castShadow: true,
+          receiveShadow: false,
+        });
 
-        const brassMat = lib.getColorMaterial(0xdca848, 0.25, 0.88);
-        // Raised recessed panel moldings or storefront glass pane
         if (fp.style?.doorStyle === 'glass' || (!isRes && !isInterior)) {
-          const dg = new THREE.Mesh(
-            new THREE.BoxGeometry(doorW * 0.62, doorH * 0.52, 0.088),
-            lib.glassArchitectural,
-          );
-          dg.position.set(hDir * doorW * 0.5, 1.38, 0);
-          pivot.add(dg);
+          composeBoxMatrix(matLocal, hDir * doorW * 0.5, 1.38, 0);
+          doorBatcher.appendBoxFaces({
+            w: doorW * 0.62,
+            h: doorH * 0.52,
+            d: 0.088,
+            matrix: matLocal,
+            materials: lib.glassArchitectural,
+            cutaway: false,
+            castShadow: false,
+            receiveShadow: false,
+          });
         } else {
           for (const py of [0.58, 1.48]) {
             for (const px of [doorW * 0.3, doorW * 0.7]) {
-              const pnl = new THREE.Mesh(
-                new THREE.BoxGeometry(0.32, 0.56, 0.095),
-                lib.getColorMaterial(doorHex, 0.64, 0.04),
-              );
-              pnl.position.set(hDir * px, py, 0);
-              pivot.add(pnl);
+              composeBoxMatrix(matLocal, hDir * px, py, 0);
+              doorBatcher.appendBoxFaces({
+                w: 0.32,
+                h: 0.56,
+                d: 0.095,
+                matrix: matLocal,
+                materials: doorPanelMat,
+                cutaway: false,
+                castShadow: false,
+                receiveShadow: false,
+              });
             }
           }
         }
-        // Brass hinges on pivot edge
         for (const hy of [0.42, 1.12, 1.82]) {
-          const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6), brassMat);
-          hinge.position.set(hDir * 0.02, hy, 0.045);
-          pivot.add(hinge);
+          const hingeGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6);
+          composeBoxMatrix(matLocal, hDir * 0.02, hy, 0.045);
+          doorBatcher.appendGeometry({
+            geometry: hingeGeo,
+            material: brassMat,
+            matrix: matLocal,
+            cutaway: false,
+            castShadow: false,
+            receiveShadow: false,
+            disposeSource: true,
+          });
         }
-        // Lever handles on BOTH sides
-        for (const side of [-1, 1]) {
-          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.016), brassMat);
-          plate.position.set(hDir * (doorW - 0.13), 1.0, side * 0.048);
-          pivot.add(plate);
-          const lever = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), brassMat);
-          lever.position.set(hDir * (doorW - 0.17), 1.02, side * 0.072);
-          pivot.add(lever);
+        for (const sSide of [-1, 1]) {
+          composeBoxMatrix(matLocal, hDir * (doorW - 0.13), 1.0, sSide * 0.048);
+          doorBatcher.appendBoxFaces({
+            w: 0.05,
+            h: 0.16,
+            d: 0.016,
+            matrix: matLocal,
+            materials: brassMat,
+            cutaway: false,
+            castShadow: false,
+            receiveShadow: false,
+          });
+          composeBoxMatrix(matLocal, hDir * (doorW - 0.17), 1.02, sSide * 0.072);
+          doorBatcher.appendBoxFaces({
+            w: 0.11,
+            h: 0.024,
+            d: 0.03,
+            matrix: matLocal,
+            materials: brassMat,
+            cutaway: false,
+            castShadow: false,
+            receiveShadow: false,
+          });
+        }
+        for (const flushed of doorBatcher.flush()) {
+          pivot.add(flushed.mesh);
         }
 
         let lockBadge: THREE.Mesh | undefined;
@@ -1054,13 +1367,11 @@ export function buildChunkBuildings3D(
       }
     };
 
-    // Resolve ALL building edges directly from getFixedWorld() (fixes ALL 42 cross-chunk buildings!)
     const geomData = resolveBuildingGeometryData(fp);
     for (const e of geomData.edges) {
       addEdgeWall(e.tx, e.ty, e.side, e.edge, e.inA, e.inB, e.isInterior);
     }
 
-    // Add vertical corner quoins / timber posts at every convex exterior corner (eliminates hairline seams!)
     const cornerMat = city === 'serra_verde' ? lib.cedarTimber : trimMat;
     for (let ty = fp.minTy; ty <= fp.maxTy + 1; ty += 1) {
       for (let tx = fp.minTx; tx <= fp.maxTx + 1; tx += 1) {
@@ -1072,27 +1383,31 @@ export function buildChunkBuildings3D(
         if (count === 1 || count === 3) {
           const cx = (tx - 0.5) * TILE_WORLD_SIZE;
           const cz = (ty - 0.5) * TILE_WORLD_SIZE;
-          const post = new THREE.Mesh(
-            new THREE.BoxGeometry(0.24, wallH + 0.02, 0.24),
+          addBatchedBox(
+            rootBatcher,
+            0.24,
+            wallH + 0.02,
+            0.24,
+            cx,
+            FLOOR_Y + wallH * 0.5,
+            cz,
             cornerMat,
+            {
+              cutaway: ty === fp.maxTy + 1 || tx === fp.maxTx + 1,
+              castShadow: true,
+              receiveShadow: true,
+            },
           );
-          post.position.set(cx, FLOOR_Y + wallH * 0.5, cz);
-          post.castShadow = true;
-          post.receiveShadow = true;
-          root.add(post);
-          if (ty === fp.maxTy + 1 || tx === fp.maxTx + 1) {
-            cutawayWalls.push(post);
-          }
         }
       }
     }
 
-    // Add ALL furniture belonging to this building across chunk boundaries!
+    // Add ALL furniture belonging to this building into interiorGroup (culled when closed/outside!)
     for (const furn of geomData.furniture) {
-      root.add(buildFurnitureMesh3D(furn, lib));
+      interiorGroup.add(buildFurnitureMesh3D(furn, lib));
     }
+    root.add(interiorGroup);
 
-    // Downward-facing warm-white drywall ceiling slab strictly BELOW roof open bottom (fixes olive-green cast!)
     const ceilMat = new THREE.MeshStandardMaterial({
       color: 0xf6f2ea,
       map: lib.drywall.map,
@@ -1106,18 +1421,21 @@ export function buildChunkBuildings3D(
       new THREE.PlaneGeometry(widthM - 0.06, depthM - 0.06),
       ceilMat,
     );
-    ceiling.rotation.x = Math.PI / 2; // normal points -Y downward toward floor!
+    ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(centerWorldX, ceilingY, centerWorldZ);
     ceiling.receiveShadow = false;
     roofGroup.add(ceiling);
 
-    // Flush-mount recessed ceiling fixture (subtle matte ring + frosted warm diffuser)
-    const fixtureRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.26, 0.28, 0.04, 16),
-      lib.brushedMetal,
-    );
-    fixtureRing.position.set(centerWorldX, ceilingY - 0.02, centerWorldZ);
-    roofGroup.add(fixtureRing);
+    composeBoxMatrix(matLocal, centerWorldX, ceilingY - 0.02, centerWorldZ);
+    roofBatcher.appendGeometry({
+      geometry: new THREE.CylinderGeometry(0.26, 0.28, 0.04, 16),
+      material: lib.brushedMetal,
+      matrix: matLocal,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: true,
+    });
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff8dc,
@@ -1130,8 +1448,10 @@ export function buildChunkBuildings3D(
     diffuser.position.set(centerWorldX, ceilingY - 0.04, centerWorldZ);
     roofGroup.add(diffuser);
 
-    let interiorLight: THREE.PointLight | null = null;
+    // Replace permanent per-building PointLights with pooled anchors fed into LightingAtmosphere3D!
+    let interiorLightAnchor: InteriorLightAnchor | null = null;
     let interiorLightSpill: THREE.MeshBasicMaterial | null = null;
+    let interiorLightSpillMesh: THREE.Mesh | null = null;
     if (
       fp.kind === 'player_home' ||
       fp.kind === 'market_building' ||
@@ -1141,14 +1461,16 @@ export function buildChunkBuildings3D(
       fp.kind === 'bakery' ||
       fp.kind === 'bookstore'
     ) {
-      interiorLight = new THREE.PointLight(0xffd280, 0, Math.max(widthM, depthM) * 1.9, 0.95);
-      // Shift player_home light slightly south into open living room to prevent hotspot on dividing wall
       const lightOffsetZ = fp.kind === 'player_home' ? 1.15 : 0;
-      interiorLight.position.set(centerWorldX, ceilingY - 0.72, centerWorldZ + lightOffsetZ);
-      interiorLight.castShadow = false;
-      root.add(interiorLight);
+      interiorLightAnchor = {
+        x: centerWorldX,
+        y: ceilingY - 0.72,
+        z: centerWorldZ + lightOffsetZ,
+        distance: Math.max(widthM, depthM) * 1.9,
+        intensity: 0,
+        targetIntensity: 0,
+      };
 
-      // Soft warm floor bounce pool so "Acender Luz (Sala)" produces unmistakable warm delta even at noon!
       const spillAssets = getWarmSpillAssets();
       const spillMat = new THREE.MeshBasicMaterial({
         map: spillAssets.tex,
@@ -1159,16 +1481,14 @@ export function buildChunkBuildings3D(
         blending: THREE.AdditiveBlending,
       });
       const spill = new THREE.Mesh(spillAssets.geo, spillMat);
-      spill.rotation.x = -Math.PI / 2;
       spill.position.set(centerWorldX, FLOOR_Y + 0.015, centerWorldZ + lightOffsetZ);
-      spill.scale.set(widthM * 0.92, depthM * 0.78, 1);
+      spill.scale.set(widthM * 0.92, 1, depthM * 0.78);
       spill.visible = false;
-      spill.userData.mesh = spill;
-      root.add(spill);
+      interiorGroup.add(spill);
       interiorLightSpill = spillMat;
+      interiorLightSpillMesh = spill;
     }
 
-    // Distinct 3-city roof architecture (strictly >= roofMinY above ceilingY!)
     if (isRes) {
       const overhang = city === 'serra_verde' ? 0.82 : 0.56;
       const rw = widthM + overhang * 2;
@@ -1181,244 +1501,300 @@ export function buildChunkBuildings3D(
 
       if (city === 'serra_verde') {
         const { slopes, gables } = makeOpenGableRoofGeometries(widthM, depthM, roofH, overhang, overhang);
-        const slopeMesh = new THREE.Mesh(slopes, roofMat);
-        slopeMesh.position.set(centerWorldX, roofMinY, centerWorldZ);
-        slopeMesh.castShadow = true;
-        slopeMesh.receiveShadow = true;
-        roofGroup.add(slopeMesh);
-
-        const gableMesh = new THREE.Mesh(gables, extWallMat);
-        gableMesh.position.set(centerWorldX, roofMinY, centerWorldZ);
-        gableMesh.castShadow = true;
-        roofGroup.add(gableMesh);
-
-        // Exposed projecting cedar ridge & purlin beams
-        const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.16, 0.2, 0.2), lib.cedarTimber);
-        ridgeBeam.position.set(centerWorldX, roofMinY + roofH, centerWorldZ);
-        roofGroup.add(ridgeBeam);
+        composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
+        roofBatcher.appendGeometry({
+          geometry: slopes,
+          material: roofMat,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: true,
+          receiveShadow: true,
+          disposeSource: true,
+        });
+        roofBatcher.appendGeometry({
+          geometry: gables,
+          material: extWallMat,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: true,
+          receiveShadow: false,
+          disposeSource: true,
+        });
+        addBatchedBox(roofBatcher, rw + 0.16, 0.2, 0.2, centerWorldX, roofMinY + roofH, centerWorldZ, lib.cedarTimber);
         for (const sz of [-1, 1]) {
-          const fascia = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.08, 0.18, 0.1), lib.cedarTimber);
-          fascia.position.set(centerWorldX, roofMinY - 0.04, centerWorldZ + sz * rd * 0.5);
-          roofGroup.add(fascia);
+          addBatchedBox(
+            roofBatcher,
+            rw + 0.08,
+            0.18,
+            0.1,
+            centerWorldX,
+            roofMinY - 0.04,
+            centerWorldZ + sz * rd * 0.5,
+            lib.cedarTimber,
+          );
         }
       } else {
         const hipGeo = makeOpenHipRoofGeometry(rw, rd, roofH);
-        const hipMesh = new THREE.Mesh(hipGeo, roofMat);
-        hipMesh.position.set(centerWorldX, roofMinY, centerWorldZ);
-        hipMesh.castShadow = true;
-        hipMesh.receiveShadow = true;
-        roofGroup.add(hipMesh);
+        composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
+        roofBatcher.appendGeometry({
+          geometry: hipGeo,
+          material: roofMat,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: true,
+          receiveShadow: true,
+          disposeSource: true,
+        });
 
-        // Ridge cap bar
         const rLen = widthM >= depthM ? Math.max(0.2, (rw - rd) * 0.96) : Math.max(0.2, (rd - rw) * 0.96);
-        const ridgeCap = new THREE.Mesh(
-          widthM >= depthM
-            ? new THREE.BoxGeometry(rLen, 0.16, 0.24)
-            : new THREE.BoxGeometry(0.24, 0.16, rLen),
+        addBatchedBox(
+          roofBatcher,
+          widthM >= depthM ? rLen : 0.24,
+          0.16,
+          widthM >= depthM ? 0.24 : rLen,
+          centerWorldX,
+          roofMinY + roofH + 0.02,
+          centerWorldZ,
           lib.getColorMaterial(cityMats.roofHex, 0.8),
         );
-        ridgeCap.position.set(centerWorldX, roofMinY + roofH + 0.02, centerWorldZ);
-        roofGroup.add(ridgeCap);
 
-        // Eave fascia + gutter rim around overhang (solid trim box framing open hip edge)
         const fasciaH = 0.18;
         for (const sz of [-1, 1]) {
-          const f = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.06, fasciaH, 0.1), trimMat);
-          f.position.set(centerWorldX, roofMinY + 0.01, centerWorldZ + sz * rd * 0.5);
-          roofGroup.add(f);
+          addBatchedBox(
+            roofBatcher,
+            rw + 0.06,
+            fasciaH,
+            0.1,
+            centerWorldX,
+            roofMinY + 0.01,
+            centerWorldZ + sz * rd * 0.5,
+            trimMat,
+          );
         }
         for (const sx of [-1, 1]) {
-          const f = new THREE.Mesh(new THREE.BoxGeometry(0.1, fasciaH, rd + 0.06), trimMat);
-          f.position.set(centerWorldX + sx * rw * 0.5, roofMinY + 0.01, centerWorldZ);
-          roofGroup.add(f);
+          addBatchedBox(
+            roofBatcher,
+            0.1,
+            fasciaH,
+            rd + 0.06,
+            centerWorldX + sx * rw * 0.5,
+            roofMinY + 0.01,
+            centerWorldZ,
+            trimMat,
+          );
         }
       }
 
-      // Eave soffit underside ring closing overhang cleanly above wallTopY
-      const soffit = new THREE.Mesh(
-        new THREE.BoxGeometry(rw, 0.04, rd),
+      addBatchedBox(
+        roofBatcher,
+        rw,
+        0.04,
+        rd,
+        centerWorldX,
+        roofMinY - 0.01,
+        centerWorldZ,
         city === 'serra_verde' ? lib.cedarTimber : trimMat,
       );
-      soffit.position.set(centerWorldX, roofMinY - 0.01, centerWorldZ);
-      // Hollow out soffit? Actually soffit at roofMinY (wallTopY+0.03) sits strictly ABOVE ceilingY (wallTopY-0.015),
-      // so looking up from inside rooms you strictly see pure white drywall ceiling!
-      roofGroup.add(soffit);
 
-      // Corner rainwater downspout pipes anchored flush onto corner posts with straps, gutter elbow & bottom shoe
       const pipeMat = lib.getColorMaterial(0x9aa3ad, 0.42, 0.48);
       for (const sx of [-1, 1]) {
         const px = centerWorldX + sx * (widthM * 0.5 + 0.035);
         const pz = minZ - 0.035;
-        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, wallH - 0.12, 8), pipeMat);
-        pipe.position.set(px, FLOOR_Y + (wallH - 0.12) * 0.5 + 0.08, pz);
-        root.add(pipe);
-        // 2 horizontal mounting strap brackets anchoring pipe flush into wall corner
+        composeBoxMatrix(matLocal, px, FLOOR_Y + (wallH - 0.12) * 0.5 + 0.08, pz);
+        rootBatcher.appendGeometry({
+          geometry: new THREE.CylinderGeometry(0.036, 0.036, wallH - 0.12, 8),
+          material: pipeMat,
+          matrix: matLocal,
+          cutaway: sx > 0,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
         for (const sy of [0.85, 2.35]) {
-          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.11), pipeMat);
-          strap.position.set(px - sx * 0.015, FLOOR_Y + sy, pz + 0.015);
-          root.add(strap);
-          if (sx > 0) cutawayWalls.push(strap);
+          addBatchedBox(rootBatcher, 0.11, 0.045, 0.11, px - sx * 0.015, FLOOR_Y + sy, pz + 0.015, pipeMat, {
+            cutaway: sx > 0,
+          });
         }
-        // Upper elbow connecting eave soffit to downspout
-        const topElbow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.22), pipeMat);
-        topElbow.position.set(px, FLOOR_Y + wallH - 0.04, pz - 0.08);
-        root.add(topElbow);
-        // Bottom kick-out elbow + splash block
-        const botElbow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.18), pipeMat);
-        botElbow.position.set(px, FLOOR_Y + 0.08, pz - 0.06);
-        botElbow.rotation.x = 0.25;
-        root.add(botElbow);
-        if (sx > 0) {
-          cutawayWalls.push(pipe, topElbow, botElbow);
-        }
+        addBatchedBox(rootBatcher, 0.08, 0.08, 0.22, px, FLOOR_Y + wallH - 0.04, pz - 0.08, pipeMat, {
+          cutaway: sx > 0,
+        });
+        addBatchedBox(rootBatcher, 0.08, 0.08, 0.18, px, FLOOR_Y + 0.08, pz - 0.06, pipeMat, {
+          rx: 0.25,
+          cutaway: sx > 0,
+        });
       }
 
-      // Chimney (brick for Aurora, stone with slate rain cap for Serra Verde)
       if (fp.exterior?.rooftopFeatures?.includes('chimney') || fp.kind === 'player_home' || city === 'serra_verde') {
         const chMat = city === 'serra_verde' ? lib.alpineStoneBase : lib.brickBase;
-        const ch = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.55, 0.72), chMat);
-        ch.position.set(
-          centerWorldX + widthM * 0.24,
-          roofMinY + roofH * 0.72,
-          centerWorldZ - depthM * 0.16,
-        );
-        ch.castShadow = true;
-        roofGroup.add(ch);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.12, 0.88), lib.stoneTrim);
-        cap.position.set(ch.position.x, ch.position.y + 0.8, ch.position.z);
-        roofGroup.add(cap);
+        const chX = centerWorldX + widthM * 0.24;
+        const chY = roofMinY + roofH * 0.72;
+        const chZ = centerWorldZ - depthM * 0.16;
+        addBatchedBox(roofBatcher, 0.72, 1.55, 0.72, chX, chY, chZ, chMat, { castShadow: true });
+        addBatchedBox(roofBatcher, 0.88, 0.12, 0.88, chX, chY + 0.8, chZ, lib.stoneTrim);
       }
 
-      // Colonial / Alpine front porch on player_home or houses with hasPorch
       if (fp.kind === 'player_home' || fp.exterior?.hasPorch) {
         const doorX = fp.doorTile.tx * TILE_WORLD_SIZE;
         const porchW = 2.6;
         const porchD = PORCH_DEPTH;
-        const step = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.16, porchD), lib.stoneTrim);
-        step.position.set(doorX, 0.14, maxZ + porchD * 0.5);
-        step.receiveShadow = true;
-        root.add(step);
+        addBatchedBox(rootBatcher, porchW, 0.16, porchD, doorX, 0.14, maxZ + porchD * 0.5, lib.stoneTrim, {
+          receiveShadow: true,
+        });
 
         const pPostMat = city === 'serra_verde' ? lib.cedarTimber : lib.whiteTrim;
         for (const ox of [-porchW * 0.44, porchW * 0.44]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 0.12), pPostMat);
-          post.position.set(doorX + ox, 0.22 + 1.275, maxZ + porchD - 0.12);
-          post.castShadow = true;
-          roofGroup.add(post);
+          addBatchedBox(
+            roofBatcher,
+            0.12,
+            2.55,
+            0.12,
+            doorX + ox,
+            0.22 + 1.275,
+            maxZ + porchD - 0.12,
+            pPostMat,
+            { castShadow: true },
+          );
         }
-        const pRoof = new THREE.Mesh(
-          new THREE.BoxGeometry(porchW + 0.3, PORCH_ROOF_THICKNESS, PORCH_ROOF_DEPTH),
+        addBatchedBox(
+          roofBatcher,
+          porchW + 0.3,
+          PORCH_ROOF_THICKNESS,
+          PORCH_ROOF_DEPTH,
+          doorX,
+          2.82,
+          computePorchRoofCenterZ(maxZ),
           lib.getRoofMaterial(cityMats.roofKind, cityMats.roofHex),
+          { rx: PORCH_ROOF_TILT, castShadow: true },
         );
-        // Back edge strictly anchored outside maxZ + WALL_THICK * 0.5 (eliminates 5.8cm interior penetration!)
-        pRoof.position.set(doorX, 2.82, computePorchRoofCenterZ(maxZ));
-        pRoof.rotation.x = PORCH_ROOF_TILT;
-        pRoof.castShadow = true;
-        roofGroup.add(pRoof);
 
         if (city === 'serra_verde') {
           for (const ox of [-porchW * 0.36, porchW * 0.36]) {
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.08), lib.cedarTimber);
-            rail.position.set(doorX + ox, 0.92, maxZ + porchD - 0.12);
-            roofGroup.add(rail);
+            addBatchedBox(roofBatcher, 0.55, 0.08, 0.08, doorX + ox, 0.92, maxZ + porchD - 0.12, lib.cedarTimber);
           }
         }
       }
     } else {
-      // Commercial flat gravel roof with stepped parapet & stone coping cap
-      const deck = new THREE.Mesh(
-        makeWorldUvBox(widthM + 0.32, 0.22, depthM + 0.32, 0.25),
+      addBatchedBox(
+        roofBatcher,
+        widthM + 0.32,
+        0.22,
+        depthM + 0.32,
+        centerWorldX,
+        roofMinY + 0.11,
+        centerWorldZ,
         lib.roofFlat,
+        { uvScale: 0.25, castShadow: true, receiveShadow: true },
       );
-      deck.position.set(centerWorldX, roofMinY + 0.11, centerWorldZ);
-      deck.castShadow = true;
-      deck.receiveShadow = true;
-      roofGroup.add(deck);
 
       const pH = 0.46;
       const copingMat = lib.stoneTrim;
       const addParapet = (w: number, d: number, x: number, z: number) => {
-        const p = new THREE.Mesh(makeWorldUvBox(w, pH, d, 0.4), extWallMat);
-        p.position.set(x, roofMinY + 0.22 + pH * 0.5, z);
-        p.castShadow = true;
-        roofGroup.add(p);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.08, d + 0.08), copingMat);
-        cap.position.set(x, roofMinY + 0.22 + pH + 0.04, z);
-        roofGroup.add(cap);
+        addBatchedBox(roofBatcher, w, pH, d, x, roofMinY + 0.22 + pH * 0.5, z, extWallMat, {
+          uvScale: 0.4,
+          castShadow: true,
+        });
+        addBatchedBox(roofBatcher, w + 0.08, 0.08, d + 0.08, x, roofMinY + 0.22 + pH + 0.04, z, copingMat);
       };
       addParapet(widthM + 0.36, 0.24, centerWorldX, minZ - 0.08);
       addParapet(widthM + 0.36, 0.24, centerWorldX, maxZ + 0.08);
       addParapet(0.24, depthM + 0.36, minX - 0.08, centerWorldZ);
       addParapet(0.24, depthM + 0.36, maxX + 0.08, centerWorldZ);
 
-      // Rooftop features (AC units with fan grills, exhaust vents, skylights, solar panels)
       const features = fp.exterior?.rooftopFeatures ?? ['ac_unit', 'vent'];
       const roofTop = roofMinY + 0.22;
       if (features.includes('ac_unit')) {
-        const ac = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.65, 0.92), lib.brushedMetal);
-        ac.position.set(centerWorldX - widthM * 0.2, roofTop + 0.325, centerWorldZ - depthM * 0.14);
-        ac.castShadow = true;
-        roofGroup.add(ac);
-        const grill = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.04, 12), lib.ironDark);
-        grill.position.set(ac.position.x, ac.position.y + 0.34, ac.position.z);
-        roofGroup.add(grill);
+        const acX = centerWorldX - widthM * 0.2;
+        const acY = roofTop + 0.325;
+        const acZ = centerWorldZ - depthM * 0.14;
+        addBatchedBox(roofBatcher, 1.15, 0.65, 0.92, acX, acY, acZ, lib.brushedMetal, { castShadow: true });
+        composeBoxMatrix(matLocal, acX, acY + 0.34, acZ);
+        roofBatcher.appendGeometry({
+          geometry: new THREE.CylinderGeometry(0.32, 0.32, 0.04, 12),
+          material: lib.ironDark,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
       }
       if (features.includes('vent')) {
-        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.55, 10), lib.darkTrim);
-        pipe.position.set(centerWorldX + widthM * 0.22, roofTop + 0.275, centerWorldZ - depthM * 0.2);
-        roofGroup.add(pipe);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 10), lib.brushedMetal);
-        cap.position.set(pipe.position.x, pipe.position.y + 0.32, pipe.position.z);
-        roofGroup.add(cap);
+        const vx = centerWorldX + widthM * 0.22;
+        const vy = roofTop + 0.275;
+        const vz = centerWorldZ - depthM * 0.2;
+        composeBoxMatrix(matLocal, vx, vy, vz);
+        roofBatcher.appendGeometry({
+          geometry: new THREE.CylinderGeometry(0.14, 0.16, 0.55, 10),
+          material: lib.darkTrim,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
+        composeBoxMatrix(matLocal, vx, vy + 0.32, vz);
+        roofBatcher.appendGeometry({
+          geometry: new THREE.ConeGeometry(0.24, 0.16, 10),
+          material: lib.brushedMetal,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
       }
       if (features.includes('skylight')) {
-        const skFrame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 1.5), lib.darkTrim);
-        skFrame.position.set(centerWorldX, roofTop + 0.11, centerWorldZ);
-        roofGroup.add(skFrame);
-        const skGlass = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.08, 1.26), lib.glassArchitectural);
-        skGlass.position.set(centerWorldX, roofTop + 0.24, centerWorldZ);
-        roofGroup.add(skGlass);
+        addBatchedBox(roofBatcher, 2.2, 0.22, 1.5, centerWorldX, roofTop + 0.11, centerWorldZ, lib.darkTrim);
+        addBatchedBox(roofBatcher, 1.96, 0.08, 1.26, centerWorldX, roofTop + 0.24, centerWorldZ, lib.glassArchitectural);
       }
       if (features.includes('solar_panel')) {
-        const sp = new THREE.Mesh(
-          new THREE.BoxGeometry(2.4, 0.08, 1.3),
+        addBatchedBox(
+          roofBatcher,
+          2.4,
+          0.08,
+          1.3,
+          centerWorldX + widthM * 0.16,
+          roofTop + 0.45,
+          centerWorldZ + depthM * 0.12,
           lib.getColorMaterial(0x1e3a8a, 0.22, 0.65),
+          { rx: 0.35, castShadow: true },
         );
-        sp.position.set(centerWorldX + widthM * 0.16, roofTop + 0.45, centerWorldZ + depthM * 0.12);
-        sp.rotation.x = 0.35;
-        sp.castShadow = true;
-        roofGroup.add(sp);
       }
 
-      // Gas station drive-through steel canopy extending south over fuel_pump forecourt!
       if (fp.exterior?.hasCanopy) {
         const canW = Math.max(widthM + 1.4, 9.2);
         const canD = 5.4;
         const canZ = maxZ + 3.4;
         const canY = FLOOR_Y + 4.35;
-        const canDeck = new THREE.Mesh(new THREE.BoxGeometry(canW, 0.48, canD), lib.whiteTrim);
-        canDeck.position.set(centerWorldX, canY, canZ);
-        canDeck.castShadow = true;
-        canDeck.receiveShadow = true;
-        root.add(canDeck);
-
-        const stripe = new THREE.Mesh(
-          new THREE.BoxGeometry(canW + 0.06, 0.2, canD + 0.06),
+        addBatchedBox(rootBatcher, canW, 0.48, canD, centerWorldX, canY, canZ, lib.whiteTrim, {
+          castShadow: true,
+          receiveShadow: true,
+        });
+        addBatchedBox(
+          rootBatcher,
+          canW + 0.06,
+          0.2,
+          canD + 0.06,
+          centerWorldX,
+          canY + 0.08,
+          canZ,
           lib.getColorMaterial(fp.exterior.signColor ?? 0xdc2626, 0.42),
         );
-        stripe.position.set(centerWorldX, canY + 0.08, canZ);
-        root.add(stripe);
-
         for (const sx of [-canW * 0.4, canW * 0.4]) {
-          const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.85, 10), lib.getColorMaterial(0xfacc15, 0.55));
-          bollard.position.set(centerWorldX + sx, 0.56, canZ);
-          root.add(bollard);
-          const col = new THREE.Mesh(new THREE.BoxGeometry(0.26, canY - 0.1, 0.26), lib.whiteTrim);
-          col.position.set(centerWorldX + sx, (canY - 0.1) * 0.5 + 0.14, canZ);
-          col.castShadow = true;
-          root.add(col);
+          composeBoxMatrix(matLocal, centerWorldX + sx, 0.56, canZ);
+          rootBatcher.appendGeometry({
+            geometry: new THREE.CylinderGeometry(0.28, 0.3, 0.85, 10),
+            material: lib.getColorMaterial(0xfacc15, 0.55),
+            matrix: matLocal,
+            cutaway: false,
+            castShadow: false,
+            receiveShadow: false,
+            disposeSource: true,
+          });
+          addBatchedBox(rootBatcher, 0.26, canY - 0.1, 0.26, centerWorldX + sx, (canY - 0.1) * 0.5 + 0.14, canZ, lib.whiteTrim, {
+            castShadow: true,
+          });
         }
-        // Under-canopy recessed LED strip panels
         const ledMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           emissive: 0xe0f2fe,
@@ -1431,7 +1807,6 @@ export function buildChunkBuildings3D(
           root.add(led);
         }
       } else {
-        // BRACKETED Striped commercial awning (wall ledger rail, end-caps, valance, diagonal iron struts — ZERO floating!)
         const awningColor = fp.exterior?.awningColor ?? 0x059669;
         const awningStripe = fp.exterior?.awningStripeColor ?? 0xf8fafc;
         const awningW = Math.min(widthM - 0.6, 5.2);
@@ -1441,24 +1816,13 @@ export function buildChunkBuildings3D(
         const awningMat = new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.78 });
         awningMat.userData.shared = false;
 
-        // Mounting wall ledger bar
-        const ledger = new THREE.Mesh(new THREE.BoxGeometry(awningW + 0.12, 0.1, 0.1), lib.ironDark);
-        ledger.position.set(centerWorldX, awningY + 0.19, maxZ + 0.08);
-        root.add(ledger);
+        addBatchedBox(rootBatcher, awningW + 0.12, 0.1, 0.1, centerWorldX, awningY + 0.19, maxZ + 0.08, lib.ironDark);
+        addBatchedBox(rootBatcher, awningW, 0.08, awningD, centerWorldX, awningY, maxZ + awningD * 0.5 + 0.06, awningMat, {
+          rx: 0.28,
+          castShadow: true,
+        });
+        addBatchedBox(rootBatcher, awningW, 0.24, 0.05, centerWorldX, awningY - 0.26, maxZ + awningD + 0.02, awningMat);
 
-        // Sloped striped canopy
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(awningW, 0.08, awningD), awningMat);
-        canopy.position.set(centerWorldX, awningY, maxZ + awningD * 0.5 + 0.06);
-        canopy.rotation.x = 0.28;
-        canopy.castShadow = true;
-        root.add(canopy);
-
-        // Front drop valance
-        const valance = new THREE.Mesh(new THREE.BoxGeometry(awningW, 0.24, 0.05), awningMat);
-        valance.position.set(centerWorldX, awningY - 0.26, maxZ + awningD + 0.02);
-        root.add(valance);
-
-        // Flush solid triangular side end-cap wedges & tucked wall mounting brackets (ZERO stray diagonal rods!)
         const flapShape = new THREE.Shape();
         flapShape.moveTo(0, 0.19);
         flapShape.lineTo(awningD, -0.17);
@@ -1470,27 +1834,29 @@ export function buildChunkBuildings3D(
         const flapMat = lib.getColorMaterial(awningColor, 0.78);
         for (const sx of [-1, 1]) {
           const endX = centerWorldX + sx * (awningW * 0.5 - 0.02);
-          const cap = new THREE.Mesh(flapGeo, flapMat);
-          cap.position.set(endX + (sx < 0 ? 0.02 : 0.02), awningY, maxZ + 0.05);
-          cap.castShadow = true;
-          root.add(cap);
-
-          const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.14), lib.ironDark);
-          bracket.position.set(centerWorldX + sx * (awningW * 0.44), awningY + 0.04, maxZ + 0.09);
-          root.add(bracket);
+          composeBoxMatrix(matLocal, endX + 0.02, awningY, maxZ + 0.05);
+          rootBatcher.appendGeometry({
+            geometry: flapGeo,
+            material: flapMat,
+            matrix: matLocal,
+            cutaway: false,
+            castShadow: true,
+            receiveShadow: false,
+            disposeSource: false,
+          });
+          addBatchedBox(rootBatcher, 0.08, 0.18, 0.14, centerWorldX + sx * (awningW * 0.44), awningY + 0.04, maxZ + 0.09, lib.ironDark);
         }
+        flapGeo.dispose();
       }
 
-      // Framed lit commercial signboard with mounting brackets + gooseneck downlights
       const signLabel = fp.exterior?.signText ?? fp.name;
       const signBg = fp.exterior?.signColor ?? fp.exterior?.awningColor ?? 0x1e3a5f;
       const signTex = lib.getShopSignTexture(signLabel, signBg);
       const signW = Math.min(widthM - 0.4, 4.6);
       const signY = FLOOR_Y + wallH + 0.08;
-      const signFrame = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.16, 0.96, 0.18), lib.ironDark);
-      signFrame.position.set(centerWorldX, signY, maxZ + 0.18);
-      signFrame.castShadow = true;
-      root.add(signFrame);
+      addBatchedBox(rootBatcher, signW + 0.16, 0.96, 0.18, centerWorldX, signY, maxZ + 0.18, lib.ironDark, {
+        castShadow: true,
+      });
 
       const signFaceMat = new THREE.MeshStandardMaterial({
         map: signTex,
@@ -1504,15 +1870,33 @@ export function buildChunkBuildings3D(
       signFace.position.set(centerWorldX, signY, maxZ + 0.275);
       root.add(signFace);
 
-      // Gooseneck sign lamps
       for (const sx of [-signW * 0.3, signW * 0.3]) {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.36), lib.ironDark);
-        arm.position.set(centerWorldX + sx, signY + 0.52, maxZ + 0.34);
-        root.add(arm);
-        const shade = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.09, 8), lib.ironDark);
-        shade.position.set(centerWorldX + sx, signY + 0.46, maxZ + 0.5);
-        root.add(shade);
+        addBatchedBox(rootBatcher, 0.04, 0.04, 0.36, centerWorldX + sx, signY + 0.52, maxZ + 0.34, lib.ironDark);
+        composeBoxMatrix(matLocal, centerWorldX + sx, signY + 0.46, maxZ + 0.5);
+        rootBatcher.appendGeometry({
+          geometry: new THREE.ConeGeometry(0.09, 0.09, 8),
+          material: lib.ironDark,
+          matrix: matLocal,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
       }
+    }
+
+    // Flush batched single-material meshes (ZERO 6-material arrays!)
+    for (const flushed of rootBatcher.flush()) {
+      root.add(flushed.mesh);
+      if (flushed.mesh.material === extWallMat || flushed.mesh.material === intWallMat) {
+        fullWalls.push(flushed.mesh);
+      }
+      if (flushed.cutaway) {
+        cutawayWalls.push(flushed.mesh);
+      }
+    }
+    for (const flushed of roofBatcher.flush()) {
+      roofGroup.add(flushed.mesh);
     }
 
     root.add(roofGroup);
@@ -1522,16 +1906,21 @@ export function buildChunkBuildings3D(
       footprint: fp,
       root,
       roofGroup,
+      interiorGroup,
       cutawayWalls,
       fullWalls,
-      interiorLight,
+      wallBayCount,
+      interiorLight: null,
+      interiorLightAnchor,
       interiorLightSpill,
+      interiorLightSpillMesh,
       interiorBulbs,
       ceilMat,
       windowGlassMats,
       windowNightMeta,
       sconceMats,
       sconceSpillMats,
+      sconceSpillMeshes,
       shopSignMats,
       canopyLedMats,
       doors,
@@ -1573,8 +1962,10 @@ export function updateBuildingsState(
   } = params;
 
   for (const b of buildings) {
-    const cutaway = isIsometric && activeBuildingId === b.id;
+    const isPlayerInside = activeBuildingId === b.id;
+    const cutaway = isIsometric && isPlayerInside;
     b.roofGroup.visible = !cutaway;
+    b.interiorGroup.visible = cutaway || isPlayerInside;
     for (const w of b.cutawayWalls) {
       w.visible = !cutaway;
     }
@@ -1589,14 +1980,19 @@ export function updateBuildingsState(
     }
     const targetLightIntensity = anyRoomLit ? 9.5 : 0.0;
 
-    if (b.interiorLight) {
-      b.interiorLight.intensity +=
-        (targetLightIntensity - b.interiorLight.intensity) * Math.min(1, dt * 8);
+    if (b.interiorLightAnchor) {
+      b.interiorLightAnchor.targetIntensity = targetLightIntensity;
+      b.interiorLightAnchor.intensity +=
+        (targetLightIntensity - b.interiorLightAnchor.intensity) * Math.min(1, dt * 8);
+      if (b.interiorLightAnchor.intensity < 0.005 && targetLightIntensity === 0) {
+        b.interiorLightAnchor.intensity = 0;
+      }
     }
     if (b.interiorLightSpill) {
       b.interiorLightSpill.opacity = anyRoomLit ? 0.28 : 0.0;
-      const spillMesh = b.interiorLightSpill.userData.mesh as THREE.Mesh | undefined;
-      if (spillMesh) spillMesh.visible = anyRoomLit;
+    }
+    if (b.interiorLightSpillMesh) {
+      b.interiorLightSpillMesh.visible = anyRoomLit;
     }
     b.ceilMat.emissiveIntensity = anyRoomLit ? 0.56 : 0.22;
     for (const bm of b.interiorBulbs) {
@@ -1612,18 +2008,20 @@ export function updateBuildingsState(
       }
     }
     for (const sm of b.sconceMats) {
-      sm.emissiveIntensity = 0.1 + lightsOnFactor * 1.45; // -> 1.55 restrained warm HDR night
+      sm.emissiveIntensity = 0.1 + lightsOnFactor * 1.45;
     }
     for (const ssm of b.sconceSpillMats) {
       ssm.opacity = lightsOnFactor * 0.34;
-      const parentObj = ssm.userData.mesh as THREE.Mesh | undefined;
-      if (parentObj) parentObj.visible = lightsOnFactor > 0.02;
+    }
+    const showSconceSpill = lightsOnFactor > 0.02;
+    for (const mesh of b.sconceSpillMeshes) {
+      mesh.visible = showSconceSpill;
     }
     for (const sgn of b.shopSignMats) {
-      sgn.emissiveIntensity = 0.06 + lightsOnFactor * 1.08; // -> 1.14 HDR night
+      sgn.emissiveIntensity = 0.06 + lightsOnFactor * 1.08;
     }
     for (const cm of b.canopyLedMats) {
-      cm.emissiveIntensity = 0.16 + lightsOnFactor * 1.32; // -> 1.48 crisp canopy LED
+      cm.emissiveIntensity = 0.16 + lightsOnFactor * 1.32;
     }
 
     for (const d of b.doors) {
@@ -1641,9 +2039,13 @@ export function updateBuildingsState(
     for (const win of b.windows) {
       const isClosed = closedCurtains?.has(win.key) ?? false;
       const isOpen = openWindows?.has(win.key) ?? false;
+      const showCurtains = isPlayerInside || cutaway || isClosed;
       for (const c of win.curtains) {
-        const targetSx = isClosed ? 1.05 : 0.32;
-        c.scale.x += (targetSx - c.scale.x) * Math.min(1, dt * 10);
+        c.visible = showCurtains;
+        if (showCurtains) {
+          const targetSx = isClosed ? 1.05 : 0.32;
+          c.scale.x += (targetSx - c.scale.x) * Math.min(1, dt * 10);
+        }
       }
       win.glass.position.y += ((isOpen ? 0.35 : 0) - win.glass.position.y) * Math.min(1, dt * 8);
     }

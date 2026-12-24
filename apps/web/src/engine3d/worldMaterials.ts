@@ -301,7 +301,7 @@ export function createWorldMaterialLibrary3D(
   const floorTileSet = addSet('floorTile', () => generateCeramicTileSet(611, false, aniso));
   const floorCheckeredSet = addSet('floorCheckered', () => generateCeramicTileSet(612, true, aniso));
   const floorCarpetSet = addSet('floorCarpet', () => generateCarpetSet(aniso));
-  const floorConcreteSet = addSet('floorConcrete', () => generateSidewalkSet(aniso));
+  const floorConcreteSet = sidewalkSet;
   const brushedMetalSet = addSet('brushedMetal', () => generateBrushedMetalSet(aniso));
   const barkOakSet = addSet('barkOak', () => generateBarkSet(false, aniso));
   const barkBirchSet = addSet('barkBirch', () => generateBarkSet(true, aniso));

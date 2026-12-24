@@ -43,7 +43,8 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 5 — Pós-Correção** | `main` @ `5b89d1b` (PR #95, #96) | 6.1 | 6.1 | 7.3 | 6.5 | 5.1 | 6.3 | 7.4 | 3.8 | 5.4 | 7.8 | **6.2** | **EPOCH_5_PASS** *(VETO geral)* |
 | **Época 6 — Pós-Correção** | `main` @ `30619b1` (PR #97, #98) | 6.4 | 5.8 | 7.6 | 7.1 | 6.6 | 6.5 | 7.5 | 4.0 | 5.1 | 8.0 | **6.5** | **EPOCH_6_PASS** *(VETO geral)* |
 | **Época 7 — Pós-Correção** | `main` @ `03bfbb2` (PR #99, #100, `v3.10.0`) | 6.4 | 5.8 | 7.7 | 7.3 | 7.2 | 6.8 | 7.8 | 7.2 | 5.1 | 8.3 | **7.0** | **EPOCH_7_PASS** *(VETO geral)* |
-| **Época 8 — Em andamento** | PR 8A+ (`main` pós-`03bfbb2`, `v3.11.0+`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
+| **Época 8 — Pós-Correção** | `main` @ `f5638f1` (PR #101–#106, `v3.11.0–v3.16.0`) | 6.6 | 6.6 | 7.9 | 8.0 | 7.7 | 7.6 | 8.3 | 7.7 | 4.8 | 8.4 | **7.4** | **EPOCH_8_PASS** *(VETO geral)* |
+| **Época 9 — Em andamento** | PR 9A+ (`perf/epoch9-drawcalls-shadows-thermal-gpu`, `v3.17.0+`) | — | — | — | — | — | — | — | — | — | — | — | *P0 aquecimento mobile* |
 
 ---
 
@@ -606,6 +607,63 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 ---
 
-## 11. Época 8 — Aberta (Profundidade de Gameplay, Economia, Save & Identidade Urbana)
+## 11. Época 8 — Pós-Correção (`main` @ `f5638f1`, PR #101–#106, `v3.11.0–v3.16.0`)
 
-- **Prioridade da Época 8:** corrigir os bugs P0/P1 de gameplay, economia, persistência, deadlock de tráfego e sincronização de pausa/áudio (`PR 8A`, `v3.11.0`), seguindo com o litoral de *Porto Sol*, geometria/costuras urbanas e polimento visual/3D nas próximas PRs da Época 8.
+- **Veredito da Época 8:** **`EPOCH_8_PASS`** *(Todos os bloqueadores `[P0]` do `VETO` `bdaba1c` — oceano de Porto Sol enterrado sob grama, rochas com wireframe/z-fighting, pinheiros flutuantes nas colinas, z-fighting e faixa branca noturna na rodovia oeste, haste diagonal sob toldo do `MERCADO`, teto verde-oliva, luz interna fraca ao meio-dia, sobreposição caminhão × sedan estacionado, estouro branco nos polegares, 3 entregas idênticas, card órfão em Carreira e quebra `Offline-first` no mobile — foram **corrigidos e verificados ao vivo** em Chromium `1280×720` + `390×844 @2x`.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética: `73.6 / 10 = 7.36` → **`7.4 / 10.0`**, **`+0.26`** vs Época 8 `7.1` [`7.10`], **`+0.40`** vs Época 7 `7.0` [`6.96`] e **`+3.70`** vs Época 1 Baseline `3.7` [`3.66`]. Ainda **`1.64` pontos abaixo** de `>= 9.0 / 10.0`, **`0/10`** dimensões `>= 9.0`, **P0 aquecimento mobile aberto para a Época 9**, escuta humana pendente sob `--mute-audio` e `60 FPS` em GPU física não comprovados.)*
+- **Data da auditoria:** `2026-12-24`
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch8_reverify/` (**31 PNGs** inspecionados via `view_file`: `26` desktop + `5` mobile; `7` JSONs `metrics_s1b_interior.json`, `metrics_s2a_coast.json`, `metrics_s2b_estuary_career.json`, `metrics_s3a_drive_hydrant.json`, `metrics_s3b_storm_cockpit.json`, `metrics_s4a_mobile_menu_foot.json`, `metrics_s4b_mobile_cockpit.json`).
+- **PRs entregues na Época 8:**
+  - **PR #101 (`v3.11.0`, PR 8A):** profundidade de gameplay, contratos de entrega com coleta/prazo, multas ativas, `MonotonicSaveQueue`, deadlock de tráfego, pausa visual `activeEvent`/`activeDialogue`, silêncio de derrapagem `0 km/h` `P` e contadores `uiOpens`/`uiCloses`/`pageTurns`.
+  - **PR #102 (`v3.12.0`, PR 8B):** orla costeira de *Porto Sol* (praia curva, oceano shader, píer, barcos atracados, farol e foz do *Rio da Serra*).
+  - **PR #103 (`v3.13.0`, PR 8C):** clearances de veículos/spawn, cul-de-sac, rodovia oeste, calhas/toldos, contraste da luz interna, hidrante animado, asfalto noturno e anatomia.
+  - **PR #104 (`v3.14.0`, PR 8D):** cockpit 3D com retrovisor `256×64` ao vivo, limpadores/gotas, motorista visível em 3P, enquadramento mobile e micro-polimento de UI.
+  - **PR #105 (`9a4f8d4`, `v3.15.0`, PR 8E):** **correção `[P0]` do oceano enterrado** (chunks fora do mapa deixaram de emitir grama sólida `+0.06m` sobre o mar e a extensão oeste da rodovia), árvores das encostas aterradas por interpolação baricêntrica, fim do z-fighting/borda branca da rodovia oeste e teto drywall branco-quente sem tom oliva.
+  - **PR #106 (`f5638f1`, `v3.16.0`, PR 8F):** tráfego respeitando `parkedVehicles`, câmera 3P DDA contra cabines/OBBs, placas Mercosul únicas, gêiser orgânico de hidrante, capuz do cluster esculpido, pele fosca sem estouro nos polegares, grade 3 colunas em `CareerHubModal`, `Offline-first` alinhado no mobile e intervalo do retrovisor `3/5/0`.
+
+### 11.1 Evolução da Rubrica na Época 8 (`v3.14` → `v3.16`)
+
+| # | Dimensão | E1 Base | E7 After | E8 After (`v3.14`) | **E8 Re-Verify (`v3.16`)** | Delta | Evidência ao Vivo (`f5638f1`) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 1.8 | 6.4 | 6.6 | **6.6** | `0.0` | Polegares/mãos foscos (`d20`, `m09`), motorista visível em 3P (`d19`), guarda-chuva recolhido sob varanda (`d15b`). Deduções: nós dos dedos esféricos, manga direita atrás dos pedais (`m09`). |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 2.5 | 5.8 | 5.5 | **6.6** | **`+1.1`** | **`[P0]` oceano aberto** (`d11`, `d11b`, `d12`, `d13`), barcos na água, píer, rochas fechadas, árvores aterradas, rodovia oeste limpa, toldos limpos, teto neutro (`d10c`), sem clipe caminhão×sedan (`d11b`). |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 2.8 | 7.7 | 7.6 | **7.9** | **`+0.3`** | Delta quente ao meio-dia (`d10a→d10b`, luma `117.3→123.84`, `+5.58%`), poças/faróis noturnos (`d15`, `d20`), píer estrelado (`d12`). |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 3.0 | 7.3 | 8.1 | **8.0** | `-0.1` | Capuz arredondado, retrovisor ao vivo, limpadores/gotas, `08:14` sem corte (`m09`), bloqueio Iso no carro **`PASS`**. Dedução: `d21c` colapsou 3P dentro da cabine em batida fechada. |
+| 5 | **Física, Direção e Colisão de Veículos** | 4.2 | 7.2 | 7.5 | **7.7** | **`+0.2`** | Placas únicas (`AUR-1042` vs `5Y94`), zero clipe `d11b`, zonas Pt-BR verificadas no core (`carCondition.ts`), telemetria RPM/marchas/vidro/lesão. |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 5.5 | 6.8 | 7.2 | **7.6** | **`+0.4`** | 3 contratos de entrega distintos com `origem → destino` (`d14d`), 3 trilhas balanceadas (`d14`), multas `$105`, `5/5` tiers no Modo Dev (`m06`). |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 3.8 | 7.8 | 8.1 | **8.3** | **`+0.2`** | `v3.16.0` consistente, **`0` emojis** em `changelogData.ts`, `Offline-first` alinhado (`m01`), `overlaps: []`, `smallTouch: 0`, `60/60` Settings, `5/5` pedais `>= 48px`, fontes `Fraunces`/`Plus Jakarta Sans`/`JetBrains Mono` carregadas. |
+| 8 | **Áudio e Game Feel** | 3.0 | 7.2 | 7.7 | **7.7** | `0.0` | `menu_open` `gate=0`, `uiOpens/uiCloses/pageTurns` ativos, `surfGain=0.1353`, `hydrantGain=0.22`, `waterGain=0.12`, derrapagem em `P+Space` `0`, `storm_paused` congelado. Limitado por `--mute-audio` (sem escuta humana). |
+| 9 | **Performance e Estabilidade** | 4.5 | 5.1 | 4.3 | **4.8** | **`+0.5`** | **`0` erros/warnings/pageerrors/falhas**, pausa oceano **`0.0%`**, pausa tempestade **`0.0154%`**. Gargalos severos: Cockpit D `2.4s`, M `1.56s`, `MainMenu` sem cap (`20 FPS` SwiftShader) e **P0 aquecimento mobile**. |
+| 10 | **Saúde Arquitetural e Cobertura** | 5.5 | 8.3 | 8.4 | **8.4** | `0.0` | Core/web limpos, `INVARIANTS.md` sincronizado; dívida de 5 monolitos (`15,183 LOC`: `engine.ts`, `vehicleAssets3d.ts`, `App.tsx`, `ThreeWorldRenderer.ts`, `coastalOcean3d.ts`). |
+
+**Média aritmética:** `73.6 / 10 = 7.36` → **`7.4 / 10.0`** *(E1 Base `3.7` → E7 `7.0` → E8 `7.1` → **E8 Re-Verify `7.4`**).*
+
+### 11.2 Baseline **Época 9 BEFORE** — SwiftShader `requestAnimationFrame`
+
+| Cenário | Viewport / Backing | `samples` | `min_ms` | `med_ms` | `avg_ms` | `max_ms` | `fps_med` | `fps_avg` |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`MainMenu` Desktop** | `1280×720` | 10 | `33.3` | **`50.0`** | **`50.0`** | `66.7` | `20.00` | `20.00` |
+| **`MainMenu` Mobile** | `390×844` (`585×1266`) | 10 | `33.2` | **`50.0`** | **`50.0`** | `83.4` | `20.00` | `20.00` |
+| **`Desktop Iso` (`12:00` clear)** | `1280×720` | 10 | `66.8` | **`891.6`** | **`1005.0`** | `3116.5` | `1.12` | `1.00` |
+| **`Desktop Cockpit` (`23:15` storm + mirror RT)** | `1280×720` | 10 | `516.7` | **`2566.6`** | **`2408.2`** | `4783.1` | `0.39` | `0.42` |
+| **`Mobile Iso` (`12:00` clear)** | `390×844` (`585×1266`) | 10 | `33.3` | **`116.7`** | **`440.0`** | `1300.0` | `8.57` | `2.27` |
+| **`Mobile Cockpit` (`08:09` clear + mirror RT)** | `390×844` (`585×1266`) | 10 | `116.7` | **`1466.6`** | **`1561.6`** | `3199.8` | `0.68` | `0.64` |
+
+### 11.3 Top 8 Defeitos Remanescentes (Alimentando Épocas 9 e 10)
+
+1. **`[P0 — Diretiva Época 9]` Aquecimento Mobile & Draw Calls/Sombras/Compositor (`App.tsx`, `ThreeWorldRenderer.ts`, `buildingBuilder.ts`, `postProcessing3d.ts`, `styles.css`):** explosão de `12k–20k` draw calls (arrays de 6 materiais por parede + mobília oculta + `PointLight`s), `shadowMap.autoUpdate = true`, `MainMenu` rodando sem cap, `backdrop-filter: blur()` empilhado e 5 monolitos (`15,183 LOC`).
+2. **`[P1]` Câmera 3P colapsando dentro da cabine / furgão oco (`e8r_d21c`).**
+3. **`[P1]` Dois pinheiros grandes plantados dentro da pista/acostamento da rodovia oeste (`e8r_d02b`).**
+4. **`[P1]` Ilha retangular de calçada (`56, 31`), cunha de grama crua, zebra/stop sobrepostas e dentes-de-serra diagonais (`e8r_d05b`).**
+5. **`[P1]` Batente marrom de porta sobrepondo janela central em casa vizinha (`e8r_d19`).**
+6. **`[P2]` Gêiser do hidrante tímido (névoa cinza) e quina reta `90°` na foz de *Porto Sol* (`e8r_d21d`, `e8r_d13`).**
+7. **`[P2]` Telemetria desktop sobre multimídia (`d20`), manga direita atrás dos pedais mobile (`m09`), punhos esféricos e emoji `🏆` cru no toast de `Marco de vida` (`d19`).**
+8. **`[P2]` Poste atravessando borda esquerda do `MainMenu` (`d01`), céu hazy, asfalto noturno distante escuro (`d15`), nome `"Posto Sol (Vila Aurora)"` (`d14d`), escuta humana de áudio e `deserialize()` limpando postura `'driving'` quando `inCar === false`.**
+
+---
+
+## 12. Época 9 — Aberta (P0 Aquecimento Mobile: Otimização Sem Perda Visual)
+
+- **Diretiva P0 do Usuário:** *"Meu celular está esquentando muito quando eu abro o jogo. Precisamos trabalhar em otimização sem afetar a qualidade do jogo."*
+- **Garantia Inegociável:** ZERO perda visual no modo `High` (PBR, ACES tone mapping, bloom seletivo, céu dinâmico, oceano de *Porto Sol*, sombras nítidas, personagens e veículos esculpidos preservados).
+- **PR 9A (`v3.17.0`):** batching por material em `buildingBuilder.ts`, culling de mobília interna fechada, pool fixo de 3 `PointLight`s internas, instancing rígido em `streetscapeBuilder3d.ts`, sombras sob demanda (`0 Hz` parado/pausado, `5 Hz` menu, `30/20 Hz` movimento), frustum culling de chunks e `CoastalOcean3D`, skip de cockpit/retrovisor estacionário, backbuffer `antialias: !useComposer`, bypass de composer sem bloom, deduplicação PBR e telemetria `window.__preciousPerfDebug()`.

@@ -16,7 +16,9 @@ import {
 import { type AudioSceneContext } from '../audio/types';
 import {
   BuiltBuilding3D,
+  InteriorLightAnchor,
   buildChunkBuildings3D,
+  disposeBuildingSharedCaches,
   isUnderExteriorCanopy,
   updateBuildingsState,
 } from './buildingBuilder';
@@ -63,9 +65,18 @@ import { BuiltRoadSystem, buildRoadRibbons3D } from './roadRibbonBuilder3d';
 import {
   BuiltChunkStreetscape,
   buildChunkStreetscape3D,
+  disposeStreetscapeSharedCaches,
   syncBrokenProps3D,
   updateStreetscapeAtmosphere,
 } from './streetscapeBuilder3d';
+import { disposeFurnitureSharedGeos } from './furnitureBuilder3d';
+import {
+  PerfDebugInfo,
+  PerfRingBuffer,
+  RollingRateCounter,
+  shouldCullCoastalOcean,
+  shouldUpdateShadowMap,
+} from './perfScheduler';
 import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
 import {
@@ -108,6 +119,9 @@ const MATERIAL_MAP_KEYS = [
 interface CachedChunk3D {
   key: string;
   group: THREE.Group;
+  bounds: THREE.Box3;
+  centerX: number;
+  centerZ: number;
   buildings: BuiltBuilding3D[];
   streetscape: BuiltChunkStreetscape;
   parkedCars: VehicleRig3D[];
@@ -246,6 +260,29 @@ export class ThreeWorldRenderer {
   private graphicsQuality: GraphicsQualityMode;
   private mounted = false;
 
+  // Epoch 9 demand-driven shadow scheduling, frustum culling, and zero-alloc telemetry
+  private readonly frustum = new THREE.Frustum();
+  private readonly frustumProjScreen = new THREE.Matrix4();
+  private readonly frameMsRing = new PerfRingBuffer(120);
+  private readonly shadowRate = new RollingRateCounter(96, 1000);
+  private readonly mirrorRate = new RollingRateCounter(64, 1000);
+  private lastFrameTimestampMs = -1;
+  private lastShadowTimeMs = -Infinity;
+  private shadowForceDirty = true;
+  private lastSunShadowKey = '';
+  private lastCutawayKey = '';
+  private lastShadowPlayerX = NaN;
+  private lastShadowPlayerY = NaN;
+  private lastShadowCarX = NaN;
+  private lastShadowCarY = NaN;
+  private lastShadowCarH = NaN;
+  private lastShadowNpcHash = '';
+  private lastShadowTrafficHash = '';
+  private lastMirrorKey = '';
+  private lastRenderPassesPerFrame = 0;
+  private lastVisibleChunks = 0;
+  private lastOceanCulled = false;
+
   constructor(
     callbacks: ThreeWorldRendererCallbacks,
     initialPrefs?: Partial<CameraPreferences>,
@@ -262,8 +299,10 @@ export class ThreeWorldRenderer {
     this.isMobileViewport = isMobile;
     const qCfg = resolveGraphicsQualityBloomConfig(this.graphicsQuality, isMobile);
 
+    // When routing through EffectComposer/OutputPass (medium/high), OutputPass overwrites the
+    // backbuffer from an offscreen samples=0 FBO, so backbuffer MSAA wastes TBDR bandwidth!
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !qCfg.useComposer,
       powerPreference: 'high-performance',
       alpha: false,
     });
@@ -271,6 +310,9 @@ export class ThreeWorldRenderer {
     renderer.setSize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+    renderer.info.autoReset = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     renderer.domElement.style.display = 'block';
@@ -671,6 +713,34 @@ export class ThreeWorldRenderer {
     } else {
       this.mirrorDirty = true;
     }
+    this.shadowForceDirty = true;
+  }
+
+  public getPerfDebugInfo(): PerfDebugInfo {
+    const info = this.renderer?.info;
+    const mode = !this.mounted
+      ? 'unmounted'
+      : this.postProcessing?.isUsingComposer()
+        ? `composer-bloom-${this.graphicsQuality}`
+        : this.graphicsQuality === 'low'
+          ? 'direct-aces-low'
+          : 'direct-aces-no-bloom';
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    return {
+      calls: info?.render.calls ?? 0,
+      triangles: info?.render.triangles ?? 0,
+      geometries: info?.memory.geometries ?? 0,
+      textures: info?.memory.textures ?? 0,
+      shadowUpdatesPerSec: this.shadowRate.getRatePerSec(nowMs),
+      renderPassesPerFrame: this.lastRenderPassesPerFrame,
+      mirrorUpdatesPerSec: this.mirrorRate.getRatePerSec(nowMs),
+      activePointLights: this.lighting?.getActivePointLightCount() ?? 0,
+      visibleChunks: this.lastVisibleChunks,
+      totalChunks: this.chunkCache.size,
+      oceanCulled: this.lastOceanCulled,
+      frameMs: this.frameMsRing.getStats(),
+      rendererMode: mode,
+    };
   }
 
   private ensureMirrorTarget(): boolean {
@@ -973,19 +1043,40 @@ export class ThreeWorldRenderer {
         parkedCars.push(rig);
       }
 
+      const minX = chunk.cx * CHUNK_SIZE * TILE_WORLD_SIZE - 4;
+      const maxX = (chunk.cx + 1) * CHUNK_SIZE * TILE_WORLD_SIZE + 4;
+      const minZ = chunk.cy * CHUNK_SIZE * TILE_WORLD_SIZE - 4;
+      const maxZ = (chunk.cy + 1) * CHUNK_SIZE * TILE_WORLD_SIZE + 4;
+      const bounds = new THREE.Box3(
+        new THREE.Vector3(minX, -2, minZ),
+        new THREE.Vector3(maxX, 16, maxZ),
+      );
+
       this.chunkGroup.add(group);
-      this.chunkCache.set(key, { key, group, buildings, streetscape, parkedCars });
+      this.chunkCache.set(key, {
+        key,
+        group,
+        bounds,
+        centerX: (minX + maxX) * 0.5,
+        centerZ: (minZ + maxZ) * 0.5,
+        buildings,
+        streetscape,
+        parkedCars,
+      });
+      this.shadowForceDirty = true;
     }
 
-    // Evict out-of-range chunks cleanly
+    // Evict out-of-range chunks cleanly (remove parked car roots before disposeGroup to avoid double-dispose!)
     for (const [key, entry] of this.chunkCache.entries()) {
       if (!needed.has(key)) {
         for (const car of entry.parkedCars) {
+          entry.group.remove(car.root);
           disposeVehicleRig3D(car);
         }
         this.chunkGroup.remove(entry.group);
         disposeGroup(entry.group);
         this.chunkCache.delete(key);
+        this.shadowForceDirty = true;
       }
     }
 
@@ -1002,7 +1093,19 @@ export class ThreeWorldRenderer {
       this.lastSnapshotSeed = snapshot.seed;
       this.seenCollisionIds.clear();
       this.seenCollisionIdQueue.length = 0;
+      this.shadowForceDirty = true;
+      this.mirrorDirty = true;
     }
+    const frameNowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (this.lastFrameTimestampMs >= 0) {
+      const frameDelta = frameNowMs - this.lastFrameTimestampMs;
+      if (frameDelta >= 0 && frameDelta < 5000) {
+        this.frameMsRing.push(frameDelta);
+      }
+    }
+    this.lastFrameTimestampMs = frameNowMs;
+    this.renderer.info.reset();
+
     this.lastSnapshot = snapshot;
     const isShowcase = this.menuShowcaseMode;
     const paused =
@@ -1113,10 +1216,23 @@ export class ThreeWorldRenderer {
           0,
         );
     const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
+    const interiorLightCandidates: Array<{ anchor: InteriorLightAnchor; dSq: number }> = [];
     const allBuildings: BuiltBuilding3D[] = [];
     const allStreetscapes: BuiltChunkStreetscape[] = [];
+    const activeBuildingId = isShowcase ? null : snapshot.player.currentBuildingId;
     for (const c of this.chunkCache.values()) {
-      for (const b of c.buildings) allBuildings.push(b);
+      for (const b of c.buildings) {
+        allBuildings.push(b);
+        if (b.interiorLightAnchor && b.interiorLightAnchor.intensity > 0.001) {
+          const isPlayerBldg = activeBuildingId === b.id;
+          const dSq = isPlayerBldg
+            ? -1
+            : (b.interiorLightAnchor.x - focus.x) ** 2 + (b.interiorLightAnchor.z - focus.z) ** 2;
+          if (isPlayerBldg || dSq < 1296) {
+            interiorLightCandidates.push({ anchor: b.interiorLightAnchor, dSq });
+          }
+        }
+      }
       allStreetscapes.push(c.streetscape);
       for (const sl of c.streetscape.streetLights) {
         const dSq = (sl.x - focus.x) ** 2 + (sl.z - focus.z) ** 2;
@@ -1126,6 +1242,14 @@ export class ThreeWorldRenderer {
       }
     }
     streetLightCandidates.sort((a, b) => a.dSq - b.dSq);
+    interiorLightCandidates.sort((a, b) => a.dSq - b.dSq);
+    const activeInteriorLights = interiorLightCandidates.slice(0, 3).map((e) => ({
+      x: e.anchor.x,
+      y: e.anchor.y,
+      z: e.anchor.z,
+      distance: e.anchor.distance,
+      intensity: e.anchor.intensity,
+    }));
 
     // Check proximity to park/forest tiles for night fireflies
     const fTx = Math.floor((snapshot.car.inCar ? snapshot.car.x : snapshot.player.x) + 0.5);
@@ -1188,6 +1312,7 @@ export class ThreeWorldRenderer {
             }
           : undefined,
       nearestStreetLights: streetLightCandidates.slice(0, 6),
+      activeInteriorLights,
     });
 
     const skyMood = this.lighting.getSkyMood();
@@ -1422,47 +1547,51 @@ export class ThreeWorldRenderer {
       }
     }
     if (this.carCockpitRig) {
-      let hasTrafficBehind = false;
-      if (isFpCar && snapshot.trafficVehicles.length > 0) {
-        const bCos = Math.cos(snapshot.car.heading);
-        const bSin = Math.sin(snapshot.car.heading);
-        for (const tv of snapshot.trafficVehicles) {
-          const dx = tv.x - snapshot.car.x;
-          const dy = tv.y - snapshot.car.y;
-          const behind = -(dx * bCos + dy * bSin);
-          const lateral = Math.abs(-dx * bSin + dy * bCos);
-          if (behind > 1.8 && behind < 16 && lateral < 2.4) {
-            hasTrafficBehind = true;
-            break;
+      if (!isFpCar) {
+        this.carCockpitRig.root.visible = false;
+      } else {
+        let hasTrafficBehind = false;
+        if (snapshot.trafficVehicles.length > 0) {
+          const bCos = Math.cos(snapshot.car.heading);
+          const bSin = Math.sin(snapshot.car.heading);
+          for (const tv of snapshot.trafficVehicles) {
+            const dx = tv.x - snapshot.car.x;
+            const dy = tv.y - snapshot.car.y;
+            const behind = -(dx * bCos + dy * bSin);
+            const lateral = Math.abs(-dx * bSin + dy * bCos);
+            if (behind > 1.8 && behind < 16 && lateral < 2.4) {
+              hasTrafficBehind = true;
+              break;
+            }
           }
         }
+        const cityName =
+          snapshot.currentContainingCityId === 'vila_aurora'
+            ? 'Vila Aurora'
+            : snapshot.currentContainingCityId === 'porto_sol'
+              ? 'Porto Sol'
+              : snapshot.currentContainingCityId === 'serra_verde'
+                ? 'Serra Verde'
+                : 'Rodovia';
+        const clockText = `${String(snapshot.clock.hour).padStart(2, '0')}:${String(snapshot.clock.minute).padStart(2, '0')}`;
+        this.carCockpitRig.update(
+          snapshot.car,
+          snapshot.carFuel,
+          snapshot.carHealth,
+          snapshot.weather.kind,
+          this.simTime,
+          true,
+          {
+            appearance: snapshot.player.appearance,
+            lightsOnFactor,
+            skyZenithHex: skyMood.zenithColor.getHex(),
+            skyHorizonHex: skyMood.horizonColor.getHex(),
+            cityName,
+            clockText,
+            hasTrafficBehind,
+          },
+        );
       }
-      const cityName =
-        snapshot.currentContainingCityId === 'vila_aurora'
-          ? 'Vila Aurora'
-          : snapshot.currentContainingCityId === 'porto_sol'
-            ? 'Porto Sol'
-            : snapshot.currentContainingCityId === 'serra_verde'
-              ? 'Serra Verde'
-              : 'Rodovia';
-      const clockText = `${String(snapshot.clock.hour).padStart(2, '0')}:${String(snapshot.clock.minute).padStart(2, '0')}`;
-      this.carCockpitRig.update(
-        snapshot.car,
-        snapshot.carFuel,
-        snapshot.carHealth,
-        snapshot.weather.kind,
-        this.simTime,
-        isFpCar,
-        {
-          appearance: snapshot.player.appearance,
-          lightsOnFactor,
-          skyZenithHex: skyMood.zenithColor.getHex(),
-          skyHorizonHex: skyMood.horizonColor.getHex(),
-          cityName,
-          clockText,
-          hasTrafficBehind,
-        },
-      );
     }
 
     // Update active NPCs (skipping residents who are at_home) with full appearanceKey sync + LOD hysteresis
@@ -1814,13 +1943,90 @@ export class ThreeWorldRenderer {
     if (!paused) {
       this.matLib.updateWaterScroll(envWindTime);
     }
-    this.coastalOcean?.update(
-      isShowcase ? Math.min(0.05, Math.max(0.001, rawDt)) : dt,
-      isShowcase ? false : paused,
-      skyMood,
-      renderWeatherKind,
-      this.lighting.getLightningFlash(),
+    // Update camera frustum & cull off-screen chunks and distant Porto Sol ocean
+    this.camera.updateMatrixWorld();
+    this.frustumProjScreen.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse,
     );
+    this.frustum.setFromProjectionMatrix(this.frustumProjScreen);
+
+    let visibleChunks = 0;
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+    for (const c of this.chunkCache.values()) {
+      const distSqToCenter = (c.centerX - camX) ** 2 + (c.centerZ - camZ) ** 2;
+      // Keep nearby behind-camera chunks alive (< 40m) so their roofs/trees cast crisp forward shadows
+      const vis = distSqToCenter < 1600 || this.frustum.intersectsBox(c.bounds);
+      c.group.visible = vis;
+      if (vis) visibleChunks += 1;
+    }
+    this.lastVisibleChunks = visibleChunks;
+
+    const oceanCulled = shouldCullCoastalOcean(this.camera.position, this.frustum);
+    this.lastOceanCulled = oceanCulled;
+    if (this.coastalOcean) {
+      this.coastalOcean.group.visible = !oceanCulled;
+      if (!oceanCulled) {
+        this.coastalOcean.update(
+          isShowcase ? Math.min(0.05, Math.max(0.001, rawDt)) : dt,
+          isShowcase ? false : paused,
+          skyMood,
+          renderWeatherKind,
+          this.lighting.getLightningFlash(),
+        );
+      }
+    }
+
+    // Demand-driven controlled shadow map cadence (0 Hz idle/paused, 5 Hz menu, 20-30 Hz moving)
+    const sunKey = this.lighting.getSunShadowKey();
+    const sunBucketChanged = sunKey !== this.lastSunShadowKey;
+    const cutawayKey = `${activeBuildingId ?? ''}:${effectiveMode}:${snapshot.openDoors.length}:${snapshot.lockedDoors.length}`;
+    if (cutawayKey !== this.lastCutawayKey) {
+      this.lastCutawayKey = cutawayKey;
+      this.shadowForceDirty = true;
+    }
+    let npcHash = '';
+    for (const npc of snapshot.npcs) {
+      if (npc.activity !== 'at_home') {
+        npcHash += `${Math.round(npc.x * 4)},${Math.round(npc.y * 4)};`;
+      }
+    }
+    let trafficHash = '';
+    for (const tv of snapshot.trafficVehicles) {
+      trafficHash += `${Math.round(tv.x * 4)},${Math.round(tv.y * 4)};`;
+    }
+    const entityMoved =
+      !Number.isFinite(this.lastShadowPlayerX) ||
+      Math.hypot(snapshot.player.x - this.lastShadowPlayerX, snapshot.player.y - this.lastShadowPlayerY) > 0.025 ||
+      Math.hypot(snapshot.car.x - this.lastShadowCarX, snapshot.car.y - this.lastShadowCarY) > 0.025 ||
+      Math.abs(snapshot.car.heading - this.lastShadowCarH) > 0.02 ||
+      npcHash !== this.lastShadowNpcHash ||
+      trafficHash !== this.lastShadowTrafficHash;
+
+    const shadowUpdated = shouldUpdateShadowMap({
+      paused,
+      isShowcase,
+      isMoving: entityMoved,
+      isMobile: this.isMobileViewport,
+      forceDirty: this.shadowForceDirty,
+      sunBucketChanged,
+      timeSinceLastShadowMs: frameNowMs - this.lastShadowTimeMs,
+    });
+    if (shadowUpdated) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.lastShadowTimeMs = frameNowMs;
+      this.shadowForceDirty = false;
+      this.lastSunShadowKey = sunKey;
+      this.lastShadowPlayerX = snapshot.player.x;
+      this.lastShadowPlayerY = snapshot.player.y;
+      this.lastShadowCarX = snapshot.car.x;
+      this.lastShadowCarY = snapshot.car.y;
+      this.lastShadowCarH = snapshot.car.heading;
+      this.lastShadowNpcHash = npcHash;
+      this.lastShadowTrafficHash = trafficHash;
+      this.shadowRate.record(frameNowMs);
+    }
 
     // Sync viewmodel lighting + FOV and render via EffectComposer (selective bloom + ACES + 1P hands)
     const hasFpHands = Boolean(
@@ -1847,7 +2053,6 @@ export class ThreeWorldRenderer {
           .normalize();
         this.vmInvCamQuat.copy(this.camera.quaternion).invert();
         this.vmSunDir.applyQuaternion(this.vmInvCamQuat);
-        // Keep slight front-3/4 key floor so hands always read clearly even in dim interiors
         this.vmSunLight.position.set(
           this.vmSunDir.x * 2 + 0.6,
           Math.max(0.5, this.vmSunDir.y * 2 + 1.0),
@@ -1856,18 +2061,23 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Render live throttled 256x64 rear-view mirror reflection on medium/high (zero extra shadow passes; frozen on pause)
+    // Render live throttled 256x64 rear-view mirror reflection on medium/high (skip when stationary & unchanged!)
+    let mirrorUpdated = false;
     if (isFpCar && !this.mirrorWasFpCar) {
       this.mirrorDirty = true;
     }
     this.mirrorWasFpCar = isFpCar;
     if (isFpCar && this.carCockpitRig && this.playerCarRig && this.renderer && this.scene) {
+      const mirrorKey = `${Math.round(snapshot.car.x * 40)},${Math.round(snapshot.car.y * 40)},${Math.round(snapshot.car.heading * 60)},${renderWeatherKind},${Math.round(lightsOnFactor * 10)},${trafficHash}`;
+      const mirrorStationary =
+        mirrorKey === this.lastMirrorKey && Math.abs(snapshot.car.speed) < 0.02;
       const shouldUpdateMirror = shouldRenderRearMirrorPass({
         quality: this.graphicsQuality,
         isFpCar,
         paused,
         frameIndex: this.mirrorFrameCounter,
         dirty: this.mirrorDirty,
+        stationary: mirrorStationary,
       });
       this.mirrorFrameCounter += 1;
       if (shouldUpdateMirror && this.ensureMirrorTarget() && this.mirrorRT && this.mirrorCam) {
@@ -1883,10 +2093,12 @@ export class ThreeWorldRenderer {
 
         const prevRT = this.renderer.getRenderTarget();
         const prevAutoShadow = this.renderer.shadowMap.autoUpdate;
+        const prevNeedsShadow = this.renderer.shadowMap.needsUpdate;
         const prevCarVis = this.playerCarRig.root.visible;
         const prevCockpitVis = this.carCockpitRig.root.visible;
         try {
           this.renderer.shadowMap.autoUpdate = false;
+          this.renderer.shadowMap.needsUpdate = false;
           this.playerCarRig.root.visible = false;
           this.carCockpitRig.root.visible = false;
           this.renderer.setRenderTarget(this.mirrorRT);
@@ -1894,16 +2106,28 @@ export class ThreeWorldRenderer {
           this.renderer.render(this.scene, this.mirrorCam);
           this.carCockpitRig.setLiveMirrorTexture(this.mirrorRT.texture);
           this.mirrorDirty = false;
+          this.lastMirrorKey = mirrorKey;
+          this.mirrorRate.record(frameNowMs);
+          mirrorUpdated = true;
         } catch {
           this.carCockpitRig.setLiveMirrorTexture(null);
         } finally {
           this.playerCarRig.root.visible = prevCarVis;
           this.carCockpitRig.root.visible = prevCockpitVis;
           this.renderer.shadowMap.autoUpdate = prevAutoShadow;
+          this.renderer.shadowMap.needsUpdate = prevNeedsShadow;
           this.renderer.setRenderTarget(prevRT);
         }
       }
     }
+
+    const usingComposer = Boolean(this.postProcessing?.isUsingComposer());
+    this.lastRenderPassesPerFrame =
+      1 +
+      (shadowUpdated ? 1 : 0) +
+      (mirrorUpdated ? 1 : 0) +
+      (hasFpHands ? 1 : 0) +
+      (usingComposer ? 1 : 0);
 
     if (this.postProcessing) {
       this.postProcessing.render(hasFpHands);
@@ -1959,6 +2183,7 @@ export class ThreeWorldRenderer {
     this.carCockpitRig = null;
     for (const entry of this.chunkCache.values()) {
       for (const car of entry.parkedCars) {
+        entry.group.remove(car.root);
         disposeVehicleRig3D(car);
       }
       this.chunkGroup?.remove(entry.group);
@@ -1994,6 +2219,9 @@ export class ThreeWorldRenderer {
       this.renderer.dispose();
       this.renderer = null;
     }
+    disposeBuildingSharedCaches();
+    disposeStreetscapeSharedCaches();
+    disposeFurnitureSharedGeos();
     this.matLib?.dispose();
     this.charAssets?.dispose();
     this.charAssets = null;
@@ -2006,5 +2234,8 @@ export class ThreeWorldRenderer {
     this.vmAmbientLight = null;
     this.scene = null;
     this.camera = null;
+    this.frameMsRing.clear();
+    this.shadowRate.clear();
+    this.mirrorRate.clear();
   }
 }

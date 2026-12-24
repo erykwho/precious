@@ -209,11 +209,12 @@ export function shouldRenderRearMirrorPass(params: {
   paused: boolean;
   frameIndex: number;
   dirty: boolean;
+  stationary?: boolean;
 }): boolean {
   const interval = resolveMirrorUpdateInterval(params.quality);
   if (interval <= 0 || !params.isFpCar) return false;
   if (params.dirty) return true;
-  if (params.paused) return false;
+  if (params.paused || params.stationary) return false;
   const safeFrame = Math.max(0, Math.floor(params.frameIndex));
   return safeFrame % interval === 0;
 }
