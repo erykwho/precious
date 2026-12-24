@@ -356,6 +356,156 @@ export function sampleRoadSpline(
   return out;
 }
 
+export interface RoadIntersectionPoint {
+  x: number;
+  y: number;
+  splineIds: readonly string[];
+  isUrban: boolean;
+}
+
+let cachedRoadIntersections: ReadonlyArray<RoadIntersectionPoint> | null = null;
+let cachedHighwayMask: Uint8Array | null = null;
+
+function resampleTilePolyline(
+  pts: ReadonlyArray<RoadSplinePoint>,
+  stepTiles: number,
+): RoadSplinePoint[] {
+  const shifted = pts.map((p) => ({ x: p.x + 0.5, y: p.y + 0.5 }));
+  if (shifted.length < 2) return [];
+  const cumArc: number[] = [0];
+  for (let i = 1; i < shifted.length; i += 1) {
+    const a = shifted[i - 1]!;
+    const b = shifted[i]!;
+    cumArc.push(cumArc[i - 1]! + Math.hypot(b.x - a.x, b.y - a.y));
+  }
+  const totalLen = cumArc[cumArc.length - 1]!;
+  if (totalLen < 0.2) return [];
+  const count = Math.max(2, Math.ceil(totalLen / stepTiles));
+  const out: RoadSplinePoint[] = [];
+  let segIdx = 0;
+  for (let i = 0; i <= count; i += 1) {
+    const s = (i / count) * totalLen;
+    while (segIdx < cumArc.length - 2 && cumArc[segIdx + 1]! < s) {
+      segIdx += 1;
+    }
+    const s0 = cumArc[segIdx]!;
+    const s1 = cumArc[segIdx + 1]!;
+    const t = s1 > s0 ? (s - s0) / (s1 - s0) : 0;
+    const p0 = shifted[segIdx]!;
+    const p1 = shifted[segIdx + 1]!;
+    out.push({ x: p0.x + (p1.x - p0.x) * t, y: p0.y + (p1.y - p0.y) * t });
+  }
+  return out;
+}
+
+/**
+ * Single source of truth for spline road intersections in tile coordinates (matching
+ * `paintCurvedRoad`'s `+0.5` offset, `trafficManager`, `streetscape` parking exclusions,
+ * and `roadRibbonBuilder3d` zebra crosswalk placement).
+ */
+export function getRoadIntersectionPoints(): ReadonlyArray<RoadIntersectionPoint> {
+  if (cachedRoadIntersections) {
+    return cachedRoadIntersections;
+  }
+
+  const sampled = FIXED_ROAD_SPLINES.map((spec) => ({
+    spec,
+    pts: resampleTilePolyline(sampleRoadSpline(spec.points, 64), 1.5),
+  }));
+
+  const points: Array<{ x: number; y: number; splineIds: string[]; isUrban: boolean }> = [];
+  for (let i = 0; i < sampled.length; i += 1) {
+    for (let j = i + 1; j < sampled.length; j += 1) {
+      const a = sampled[i]!;
+      const b = sampled[j]!;
+      let minDist = Infinity;
+      let hitA: RoadSplinePoint | null = null;
+      let hitB: RoadSplinePoint | null = null;
+      for (let ai = 0; ai < a.pts.length; ai += 2) {
+        const na = a.pts[ai]!;
+        for (let bi = 0; bi < b.pts.length; bi += 2) {
+          const nb = b.pts[bi]!;
+          const d = Math.hypot(na.x - nb.x, na.y - nb.y);
+          if (d < 2.75 && d < minDist) {
+            minDist = d;
+            hitA = na;
+            hitB = nb;
+          }
+        }
+      }
+      if (hitA && hitB) {
+        const ix = (hitA.x + hitB.x) * 0.5;
+        const iy = (hitA.y + hitB.y) * 0.5;
+        const existing = points.find((p) => Math.hypot(p.x - ix, p.y - iy) < 4.5);
+        if (existing) {
+          if (!existing.splineIds.includes(a.spec.id)) existing.splineIds.push(a.spec.id);
+          if (!existing.splineIds.includes(b.spec.id)) existing.splineIds.push(b.spec.id);
+          if (a.spec.roadClass === 'urban' || b.spec.roadClass === 'urban') {
+            existing.isUrban = true;
+          }
+        } else {
+          points.push({
+            x: ix,
+            y: iy,
+            splineIds: [a.spec.id, b.spec.id],
+            isUrban: a.spec.roadClass === 'urban' || b.spec.roadClass === 'urban',
+          });
+        }
+      }
+    }
+  }
+
+  cachedRoadIntersections = points;
+  return cachedRoadIntersections;
+}
+
+export function isNearRoadIntersection(x: number, y: number, minDistTiles = 8): boolean {
+  const minSq = minDistTiles * minDistTiles;
+  const pts = getRoadIntersectionPoints();
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i]!;
+    const dx = x - p.x;
+    const dy = y - p.y;
+    if (dx * dx + dy * dy < minSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getHighwayTileMask(): Uint8Array {
+  if (cachedHighwayMask) {
+    return cachedHighwayMask;
+  }
+  const mask = new Uint8Array(WORLD_SIZE_TILES * WORLD_SIZE_TILES);
+  for (const spec of FIXED_ROAD_SPLINES) {
+    if (spec.roadClass !== 'highway') continue;
+    const pts = sampleRoadSpline(spec.points, 64);
+    const radius = spec.halfWidth + 0.75;
+    const rCeil = Math.ceil(radius);
+    const rSq = radius * radius;
+    for (const p of pts) {
+      const cx = p.x + 0.5;
+      const cy = p.y + 0.5;
+      const minX = Math.max(0, Math.floor(cx - rCeil));
+      const maxX = Math.min(WORLD_SIZE_TILES - 1, Math.ceil(cx + rCeil));
+      const minY = Math.max(0, Math.floor(cy - rCeil));
+      const maxY = Math.min(WORLD_SIZE_TILES - 1, Math.ceil(cy + rCeil));
+      for (let ty = minY; ty <= maxY; ty += 1) {
+        for (let tx = minX; tx <= maxX; tx += 1) {
+          const dx = tx - cx;
+          const dy = ty - cy;
+          if (dx * dx + dy * dy <= rSq) {
+            mask[ty * WORLD_SIZE_TILES + tx] = 1;
+          }
+        }
+      }
+    }
+  }
+  cachedHighwayMask = mask;
+  return cachedHighwayMask;
+}
+
 const FOREST_PATCHES: ReadonlyArray<{ cx: number; cy: number; rx: number; ry: number }> = [
   // Floresta do Norte (between Vila Aurora and Rio Aurora)
   { cx: 104, cy: 16, rx: 24, ry: 15 },
@@ -1195,6 +1345,8 @@ export function getFixedWorld(): FixedWorldData {
     pois,
     rooms,
     cities: FIXED_CITIES,
+    roadIntersections: getRoadIntersectionPoints(),
+    highwayMask: getHighwayTileMask(),
   });
   const blockingPropTiles = new Set<string>(
     streetProps.filter((p) => p.blocksMovement).map((p) => tileKey(p.tx, p.ty)),

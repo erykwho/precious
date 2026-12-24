@@ -442,6 +442,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
 
     // Place a dynamic NPC traffic vehicle overlapping directly in front of player car
     const other = {
+      id: 'npc-test-1',
       x: 18.6,
       y: 13.0,
       heading: 0,
@@ -456,8 +457,11 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     expect(Number.isFinite(car.y)).toBe(true);
     expect(Number.isFinite(car.speed)).toBe(true);
 
-    // Front circle of player car and rear circle of other car must no longer overlap
-    const distCenters = Math.hypot(car.x - other.x, car.y - other.y);
+    // Apply body-B pushout returned by 2-body impulse solver and verify zero overlap
+    const imp = res.trafficImpulses?.[0];
+    const otherAfterX = other.x + (imp?.pushX ?? 0);
+    const otherAfterY = other.y + (imp?.pushY ?? 0);
+    const distCenters = Math.hypot(car.x - otherAfterX, car.y - otherAfterY);
     expect(distCenters).toBeGreaterThanOrEqual(VEHICLE_COLLIDER_RADIUS * 2 - 0.05);
 
     // Also verify integration through stepVehiclePhysics
@@ -780,5 +784,78 @@ describe('M1 Polish Verifications (carNav snap radius & forest Chebyshev spacing
         }
       }
     }
+  });
+});
+
+describe('Epoch 6 Traffic AI: Curbside Bypass, Junction Occupancy & Zero Ghosting (INV-BIZ-14)', () => {
+  it('smoothly bypasses the stationary player car parked at (6, 12) instead of deadlocking nose-to-nose', () => {
+    const world = new WorldMap('bypass-seed');
+    const tm = new TrafficManager('bypass-tm');
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 500 };
+
+    // Spawn a westbound car on highway_north_aurora_porto (spline 0) east of (6, 12)
+    const id = tm.spawnVehicleOnSpline(0, -1, 14, [], 12, clearWeather, undefined, 4.0)!;
+    expect(id).toBeTruthy();
+
+    for (let i = 0; i < 120; i += 1) {
+      tm.step(world, 0.1, {
+        elapsedMinutes: 10,
+        hour: 12,
+        weather: clearWeather,
+        playerX: 6,
+        playerY: 9,
+        playerInCar: false,
+        carX: 6,
+        carY: 12,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [],
+        residents: [],
+      });
+    }
+
+    const car = tm.getSnapshots().find((v) => v.id === id);
+    // Vehicle must have driven cleanly past x = 6 (or exited west end) without deadlocking ahead of x = 6!
+    expect(!car || car.x < 4.5).toBe(true);
+  });
+
+  it('keeps opposing traffic cars physically separated and aborts junction merges into occupied lanes', () => {
+    const world = new WorldMap('sep-seed');
+    const tm = new TrafficManager('sep-tm');
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 500 };
+
+    // Spawn two cars heading toward each other closely on spline 0
+    const a = tm.spawnVehicleOnSpline(0, 1, 20, [], 12, clearWeather, undefined, 4.0)!;
+    const b = tm.spawnVehicleOnSpline(0, -1, 23, [], 12, clearWeather, undefined, 4.0)!;
+    expect(a).toBeTruthy();
+    expect(b).toBeTruthy();
+
+    // Force same-lane nose-to-nose overlap and verify physical separation pass pushes them apart
+    const internal = (tm as unknown as { vehicles: Array<{ id: string; x: number; y: number }> }).vehicles;
+    const va = internal.find((v) => v.id === a)!;
+    const vb = internal.find((v) => v.id === b)!;
+    va.x = 22.0;
+    va.y = 13.0;
+    vb.x = 22.4;
+    vb.y = 13.0;
+
+    tm.step(world, 0.05, {
+      elapsedMinutes: 10,
+      hour: 12,
+      weather: clearWeather,
+      playerX: 10,
+      playerY: 10,
+      playerInCar: false,
+      carX: 250,
+      carY: 250,
+      carHeading: 0,
+      carSpeed: 0,
+      pedestrians: [],
+      residents: [],
+    });
+
+    const postA = tm.getSnapshots().find((v) => v.id === a)!;
+    const postB = tm.getSnapshots().find((v) => v.id === b)!;
+    expect(Math.hypot(postA.x - postB.x, postA.y - postB.y)).toBeGreaterThan(0.7);
   });
 });

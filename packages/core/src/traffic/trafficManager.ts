@@ -1,14 +1,26 @@
 import type {
+  CarState,
   TrafficDriverAppearance,
   TrafficVehicleSnapshot,
 } from '../entities/types.js';
 import type { ResidentRecord } from '../npcs/population.js';
-import type { DynamicVehicleCollider } from '../physics/collision.js';
-import { getVehicleMass } from '../physics/colliders.js';
+import {
+  applyDirectionalZoneDamage,
+  clampCarHealth,
+  computeZoneWeightedHealth,
+  createDefaultCarDamageZones,
+  type CarDamageZones,
+} from '../physics/carCondition.js';
+import {
+  type DynamicVehicleCollider,
+  resolveVehicleWorldCollision,
+} from '../physics/collision.js';
+import { getVehicleDimensions, getVehicleMass } from '../physics/colliders.js';
 import {
   VEHICLE_MAX_STEER_RAD,
   VEHICLE_WHEELBASE,
   VEHICLE_WHEEL_RADIUS,
+  createDefaultCarState,
   wrapVehicleAngle,
 } from '../physics/vehiclePhysics.js';
 import { hashCoords, hashSeed } from '../rng/prng.js';
@@ -31,7 +43,7 @@ import {
 } from '../world/types.js';
 
 export const MAX_ACTIVE_TRAFFIC_CARS = 12;
-export const TRAFFIC_LANE_OFFSET = 0.95;
+export const TRAFFIC_LANE_OFFSET = 1.0;
 export const TRAFFIC_SPAWN_MIN_DIST = 24;
 export const TRAFFIC_SPAWN_MAX_DIST = 52;
 export const TRAFFIC_INITIAL_MIN_DIST = 12;
@@ -47,8 +59,10 @@ const TRAFFIC_MAX_ACCEL = 4.2;
 const TRAFFIC_COMFORT_DECEL = 7.5;
 const TRAFFIC_EMERGENCY_DECEL = 16.0;
 const TRAFFIC_DEADLOCK_SECONDS = 12.0;
-const TRAFFIC_DEADLOCK_BYPASS_SECONDS = 2.0;
 const TRAFFIC_TURN_BLEND_SECONDS = 0.25;
+const TRAFFIC_RECOVERY_BLEND_SECONDS = 0.8;
+const TRAFFIC_JUNCTION_OCCUPANCY_RADIUS = 3.5;
+const TRAFFIC_SIGNAL_LOOKAHEAD_S = 8.0;
 
 const TRAFFIC_VEHICLE_KINDS: ReadonlyArray<ParkedVehicleKind> = [
   'sedan',
@@ -154,14 +168,21 @@ interface InternalTrafficVehicle {
   brakeLightsOn: boolean;
   headlightsOn: boolean;
   stoppedTimer: number;
-  deadlockBypassTimer: number;
   junctionCooldown: number;
   turnBlendTimer: number;
+  turnBlendDuration: number;
   blendOffsetX: number;
   blendOffsetY: number;
+  bypassOffset: number;
   accidentTimer?: number;
   knockVx?: number;
   knockVy?: number;
+  health: number;
+  damageZones: CarDamageZones;
+  isCrashed: boolean;
+  hazardLightsOn: boolean;
+  turnSignal: 'none' | 'left' | 'right';
+  skidIntensity: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -413,12 +434,118 @@ export class TrafficManager {
     speed: number;
   }> = [];
   private readonly dynamicCollidersScratch: DynamicVehicleCollider[] = [];
+  private readonly proxyCarScratch: CarState = createDefaultCarState(0, 0, 0, true, 'road');
   private trafficLights: ReadonlyArray<StreetProp> | null = null;
   private spawnCounter = 0;
   private spawnCooldownSec = 0;
 
   constructor(seed: string) {
     this.seedHash = hashSeed(seed);
+  }
+
+  private isLanePointOccupied(
+    targetX: number,
+    targetY: number,
+    excludeIndex: number,
+    minDist = TRAFFIC_JUNCTION_OCCUPANCY_RADIUS,
+  ): boolean {
+    const minDistSq = minDist * minDist;
+    for (let k = 0; k < this.vehicles.length; k += 1) {
+      if (k === excludeIndex) continue;
+      const other = this.vehicles[k]!;
+      const dx = other.x - targetX;
+      const dy = other.y - targetY;
+      if (dx * dx + dy * dy < minDistSq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private shouldCommitJunctionTurn(
+    numericId: number,
+    link: SplineJunctionLink,
+    nearEnd: boolean,
+  ): boolean {
+    if (nearEnd) return true;
+    const turnRoll =
+      hashCoords(
+        this.seedHash ^ 0x3b91,
+        numericId * 31 + Math.round(link.fromS),
+        link.toSplineIndex * 17 + (link.toDir > 0 ? 1 : 2),
+      ) % 100;
+    return turnRoll < 42;
+  }
+
+  private separateTrafficVehicles(): void {
+    const count = this.vehicles.length;
+    for (let aIdx = 0; aIdx < count; aIdx += 1) {
+      const a = this.vehicles[aIdx]!;
+      const dimsA = getVehicleDimensions(a.kind);
+      const mA = getVehicleMass(a.kind);
+      const aCos = Math.cos(a.heading);
+      const aSin = Math.sin(a.heading);
+
+      for (let bIdx = aIdx + 1; bIdx < count; bIdx += 1) {
+        const b = this.vehicles[bIdx]!;
+        const dimsB = getVehicleDimensions(b.kind);
+        const maxRange = dimsA.axleOffset + dimsA.radius + dimsB.axleOffset + dimsB.radius + 0.1;
+        if (Math.abs(a.x - b.x) > maxRange || Math.abs(a.y - b.y) > maxRange) {
+          continue;
+        }
+        const mB = getVehicleMass(b.kind);
+        const shareA = mB / (mA + mB);
+        const shareB = mA / (mA + mB);
+        const minDist = dimsA.radius + dimsB.radius;
+        const minDistSq = minDist * minDist;
+        const bCos = Math.cos(b.heading);
+        const bSin = Math.sin(b.heading);
+
+        const aCircles = [
+          { cx: a.x + aCos * dimsA.axleOffset, cy: a.y + aSin * dimsA.axleOffset },
+          { cx: a.x - aCos * dimsA.axleOffset, cy: a.y - aSin * dimsA.axleOffset },
+        ];
+        const bCircles = [
+          { cx: b.x + bCos * dimsB.axleOffset, cy: b.y + bSin * dimsB.axleOffset },
+          { cx: b.x - bCos * dimsB.axleOffset, cy: b.y - bSin * dimsB.axleOffset },
+        ];
+
+        for (const ac of aCircles) {
+          for (const bc of bCircles) {
+            const dx = ac.cx - bc.cx;
+            const dy = ac.cy - bc.cy;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < minDistSq) {
+              let nx = 1;
+              let ny = 0;
+              let pen = minDist;
+              if (dSq > 1e-8) {
+                const dist = Math.sqrt(dSq);
+                nx = dx / dist;
+                ny = dy / dist;
+                pen = minDist - dist;
+              } else {
+                const cDx = a.x - b.x;
+                const cDy = a.y - b.y;
+                const cLen = Math.hypot(cDx, cDy);
+                if (cLen > 1e-6) {
+                  nx = cDx / cLen;
+                  ny = cDy / cLen;
+                }
+              }
+              a.x = clamp(a.x + nx * pen * shareA, 1, WORLD_SIZE_TILES - 2);
+              a.y = clamp(a.y + ny * pen * shareA, 1, WORLD_SIZE_TILES - 2);
+              b.x = clamp(b.x - nx * pen * shareB, 1, WORLD_SIZE_TILES - 2);
+              b.y = clamp(b.y - ny * pen * shareB, 1, WORLD_SIZE_TILES - 2);
+              a.speed *= 0.6;
+              b.speed *= 0.6;
+              a.brakeLightsOn = true;
+              b.brakeLightsOn = true;
+            }
+          }
+        }
+      }
+    }
   }
 
   private ensureTrafficLights(world: WorldMap): ReadonlyArray<StreetProp> {
@@ -522,24 +649,107 @@ export class TrafficManager {
       if (v.junctionCooldown > 0) {
         v.junctionCooldown = Math.max(0, v.junctionCooldown - dt);
       }
-      if (v.deadlockBypassTimer > 0) {
-        v.deadlockBypassTimer = Math.max(0, v.deadlockBypassTimer - dt);
+
+      // Disabled wrecks stay put with hazard lights flashing until despawned > 60 tiles
+      if (v.isCrashed && (v.accidentTimer ?? 0) <= 0) {
+        v.speed = 0;
+        v.vx = 0;
+        v.vy = 0;
+        v.angularVelocity = 0;
+        v.skidIntensity = 0;
+        v.hazardLightsOn = true;
+        v.brakeLightsOn = false;
+        v.turnSignal = 'none';
+        continue;
       }
+
       if ((v.accidentTimer ?? 0) > 0) {
-        v.accidentTimer = Math.max(0, (v.accidentTimer ?? 0) - dt);
+        const prevAccTimer = v.accidentTimer!;
+        v.accidentTimer = Math.max(0, prevAccTimer - dt);
+        const prevX = v.x;
+        const prevY = v.y;
         const kvx = v.knockVx ?? 0;
         const kvy = v.knockVy ?? 0;
-        v.x = clamp(v.x + kvx * dt, 1, WORLD_SIZE_TILES - 2);
-        v.y = clamp(v.y + kvy * dt, 1, WORLD_SIZE_TILES - 2);
+
+        const proxy = this.proxyCarScratch;
+        proxy.x = clamp(v.x + kvx * dt, 1, WORLD_SIZE_TILES - 2);
+        proxy.y = clamp(v.y + kvy * dt, 1, WORLD_SIZE_TILES - 2);
+        proxy.heading = wrapVehicleAngle(v.heading + v.angularVelocity * dt);
+        proxy.vx = kvx;
+        proxy.vy = kvy;
+        proxy.speed = kvx * Math.cos(proxy.heading) + kvy * Math.sin(proxy.heading);
+        proxy.lateralVelocity = -kvx * Math.sin(proxy.heading) + kvy * Math.cos(proxy.heading);
+        proxy.angularVelocity = v.angularVelocity;
+        proxy.yawSpinVelocity = v.angularVelocity;
+        proxy.controlMode = 'manual';
+
+        resolveVehicleWorldCollision(proxy, prevX, prevY, world, dt, undefined, v.kind);
+
         const damp = Math.exp(-3.4 * dt);
-        v.knockVx = kvx * damp;
-        v.knockVy = kvy * damp;
-        v.heading = wrapVehicleAngle(v.heading + v.angularVelocity * dt);
-        v.angularVelocity *= Math.exp(-4.0 * dt);
+        v.x = proxy.x;
+        v.y = proxy.y;
+        v.knockVx = proxy.vx * damp;
+        v.knockVy = proxy.vy * damp;
+        v.heading = proxy.heading;
+        v.angularVelocity = proxy.angularVelocity * Math.exp(-3.2 * dt);
         v.vx = v.knockVx;
         v.vy = v.knockVy;
         v.speed = 0;
         v.brakeLightsOn = true;
+        v.hazardLightsOn = true;
+        v.turnSignal = 'none';
+        const slideSpeed = Math.hypot(proxy.lateralVelocity, proxy.speed * 0.35);
+        v.skidIntensity = clamp((slideSpeed - 0.8) / 3.0, 0, 1);
+
+        // Smooth recovery when accident timer finishes (NO instant spline teleport!)
+        if (v.accidentTimer <= 0) {
+          v.knockVx = undefined;
+          v.knockVy = undefined;
+          v.angularVelocity = 0;
+          v.skidIntensity = 0;
+          if (v.isCrashed || v.health <= 25) {
+            v.isCrashed = true;
+            v.hazardLightsOn = true;
+          } else {
+            // Find nearest point on current spline; stay disabled if knocked far off-road (> 4 tiles)
+            let bestSample = spline.samples[0]!;
+            let bestDistSq = Infinity;
+            for (const spSample of spline.samples) {
+              const ddx = spSample.x - v.x;
+              const ddy = spSample.y - v.y;
+              const dSq = ddx * ddx + ddy * ddy;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestSample = spSample;
+              }
+            }
+            if (bestDistSq > 16.0) {
+              v.isCrashed = true;
+              v.hazardLightsOn = true;
+            } else {
+              const rFx = bestSample.tx * v.direction;
+              const rFy = bestSample.ty * v.direction;
+              const rRx = -rFy;
+              const rRy = rFx;
+              const recTargetX = clamp(
+                bestSample.x + rRx * TRAFFIC_LANE_OFFSET,
+                1.0,
+                WORLD_SIZE_TILES - 2.0,
+              );
+              const recTargetY = clamp(
+                bestSample.y + rRy * TRAFFIC_LANE_OFFSET,
+                1.0,
+                WORLD_SIZE_TILES - 2.0,
+              );
+              v.s = bestSample.s;
+              v.blendOffsetX = v.x - recTargetX;
+              v.blendOffsetY = v.y - recTargetY;
+              v.turnBlendDuration = TRAFFIC_RECOVERY_BLEND_SECONDS;
+              v.turnBlendTimer = TRAFFIC_RECOVERY_BLEND_SECONDS;
+              v.hazardLightsOn = v.health < 70;
+            }
+          }
+        }
         continue;
       }
 
@@ -564,8 +774,9 @@ export class TrafficManager {
       let mustStopDist = Infinity;
       let emergencyBrake = false;
       let yieldToAheadSpeed = targetSpeed;
+      let desiredBypassOffset = 0;
 
-      // 3a. Other traffic cars ahead (with deterministic deadlock right-of-way for opposing/crossing cars)
+      // 3a. Other traffic cars ahead (NO opposing ghost bypass!)
       const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR;
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === i) {
@@ -579,25 +790,8 @@ export class TrafficManager {
           continue;
         }
         const lateral = Math.abs(dx * rx + dy * ry);
-        if (lateral > 1.15) {
+        if (lateral > 1.2) {
           continue;
-        }
-        const otherFx = Math.cos(other.heading);
-        const otherFy = Math.sin(other.heading);
-        const headingDot = fx * otherFx + fy * otherFy;
-        // Restrict deadlock right-of-way to opposing/crossing headings (never same-lane queues)
-        if (headingDot < 0.5) {
-          if (v.deadlockBypassTimer > 0) {
-            continue;
-          }
-          if (
-            v.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
-            other.stoppedTimer > TRAFFIC_DEADLOCK_SECONDS &&
-            v.numericId < other.numericId
-          ) {
-            v.deadlockBypassTimer = TRAFFIC_DEADLOCK_BYPASS_SECONDS;
-            continue;
-          }
         }
         const gap = forward - TRAFFIC_MIN_GAP_CAR;
         if (gap <= 0) {
@@ -611,28 +805,65 @@ export class TrafficManager {
         }
       }
 
-      // 3b. Player car (brake smoothly to >= 2.6 tiles)
+      // 3b. Player car (smooth curbside bypass if player car is parked/stationary blocking our lane!)
       {
         const dx = ctx.carX - v.x;
         const dy = ctx.carY - v.y;
         const forward = dx * fx + dy * fy;
-        if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR) {
-          const lateral = Math.abs(dx * rx + dy * ry);
-          if (lateral <= 1.25) {
+        const lateralSigned = dx * rx + dy * ry;
+        const absLateral = Math.abs(lateralSigned);
+        const playerParked = Math.abs(ctx.carSpeed) < 0.25;
+
+        if (playerParked && forward > -1.8 && forward <= scanDist + 6.5 && absLateral <= 1.35) {
+          // Candidate left-side bypass offset moving inward past the curb-parked sedan
+          const targetBypass = -1.65;
+          // Check if opposite lane is clear of other traffic before moving around
+          let bypassBlocked = false;
+          for (let j = 0; j < this.vehicles.length; j += 1) {
+            if (j === i) continue;
+            const other = this.vehicles[j]!;
+            const odx = other.x - v.x;
+            const ody = other.y - v.y;
+            const oFwd = odx * fx + ody * fy;
+            const oLat = odx * rx + ody * ry;
+            if (oFwd > -4.5 && oFwd < forward + 9.0 && Math.abs(oLat - targetBypass) < 1.5) {
+              bypassBlocked = true;
+              break;
+            }
+          }
+          // Check drivable road tile at lateral bypass spot beside the parked car
+          const bypassWorldX = ctx.carX + rx * targetBypass;
+          const bypassWorldY = ctx.carY + ry * targetBypass;
+          const bypassTileOk = isDrivableRoadTile(
+            world.getTile(Math.round(bypassWorldX), Math.round(bypassWorldY)),
+          );
+          if (!bypassBlocked && bypassTileOk) {
+            desiredBypassOffset = targetBypass;
+            targetSpeed = Math.min(targetSpeed, 3.8);
+          } else if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR) {
             const gap = forward - TRAFFIC_MIN_GAP_PLAYER_CAR;
             if (gap <= 0) {
               mustStopDist = 0;
               emergencyBrake = true;
             } else {
               if (gap < mustStopDist) mustStopDist = gap;
-              const playerCarFwdSpeed = Math.max(
-                0,
-                Math.cos(ctx.carHeading) * ctx.carSpeed * fx +
-                  Math.sin(ctx.carHeading) * ctx.carSpeed * fy,
-              );
-              if (playerCarFwdSpeed < yieldToAheadSpeed) {
-                yieldToAheadSpeed = playerCarFwdSpeed;
-              }
+              yieldToAheadSpeed = 0;
+            }
+          }
+        } else if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR && absLateral <= 1.25) {
+          const gap = forward - TRAFFIC_MIN_GAP_PLAYER_CAR;
+          if (gap <= 0) {
+            mustStopDist = 0;
+            emergencyBrake = true;
+          } else {
+            if (gap < mustStopDist) mustStopDist = gap;
+            const playerCarFwdSpeed = Math.max(
+              0,
+              Math.cos(ctx.carHeading) * ctx.carSpeed * fx +
+                Math.sin(ctx.carHeading) * ctx.carSpeed * fy,
+            );
+            if (playerCarFwdSpeed < yieldToAheadSpeed) {
+              yieldToAheadSpeed = playerCarFwdSpeed;
             }
           }
         }
@@ -754,7 +985,42 @@ export class TrafficManager {
       const prevS = v.s;
       v.s += v.direction * v.speed * dt;
 
-      // Check spline junction transitions
+      // Smoothly update lateral bypass offset around parked player car
+      const bypassAlpha = 1 - Math.exp(-3.6 * dt);
+      v.bypassOffset += (desiredBypassOffset - v.bypassOffset) * bypassAlpha;
+      if (Math.abs(v.bypassOffset) < 0.01 && desiredBypassOffset === 0) {
+        v.bypassOffset = 0;
+      }
+
+      // Check upcoming junction turn signal (8 tiles ahead)
+      let upcomingSignal: 'none' | 'left' | 'right' = 'none';
+      if (v.junctionCooldown <= 0 && spline.junctions.length > 0) {
+        for (let jIdx = 0; jIdx < spline.junctions.length; jIdx += 1) {
+          const link = spline.junctions[jIdx]!;
+          const aheadDist = (link.fromS - v.s) * v.direction;
+          if (aheadDist > 0 && aheadDist <= TRAFFIC_SIGNAL_LOOKAHEAD_S) {
+            const targetSpline = network[link.toSplineIndex];
+            if (!targetSpline) continue;
+            evaluateRoadSplineInto(targetSpline, link.toS, this.linkSampleScratch);
+            const toFx = this.linkSampleScratch.tx * link.toDir;
+            const toFy = this.linkSampleScratch.ty * link.toDir;
+            const alignDot = fx * toFx + fy * toFy;
+            if (alignDot < -0.25) continue;
+            const nearEnd =
+              (v.direction === 1 && spline.totalLength - link.fromS < 5.0) ||
+              (v.direction === -1 && link.fromS < 5.0);
+            if (this.shouldCommitJunctionTurn(v.numericId, link, nearEnd)) {
+              const cross = fx * toFy - fy * toFx;
+              if (cross > 0.25) upcomingSignal = 'right';
+              else if (cross < -0.25) upcomingSignal = 'left';
+              break;
+            }
+          }
+        }
+      }
+      v.turnSignal = upcomingSignal;
+
+      // Check spline junction transitions with target-lane occupancy check
       let transitioned = false;
       if (v.junctionCooldown <= 0 && spline.junctions.length > 0) {
         for (let jIdx = 0; jIdx < spline.junctions.length; jIdx += 1) {
@@ -780,12 +1046,7 @@ export class TrafficManager {
           const nearEnd =
             (v.direction === 1 && spline.totalLength - v.s < 5.0) ||
             (v.direction === -1 && v.s < 5.0);
-          const turnRoll = hashCoords(
-            this.seedHash ^ 0x3b91,
-            v.numericId * 31 + Math.round(link.fromS),
-            link.toSplineIndex * 17 + (link.toDir > 0 ? 1 : 2),
-          ) % 100;
-          if (nearEnd || turnRoll < 42) {
+          if (this.shouldCommitJunctionTurn(v.numericId, link, nearEnd)) {
             const toRx = -toFy;
             const toRy = toFx;
             const newTargetX = clamp(
@@ -798,26 +1059,33 @@ export class TrafficManager {
               1.0,
               WORLD_SIZE_TILES - 2.0,
             );
+            // Abort turn cleanly if destination lane is occupied
+            if (this.isLanePointOccupied(newTargetX, newTargetY, i)) {
+              continue;
+            }
             v.splineIndex = link.toSplineIndex;
             v.direction = link.toDir;
             v.s = link.toS;
             v.junctionCooldown = 2.5;
             v.blendOffsetX = v.x - newTargetX;
             v.blendOffsetY = v.y - newTargetY;
+            v.turnBlendDuration = TRAFFIC_TURN_BLEND_SECONDS;
             v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
+            v.bypassOffset = 0;
             transitioned = true;
             break;
           }
         }
       }
 
-      // Handle spline endpoints cleanly with alignment and proximity filtering (reject U-turns and far snaps)
+      // Handle spline endpoints cleanly with alignment, proximity, and occupancy filtering
       const activeSpline = network[v.splineIndex]!;
       if (!transitioned && (v.s <= 0.5 || v.s >= activeSpline.totalLength - 0.5)) {
         let bestEndLink: SplineJunctionLink | null = null;
         let bestAlignDot = -Infinity;
         let bestEndTargetX = v.x;
         let bestEndTargetY = v.y;
+        let sawOccupiedLink = false;
         for (let jIdx = 0; jIdx < activeSpline.junctions.length; jIdx += 1) {
           const l = activeSpline.junctions[jIdx]!;
           if (Math.abs(l.fromS - v.s) > 2.5) {
@@ -851,6 +1119,10 @@ export class TrafficManager {
           if (targetDistSq > 3.5 * 3.5) {
             continue;
           }
+          if (this.isLanePointOccupied(endTargetX, endTargetY, i)) {
+            sawOccupiedLink = true;
+            continue;
+          }
           if (alignDot > bestAlignDot) {
             bestAlignDot = alignDot;
             bestEndLink = l;
@@ -865,8 +1137,15 @@ export class TrafficManager {
           v.junctionCooldown = 2.5;
           v.blendOffsetX = v.x - bestEndTargetX;
           v.blendOffsetY = v.y - bestEndTargetY;
+          v.turnBlendDuration = TRAFFIC_TURN_BLEND_SECONDS;
           v.turnBlendTimer = TRAFFIC_TURN_BLEND_SECONDS;
+          v.bypassOffset = 0;
           transitioned = true;
+        } else if (sawOccupiedLink) {
+          // Wait cleanly at the end of the lane until destination lane clears
+          v.s = clamp(v.s, 0.5, activeSpline.totalLength - 0.5);
+          v.speed = 0;
+          v.brakeLightsOn = true;
         } else {
           // Despawn cleanly at world-edge dead end
           this.toRemoveIndices.push(i);
@@ -882,21 +1161,15 @@ export class TrafficManager {
       const nextRx = -nextFy;
       const nextRy = nextFx;
 
-      const targetX = clamp(
-        sample.x + nextRx * TRAFFIC_LANE_OFFSET,
-        1.0,
-        WORLD_SIZE_TILES - 2.0,
-      );
-      const targetY = clamp(
-        sample.y + nextRy * TRAFFIC_LANE_OFFSET,
-        1.0,
-        WORLD_SIZE_TILES - 2.0,
-      );
+      const laneOffset = TRAFFIC_LANE_OFFSET + v.bypassOffset;
+      const targetX = clamp(sample.x + nextRx * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
+      const targetY = clamp(sample.y + nextRy * laneOffset, 1.0, WORLD_SIZE_TILES - 2.0);
 
-      // Monotonically decay junction offset superimposed on exact spline lane position (zero steady-state trailing lag)
+      // Monotonically decay junction/recovery offset superimposed on exact spline lane position
       if (v.turnBlendTimer > 0 || v.blendOffsetX !== 0 || v.blendOffsetY !== 0) {
         const offLen = Math.hypot(v.blendOffsetX, v.blendOffsetY);
-        if (dt >= TRAFFIC_TURN_BLEND_SECONDS || offLen <= 1e-4) {
+        const activeDuration = v.turnBlendDuration || TRAFFIC_TURN_BLEND_SECONDS;
+        if (dt >= activeDuration || offLen <= 1e-4) {
           v.blendOffsetX = 0;
           v.blendOffsetY = 0;
           v.turnBlendTimer = 0;
@@ -953,11 +1226,16 @@ export class TrafficManager {
 
       v.brakeLightsOn = longAccel < -1.2 || v.speed < 0.2;
       v.headlightsOn = headlightsOn;
+      v.skidIntensity =
+        longAccel < -10.5 && v.speed > 1.5 ? clamp((-longAccel - 10.5) / 6.0, 0, 1) : 0;
     }
 
     for (let r = this.toRemoveIndices.length - 1; r >= 0; r -= 1) {
       this.vehicles.splice(this.toRemoveIndices[r]!, 1);
     }
+
+    // Physical dual-circle separation pass guarantees zero overlapping/ghosting traffic cars
+    this.separateTrafficVehicles();
   }
 
   private trySpawnVehicle(
@@ -1032,11 +1310,15 @@ export class TrafficManager {
           if (fixed.parkedVehicleTiles.has(`${tx},${ty}`) || fixed.blockingPropTiles.has(`${tx},${ty}`)) {
             continue;
           }
-          // Check clearance from player, player car, and existing traffic cars
+          // Check clearance from player, player car (wider along same lane!), and existing traffic cars
           if ((lx - playerX) * (lx - playerX) + (ly - playerY) * (ly - playerY) < minClearanceSq) {
             continue;
           }
-          if ((lx - carX) * (lx - carX) + (ly - carY) * (ly - carY) < minClearanceSq) {
+          const cdx = lx - carX;
+          const cdy = ly - carY;
+          const cDistSq = cdx * cdx + cdy * cdy;
+          const cLat = Math.abs(cdx * rx + cdy * ry);
+          if (cDistSq < 6.5 * 6.5 || (cLat < 1.8 && cDistSq < 10.0 * 10.0)) {
             continue;
           }
           let tooClose = false;
@@ -1192,11 +1474,18 @@ export class TrafficManager {
       brakeLightsOn: false,
       headlightsOn,
       stoppedTimer: 0,
-      deadlockBypassTimer: 0,
       junctionCooldown: 0,
       turnBlendTimer: 0,
+      turnBlendDuration: TRAFFIC_TURN_BLEND_SECONDS,
       blendOffsetX: 0,
       blendOffsetY: 0,
+      bypassOffset: 0,
+      health: 100,
+      damageZones: createDefaultCarDamageZones(100),
+      isCrashed: false,
+      hazardLightsOn: false,
+      turnSignal: 'none',
+      skidIntensity: 0,
     });
 
     return id;
@@ -1220,6 +1509,12 @@ export class TrafficManager {
       roll: v.roll,
       headlightsOn: v.headlightsOn,
       brakeLightsOn: v.brakeLightsOn,
+      health: Math.round(v.health),
+      damageZones: { ...v.damageZones },
+      isCrashed: v.isCrashed,
+      hazardLightsOn: v.hazardLightsOn,
+      turnSignal: v.turnSignal,
+      skidIntensity: v.skidIntensity,
     }));
   }
 
@@ -1263,6 +1558,7 @@ export class TrafficManager {
       if (slot) {
         slot.id = v.id;
         slot.mass = mass;
+        slot.kind = v.kind;
         slot.x = v.x;
         slot.y = v.y;
         slot.heading = v.heading;
@@ -1272,6 +1568,7 @@ export class TrafficManager {
         this.dynamicCollidersScratch.push({
           id: v.id,
           mass,
+          kind: v.kind,
           x: v.x,
           y: v.y,
           heading: v.heading,
@@ -1285,22 +1582,56 @@ export class TrafficManager {
   }
 
   /**
-   * Applies real rigid-body momentum transfer and brief hazard stop to a struck traffic vehicle.
+   * Applies real rigid-body momentum transfer, positional pushout, directional damage,
+   * hazard lights, and wreck state to a struck traffic vehicle.
    */
   public applyCollisionImpulse(
     vehicleId: string,
     dvx: number,
     dvy: number,
     dOmega: number,
+    options?: {
+      pushX?: number;
+      pushY?: number;
+      damage?: number;
+      zone?: 'front' | 'rear' | 'left' | 'right';
+    },
   ): boolean {
     const v = this.vehicles.find((item) => item.id === vehicleId);
     if (!v) return false;
-    v.knockVx = clamp((v.knockVx ?? v.vx) + dvx, -9, 9);
-    v.knockVy = clamp((v.knockVy ?? v.vy) + dvy, -9, 9);
-    v.angularVelocity = clamp(v.angularVelocity + dOmega, -3.5, 3.5);
-    v.accidentTimer = Math.max(v.accidentTimer ?? 0, 4.5);
-    v.brakeLightsOn = true;
-    v.speed = 0;
+
+    if (options?.pushX) {
+      v.x = clamp(v.x + options.pushX, 1, WORLD_SIZE_TILES - 2);
+    }
+    if (options?.pushY) {
+      v.y = clamp(v.y + options.pushY, 1, WORLD_SIZE_TILES - 2);
+    }
+
+    const freshCrash = (v.accidentTimer ?? 0) <= 0;
+    const baseVx = freshCrash ? v.vx : (v.knockVx ?? v.vx);
+    const baseVy = freshCrash ? v.vy : (v.knockVy ?? v.vy);
+    const hasVelocityDelta = Math.abs(dvx) > 1e-4 || Math.abs(dvy) > 1e-4 || Math.abs(dOmega) > 1e-4;
+    if (hasVelocityDelta) {
+      v.knockVx = clamp(baseVx + dvx, -10, 10);
+      v.knockVy = clamp(baseVy + dvy, -10, 10);
+      v.angularVelocity = clamp(v.angularVelocity + dOmega, -4.0, 4.0);
+      v.accidentTimer = Math.max(v.accidentTimer ?? 0, 4.5);
+      v.brakeLightsOn = true;
+      v.hazardLightsOn = true;
+      v.speed = 0;
+    }
+
+    const dmg = options?.damage ?? 0;
+    if (dmg > 0) {
+      applyDirectionalZoneDamage(v.damageZones, options?.zone ?? 'front', dmg);
+      v.health = clampCarHealth(computeZoneWeightedHealth(v.damageZones));
+      if (v.health < 70) {
+        v.hazardLightsOn = true;
+      }
+      if (v.health <= 25) {
+        v.isCrashed = true;
+      }
+    }
     return true;
   }
 

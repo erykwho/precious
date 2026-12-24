@@ -13,6 +13,7 @@ const CAUSE_LABEL: Record<DeathCause, string> = {
   old_age: 'Velhice',
   health_failure: 'Saúde',
   npc_attack: 'Ataque de NPC',
+  car_crash: 'Acidente de carro',
 };
 
 export function MemorialModal({ entries, onClose }: MemorialModalProps) {

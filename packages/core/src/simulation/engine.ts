@@ -131,11 +131,13 @@ import {
   MAX_CAR_HEALTH,
   applyDirectionalZoneDamage,
   clampCarHealth,
+  cloneCarDamageZones,
   computeCarRepairCost,
   computeCollisionDamage,
   computeDrivingWear,
   computeZoneWeightedHealth,
   createDefaultCarDamageZones,
+  distributeWearAcrossZones,
   getCarConditionModifiers,
   getCarQualityLabel,
   getCarQualityTier,
@@ -413,6 +415,7 @@ export class GameEngine {
   private lastSpeedingFineMinute: number;
   private unbuckledWarnCooldown: number;
   private simElapsedSec: number;
+  private lastHealthLossSource: 'car_crash' | 'other';
   private devInfiniteFuel: boolean;
   private searchedContainers: Set<string>;
   private carTrunkStock: InventorySlot[];
@@ -548,6 +551,7 @@ export class GameEngine {
     this.ownedVehicleTiers = ['compact_sedan'];
     this.homeUpgrades = [];
     this.hasCarInsurance = false;
+    this.lastHealthLossSource = 'other';
     this.lastSpeedingFineMinute = -999;
     this.unbuckledWarnCooldown = 0;
     this.simElapsedSec = 0;
@@ -1109,7 +1113,25 @@ export class GameEngine {
         activeAction: this.player.activeAction ? { ...this.player.activeAction } : null,
         needs: { ...this.player.needs },
       },
-      car: { ...this.car },
+      car: {
+        ...this.car,
+        damageZones: cloneCarDamageZones(this.car.damageZones),
+        tireHealth: this.car.tireHealth ? [...this.car.tireHealth] : undefined,
+        wheels: this.car.wheels
+          ? [
+              { ...this.car.wheels[0] },
+              { ...this.car.wheels[1] },
+              { ...this.car.wheels[2] },
+              { ...this.car.wheels[3] },
+            ]
+          : undefined,
+        headlightDamaged: this.car.headlightDamaged
+          ? [this.car.headlightDamaged[0], this.car.headlightDamaged[1]]
+          : undefined,
+        taillightDamaged: this.car.taillightDamaged
+          ? [this.car.taillightDamaged[0], this.car.taillightDamaged[1]]
+          : undefined,
+      },
       inventory: {
         money: Math.round(this.player.needs.money),
         items: this.inventoryItems.map((s) => ({ ...s })),
@@ -1319,17 +1341,25 @@ export class GameEngine {
     const dist =
       Math.abs(this.player.tileX - this.car.tileX) + Math.abs(this.player.tileY - this.car.tileY);
 
-    if (dist <= 3) {
-      this.boardCarNow();
-      return true;
-    }
+    const canStepToCarFrom = (adjTx: number, adjTy: number) =>
+      this.world.canStepBetween(adjTx, adjTy, this.car.tileX, this.car.tileY);
 
     const { alreadyAdjacent, path } = findPathToAdjacent(
       (fx, fy, nx, ny) => this.world.canStepBetween(fx, fy, nx, ny),
       (x, y) => this.world.isWalkable(x, y),
       { tx: this.player.tileX, ty: this.player.tileY },
       { tx: this.car.tileX, ty: this.car.tileY },
+      canStepToCarFrom,
     );
+
+    if (
+      dist <= 3 &&
+      this.player.currentBuildingId === null &&
+      (alreadyAdjacent || (path.length > 0 && path.length <= 3))
+    ) {
+      this.boardCarNow();
+      return true;
+    }
 
     if (alreadyAdjacent) {
       this.boardCarNow();
@@ -2728,7 +2758,7 @@ export class GameEngine {
       if (this.player.activeAction) {
         this.advanceActiveAction(deltaGameMinutes);
       } else {
-        this.advanceMovement(sliceDt);
+        this.advanceMovement(sliceDt, sliceRealDt);
       }
 
       const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
@@ -2770,18 +2800,12 @@ export class GameEngine {
         },
       );
 
-      if (this.player.attackCooldown > 0) {
-        this.player.attackCooldown = Math.max(0, this.player.attackCooldown - clampedDt);
-      }
-      if (this.player.attackSwingTimer > 0) {
-        this.player.attackSwingTimer = Math.max(0, this.player.attackSwingTimer - clampedDt);
-      }
-
       const npcHits = this.npcManager.consumeCombatHits();
       for (const hit of npcHits) {
         if (this.car.inCar) {
           break;
         }
+        this.lastHealthLossSource = 'other';
         this.player.needs.health = clampNeed(this.player.needs.health - hit.damage);
         this.addPlayerInjury(hit.injuryKind, hit.damage >= 15 ? 2 : 1);
         this.emitWorldFeedback('combat', '💥', `-${hit.damage} ❤️`);
@@ -2889,6 +2913,14 @@ export class GameEngine {
         this.checkRandomEvents();
         this.evaluateMilestones(true);
       }
+    }
+
+    // Real-time combat timers drained ONCE per step() instead of per physics slice
+    if (this.player.attackCooldown > 0) {
+      this.player.attackCooldown = Math.max(0, this.player.attackCooldown - clampedDt);
+    }
+    if (this.player.attackSwingTimer > 0) {
+      this.player.attackSwingTimer = Math.max(0, this.player.attackSwingTimer - clampedDt);
     }
   }
 
@@ -3575,21 +3607,22 @@ export class GameEngine {
     }
   }
 
-  private advanceMovement(effectiveDt: number): void {
+  private advanceMovement(effectiveDt: number, realDt = effectiveDt): void {
     if (this.car.inCar) {
-      this.advanceVehicleMovement(effectiveDt);
+      this.advanceVehicleMovement(effectiveDt, realDt);
     } else {
       this.advanceOnFootMovement(effectiveDt);
     }
   }
 
-  private advanceVehicleMovement(effectiveDt: number): void {
+  private advanceVehicleMovement(effectiveDt: number, realDt = effectiveDt): void {
     const isActive =
       this.player.path.length > 0 ||
       this.car.controlMode === 'manual' ||
       Math.abs(this.car.speed) > 0.01 ||
       Math.abs(this.car.lateralVelocity) > 0.01 ||
       Math.abs(this.car.angularVelocity) > 0.01 ||
+      Math.abs(this.car.yawSpinVelocity ?? 0) > 0.01 ||
       Math.abs(this.car.pitch) > 0.005 ||
       Math.abs(this.car.roll) > 0.005 ||
       Math.abs(this.car.steeringAngle) > 0.005;
@@ -3607,9 +3640,9 @@ export class GameEngine {
     let controlInput = createNeutralVehicleInput();
     if (this.car.controlMode === 'autopilot') {
       if (this.player.path.length > 0) {
-        // Dynamic road obstacle reroute on next 3 waypoints
+        // Dynamic road obstacle reroute on next 6 waypoints
         const blocked = this.getBlockedRoadTileKeys();
-        const lookCount = Math.min(3, this.player.path.length);
+        const lookCount = Math.min(6, this.player.path.length);
         let pathBlocked = false;
         for (let i = 0; i < lookCount; i += 1) {
           const wp = this.player.path[i]!;
@@ -3631,9 +3664,13 @@ export class GameEngine {
       }
 
       if (this.player.path.length > 0) {
-        const auto = computeAutopilotInput(this.car, this.player.path, this.world);
+        const auto = computeAutopilotInput(this.car, this.player.path, this.world, {
+          traffic: this.trafficManager.getDynamicColliders(),
+          pedestrians: this.npcManager.getOutdoorPositions(),
+        });
         controlInput = auto.input;
       } else if (Math.abs(this.car.speed) > 0.05) {
+        // Handbrake hold brings both forward and reverse monotonically to 0 without gear overshoot
         controlInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
       }
     } else {
@@ -3644,7 +3681,7 @@ export class GameEngine {
     const prevTier = getCarQualityTier(this.carHealth);
     const cond = getCarConditionModifiers(this.carHealth);
     if (this.carCollisionCooldown > 0) {
-      this.carCollisionCooldown = Math.max(0, this.carCollisionCooldown - effectiveDt);
+      this.carCollisionCooldown = Math.max(0, this.carCollisionCooldown - realDt);
     }
 
     const vehicleTier = getVehicleTierDef(this.vehicleTierId);
@@ -3663,12 +3700,26 @@ export class GameEngine {
       dynamicVehicles: this.trafficManager.getDynamicColliders(),
       brokenPropIds: this.brokenPropIds,
       simSeconds: this.simElapsedSec,
+      vehicleTier: {
+        id: vehicleTier.id,
+        mass: vehicleTier.mass,
+        wheelbase: vehicleTier.wheelbase,
+        accelRate: vehicleTier.accelRate,
+        brakeDecel: vehicleTier.brakeDecel,
+        gripMult: vehicleTier.gripMult,
+        steerRate: vehicleTier.steerRate,
+      },
     });
 
-    // Apply real rigid-body momentum transfer to struck traffic vehicles
+    // Apply real rigid-body momentum transfer, pushout & damage to struck traffic vehicles
     if (stepRes.trafficImpulses) {
       for (const imp of stepRes.trafficImpulses) {
-        this.trafficManager.applyCollisionImpulse(imp.id, imp.dvx, imp.dvy, imp.dOmega);
+        this.trafficManager.applyCollisionImpulse(imp.id, imp.dvx, imp.dvy, imp.dOmega, {
+          pushX: imp.pushX,
+          pushY: imp.pushY,
+          damage: imp.damage,
+          zone: imp.zone,
+        });
       }
     }
 
@@ -3720,6 +3771,8 @@ export class GameEngine {
       vehicleTier.fuelEfficiency *
       getDrivingFuelMultiplier(this.skills.driving.level);
     if (stepRes.distanceTraveled > 0) {
+      this.lifeProgressStats.carTilesDriven =
+        Math.round((this.lifeProgressStats.carTilesDriven + stepRes.distanceTraveled) * 100) / 100;
       this.gainSkillXp('driving', stepRes.distanceTraveled * 0.6);
       this.advanceDailyObjective('drive_tiles', stepRes.distanceTraveled);
     }
@@ -3753,12 +3806,21 @@ export class GameEngine {
       }
     }
 
-    // Car health: directional zone collision damage, feedback events & occupant crash trauma
+    // Car health: directional zone collision damage, ALL feedback events & occupant crash trauma
     if (stepRes.collided && this.carCollisionCooldown <= 0) {
-      const primaryEv = stepRes.events?.[0];
+      const evList = stepRes.events && stepRes.events.length > 0 ? stepRes.events : [];
+      let primaryEv = evList[0];
+      for (const ev of evList) {
+        if (!primaryEv || ev.impactSpeed > primaryEv.impactSpeed) {
+          primaryEv = ev;
+        }
+      }
       const mat = primaryEv?.material ?? 'rigid_structure';
       const zone = primaryEv?.zone ?? 'front';
-      const dmg = Math.round(computeCollisionDamage(stepRes.impactSpeed, mat) * vehicleTier.armorFactor * 100) / 100;
+      const dmg =
+        Math.round(
+          computeCollisionDamage(stepRes.impactSpeed, mat) * vehicleTier.armorFactor * 100,
+        ) / 100;
       if (dmg > 0) {
         applyDirectionalZoneDamage(this.car.damageZones, zone, dmg);
         this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
@@ -3767,19 +3829,42 @@ export class GameEngine {
           this.activeDelivery.damagedDuringTrip = true;
         }
 
-        this.collisionEvents.push({
-          id: this.nextCollisionEventId++,
-          x: primaryEv?.impactX ?? this.car.x,
-          y: primaryEv?.impactY ?? this.car.y,
-          normalX: primaryEv?.normalX ?? 0,
-          normalY: primaryEv?.normalY ?? -1,
-          magnitude: stepRes.impactSpeed,
-          material: mat,
-          zone,
-          brokenPropKind: primaryEv?.brokenProp?.kind,
-          hitTraffic: Boolean(primaryEv?.hitTrafficId),
-          ttl: 0.65,
-        });
+        const significantEvs = evList.filter((ev) => ev === primaryEv || ev.impactSpeed >= 1.0);
+        const toEmit = significantEvs.length > 0 ? significantEvs : primaryEv ? [primaryEv] : [];
+        for (const ev of toEmit) {
+          this.collisionEvents.push({
+            id: this.nextCollisionEventId++,
+            x: ev.impactX,
+            y: ev.impactY,
+            normalX: ev.normalX,
+            normalY: ev.normalY,
+            magnitude: ev.impactSpeed,
+            material: ev.material,
+            zone: ev.zone,
+            brokenPropKind: ev.brokenProp?.kind,
+            hitTraffic: Boolean(ev.hitTrafficId),
+            ttl: 0.65,
+            relVx: ev.relVx,
+            relVy: ev.relVy,
+            impulseMagnitude: ev.impulseMagnitude,
+            isParkedVehicle: ev.isParkedVehicle,
+            glassBroken: ev.glassBroken,
+            sparkCount: ev.sparkCount,
+          });
+        }
+        if (toEmit.length === 0) {
+          this.collisionEvents.push({
+            id: this.nextCollisionEventId++,
+            x: this.car.x,
+            y: this.car.y,
+            normalX: 0,
+            normalY: -1,
+            magnitude: stepRes.impactSpeed,
+            material: mat,
+            zone,
+            ttl: 0.65,
+          });
+        }
 
         this.emitWorldFeedback(
           'info',
@@ -3799,6 +3884,7 @@ export class GameEngine {
             ? computeOccupantCrashTrauma(stepRes.impactSpeed, this.car.seatbeltFastened)
             : { healthLoss: 0, injuryKind: null, injurySeverity: 1 as const, dazeSeconds: 0 };
         if (trauma.healthLoss > 0) {
+          this.lastHealthLossSource = 'car_crash';
           this.player.needs.health = Math.max(0, this.player.needs.health - trauma.healthLoss);
           this.crashDazeTimer = Math.max(this.crashDazeTimer, trauma.dazeSeconds);
           if (trauma.injuryKind) {
@@ -3814,7 +3900,7 @@ export class GameEngine {
       }
     }
 
-    // Pedestrian hit check (active outdoor NPCs)
+    // Pedestrian hit check (active outdoor NPCs, with wall check, drag & light hood/windshield dent)
     if (Math.abs(this.car.speed) >= 1.6) {
       const hitRes = this.npcManager.applyVehiclePedestrianHit(
         this.car.x,
@@ -3822,19 +3908,31 @@ export class GameEngine {
         this.car.vx,
         this.car.vy,
         this.car.speed,
+        this.world,
       );
       if (hitRes) {
+        const hitSpeed = Math.abs(this.car.speed);
+        const hitZone: 'front' | 'rear' = this.car.speed >= 0 ? 'front' : 'rear';
+        // Subtle drag + light hood/rear dent on pedestrian impact
+        this.car.speed *= 0.92;
+        this.car.vx *= 0.92;
+        this.car.vy *= 0.92;
+        applyDirectionalZoneDamage(this.car.damageZones, hitZone, Math.min(4, hitSpeed * 0.4));
+        this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
+
         this.unpaidFines += PEDESTRIAN_HIT_FINE;
         this.collisionEvents.push({
           id: this.nextCollisionEventId++,
           x: hitRes.x,
           y: hitRes.y,
-          normalX: -Math.cos(this.car.heading),
-          normalY: -Math.sin(this.car.heading),
-          magnitude: Math.abs(this.car.speed),
+          normalX: -Math.cos(this.car.heading) * (this.car.speed >= 0 ? 1 : -1),
+          normalY: -Math.sin(this.car.heading) * (this.car.speed >= 0 ? 1 : -1),
+          magnitude: hitSpeed,
           material: 'deformable_prop',
-          zone: 'front',
+          zone: hitZone,
           hitPedestrian: true,
+          glassBroken: hitSpeed >= 6.5,
+          impulseMagnitude: hitSpeed * vehicleTier.mass * 0.35,
           ttl: 0.65,
         });
         const cityNow = getCityAtTile(this.player.tileX, this.player.tileY);
@@ -3884,7 +3982,8 @@ export class GameEngine {
         Math.abs(this.car.speed),
       );
       if (wear > 0) {
-        this.carHealth = clampCarHealth(Math.round((this.carHealth - wear) * 1000) / 1000);
+        distributeWearAcrossZones(this.car.damageZones, wear);
+        this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
       }
     }
 
@@ -4380,13 +4479,15 @@ export class GameEngine {
 
     if (health <= 0) {
       const deathCause: DeathCause =
-        this.player.needs.hunger <= 0
-          ? 'starvation'
-          : this.player.needs.energy <= 0
-            ? 'exhaustion'
-            : hasInjuries
-              ? 'npc_attack'
-              : 'health_failure';
+        this.lastHealthLossSource === 'car_crash'
+          ? 'car_crash'
+          : this.player.needs.hunger <= 0
+            ? 'starvation'
+            : this.player.needs.energy <= 0
+              ? 'exhaustion'
+              : hasInjuries
+                ? 'npc_attack'
+                : 'health_failure';
       this.triggerPermadeath(deathCause);
     }
   }

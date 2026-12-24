@@ -11,6 +11,8 @@ import {
   findCarPath,
   generateChunk,
   getFixedWorld,
+  getRoadIntersectionPoints,
+  isNearRoadIntersection,
   tileKey,
 } from '../src/index.js';
 
@@ -310,6 +312,41 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
           dist,
           `${prop.kind} ${prop.id} at (${prop.tx},${prop.ty}) overlaps bus_stop ${stop.id} at (${stop.tx},${stop.ty})`,
         ).toBeGreaterThanOrEqual(3.0);
+      }
+    }
+  });
+
+  it('keeps roadside parking off highways, >=8 tiles from intersections, >=5 from crosswalks, and clears (11,17)', () => {
+    const fixed = getFixedWorld();
+    const map = new WorldMap('parking-excl-test');
+    const intersections = getRoadIntersectionPoints();
+    expect(intersections.length).toBeGreaterThan(0);
+
+    // Specifically verify former maroon pickup (parked:pickup:40) on highway_west_aurora_serra junction is gone
+    expect(map.getParkedVehicleAt(11, 17)).toBeNull();
+
+    const crosswalks = fixed.decals.filter((d) => d.kind === 'zebra_crosswalk');
+    const roadside = fixed.parkedVehicles.filter(
+      (v) => fixed.tiles[v.ty * WORLD_SIZE_TILES + v.tx] === 'road',
+    );
+    for (const v of roadside) {
+      expect(
+        isNearRoadIntersection(v.tx, v.ty, 8),
+        `Roadside vehicle ${v.id} at (${v.tx},${v.ty}) is too close to an intersection`,
+      ).toBe(false);
+      for (const cw of crosswalks) {
+        const distCw = Math.hypot(v.tx - cw.tx, v.ty - cw.ty);
+        expect(
+          distCw,
+          `Roadside vehicle ${v.id} at (${v.tx},${v.ty}) is too close to crosswalk (${cw.tx},${cw.ty})`,
+        ).toBeGreaterThanOrEqual(5.0);
+      }
+      for (const b of fixed.buildings) {
+        const distDoor = Math.hypot(v.tx - b.doorTile.tx, v.ty - b.doorTile.ty);
+        expect(
+          distDoor,
+          `Roadside vehicle ${v.id} at (${v.tx},${v.ty}) is too close to door of ${b.id}`,
+        ).toBeGreaterThanOrEqual(4.0);
       }
     }
   });

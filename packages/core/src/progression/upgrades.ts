@@ -19,6 +19,18 @@ export interface VehicleTierDef {
   fuelEfficiency: number;
   /** Collision damage multiplier (< 1 means tougher chassis; 1.0 for starter sedan). */
   armorFactor: number;
+  /** Relative rigid-body mass (1.0 for compact_sedan baseline). */
+  mass: number;
+  /** Effective Ackermann wheelbase in tiles (1.15 for compact_sedan baseline). */
+  wheelbase: number;
+  /** Forward acceleration rate in tiles/s^2 (9.8 for compact_sedan baseline). */
+  accelRate: number;
+  /** Service brake deceleration rate in tiles/s^2 (15.0 for compact_sedan baseline). */
+  brakeDecel: number;
+  /** Lateral grip multiplier (1.0 for compact_sedan baseline). */
+  gripMult: number;
+  /** Steering response rate in rad/s (4.8 for compact_sedan baseline). */
+  steerRate: number;
   description: string;
 }
 
@@ -44,6 +56,12 @@ export const VEHICLE_TIERS: ReadonlyArray<VehicleTierDef> = [
     topSpeedBonus: 0,
     fuelEfficiency: 1.0,
     armorFactor: 1.0,
+    mass: 1.0,
+    wheelbase: 1.15,
+    accelRate: 9.8,
+    brakeDecel: 15.0,
+    gripMult: 1.0,
+    steerRate: 4.8,
     description: 'Seu primeiro carro confiável do dia a dia.',
   },
   {
@@ -55,6 +73,12 @@ export const VEHICLE_TIERS: ReadonlyArray<VehicleTierDef> = [
     topSpeedBonus: 0.6,
     fuelEfficiency: 0.85,
     armorFactor: 0.95,
+    mass: 0.9,
+    wheelbase: 1.08,
+    accelRate: 10.4,
+    brakeDecel: 15.6,
+    gripMult: 1.06,
+    steerRate: 5.3,
     description: 'Ágil na cidade e 15% mais econômico no combustível.',
   },
   {
@@ -66,6 +90,12 @@ export const VEHICLE_TIERS: ReadonlyArray<VehicleTierDef> = [
     topSpeedBonus: 0.8,
     fuelEfficiency: 1.05,
     armorFactor: 0.72,
+    mass: 1.45,
+    wheelbase: 1.38,
+    accelRate: 9.2,
+    brakeDecel: 14.0,
+    gripMult: 0.92,
+    steerRate: 4.2,
     description: 'Chassi reforçado que reduz em 28% o dano de batidas.',
   },
   {
@@ -77,6 +107,12 @@ export const VEHICLE_TIERS: ReadonlyArray<VehicleTierDef> = [
     topSpeedBonus: 2.0,
     fuelEfficiency: 0.95,
     armorFactor: 0.85,
+    mass: 1.08,
+    wheelbase: 1.2,
+    accelRate: 13.4,
+    brakeDecel: 18.2,
+    gripMult: 1.22,
+    steerRate: 5.6,
     description: 'Motor forte para cruzar rodovias em alta velocidade.',
   },
   {
@@ -88,6 +124,12 @@ export const VEHICLE_TIERS: ReadonlyArray<VehicleTierDef> = [
     topSpeedBonus: 1.6,
     fuelEfficiency: 0.8,
     armorFactor: 0.7,
+    mass: 1.28,
+    wheelbase: 1.32,
+    accelRate: 11.5,
+    brakeDecel: 16.6,
+    gripMult: 1.08,
+    steerRate: 4.7,
     description: 'Conforto máximo, blindagem leve e excelente autonomia.',
   },
 ];

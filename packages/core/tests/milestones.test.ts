@@ -154,4 +154,17 @@ describe('INV-BIZ-18: Life milestones & everyday emergent events', () => {
     expect(engine.getSnapshot().activeEvent).toBeNull();
     expect(engine.serialize().lifeProgressStats?.eventsResolved).toBe(1);
   });
+
+  it('increments carTilesDriven while driving and unlocks road_trip milestone', () => {
+    const engine = new GameEngine({ seed: 'road-trip-test', enableRandomEvents: false });
+    expect(engine.enterCar()).toBe(true);
+    expect(engine.setTargetTile(64, 16)).toBe(true);
+    for (let i = 0; i < 40; i += 1) {
+      engine.step(0.25);
+    }
+    const stats = engine.serialize().lifeProgressStats;
+    expect((stats?.carTilesDriven ?? 0)).toBeGreaterThan(25);
+    const roadTrip = engine.getSnapshot().milestones.find((m) => m.id === 'road_trip');
+    expect(roadTrip?.unlocked).toBe(true);
+  });
 });
