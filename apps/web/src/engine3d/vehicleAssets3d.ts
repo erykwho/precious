@@ -1360,6 +1360,108 @@ function buildTrimAndChrome(spec: VehicleSpec): {
 }
 
 /**
+ * Single source of truth for vehicle interior seat/headrest geometry offsets (relative to seatBaseY).
+ * Tuned so rear-window sightlines from the 3P Chase Cam clearly reveal the driver's head and hair.
+ */
+export const VEHICLE_SEAT_LAYOUT = {
+  frontBackHeight: 0.50,
+  frontBackCenterOffsetY: 0.26,
+  frontHeadrestOffsetX: -0.23,
+  frontHeadrestOffsetY: 0.50,
+  frontHeadrestRadiusTop: 0.048,
+  frontHeadrestRadiusBottom: 0.052,
+  frontHeadrestWidth: 0.15,
+  rearBackHeight: 0.44,
+  rearBackCenterOffsetY: 0.25,
+  rearHeadrestOffsetX: -0.24,
+  rearHeadrestOffsetY: 0.48,
+  rearHeadrestRadiusTop: 0.046,
+  rearHeadrestRadiusBottom: 0.050,
+  rearHeadrestWidth: 0.15,
+} as const;
+
+/**
+ * Pure geometric helper computing whether the 3P Chase Cam sightline through the rear window
+ * clears both the front/rear headrests and the rear roof header to reveal the seated driver head.
+ */
+export function computeThirdPersonDriverSightline(
+  modelId: VehicleModelId,
+  chaseDistM = 6.6,
+  chaseHeightM = 2.65,
+): {
+  headCenterY: number;
+  headBottomY: number;
+  headTopY: number;
+  frontHeadrestTopY: number;
+  rearHeadrestTopY: number;
+  rayYAtFrontHeadrest: number;
+  rayYAtRearHeadrest: number;
+  rearGlassHitX: number;
+  rearGlassHitY: number;
+  frontHeadrestClearanceM: number;
+  rearHeadrestClearanceM: number;
+  roofHeaderClearanceM: number;
+  isDriverHeadVisible: boolean;
+} {
+  const spec = VEHICLE_SPECS[modelId];
+  const seatBaseY = spec.rideHeight + 0.34;
+  // Mirrors characterBuilder3d.ts buildDriverBust: head.position = (0.01, 0.16, 0), radius ~0.116m
+  const headX = spec.driverSeatX + 0.01;
+  const headCenterY = spec.driverSeatY + 0.16;
+  const headRadiusY = 0.116;
+  const headBottomY = headCenterY - headRadiusY;
+  const headTopY = headCenterY + headRadiusY;
+
+  const frontHeadrestX = spec.driverSeatX + VEHICLE_SEAT_LAYOUT.frontHeadrestOffsetX;
+  const frontHeadrestTopY =
+    seatBaseY +
+    VEHICLE_SEAT_LAYOUT.frontHeadrestOffsetY +
+    VEHICLE_SEAT_LAYOUT.frontHeadrestRadiusBottom;
+
+  const rearBenchX = spec.driverSeatX - 0.78;
+  const rearHeadrestX = rearBenchX + VEHICLE_SEAT_LAYOUT.rearHeadrestOffsetX;
+  const rearHeadrestTopY =
+    seatBaseY +
+    VEHICLE_SEAT_LAYOUT.rearHeadrestOffsetY +
+    VEHICLE_SEAT_LAYOUT.rearHeadrestRadiusBottom;
+
+  const slope = (headCenterY - chaseHeightM) / (headX - -chaseDistM);
+  const rayYAtFrontHeadrest = headCenterY + slope * (frontHeadrestX - headX);
+  const rayYAtRearHeadrest = headCenterY + slope * (rearHeadrestX - headX);
+
+  // Intersect Chase Cam ray with sloped rear glass segment (rearGlassTopX, roofY) -> (rearGlassBotX, beltY)
+  const glassSlope =
+    (spec.beltY - spec.roofY) / Math.min(-0.01, spec.rearGlassBotX - spec.rearGlassTopX);
+  const glassIntercept = spec.roofY - glassSlope * spec.rearGlassTopX;
+  const rayIntercept = headCenterY - slope * headX;
+  const rearGlassHitX = (glassIntercept - rayIntercept) / (slope - glassSlope);
+  const rearGlassHitY = slope * rearGlassHitX + rayIntercept;
+
+  const frontHeadrestClearanceM = rayYAtFrontHeadrest - frontHeadrestTopY;
+  const rearHeadrestClearanceM = rayYAtRearHeadrest - rearHeadrestTopY;
+  const roofHeaderClearanceM = spec.roofY - rearGlassHitY;
+
+  return {
+    headCenterY,
+    headBottomY,
+    headTopY,
+    frontHeadrestTopY,
+    rearHeadrestTopY,
+    rayYAtFrontHeadrest,
+    rayYAtRearHeadrest,
+    rearGlassHitX,
+    rearGlassHitY,
+    frontHeadrestClearanceM,
+    rearHeadrestClearanceM,
+    roofHeaderClearanceM,
+    isDriverHeadVisible:
+      frontHeadrestClearanceM > 0.04 &&
+      rearHeadrestClearanceM > 0.08 &&
+      roofHeaderClearanceM > 0.0,
+  };
+}
+
+/**
  * Visible interior tub, dashboard, steering column/wheel, bucket seats + headrests, rear bench.
  */
 function buildInteriorGeometry(spec: VehicleSpec): THREE.BufferGeometry {
@@ -1396,22 +1498,31 @@ function buildInteriorGeometry(spec: VehicleSpec): THREE.BufferGeometry {
   sw.translate(wheelX, wheelY, -seatZ);
   parts.push(sw);
 
-  // 2 sculpted front bucket seats + angled backrests + headrests
+  // 2 sculpted front bucket seats + angled backrests + slimmed headrests (clear 3P driver sightline)
   for (const side of [-1, 1]) {
     const cz = side * seatZ;
     const cushion = new THREE.BoxGeometry(0.48, 0.14, 0.44);
     cushion.translate(seatX + 0.04, seatBaseY, cz);
-    const back = new THREE.BoxGeometry(0.13, 0.56, 0.42);
+    const back = new THREE.BoxGeometry(0.13, VEHICLE_SEAT_LAYOUT.frontBackHeight, 0.42);
     back.rotateZ(0.18);
-    back.translate(seatX - 0.18, seatBaseY + 0.31, cz);
-    const headrest = new THREE.CylinderGeometry(0.062, 0.068, 0.20, 10);
+    back.translate(seatX - 0.18, seatBaseY + VEHICLE_SEAT_LAYOUT.frontBackCenterOffsetY, cz);
+    const headrest = new THREE.CylinderGeometry(
+      VEHICLE_SEAT_LAYOUT.frontHeadrestRadiusTop,
+      VEHICLE_SEAT_LAYOUT.frontHeadrestRadiusBottom,
+      VEHICLE_SEAT_LAYOUT.frontHeadrestWidth,
+      10,
+    );
     headrest.rotateX(Math.PI / 2);
     headrest.scale(0.85, 1.0, 1.0);
-    headrest.translate(seatX - 0.23, seatBaseY + 0.62, cz);
+    headrest.translate(
+      seatX + VEHICLE_SEAT_LAYOUT.frontHeadrestOffsetX,
+      seatBaseY + VEHICLE_SEAT_LAYOUT.frontHeadrestOffsetY,
+      cz,
+    );
     parts.push(cushion, back, headrest);
   }
 
-  // Rear bench seat & headrests on 4-door sedans/hatch/executive/taxi
+  // Rear bench seat & slimmed headrests on 4-door sedans/hatch/executive/taxi
   if (
     spec.bodyStyle === 'sedan' ||
     spec.bodyStyle === 'hatch' ||
@@ -1421,15 +1532,24 @@ function buildInteriorGeometry(spec: VehicleSpec): THREE.BufferGeometry {
     const rx = seatX - 0.78;
     const rCush = new THREE.BoxGeometry(0.46, 0.15, halfW * 1.72);
     rCush.translate(rx, seatBaseY + 0.02, 0);
-    const rBack = new THREE.BoxGeometry(0.14, 0.50, halfW * 1.72);
+    const rBack = new THREE.BoxGeometry(0.14, VEHICLE_SEAT_LAYOUT.rearBackHeight, halfW * 1.72);
     rBack.rotateZ(0.18);
-    rBack.translate(rx - 0.20, seatBaseY + 0.29, 0);
+    rBack.translate(rx - 0.20, seatBaseY + VEHICLE_SEAT_LAYOUT.rearBackCenterOffsetY, 0);
     parts.push(rCush, rBack);
     for (const z of [-0.42, 0.42]) {
-      const rHead = new THREE.CylinderGeometry(0.056, 0.062, 0.20, 10);
+      const rHead = new THREE.CylinderGeometry(
+        VEHICLE_SEAT_LAYOUT.rearHeadrestRadiusTop,
+        VEHICLE_SEAT_LAYOUT.rearHeadrestRadiusBottom,
+        VEHICLE_SEAT_LAYOUT.rearHeadrestWidth,
+        10,
+      );
       rHead.rotateX(Math.PI / 2);
       rHead.scale(0.82, 0.95, 1.0);
-      rHead.translate(rx - 0.24, seatBaseY + 0.58, z);
+      rHead.translate(
+        rx + VEHICLE_SEAT_LAYOUT.rearHeadrestOffsetX,
+        seatBaseY + VEHICLE_SEAT_LAYOUT.rearHeadrestOffsetY,
+        z,
+      );
       parts.push(rHead);
     }
   }
@@ -1888,19 +2008,19 @@ export class VehicleAssetLibrary3D {
       }),
     );
 
-    // Real PMREM sky/city reflections on tinted curved automotive glass
+    // Real PMREM sky/city reflections on tinted curved automotive glass (clear enough to reveal seated driver)
     this.glassMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x29445c,
+        color: 0x3b5c78,
         emissive: 0x183047,
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.06,
         roughness: 0.08,
-        metalness: 0.32,
+        metalness: 0.26,
         clearcoat: 1.0,
         clearcoatRoughness: 0.08,
-        envMapIntensity: 1.35,
+        envMapIntensity: 1.15,
         transparent: true,
-        opacity: 0.44,
+        opacity: 0.34,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),

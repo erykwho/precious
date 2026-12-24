@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.13.0';
+export const APP_VERSION = '3.14.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.14.0',
+    date: '24/12/2026',
+    title: 'Retrovisor ao Vivo, Limpadores com Gotas de Chuva, Cockpit Iluminado, Motorista Visível em 3P e Micro-Polimento de UI',
+    highlights: [
+      'Retrovisor interno híbrido ao vivo: em qualidade Média e Alta usa câmera traseira real em baixa resolução (256x64) espelhada e limitada a cada poucos quadros sem passes extras de sombra (congelada na pausa); em qualidade Baixa usa reflexo dinâmico de céu, horizonte, postes e chuva sem nunca ficar preto.',
+      'Limpadores de para-brisa ancorados no painel externo com base de pivô, braços articulados e palheta de borracha, acompanhados de shader de gotas e filetes de chuva que limpam o arco varrido e voltam a crescer conforme a intensidade (congelado na pausa).',
+      'Acabamento interno e enquadramento mobile: plásticos grafite elevados com costura no painel, anéis cromados nas saídas de ar, aro acetinado no volante, frisos internos nas colunas A, luz de rebote interna suave sincronizada ao clima/noite, punhos orgânicos com punho de manga e relógio no pulso esquerdo, além do enquadramento de retrato no mobile exibindo relógio do multimídia, painel, retrovisor e mãos sem cortes.',
+      'Motorista visível na câmera de perseguição em 3ª pessoa (encostos de cabeça ajustados e vidros levemente mais translúcidos) e ajustes de interface: joystick mobile acima da barra contextual, espaçamento limpo entre notificações e telemetria ao dirigir, cabeçalho organizado em Novidades, destaque escuro de alto contraste nos botões contextuais principais e rodapé v3.14.0 mais legível no Menu Principal.',
+    ],
+  },
   {
     version: '3.13.0',
     date: '24/12/2026',

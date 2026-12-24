@@ -86,6 +86,7 @@ import {
   setVehicleDriverAppearance,
   updateVehicleRig3D,
 } from './vehicleBuilder3d';
+import { shouldRenderRearMirrorPass } from './cockpitRig3d';
 import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
 import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMaterials';
 
@@ -192,6 +193,15 @@ export class ThreeWorldRenderer {
   private playerCarRig: VehicleRig3D | null = null;
   private carCockpitRig: CarCockpitRig3D | null = null;
   private currentVehicleTierId: VehicleTierId = 'compact_sedan';
+  private mirrorRT: THREE.WebGLRenderTarget | null = null;
+  private mirrorCam: THREE.PerspectiveCamera | null = null;
+  private mirrorFrameCounter = 0;
+  private mirrorDirty = true;
+  private mirrorWasFpCar = false;
+  private readonly mirrorOriginLocal = new THREE.Vector3(0.42, 1.548, 0);
+  private readonly mirrorLookLocal = new THREE.Vector3(-14, 1.48, 0);
+  private readonly mirrorWorldOrigin = new THREE.Vector3();
+  private readonly mirrorWorldLook = new THREE.Vector3();
 
   private skidPool: SkidMarkRibbonPool | null = null;
   private prevPlayerCarPose = { x: 0, y: 0, heading: 0, active: false };
@@ -653,6 +663,40 @@ export class ThreeWorldRenderer {
       this.postProcessing?.setSize(w, h, this.renderer.getPixelRatio());
     }
     this.postProcessing?.setQuality(quality);
+    if (quality === 'low') {
+      this.disposeMirrorTarget();
+    } else {
+      this.mirrorDirty = true;
+    }
+  }
+
+  private ensureMirrorTarget(): boolean {
+    if (this.graphicsQuality === 'low' || !this.renderer) return false;
+    if (this.mirrorRT && this.mirrorCam) return true;
+    try {
+      this.mirrorRT = new THREE.WebGLRenderTarget(256, 64, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.mirrorCam = new THREE.PerspectiveCamera(36, 256 / 64, 0.35, 190);
+      return true;
+    } catch {
+      this.disposeMirrorTarget();
+      return false;
+    }
+  }
+
+  private disposeMirrorTarget(): void {
+    this.carCockpitRig?.setLiveMirrorTexture(null);
+    if (this.mirrorRT) {
+      this.mirrorRT.dispose();
+      this.mirrorRT = null;
+    }
+    this.mirrorCam = null;
+    this.mirrorDirty = true;
   }
 
   public getRequiredChunkRadius(): number {
@@ -1808,6 +1852,55 @@ export class ThreeWorldRenderer {
       }
     }
 
+    // Render live throttled 256x64 rear-view mirror reflection on medium/high (zero extra shadow passes; frozen on pause)
+    if (isFpCar && !this.mirrorWasFpCar) {
+      this.mirrorDirty = true;
+    }
+    this.mirrorWasFpCar = isFpCar;
+    if (isFpCar && this.carCockpitRig && this.playerCarRig && this.renderer && this.scene) {
+      const shouldUpdateMirror = shouldRenderRearMirrorPass({
+        quality: this.graphicsQuality,
+        isFpCar,
+        paused,
+        frameIndex: this.mirrorFrameCounter,
+        dirty: this.mirrorDirty,
+      });
+      this.mirrorFrameCounter += 1;
+      if (shouldUpdateMirror && this.ensureMirrorTarget() && this.mirrorRT && this.mirrorCam) {
+        const seatDeltaY = this.carCockpitRig.getSeatDeltaY();
+        this.playerCarRig.root.updateMatrixWorld(true);
+        this.mirrorOriginLocal.set(0.42, 1.548 + seatDeltaY, 0);
+        this.mirrorLookLocal.set(-14, 1.48 + seatDeltaY, 0);
+        this.mirrorWorldOrigin.copy(this.mirrorOriginLocal).applyMatrix4(this.playerCarRig.root.matrixWorld);
+        this.mirrorWorldLook.copy(this.mirrorLookLocal).applyMatrix4(this.playerCarRig.root.matrixWorld);
+        this.mirrorCam.position.copy(this.mirrorWorldOrigin);
+        this.mirrorCam.up.set(0, 1, 0);
+        this.mirrorCam.lookAt(this.mirrorWorldLook);
+
+        const prevRT = this.renderer.getRenderTarget();
+        const prevAutoShadow = this.renderer.shadowMap.autoUpdate;
+        const prevCarVis = this.playerCarRig.root.visible;
+        const prevCockpitVis = this.carCockpitRig.root.visible;
+        try {
+          this.renderer.shadowMap.autoUpdate = false;
+          this.playerCarRig.root.visible = false;
+          this.carCockpitRig.root.visible = false;
+          this.renderer.setRenderTarget(this.mirrorRT);
+          this.renderer.clear();
+          this.renderer.render(this.scene, this.mirrorCam);
+          this.carCockpitRig.setLiveMirrorTexture(this.mirrorRT.texture);
+          this.mirrorDirty = false;
+        } catch {
+          this.carCockpitRig.setLiveMirrorTexture(null);
+        } finally {
+          this.playerCarRig.root.visible = prevCarVis;
+          this.carCockpitRig.root.visible = prevCockpitVis;
+          this.renderer.shadowMap.autoUpdate = prevAutoShadow;
+          this.renderer.setRenderTarget(prevRT);
+        }
+      }
+    }
+
     if (this.postProcessing) {
       this.postProcessing.render(hasFpHands);
     } else if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
@@ -1857,6 +1950,7 @@ export class ThreeWorldRenderer {
       disposeVehicleRig3D(this.playerCarRig);
       this.playerCarRig = null;
     }
+    this.disposeMirrorTarget();
     this.carCockpitRig?.dispose();
     this.carCockpitRig = null;
     for (const entry of this.chunkCache.values()) {
