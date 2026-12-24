@@ -35,11 +35,28 @@ describe('ProceduralSoundEngine (Web Audio soundscape)', () => {
       expect(() => audio.sync(snap, 0.016, surface)).not.toThrow();
     }
     expect(() => audio.playUiClick()).not.toThrow();
+    expect(() => audio.playUiHover()).not.toThrow();
+    expect(() => audio.playUiConfirm()).not.toThrow();
     expect(() => audio.playUiOpen()).not.toThrow();
     expect(() => audio.playUiClose()).not.toThrow();
+    expect(() => audio.playPageTurn()).not.toThrow();
     expect(() => audio.playPurchase()).not.toThrow();
     expect(() => audio.playConsumeItem()).not.toThrow();
     expect(() => audio.playMilestone()).not.toThrow();
+    expect(() => audio.playDoorLatch()).not.toThrow();
+    expect(() => audio.playDoorLock()).not.toThrow();
+    expect(() => audio.playDoorKnock()).not.toThrow();
+    expect(() => audio.playSwitchClick()).not.toThrow();
+    expect(() => audio.playCarAction('refuel')).not.toThrow();
+    expect(() => audio.playWaterSip()).not.toThrow();
+    expect(() => audio.playCrashImpact(5.2, 'rigid_structure')).not.toThrow();
+    expect(() => audio.playSeatbeltClick(true)).not.toThrow();
+
+    const metrics = audio.getAudioDebugMetrics();
+    expect(metrics.initialized).toBe(false);
+    expect(metrics.contextState).toBe('uninitialized');
+    expect(metrics.lifeSeed).toBe('audio-headless-test');
+
     expect(() => audio.destroy()).not.toThrow();
   });
 
@@ -57,5 +74,8 @@ describe('ProceduralSoundEngine (Web Audio soundscape)', () => {
     expect(resolveFootstepSurface('floor_carpet', true)).toBe('carpet');
     expect(resolveFootstepSurface(null, true)).toBe('wood');
     expect(resolveFootstepSurface(null, false)).toBe('concrete');
+    expect(resolveFootstepSurface('grass', false, true)).toBe('gravel');
+    expect(resolveFootstepSurface('sidewalk', false, true)).toBe('gravel');
+    expect(resolveFootstepSurface('grass', true, true)).toBe('grass');
   });
 });

@@ -57,13 +57,19 @@ import { DrivingControls } from './ui/DrivingControls';
 import { EventModal } from './ui/EventModal';
 import { FoodShopModal } from './ui/FoodShopModal';
 import { Hud } from './ui/Hud';
-import { ProceduralSoundEngine } from './audio/soundEngine';
+import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
 import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
 import { OnboardingCard } from './ui/OnboardingCard';
 import { VirtualJoystick } from './ui/VirtualJoystick';
 import { IconSwords, MilestoneIcon } from './ui/icons';
+
+declare global {
+  interface Window {
+    __preciousAudioDebug?: () => AudioEngineMetrics;
+  }
+}
 
 const CareerHubModal = lazy(() =>
   import('./ui/CareerHubModal').then((m) => ({ default: m.CareerHubModal })),
@@ -194,12 +200,19 @@ export function App() {
     audio.setEnabled(loadUiPref('soundEnabled'));
     audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
+    const readDebugMetrics = (): AudioEngineMetrics => audio.getAudioDebugMetrics();
+    Object.defineProperty(window, '__preciousAudioDebug', {
+      value: readDebugMetrics,
+      writable: false,
+      configurable: true,
+    });
     const onGesture = () => audio.unlock();
     window.addEventListener('pointerdown', onGesture, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('keydown', onGesture);
+      delete window.__preciousAudioDebug;
       audio.destroy();
       soundEngineRef.current = null;
     };
@@ -711,7 +724,12 @@ export function App() {
               break;
             }
           }
-          soundEngineRef.current?.sync(current, dt, surfaceTile);
+          soundEngineRef.current?.sync(current, dt, surfaceTile, {
+            menuOpen: menuOpenRef.current,
+            transitionActive: transitionInProgressRef.current,
+            visibleChunks,
+            sceneContext: renderer.getAudioSceneContext(),
+          });
 
           if (
             !menuOpenRef.current &&

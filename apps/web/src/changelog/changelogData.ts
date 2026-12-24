@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.8.0';
+export const APP_VERSION = '3.9.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.9.0',
+    date: '24/12/2026',
+    title: 'Motor de Áudio Procedural em Camadas, Oclusão Acústica, Doppler e Trovões Sincronizados',
+    highlights: [
+      'Motores e veículos realistas: sintetizador multi-harmônico (4 osciladores com saturação suave) calibrado por classe de veículo, troca de marchas com corte de aceleração, partida/engasgo/batida de pino abaixo de 40% de saúde, 3 loops contínuos de derrapagem (asfalto seco, molhado e cascalho), buzina dupla e relé de seta/pisca-alerta.',
+      'Três bandas de ruído procedural (branco, rosa e marrom) restaurando agudos nítidos em estilhaços de vidro, derrapagem, respingos de chuva, passos em piso cerâmico e acostamentos de cascalho.',
+      'Oclusão acústica suave e reverb procedural entre ar livre, câmera em 3ª pessoa, interiores (reagindo a janelas abertas e cortinas) e cabine 1ª pessoa, com limpadores sincronizados ao para-brisa e trovões em 3 estágios sincronizados aos relâmpagos reais.',
+      'Ambiência espacial por bioma e horário (Vila Aurora, Porto Sol com ondas/gaivotas, Serra Verde com vento de pinheiros/coruja e rodovias), rios/fontes, hidrantes rompidos, tráfego passando com efeito Doppler estéreo, colisões em 7 camadas, batimento cardíaco dinâmico, limitador mestre contra distorção e silenciamento imediato na pausa, menu principal, diálogos e eventos.',
+    ],
+  },
   {
     version: '3.8.0',
     date: '24/12/2026',
