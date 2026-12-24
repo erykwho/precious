@@ -22,6 +22,10 @@ import {
   computeBuildingRoofBounds,
   computePorchRoofBackBottomZ,
   computePorchRoofCenterZ,
+  disposeBuildingExtraSharedGeos,
+  getSharedCeilingDiffuserGeo,
+  getSharedUnitBoxGeo,
+  getSharedUnitPlaneGeo,
   isUnderExteriorCanopy,
   resolveBuildingGeometryData,
   resolveCityMaterials,
@@ -36,6 +40,7 @@ import {
 } from './buildingStateSync';
 import { buildFurnitureMesh3D } from './furnitureBuilder3d';
 import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
+import { DETAIL_RENDER_LAYER, setObjectLayerRecursive } from './perfScheduler';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE } from './worldCoords';
 
@@ -109,6 +114,7 @@ export function disposeBuildingSharedCaches(): void {
     sharedSpillTex.dispose();
     sharedSpillTex = null;
   }
+  disposeBuildingExtraSharedGeos();
 }
 
 // Roof geometry builders, city materials, and cross-chunk resolution live in buildingExteriorExtras.ts.
@@ -129,11 +135,25 @@ export function buildChunkBuildings3D(
   const tmpQuat = new THREE.Quaternion();
   const tmpScale = new THREE.Vector3(1, 1, 1);
 
+  // Chunk-scoped static exterior batcher merges non-cutaway walls/trims/frames & locked roofs across all buildings in the chunk!
+  const chunkStaticBatcher = new MaterialGeometryBatcher();
+  const lockedWallRefs: Array<{
+    fullWalls: THREE.Object3D[];
+    extMat: THREE.Material;
+    intMat: THREE.Material;
+  }> = [];
+
   for (const fp of chunk.buildings) {
     const isRes = isResidentialBuildingKind(fp.kind);
     const city = fp.cityId ?? 'vila_aurora';
     const { wallH, ceilingY, roofMinY } = computeBuildingRoofBounds(fp);
     const cityMats = resolveCityMaterials(fp);
+    const geomData = resolveBuildingGeometryData(fp);
+    const canEnterBuilding =
+      fp.kind === 'player_home' ||
+      geomData.edges.some(
+        (e) => !e.isInterior && (e.edge === 'door_closed' || e.edge === 'door_open'),
+      );
 
     const root = new THREE.Group();
     const roofGroup = new THREE.Group();
@@ -143,8 +163,8 @@ export function buildChunkBuildings3D(
     // Closed neighbor buildings hide interior furniture until entered or cutaway in Isometric view.
     interiorGroup.visible = false;
 
-    const rootBatcher = new MaterialGeometryBatcher();
-    const roofBatcher = new MaterialGeometryBatcher();
+    const rootBatcher = canEnterBuilding ? new MaterialGeometryBatcher() : chunkStaticBatcher;
+    const roofBatcher = canEnterBuilding ? new MaterialGeometryBatcher() : chunkStaticBatcher;
 
     const cutawayWalls: THREE.Object3D[] = [];
     const fullWalls: THREE.Object3D[] = [];
@@ -494,7 +514,8 @@ export function buildChunkBuildings3D(
         glassGroup.position.set(ex, winCenterY, ez);
         glassGroup.rotation.y = baseRotY;
 
-        const glass = new THREE.Mesh(new THREE.BoxGeometry(winW, winH, 0.04), glassMat);
+        const glass = new THREE.Mesh(getSharedUnitBoxGeo(), glassMat);
+        glass.scale.set(winW, winH, 0.04);
         glass.position.z = -outSign * 0.03;
         glassGroup.add(glass);
 
@@ -530,9 +551,10 @@ export function buildChunkBuildings3D(
         const curtains: THREE.Mesh[] = [];
         const curtainMat = lib.getColorMaterial(0xe6dccb, 0.94);
         for (const sideDir of [-1, 1]) {
-          const c = new THREE.Mesh(new THREE.BoxGeometry(winW * 0.48, winH + 0.1, 0.03), curtainMat);
+          const c = new THREE.Mesh(getSharedUnitBoxGeo(), curtainMat);
           c.position.set(sideDir * (winW * 0.38), -0.02, -outSign * (WALL_THICK * 0.5 + 0.04));
-          c.scale.x = 0.35;
+          c.scale.set(winW * 0.48 * 0.35, winH + 0.1, 0.03);
+          c.userData.baseCurtainW = winW * 0.48;
           c.visible = false;
           glassGroup.add(c);
           curtains.push(c);
@@ -637,7 +659,8 @@ export function buildChunkBuildings3D(
           sconceGroup.position.set(ex, FLOOR_Y, ez);
           sconceGroup.rotation.y = baseRotY;
 
-          const lens = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.15, 0.1), sconceMat);
+          const lens = new THREE.Mesh(getSharedUnitBoxGeo(), sconceMat);
+          lens.scale.set(0.1, 0.15, 0.1);
           lens.position.set(sx, 1.85, sz);
           sconceGroup.add(lens);
 
@@ -647,11 +670,12 @@ export function buildChunkBuildings3D(
           spill.position.set(sx, 0.06, sz + 0.55);
           spill.visible = false;
           spill.renderOrder = 2;
+          spill.layers.set(DETAIL_RENDER_LAYER);
           sconceGroup.add(spill);
           sconceSpillMeshes.push(spill);
 
           root.add(sconceGroup);
-          if (isExteriorSouthOrEast) cutawayWalls.push(sconceGroup);
+          if (isExteriorSouthOrEast && canEnterBuilding) cutawayWalls.push(sconceGroup);
         }
 
         const flipHingeRight =
@@ -756,9 +780,10 @@ export function buildChunkBuildings3D(
         let lockBadge: THREE.Mesh | undefined;
         if (edge === 'door_locked') {
           lockBadge = new THREE.Mesh(
-            new THREE.BoxGeometry(0.12, 0.16, 0.04),
+            getSharedUnitBoxGeo(),
             lib.getColorMaterial(0xb91c1c, 0.35),
           );
+          lockBadge.scale.set(0.12, 0.16, 0.04);
           lockBadge.position.set(hDir * (doorW - 0.13), 1.18, 0.068);
           pivot.add(lockBadge);
         }
@@ -776,7 +801,6 @@ export function buildChunkBuildings3D(
       }
     };
 
-    const geomData = resolveBuildingGeometryData(fp);
     for (const e of geomData.edges) {
       addEdgeWall(e.tx, e.ty, e.side, e.edge, e.inA, e.inB, e.isInterior);
     }
@@ -811,10 +835,11 @@ export function buildChunkBuildings3D(
       }
     }
 
-    // Add ALL furniture belonging to this building into interiorGroup (culled when closed/outside!)
+    // Add ALL furniture belonging to this building into interiorGroup (layer 1: culled from mirror & closed houses!)
     for (const furn of geomData.furniture) {
       interiorGroup.add(buildFurnitureMesh3D(furn, lib));
     }
+    setObjectLayerRecursive(interiorGroup, DETAIL_RENDER_LAYER);
     root.add(interiorGroup);
 
     const ceilMat = new THREE.MeshStandardMaterial({
@@ -826,10 +851,8 @@ export function buildChunkBuildings3D(
       roughness: 0.94,
       metalness: 0.0,
     });
-    const ceiling = new THREE.Mesh(
-      new THREE.PlaneGeometry(widthM - 0.06, depthM - 0.06),
-      ceilMat,
-    );
+    const ceiling = new THREE.Mesh(getSharedUnitPlaneGeo(), ceilMat);
+    ceiling.scale.set(widthM - 0.06, depthM - 0.06, 1);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(centerWorldX, ceilingY, centerWorldZ);
     ceiling.receiveShadow = false;
@@ -853,7 +876,7 @@ export function buildChunkBuildings3D(
       roughness: 0.45,
     });
     interiorBulbs.push(bulbMat);
-    const diffuser = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.21, 0.03, 14), bulbMat);
+    const diffuser = new THREE.Mesh(getSharedCeilingDiffuserGeo(), bulbMat);
     diffuser.position.set(centerWorldX, ceilingY - 0.04, centerWorldZ);
     roofGroup.add(diffuser);
 
@@ -893,6 +916,7 @@ export function buildChunkBuildings3D(
       spill.position.set(centerWorldX, FLOOR_Y + 0.015, centerWorldZ + lightOffsetZ);
       spill.scale.set(widthM * 0.92, 1, depthM * 0.78);
       spill.visible = false;
+      spill.layers.set(DETAIL_RENDER_LAYER);
       interiorGroup.add(spill);
       interiorLightSpill = spillMat;
       interiorLightSpillMesh = spill;
@@ -925,18 +949,22 @@ export function buildChunkBuildings3D(
       addBatchedBox,
     });
 
-    // Flush batched single-material meshes (ZERO 6-material arrays!)
-    for (const flushed of rootBatcher.flush()) {
-      root.add(flushed.mesh);
-      if (flushed.mesh.material === extWallMat || flushed.mesh.material === intWallMat) {
-        fullWalls.push(flushed.mesh);
+    // Enterable buildings keep cutaway walls & roof separate per building while flushing non-cutaway static shells to chunk scope!
+    if (canEnterBuilding) {
+      for (const flushed of rootBatcher.flush()) {
+        root.add(flushed.mesh);
+        if (flushed.mesh.material === extWallMat || flushed.mesh.material === intWallMat) {
+          fullWalls.push(flushed.mesh);
+        }
+        if (flushed.cutaway) {
+          cutawayWalls.push(flushed.mesh);
+        }
       }
-      if (flushed.cutaway) {
-        cutawayWalls.push(flushed.mesh);
+      for (const flushed of roofBatcher.flush()) {
+        roofGroup.add(flushed.mesh);
       }
-    }
-    for (const flushed of roofBatcher.flush()) {
-      roofGroup.add(flushed.mesh);
+    } else {
+      lockedWallRefs.push({ fullWalls, extMat: extWallMat, intMat: intWallMat });
     }
 
     root.add(roofGroup);
@@ -970,6 +998,24 @@ export function buildChunkBuildings3D(
       ceilingY,
       roofMinY,
     });
+  }
+
+  // Flush chunk-scoped static exterior batch (all locked buildings + non-cutaway exterior trim) into results[0].root
+  const chunkFlushed = chunkStaticBatcher.flush();
+  if (chunkFlushed.length > 0 && results.length > 0) {
+    const chunkStaticGroup = new THREE.Group();
+    chunkStaticGroup.name = 'ChunkStaticBuildings';
+    for (let i = 0; i < chunkFlushed.length; i += 1) {
+      const mesh = chunkFlushed[i]!.mesh;
+      chunkStaticGroup.add(mesh);
+      for (let j = 0; j < lockedWallRefs.length; j += 1) {
+        const lr = lockedWallRefs[j]!;
+        if (mesh.material === lr.extMat || mesh.material === lr.intMat) {
+          lr.fullWalls.push(mesh);
+        }
+      }
+    }
+    results[0]!.root.add(chunkStaticGroup);
   }
 
   return results;

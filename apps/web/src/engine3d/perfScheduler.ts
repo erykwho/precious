@@ -8,8 +8,20 @@ export interface FrameMsStats {
   max: number;
 }
 
+export interface PerfPhaseTimingMs {
+  simStepMs: number;
+  chunksQueryMs: number;
+  syncChunksMs: number;
+  updateMs: number;
+  mirrorMs: number;
+  mainRenderMs: number;
+}
+
 export interface PerfDebugInfo {
   calls: number;
+  mainCalls: number;
+  mirrorCalls: number;
+  shadowCalls: number;
   triangles: number;
   geometries: number;
   textures: number;
@@ -24,6 +36,9 @@ export interface PerfDebugInfo {
   pmremBakes: number;
   oceanCulled: boolean;
   targetFps: number;
+  slowFrameCount: number;
+  trueMaxFrameMs: number;
+  phases: PerfPhaseTimingMs;
   frameMs: FrameMsStats;
   rendererMode: string;
 }
@@ -34,6 +49,140 @@ export const RIG_CULL_DIST_SQ = RIG_CULL_DIST_M * RIG_CULL_DIST_M;
 export const PARKED_CAR_SHADOW_DIST_M = 48;
 export const PARKED_CAR_SHADOW_DIST_SQ = PARKED_CAR_SHADOW_DIST_M * PARKED_CAR_SHADOW_DIST_M;
 export const MAX_CHUNKS_BUILT_PER_FRAME = 1;
+export const PARKED_CARS_PER_FRAME_BUDGET = 2;
+
+/** Dedicated render layer enabled on main camera, excluded from low-res rear-view mirror pass. */
+export const DETAIL_RENDER_LAYER = 1;
+/** Rear-view mirror camera far clip (at 256x64px with fog, objects beyond 70m are < 1px). */
+export const MIRROR_CAM_FAR_M = 70;
+
+/** Vehicle LOD hysteresis thresholds (meters) — never downgrade player or damaged (<98% HP) rigs. */
+export const VEHICLE_LOD0_ENTER_M = 26;
+export const VEHICLE_LOD1_ENTER_M = 32;
+export const VEHICLE_LOD_MIN_HEALTH_FOR_PROXY = 98;
+
+/** Frame delta recording bounds (prevents silent dropping of multi-second stalls). */
+export const SLOW_FRAME_THRESHOLD_MS = 500;
+export const MAX_RECORDED_FRAME_MS = 60_000;
+
+/** Camera angle epsilon required before emitting UI angle callbacks (stops stale idle resets). */
+export const CAMERA_EMIT_EPS_RAD = 1e-4;
+
+export type MirrorQualityMode = 'low' | 'medium' | 'high';
+
+/**
+ * Returns the rear-view mirror render interval in rendered frames:
+ * - high: every 4 frames
+ * - medium: every 6 frames
+ * - low: 0 (disabled; uses lightweight dynamic canvas fallback)
+ */
+export function resolveMirrorUpdateInterval(quality: MirrorQualityMode): number {
+  if (quality === 'high') return 4;
+  if (quality === 'medium') return 6;
+  return 0;
+}
+
+/**
+ * Assigns an object and all its descendants to a single Three.js render layer.
+ */
+export function setObjectLayerRecursive(root: THREE.Object3D, layer: number): void {
+  root.layers.set(layer);
+  root.traverse((obj) => {
+    obj.layers.set(layer);
+  });
+}
+
+/**
+ * Computes the chunk-coordinate cache key for `getVisibleChunks()` so driving within
+ * the same chunk does not re-query chunk lists every frame.
+ */
+export function computeChunkStreamKey(
+  chunkRadius: number,
+  camTx: number,
+  camTy: number,
+  seed: string,
+  chunkSize = 24,
+): string {
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const cx = Math.floor(camTx / safeSize);
+  const cy = Math.floor(camTy / safeSize);
+  return `${chunkRadius}:${cx}:${cy}:${seed}`;
+}
+
+/**
+ * Returns true when camera yaw or pitch changed enough to notify React UI consumers.
+ */
+export function shouldEmitCameraChange(
+  prevYaw: number,
+  prevPitch: number,
+  yaw: number,
+  pitch: number,
+  eps = CAMERA_EMIT_EPS_RAD,
+): boolean {
+  if (!Number.isFinite(prevYaw) || !Number.isFinite(prevPitch)) {
+    return true;
+  }
+  return Math.abs(yaw - prevYaw) > eps || Math.abs(pitch - prevPitch) > eps;
+}
+
+export interface PausedRenderSkipFlags {
+  paused: boolean;
+  shadowForceDirty: boolean;
+  mirrorDirty: boolean;
+  cameraMoved: boolean;
+  resizeDirty: boolean;
+  visualStateChanged: boolean;
+}
+
+/**
+ * Dirty-flag guard allowing completely stationary paused frames to skip GPU post-processing
+ * and preserve the last framebuffer with 0 draw calls.
+ */
+export function shouldSkipPausedRender(flags: PausedRenderSkipFlags): boolean {
+  return (
+    flags.paused &&
+    !flags.shadowForceDirty &&
+    !flags.mirrorDirty &&
+    !flags.cameraMoved &&
+    !flags.resizeDirty &&
+    !flags.visualStateChanged
+  );
+}
+
+/**
+ * Hysteresis-guarded vehicle LOD selector:
+ * - Never downgrades player vehicle or vehicles with health < 98.
+ * - Enters LOD0 below 26m; enters LOD1 above 32m.
+ */
+export function resolveVehicleLod(
+  currentLod: 0 | 1,
+  distM: number,
+  isPlayer: boolean,
+  health = 100,
+): 0 | 1 {
+  if (isPlayer || health < VEHICLE_LOD_MIN_HEALTH_FOR_PROXY) {
+    return 0;
+  }
+  if (currentLod === 0 && distM > VEHICLE_LOD1_ENTER_M) {
+    return 1;
+  }
+  if (currentLod === 1 && distM < VEHICLE_LOD0_ENTER_M) {
+    return 0;
+  }
+  return currentLod;
+}
+
+/**
+ * Zero-allocation numeric hash step replacing per-frame string concatenations.
+ */
+export function numericHashStep(acc: number, x: number, y: number): number {
+  let h = acc | 0;
+  const qx = Math.round(x * 4) | 0;
+  const qy = Math.round(y * 4) | 0;
+  h = Math.imul(h ^ qx, 2654435761) | 0;
+  h = Math.imul(h ^ qy, 2246822519) | 0;
+  return (h ^ (h >>> 13)) | 0;
+}
 
 /**
  * Selects at most `maxPerFrame` (default 1) uncached chunks to build this frame,
@@ -176,18 +325,21 @@ export interface ShadowScheduleParams {
   forceDirty: boolean;
   sunBucketChanged: boolean;
   timeSinceLastShadowMs: number;
+  /** Optional rendered-frame count since last shadow rebuild (prevents 100% rebuild on slow software renderers). */
+  framesSinceLastShadow?: number;
 }
 
 /** Minimum intervals between shadow map rasterizations (ms). */
 export const SHADOW_INTERVAL_DESKTOP_MOVING_MS = 1000 / 30; // 30 Hz
 export const SHADOW_INTERVAL_MOBILE_MOVING_MS = 1000 / 20; // 20 Hz
-export const SHADOW_INTERVAL_MENU_SHOWCASE_MS = 200; // 5 Hz
+export const SHADOW_INTERVAL_MENU_SHOWCASE_MS = 1000; // <= 1 Hz
+export const SHADOW_MIN_SHOWCASE_FRAME_STRIDE = 8;
 
 /**
  * Pure demand-driven shadow map update scheduler (`renderer.shadowMap.autoUpdate = false`):
  * - Immediate update on `forceDirty` (chunk load/evict, door/cutaway toggle, tier change, boot) or `sunBucketChanged`.
  * - `0 Hz` when paused or completely stationary/idle.
- * - `5 Hz` during `MainMenu` showcase camera drift (smooth soft shadows at 10-20x lower GPU cost).
+ * - `<= 1 Hz` AND `>= 8` rendered frames during `MainMenu` showcase camera drift (avoids 100% rebuild loops on slow devices).
  * - `30 Hz` desktop / `20 Hz` mobile during active player, vehicle, NPC, or traffic movement.
  */
 export function shouldUpdateShadowMap(params: ShadowScheduleParams): boolean {
@@ -195,7 +347,10 @@ export function shouldUpdateShadowMap(params: ShadowScheduleParams): boolean {
     return true;
   }
   if (params.isShowcase) {
-    return params.timeSinceLastShadowMs >= SHADOW_INTERVAL_MENU_SHOWCASE_MS;
+    const strideOk =
+      params.framesSinceLastShadow === undefined ||
+      params.framesSinceLastShadow >= SHADOW_MIN_SHOWCASE_FRAME_STRIDE;
+    return strideOk && params.timeSinceLastShadowMs >= SHADOW_INTERVAL_MENU_SHOWCASE_MS;
   }
   if (params.paused || !params.isMoving) {
     return false;
@@ -234,12 +389,15 @@ export function shouldCullCoastalOcean(
 
 /**
  * Zero-allocation fixed-size ring buffer recording per-frame durations in milliseconds.
+ * Tracks `slowFrameCount` (>= 500ms) and `trueMaxFrameMs` (never silently discards stalls).
  */
 export class PerfRingBuffer {
   private readonly data: Float64Array;
   private readonly capacity: number;
   private count = 0;
   private cursor = 0;
+  private slowFrameCount = 0;
+  private trueMaxFrameMs = 0;
 
   constructor(capacity = 120) {
     this.capacity = Math.max(1, Math.floor(capacity));
@@ -248,16 +406,33 @@ export class PerfRingBuffer {
 
   public push(valueMs: number): void {
     if (!Number.isFinite(valueMs) || valueMs < 0) return;
-    this.data[this.cursor] = valueMs;
+    if (valueMs > this.trueMaxFrameMs) {
+      this.trueMaxFrameMs = valueMs;
+    }
+    if (valueMs >= SLOW_FRAME_THRESHOLD_MS) {
+      this.slowFrameCount += 1;
+    }
+    const clamped = Math.min(valueMs, MAX_RECORDED_FRAME_MS);
+    this.data[this.cursor] = clamped;
     this.cursor = (this.cursor + 1) % this.capacity;
     if (this.count < this.capacity) {
       this.count += 1;
     }
   }
 
+  public getSlowFrameCount(): number {
+    return this.slowFrameCount;
+  }
+
+  public getTrueMaxFrameMs(): number {
+    return Number(this.trueMaxFrameMs.toFixed(2));
+  }
+
   public clear(): void {
     this.count = 0;
     this.cursor = 0;
+    this.slowFrameCount = 0;
+    this.trueMaxFrameMs = 0;
   }
 
   public getStats(): FrameMsStats {

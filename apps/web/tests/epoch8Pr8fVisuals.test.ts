@@ -146,9 +146,9 @@ describe('Epoch 8 PR 8F — Mercosul plates, 3P Chase Cam obstacle probe, organi
     expect(spawnParticle.mock.calls.length).toBe(calls);
   });
 
-  it('uses sculpted rounded binnacle hood, matte anti-blowout hand material, and 3/5/0 mirror cadence', () => {
-    expect(resolveMirrorUpdateInterval('high')).toBe(3);
-    expect(resolveMirrorUpdateInterval('medium')).toBe(5);
+  it('uses sculpted rounded binnacle hood, matte anti-blowout hand material, and 4/6/0 mirror cadence', () => {
+    expect(resolveMirrorUpdateInterval('high')).toBe(4);
+    expect(resolveMirrorUpdateInterval('medium')).toBe(6);
     expect(resolveMirrorUpdateInterval('low')).toBe(0);
 
     const rig = createCarCockpitRig3D();
@@ -162,17 +162,23 @@ describe('Epoch 8 PR 8F — Mercosul plates, 3P Chase Cam obstacle probe, organi
       const app = { ...generatePlayerAppearance('pale-driver'), skinHex: 0xf0d5be };
       rig.update(car, 100, 100, 'storm', 2.0, true, { appearance: app, lightsOnFactor: 1 });
 
-      const handMeshes: THREE.MeshStandardMaterial[] = [];
+      const handMeshes: THREE.Mesh[] = [];
+      let totalHandVertices = 0;
       rig.steeringWheel.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) {
-          const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          const mesh = o as THREE.Mesh;
+          const mat = mesh.material as THREE.MeshStandardMaterial;
           if (mat.roughness >= 0.75 && mat.envMapIntensity <= 0.35 && mat.metalness === 0) {
-            handMeshes.push(mat);
+            handMeshes.push(mesh);
+            totalHandVertices += mesh.geometry.getAttribute('position')?.count ?? 0;
           }
         }
       });
-      expect(handMeshes.length).toBeGreaterThanOrEqual(6); // palm + fingers + thumb x 2 hands
-      for (const m of handMeshes) {
+      // Palm + fingers + thumb x 2 hands are merged into 1 draw call in PR 9E (all vertices preserved!)
+      expect(handMeshes.length).toBeGreaterThanOrEqual(1);
+      expect(totalHandVertices).toBeGreaterThanOrEqual(600);
+      for (const mesh of handMeshes) {
+        const m = mesh.material as THREE.MeshStandardMaterial;
         expect(m.roughness).toBeGreaterThanOrEqual(0.78);
         expect(m.envMapIntensity).toBeLessThanOrEqual(0.35);
       }

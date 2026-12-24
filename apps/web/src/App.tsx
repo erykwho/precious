@@ -18,6 +18,7 @@ import {
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import {
   type PerfDebugInfo,
+  computeChunkStreamKey,
   getFrameIntervalMs,
   resolveTargetFps,
   shouldSkipHiddenFrame,
@@ -316,7 +317,6 @@ export function App() {
     cachedSnapshotRef.current = next;
     cachedSnapEngineRef.current = engineRef.current;
     snapshotCacheDirtyRef.current = false;
-    lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     lastPublishedSpeedRef.current = next.speed;
     lastPublishedCarKmhRef.current = next.car.inCar
       ? Math.round(Math.abs(next.car.speed) * 6.5)
@@ -631,7 +631,6 @@ export function App() {
             return;
           }
           const now = performance.now();
-          lastInteractionAtRef.current = now;
           const elapsed = now - lastCameraUiEmit;
           if (elapsed >= CAMERA_UI_THROTTLE_MS) {
             if (cameraUiTimerId !== null) {
@@ -809,9 +808,11 @@ export function App() {
                 prevSnap.activeDialogue === null &&
                 prevSnap.activeEvent === null));
 
+          const simT0 = performance.now();
           if (canStepSim && (simActive || didInputMove)) {
             currentEngine.step(dt);
           }
+          const simStepMs = performance.now() - simT0;
 
           const needsFreshSnapshot =
             !cachedSnapshotRef.current ||
@@ -828,9 +829,16 @@ export function App() {
             snapshotCacheDirtyRef.current = false;
           }
 
+          const chunksT0 = performance.now();
           const chunkRadius = renderer.getRequiredChunkRadius();
           const camCenter = renderer.getCameraTileCenter();
-          const nextChunksKey = `${chunkRadius}:${camCenter.tx}:${camCenter.ty}:${current.seed}`;
+          const nextChunksKey = computeChunkStreamKey(
+            chunkRadius,
+            camCenter.tx,
+            camCenter.ty,
+            current.seed,
+            CHUNK_SIZE,
+          );
           let visibleChunks = cachedVisibleChunksRef.current;
           if (!visibleChunks || engineChanged || cachedChunksKeyRef.current !== nextChunksKey) {
             visibleChunks = currentEngine.getVisibleChunks(
@@ -841,6 +849,8 @@ export function App() {
             cachedVisibleChunksRef.current = visibleChunks;
             cachedChunksKeyRef.current = nextChunksKey;
           }
+          const chunksQueryMs = performance.now() - chunksT0;
+          renderer.setSimPhaseTimings(simStepMs, chunksQueryMs);
 
           renderer.render(current, visibleChunks, dt);
           let surfaceTile: TileKind | null = null;
@@ -907,24 +917,30 @@ export function App() {
 
           if (!menuOpenRef.current && current.status === 'alive') {
             saveAccumulatorRef.current += dt;
+            const drivingFast = current.car.inCar && Math.abs(current.car.speed) > 1.0;
             if (saveAccumulatorRef.current >= AUTOSAVE_INTERVAL_SEC) {
-              saveAccumulatorRef.current = 0;
-              const targetEngine = currentEngine;
-              const scheduledGen = saveQueueRef.current.getGeneration();
-              cancelPendingIdleAutosave();
-              cancelIdleAutosaveRef.current = scheduleIdleTask(() => {
-                cancelIdleAutosaveRef.current = null;
-                if (
-                  cancelled ||
-                  menuOpenRef.current ||
-                  engineRef.current !== targetEngine ||
-                  !targetEngine.isAlive() ||
-                  saveQueueRef.current.getGeneration() !== scheduledGen
-                ) {
-                  return;
-                }
-                enqueueSave(targetEngine, scheduledGen);
-              });
+              if (drivingFast) {
+                // Defer periodic JSON.stringify autosave while actively driving; immediate saves stay on stop/hide/unload
+                saveAccumulatorRef.current = AUTOSAVE_INTERVAL_SEC;
+              } else {
+                saveAccumulatorRef.current = 0;
+                const targetEngine = currentEngine;
+                const scheduledGen = saveQueueRef.current.getGeneration();
+                cancelPendingIdleAutosave();
+                cancelIdleAutosaveRef.current = scheduleIdleTask(() => {
+                  cancelIdleAutosaveRef.current = null;
+                  if (
+                    cancelled ||
+                    menuOpenRef.current ||
+                    engineRef.current !== targetEngine ||
+                    !targetEngine.isAlive() ||
+                    saveQueueRef.current.getGeneration() !== scheduledGen
+                  ) {
+                    return;
+                  }
+                  enqueueSave(targetEngine, scheduledGen);
+                });
+              }
             }
           }
         }
