@@ -6,6 +6,13 @@ import {
   WORLD_SIZE_TILES,
   getFixedWorld,
 } from '@precious/core';
+import {
+  OCEAN_MAX_Z,
+  OCEAN_MIN_Z,
+  buildValleyEastSkirtBounds,
+  coastalBayMask,
+  shouldSkipBayTree,
+} from './coastalOcean3d';
 import type { MaterialLibrary3D } from './proceduralTextures';
 import { buildDistantTreeLine3D } from './treeBuilder3d';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
@@ -440,6 +447,7 @@ function buildMountainRidgeRing(params: {
   peakColor: THREE.Color;
   seed: number;
   segments?: number;
+  bayMask?: (worldX: number, worldZ: number) => number;
 }): THREE.Mesh {
   const {
     worldSpan,
@@ -451,6 +459,7 @@ function buildMountainRidgeRing(params: {
     peakColor,
     seed,
     segments = 128,
+    bayMask,
   } = params;
   const half = worldSpan * 0.5;
   const cx = half;
@@ -461,6 +470,7 @@ function buildMountainRidgeRing(params: {
   const colors: number[] = [];
   const indices: number[] = [];
   const tmpColor = new THREE.Color();
+  const headlandRock = new THREE.Color(0x6b6861);
 
   const pointOnSquircle = (angle: number, expand: number): [number, number] => {
     const ca = Math.cos(angle);
@@ -476,24 +486,32 @@ function buildMountainRidgeRing(params: {
     const hN = ridgeNoise(ang, seed);
     const wN = Math.sin(ang * 5.0 + seed) * 14;
     const midOff = innerOffset + (outerOffset - innerOffset) * 0.45 + wN * 0.4;
-    const crestY = Math.max(4, peakHeight * (0.35 + hN * 0.85));
+    const rawCrestY = Math.max(4, peakHeight * (0.35 + hN * 0.85));
 
     const [ix, iz] = pointOnSquircle(ang, innerOffset);
     const [mx, mz] = pointOnSquircle(ang, midOff);
     const [ox, oz] = pointOnSquircle(ang, outerOffset + Math.abs(wN));
 
-    // Inner base (y = -1)
-    positions.push(ix, -1.0, iz);
-    colors.push(baseColor.r, baseColor.g, baseColor.b);
+    const mask = bayMask ? bayMask(mx, mz) : 1.0;
+    const crestY = mask <= 0.001 ? -2.2 : -2.2 + (rawCrestY + 2.2) * mask;
+    const baseY = mask <= 0.001 ? -2.4 : -1.0 - (1 - mask) * 1.4;
+    const rockMix = mask > 0.02 && mask < 0.78 ? Math.sin(((mask - 0.02) / 0.76) * Math.PI) * 0.65 : 0;
 
-    // Ridge crest (elevated)
-    positions.push(mx, crestY, mz);
-    tmpColor.copy(midColor).lerp(peakColor, Math.min(1, Math.max(0, (crestY / peakHeight - 0.35) * 1.15)));
+    // Inner base
+    positions.push(ix, baseY, iz);
+    tmpColor.copy(baseColor).lerp(headlandRock, rockMix * 0.7);
     colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
 
-    // Outer base (y = -1)
-    positions.push(ox, -1.0, oz);
-    colors.push(baseColor.r * 0.9, baseColor.g * 0.92, baseColor.b * 0.96);
+    // Ridge crest (elevated inland, open across Porto Sol coastal bay arc)
+    positions.push(mx, crestY, mz);
+    tmpColor.copy(midColor).lerp(peakColor, Math.min(1, Math.max(0, (rawCrestY / peakHeight - 0.35) * 1.15)));
+    tmpColor.lerp(headlandRock, rockMix);
+    colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+
+    // Outer base
+    positions.push(ox, baseY, oz);
+    tmpColor.copy(baseColor).multiplyScalar(0.92).lerp(headlandRock, rockMix * 0.5);
+    colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
 
     if (i < segments) {
       const a0 = i * 3;
@@ -528,8 +546,79 @@ function buildMountainRidgeRing(params: {
 }
 
 /**
- * Builds the continuous valley floor skirt, 3 layered forested hill/mountain ridge rings
- * wrapping closely outside the 288x288 map, and a dense distant perimeter tree-line skirt.
+ * Builds the carved eastern valley skirt ribbon so everything east of Porto Sol's curved shoreline
+ * drops cleanly beneath the ocean surface (`y = -0.22m`) without ever burying coastal water.
+ */
+export function buildEasternCarvedSkirtGeometry(
+  xStart: number,
+  xMax: number,
+  zMin: number,
+  zMax: number,
+  zSegs = 160,
+): THREE.BufferGeometry {
+  const cols = 4;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const uvScale = 0.1;
+
+  for (let iz = 0; iz <= zSegs; iz += 1) {
+    const z = zMin + (iz / zSegs) * (zMax - zMin);
+    const inOceanSpan = z >= OCEAN_MIN_Z + 12 && z <= OCEAN_MAX_Z - 12;
+    const { landEndX, isEstuary } = buildValleyEastSkirtBounds(z);
+    // Keep grass at -0.09 inland, drop deeply to -2.6m east of shoreline across ocean Z window
+    const xs: ReadonlyArray<[number, number]> = inOceanSpan
+      ? isEstuary
+        ? [
+            [xStart, -0.58],
+            [Math.max(xStart + 0.5, landEndX - 1.5), -0.78],
+            [Math.max(xStart + 1.5, landEndX + 10.0), -2.6],
+            [xMax, -2.6],
+          ]
+        : [
+            [xStart, -0.09],
+            [Math.max(xStart + 0.5, landEndX), -0.09],
+            [Math.max(xStart + 1.5, landEndX + 11.0), -2.6],
+            [xMax, -2.6],
+          ]
+      : [
+          [xStart, -0.09],
+          [xStart + (xMax - xStart) * 0.33, -0.09],
+          [xStart + (xMax - xStart) * 0.66, -0.09],
+          [xMax, -0.09],
+        ];
+
+    for (let ix = 0; ix < cols; ix += 1) {
+      const [wx, wy] = xs[ix]!;
+      positions.push(wx, wy, z);
+      uvs.push(wx * uvScale, z * uvScale);
+    }
+  }
+
+  for (let iz = 0; iz < zSegs; iz += 1) {
+    for (let ix = 0; ix < cols - 1; ix += 1) {
+      const a = iz * cols + ix;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices.push(a, c, d, a, d, b);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const uvAttr = new THREE.Float32BufferAttribute(uvs, 2);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', uvAttr);
+  geo.setAttribute('uv1', uvAttr.clone());
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds the continuous valley floor skirt (carved east of Porto Sol's coastline for the ocean),
+ * 3 layered forested hill/mountain ridge rings opening cleanly across the eastern bay,
+ * and a dense distant perimeter tree-line skirt.
  */
 export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   const group = new THREE.Group();
@@ -537,21 +626,33 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   const center = worldSpan * 0.5;
   const wLib = lib as Partial<WorldMaterialLibrary3D>;
 
-  // Vast world-UV seamless valley skirt
+  // Main inland valley skirt spanning west edge right up to x = 566.0m (strictly inside Porto Sol coastline)
   const skirtSpan = worldSpan + 1400;
-  const groundGeo = new THREE.PlaneGeometry(skirtSpan, skirtSpan);
+  const xMin = center - skirtSpan * 0.5;
+  const xMax = center + skirtSpan * 0.5;
+  const zMin = center - skirtSpan * 0.5;
+  const zMax = center + skirtSpan * 0.5;
+  const splitX = 566.0;
+  const westWidth = splitX - xMin;
+  const groundGeo = new THREE.PlaneGeometry(westWidth, skirtSpan);
   groundGeo.rotateX(-Math.PI / 2);
   const uv = groundGeo.getAttribute('uv') as THREE.BufferAttribute;
   for (let i = 0; i < uv.count; i += 1) {
-    uv.setXY(i, uv.getX(i) * (skirtSpan / 10), uv.getY(i) * (skirtSpan / 10));
+    uv.setXY(i, uv.getX(i) * (westWidth / 10), uv.getY(i) * (skirtSpan / 10));
   }
   groundGeo.setAttribute('uv1', uv.clone());
   const ground = new THREE.Mesh(groundGeo, lib.grass);
-  ground.position.set(center, -0.09, center);
+  ground.position.set(xMin + westWidth * 0.5, -0.09, center);
   ground.receiveShadow = true;
   group.add(ground);
 
-  // Inner rolling forested foothills (frames horizon in 3P/1P/Chase Cam without looming over town borders in Iso)
+  // Eastern carved valley skirt plunging beneath the ocean floor (-2.6m) east of coastLineX(z)
+  const eastSkirtGeo = buildEasternCarvedSkirtGeometry(splitX, xMax, zMin, zMax);
+  const eastSkirt = new THREE.Mesh(eastSkirtGeo, lib.grass);
+  eastSkirt.receiveShadow = true;
+  group.add(eastSkirt);
+
+  // Inner rolling forested foothills (frames horizon in 3P/1P/Chase Cam; opens cleanly across Porto Sol bay)
   group.add(
     buildMountainRidgeRing({
       worldSpan,
@@ -562,6 +663,7 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
       midColor: new THREE.Color(0x456b46),
       peakColor: new THREE.Color(0x587c54),
       seed: 1.7,
+      bayMask: coastalBayMask,
     }),
   );
 
@@ -576,6 +678,7 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
       midColor: new THREE.Color(0x4d6b5b),
       peakColor: new THREE.Color(0x698276),
       seed: 4.3,
+      bayMask: coastalBayMask,
     }),
   );
 
@@ -590,12 +693,13 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
       midColor: new THREE.Color(0x68808a),
       peakColor: new THREE.Color(0x96a8b4),
       seed: 8.9,
+      bayMask: coastalBayMask,
     }),
   );
 
-  // Dense organic tree-line skirt bridging playable world edge to foothills
+  // Dense organic tree-line skirt bridging playable world edge to foothills (skipping ocean bay!)
   if (wLib.foliageOpaque && wLib.barkOak) {
-    group.add(buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D));
+    group.add(buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D, shouldSkipBayTree));
   }
 
   return group;
