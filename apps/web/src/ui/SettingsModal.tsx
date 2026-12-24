@@ -1,4 +1,16 @@
-import { DevNeedKey, Needs } from '@precious/core';
+import {
+  DEV_TELEPORT_LABELS,
+  DEV_TELEPORT_TARGETS,
+  DevNeedKey,
+  DevTeleportTarget,
+  GameClock,
+  Needs,
+  WEATHER_KINDS,
+  WEATHER_LABELS,
+  WeatherKind,
+  WeatherState,
+  formatClockTime,
+} from '@precious/core';
 import { APP_VERSION } from '../changelog/changelogData';
 import type { AudioChannel, AudioVolumes, TouchControlsMode } from '../storage/uiPrefsStorage';
 
@@ -11,6 +23,8 @@ interface SettingsModalProps {
   devMode: boolean;
   devInfiniteFuel: boolean;
   carHealth: number;
+  clock?: GameClock | null;
+  weather?: WeatherState | null;
   needs: Needs | null;
   isAlive: boolean;
   relationshipsCount: number;
@@ -29,6 +43,10 @@ interface SettingsModalProps {
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
   onDevSetInfiniteFuel: (enabled: boolean) => void;
   onDevSetCarHealth: (value: number) => void;
+  onDevSetTimeOfDay?: (hour: number, minute?: number) => void;
+  onDevAdvanceHour?: (hours?: number) => void;
+  onDevSetWeather?: (kind: WeatherKind, intensity?: number) => void;
+  onDevTeleport?: (target: DevTeleportTarget) => void;
   onOpenWorldMap: () => void;
   onOpenRelationships: () => void;
   onOpenMilestones?: () => void;
@@ -62,6 +80,13 @@ const DEV_MONEY_PACKS: ReadonlyArray<{ label: string; amount: number }> = [
   { label: '+$1M', amount: 1_000_000 },
 ];
 
+const DEV_TIME_PRESETS: ReadonlyArray<{ label: string; hour: number; minute: number }> = [
+  { label: '06:00', hour: 6, minute: 0 },
+  { label: '12:00', hour: 12, minute: 0 },
+  { label: '17:30', hour: 17, minute: 30 },
+  { label: '23:15', hour: 23, minute: 15 },
+];
+
 export function SettingsModal({
   minimapVisible,
   showLogs,
@@ -71,6 +96,8 @@ export function SettingsModal({
   devMode,
   devInfiniteFuel,
   carHealth,
+  clock,
+  weather,
   needs,
   isAlive,
   relationshipsCount,
@@ -89,6 +116,10 @@ export function SettingsModal({
   onDevSetNeed,
   onDevSetInfiniteFuel,
   onDevSetCarHealth,
+  onDevSetTimeOfDay,
+  onDevAdvanceHour,
+  onDevSetWeather,
+  onDevTeleport,
   onOpenWorldMap,
   onOpenRelationships,
   onOpenMilestones,
@@ -399,6 +430,90 @@ export function SettingsModal({
                   );
                 })}
               </div>
+
+              {(onDevSetTimeOfDay || onDevAdvanceHour) && (
+                <div className="dev-subsection">
+                  <div className="dev-sub-header">
+                    <span>🕒 Horário (QA)</span>
+                    {clock && (
+                      <strong className="dev-meta-val">
+                        D{clock.day} · {formatClockTime(clock)}
+                      </strong>
+                    )}
+                  </div>
+                  <div className="dev-chip-row-wrap">
+                    {onDevSetTimeOfDay &&
+                      DEV_TIME_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`dev-chip-btn ${clock?.hour === preset.hour && clock?.minute === preset.minute ? 'active' : ''}`}
+                          disabled={!isAlive}
+                          onClick={() => onDevSetTimeOfDay(preset.hour, preset.minute)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    {onDevAdvanceHour && (
+                      <button
+                        type="button"
+                        className="dev-chip-btn"
+                        disabled={!isAlive}
+                        onClick={() => onDevAdvanceHour(1)}
+                      >
+                        +1h
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {onDevSetWeather && (
+                <div className="dev-subsection">
+                  <div className="dev-sub-header">
+                    <span>🌦 Clima (QA)</span>
+                    {weather && (
+                      <strong className="dev-meta-val">
+                        {WEATHER_LABELS[weather.kind]} ({Math.round(weather.intensity * 100)}%)
+                      </strong>
+                    )}
+                  </div>
+                  <div className="dev-chip-grid-2">
+                    {WEATHER_KINDS.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className={`dev-chip-btn ${weather?.kind === kind ? 'active' : ''}`}
+                        disabled={!isAlive}
+                        onClick={() => onDevSetWeather(kind)}
+                      >
+                        {WEATHER_LABELS[kind]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {onDevTeleport && (
+                <div className="dev-subsection">
+                  <div className="dev-sub-header">
+                    <span>🧭 Teleporte Seguro (QA)</span>
+                  </div>
+                  <div className="dev-chip-grid-2">
+                    {DEV_TELEPORT_TARGETS.map((target) => (
+                      <button
+                        key={target}
+                        type="button"
+                        className="dev-chip-btn"
+                        disabled={!isAlive}
+                        onClick={() => onDevTeleport(target)}
+                      >
+                        {DEV_TELEPORT_LABELS[target]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

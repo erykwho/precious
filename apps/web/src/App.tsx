@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   CHUNK_SIZE,
   DevNeedKey,
+  DevTeleportTarget,
   FoodItemId,
   GameEngine,
   GameSnapshot,
@@ -12,6 +13,7 @@ import {
   TileKind,
   VehicleControlInput,
   VehicleTierId,
+  WeatherKind,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import type { CameraMode } from './engine3d/types';
@@ -316,6 +318,75 @@ export function App() {
         return;
       }
       if (engine.devSetCarHealth(value)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
+  const handleDevSetTimeOfDay = useCallback(
+    (hour: number, minute = 0) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devSetTimeOfDay(hour, minute)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
+  const handleDevAdvanceHour = useCallback(
+    (hours = 1) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devAdvanceHour(hours)) {
+        const updated = engine.getSnapshot();
+        publishSnapshot(updated);
+        persistEngine();
+        if (
+          updated.status === 'dead' &&
+          updated.summary &&
+          recordedDeathSeedRef.current !== updated.seed
+        ) {
+          recordedDeathSeedRef.current = updated.seed;
+          setSettingsOpen(false);
+          void storage.appendMemorial(updated.summary).then(async () => {
+            const list = await storage.loadMemorial();
+            setMemorial(list);
+          });
+        }
+      }
+    },
+    [persistEngine, publishSnapshot, storage],
+  );
+
+  const handleDevSetWeather = useCallback(
+    (kind: WeatherKind, intensity?: number) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devSetWeather(kind, intensity)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
+  const handleDevTeleport = useCallback(
+    (target: DevTeleportTarget) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devTeleport(target)) {
         publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
@@ -1477,6 +1548,8 @@ export function App() {
             devMode={devMode}
             devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
             carHealth={snapshot?.carHealth ?? 100}
+            clock={snapshot?.clock ?? null}
+            weather={snapshot?.weather ?? null}
             needs={snapshot?.player.needs ?? null}
             isAlive={snapshot?.status === 'alive'}
             relationshipsCount={snapshot?.relationships.length ?? 0}
@@ -1495,6 +1568,10 @@ export function App() {
             onDevSetNeed={handleDevSetNeed}
             onDevSetInfiniteFuel={handleDevSetInfiniteFuel}
             onDevSetCarHealth={handleDevSetCarHealth}
+            onDevSetTimeOfDay={handleDevSetTimeOfDay}
+            onDevAdvanceHour={handleDevAdvanceHour}
+            onDevSetWeather={handleDevSetWeather}
+            onDevTeleport={handleDevTeleport}
             onOpenWorldMap={handleOpenWorldMap}
             onOpenRelationships={handleOpenRelationships}
             onOpenMilestones={handleOpenMilestones}

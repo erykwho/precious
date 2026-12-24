@@ -65,8 +65,9 @@ export class LightingAtmosphere3D {
     this.sunLight.shadow.camera.right = frustum;
     this.sunLight.shadow.camera.top = frustum;
     this.sunLight.shadow.camera.bottom = -frustum;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = isMobile ? 0.06 : 0.045;
+    this.sunLight.shadow.radius = 2.0;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 

@@ -3,6 +3,8 @@ import {
   GameClock,
   GameSpeed,
   MAX_AGE_YEARS,
+  MINUTES_PER_DAY,
+  STARTING_MINUTE_OF_DAY,
   advanceClock,
   createClock,
   formatClockTime,
@@ -222,6 +224,10 @@ import {
   stepWeatherExposure,
 } from '../weather/exposureAndCosts.js';
 import {
+  MAX_WEATHER_DURATION_MINUTES,
+  WEATHER_KINDS,
+  WEATHER_LABELS,
+  WeatherKind,
   WeatherState,
   createInitialWeather,
   sanitizeWeatherState,
@@ -234,7 +240,7 @@ import {
   getCityContainingTile,
   isInsideFixedWorld,
 } from '../world/fixedWorld.js';
-import { PLAYER_HOME_ID } from '../world/houseBlueprint.js';
+import { PLAYER_HOME_FOOTPRINT, PLAYER_HOME_ID } from '../world/houseBlueprint.js';
 import {
   Chunk,
   CityId,
@@ -5885,6 +5891,302 @@ export class GameEngine {
   }
 
   /**
+   * Developer mode helper: sets time of day clamped to [00:00, 23:59] without rewinding
+   * elapsedMinutes below 0 or breaking the calendar (INV-SIM-02, INV-BIZ-04).
+   * Preserves the active weather so QA time-of-day toggles do not overwrite forced weather.
+   */
+  public devSetTimeOfDay(hour: number, minute = 0): boolean {
+    if (this.status === 'dead' || !Number.isFinite(hour) || !Number.isFinite(minute)) {
+      return false;
+    }
+    const clampedHour = Math.max(0, Math.min(23, Math.floor(hour)));
+    const clampedMinute = Math.max(0, Math.min(59, Math.floor(minute)));
+    const targetMinuteOfDay = clampedHour * 60 + clampedMinute;
+    const currentDayStartElapsed = (this.clock.day - 1) * MINUTES_PER_DAY - STARTING_MINUTE_OF_DAY;
+    const sameDayElapsed = currentDayStartElapsed + targetMinuteOfDay;
+    const nextElapsed = sameDayElapsed >= 0 ? sameDayElapsed : sameDayElapsed + MINUTES_PER_DAY;
+
+    this.clock = createClock(nextElapsed);
+    this.weather = {
+      ...this.weather,
+      nextChangeMinute: this.clock.elapsedMinutes + MAX_WEATHER_DURATION_MINUTES,
+    };
+    this.player.appearance = computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears);
+    this.syncCarHeadlightsAuto();
+    this.npcManager.syncNearbyResidents(
+      this.world,
+      this.player.tileX,
+      this.player.tileY,
+      this.clock.hour + this.clock.minute / 60,
+    );
+    this.pushLog(`[DEV] Horário ajustado para ${formatClockTime(this.clock)} (Dia ${this.clock.day}).`);
+    return true;
+  }
+
+  /**
+   * Developer mode helper: deterministically advances the game clock forward by hours
+   * (clamped to (0, 24]) and steps weather accordingly (INV-SIM-02, INV-BIZ-04, INV-BIZ-11).
+   */
+  public devAdvanceHour(hours = 1): boolean {
+    if (this.status === 'dead' || !Number.isFinite(hours) || hours <= 0) {
+      return false;
+    }
+    const safeHours = Math.min(24, hours);
+    this.clock = advanceClock(this.clock, safeHours * 60);
+    this.weather = stepWeather(this.world.seed, this.weather, this.clock.elapsedMinutes);
+    this.player.appearance = computeAgedAppearance(this.basePlayerAppearance, this.clock.ageYears);
+    this.syncCarHeadlightsAuto();
+    this.npcManager.syncNearbyResidents(
+      this.world,
+      this.player.tileX,
+      this.player.tileY,
+      this.clock.hour + this.clock.minute / 60,
+    );
+    this.checkPermadeath();
+    const label = Number.isInteger(safeHours) ? `${safeHours}h` : `${safeHours.toFixed(1)}h`;
+    this.pushLog(
+      `[DEV] Tempo avançado +${label} (${formatClockTime(this.clock)}, Dia ${this.clock.day}).`,
+    );
+    return true;
+  }
+
+  /**
+   * Developer mode helper: forces a valid WeatherKind with clamped intensity [0, 1]
+   * and holds it for MAX_WEATHER_DURATION_MINUTES (INV-BIZ-04, INV-BIZ-11).
+   */
+  public devSetWeather(kind: WeatherKind, intensity?: number): boolean {
+    if (this.status === 'dead' || !(WEATHER_KINDS as ReadonlyArray<string>).includes(kind)) {
+      return false;
+    }
+    if (intensity !== undefined && !Number.isFinite(intensity)) {
+      return false;
+    }
+    const defaultIntensity =
+      kind === 'clear' ? 0 : kind === 'overcast' ? 0.35 : kind === 'rain' ? 0.7 : 0.95;
+    const rawIntensity = intensity === undefined ? defaultIntensity : intensity;
+    const clampedIntensity =
+      kind === 'clear' ? 0 : Math.round(Math.max(0, Math.min(1, rawIntensity)) * 1000) / 1000;
+
+    this.weather = {
+      kind,
+      intensity: clampedIntensity,
+      nextChangeMinute: this.clock.elapsedMinutes + MAX_WEATHER_DURATION_MINUTES,
+    };
+    this.pushLog(
+      `[DEV] Clima ajustado: ${WEATHER_LABELS[kind]} (${Math.round(clampedIntensity * 100)}%).`,
+    );
+    return true;
+  }
+
+  /**
+   * Developer mode helper: safely teleports the player to validated coordinates for QA
+   * without getting stuck inside walls, water, or obstacles (INV-BIZ-04, INV-BIZ-10).
+   */
+  public devTeleport(target: DevTeleportTarget): boolean {
+    if (
+      this.status === 'dead' ||
+      !(DEV_TELEPORT_TARGETS as ReadonlyArray<string>).includes(target)
+    ) {
+      return false;
+    }
+
+    if (this.activeDialogue) {
+      this.closeDialogue();
+    }
+    this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
+    this.player.path = [];
+    this.player.activeAction = null;
+    this.player.pendingPoiId = null;
+    this.player.pendingFurnitureId = null;
+    this.player.pendingNpcId = null;
+    this.player.pendingBoardCar = false;
+    this.player.insidePoiId = null;
+    this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
+    this.playerDesiredFacingAngle = null;
+    this.playerLookTargetAngle = null;
+    this.vehicleInput = createNeutralVehicleInput();
+
+    const parkCarIfNeeded = (): void => {
+      if (!this.car.inCar) {
+        return;
+      }
+      this.car.inCar = false;
+      this.car.controlMode = 'autopilot';
+      this.car.speed = 0;
+      this.car.vx = 0;
+      this.car.vy = 0;
+      this.car.lateralVelocity = 0;
+      this.car.angularVelocity = 0;
+      this.car.steeringAngle = 0;
+      this.car.pitch = 0;
+      this.car.roll = 0;
+      this.car.brakeLightsOn = false;
+      this.car.reverseLightsOn = false;
+      this.car.headlightsOn = false;
+      this.car.hornTimer = 0;
+      this.car.seatbeltFastened = false;
+      this.headlightsManualOverride = false;
+    };
+
+    const setPlayerOnFootAt = (x: number, y: number, tx: number, ty: number): void => {
+      this.player.x = x;
+      this.player.y = y;
+      this.player.tileX = tx;
+      this.player.tileY = ty;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.player.speed = 0;
+      this.player.angularVelocity = 0;
+      this.player.gait = 'idle';
+      this.player.posture = 'standing';
+      this.player.strideAmplitude = 0;
+      this.player.bodyLean = 0;
+      this.player.lateralLean = 0;
+    };
+
+    if (target === 'car') {
+      const carTileValid =
+        isInsideFixedWorld(this.car.tileX, this.car.tileY) &&
+        !isVehicleBlockedTile(this.world, this.car.tileX, this.car.tileY);
+      if (!carTileValid) {
+        const rescuedCar = this.world.findNearestSafeRoadTile(this.car.tileX, this.car.tileY);
+        this.car.x = rescuedCar.tx;
+        this.car.y = rescuedCar.ty;
+        this.car.tileX = rescuedCar.tx;
+        this.car.tileY = rescuedCar.ty;
+        this.car.surface = tileKindToVehicleSurface(
+          this.world.getTile(rescuedCar.tx, rescuedCar.ty),
+        );
+      }
+
+      if (this.car.inCar) {
+        this.player.x = this.car.x;
+        this.player.y = this.car.y;
+        this.player.tileX = this.car.tileX;
+        this.player.tileY = this.car.tileY;
+      } else {
+        const rightX = -Math.sin(this.car.heading);
+        const rightY = Math.cos(this.car.heading);
+        const sideCandidates: ReadonlyArray<[number, number]> = [
+          [this.car.x - rightX * 1.25, this.car.y - rightY * 1.25],
+          [this.car.x + rightX * 1.25, this.car.y + rightY * 1.25],
+        ];
+        let placed = false;
+        for (const [cx, cy] of sideCandidates) {
+          const tx = Math.round(cx);
+          const ty = Math.round(cy);
+          if (
+            this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+            !this.world.isInteriorTile(tx, ty)
+          ) {
+            setPlayerOnFootAt(cx, cy, tx, ty);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          const offsets: ReadonlyArray<[number, number]> = [
+            [0, -1],
+            [0, 1],
+            [-1, 0],
+            [1, 0],
+            [-1, -1],
+            [1, -1],
+            [-1, 1],
+            [1, 1],
+          ];
+          for (const [dx, dy] of offsets) {
+            const tx = this.car.tileX + dx;
+            const ty = this.car.tileY + dy;
+            if (
+              this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+              !this.world.isInteriorTile(tx, ty)
+            ) {
+              setPlayerOnFootAt(tx, ty, tx, ty);
+              placed = true;
+              break;
+            }
+          }
+        }
+        if (!placed) {
+          const safe = this.world.findNearestSafeOutdoorTile(this.car.tileX, this.car.tileY);
+          setPlayerOnFootAt(safe.tx, safe.ty, safe.tx, safe.ty);
+        }
+      }
+    } else {
+      parkCarIfNeeded();
+      let dest: TileCoord;
+
+      if (target === 'home_interior') {
+        const preferred: TileCoord = { tx: 6, ty: 7 };
+        if (
+          this.world.isTileEscapable(preferred.tx, preferred.ty, this.lockedDoors) &&
+          this.world.getBuildingAt(preferred.tx, preferred.ty)?.id === PLAYER_HOME_ID
+        ) {
+          dest = preferred;
+        } else {
+          let found: TileCoord | null = null;
+          for (let ty = PLAYER_HOME_FOOTPRINT.minTy; ty <= PLAYER_HOME_FOOTPRINT.maxTy && !found; ty += 1) {
+            for (let tx = PLAYER_HOME_FOOTPRINT.minTx; tx <= PLAYER_HOME_FOOTPRINT.maxTx; tx += 1) {
+              if (
+                this.world.isTileEscapable(tx, ty, this.lockedDoors) &&
+                this.world.getBuildingAt(tx, ty)?.id === PLAYER_HOME_ID
+              ) {
+                found = { tx, ty };
+                break;
+              }
+            }
+          }
+          dest =
+            found ??
+            this.world.findNearestSafeOutdoorTile(
+              PLAYER_HOME_FOOTPRINT.doorTile.tx,
+              PLAYER_HOME_FOOTPRINT.doorTile.ty,
+            );
+        }
+      } else if (target === 'home_outside') {
+        const door = PLAYER_HOME_FOOTPRINT.doorTile;
+        dest = this.world.isTileEscapable(door.tx, door.ty, this.lockedDoors)
+          ? { tx: door.tx, ty: door.ty }
+          : this.world.findNearestSafeOutdoorTile(door.tx, door.ty);
+      } else {
+        const fixed = this.world.getFixedWorldData();
+        const destStop = fixed.streetProps.find(
+          (p) => p.kind === 'bus_stop' && p.cityId === target,
+        );
+        const city = FIXED_CITIES.find((c) => c.id === target);
+        const baseTx = destStop?.tx ?? city?.centerTx ?? 6;
+        const baseTy = destStop?.ty ?? city?.centerTy ?? 9;
+        dest = this.findNearestSafeOutdoorTileInCity(baseTx, baseTy, target);
+      }
+
+      setPlayerOnFootAt(dest.tx, dest.ty, dest.tx, dest.ty);
+    }
+
+    this.recomputeVisibility();
+    this.npcManager.syncNearbyResidents(
+      this.world,
+      this.player.tileX,
+      this.player.tileY,
+      this.clock.hour + this.clock.minute / 60,
+    );
+    this.trafficManager.seedInitialTraffic(
+      this.world,
+      this.npcManager.getPopulationCensus(this.world).residents,
+      this.player.x,
+      this.player.y,
+      this.car.x,
+      this.car.y,
+      this.clock.hour + this.clock.minute / 60,
+      this.weather,
+    );
+    this.pushLog(`[DEV] Teleporte: ${DEV_TELEPORT_LABELS[target]}.`);
+    return true;
+  }
+
+  /**
    * Deterministically fast-forwards an active sleep ('bed' | 'home') or 'work' activity
    * via bounded deterministic step() increments (<= 2 game minutes per step, clamped to remaining minutes)
    * until the activity completes or is interrupted (critical need, random event, death, or step cap).
@@ -6013,6 +6315,26 @@ export class GameEngine {
 }
 
 export type DevNeedKey = 'health' | 'energy' | 'hunger';
+
+export const DEV_TELEPORT_TARGETS = [
+  'home_interior',
+  'home_outside',
+  'vila_aurora',
+  'porto_sol',
+  'serra_verde',
+  'car',
+] as const;
+
+export type DevTeleportTarget = (typeof DEV_TELEPORT_TARGETS)[number];
+
+export const DEV_TELEPORT_LABELS: Record<DevTeleportTarget, string> = {
+  home_interior: 'Casa (Dentro)',
+  home_outside: 'Casa (Fora)',
+  vila_aurora: 'Vila Aurora',
+  porto_sol: 'Porto Sol',
+  serra_verde: 'Serra Verde',
+  car: 'Meu Carro',
+};
 
 export interface ActivityTransitionResult {
   actionKind: ActionKind;
