@@ -322,9 +322,11 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         if (isTileKindAt(probeX, probeZ) !== 'road') break;
         endExtDist += 0.55;
       }
-      if (endExtDist > 0.5) {
-        const endX = last.x + last.tx * endExtDist;
-        const endZ = last.z + last.tz * endExtDist;
+      if (endExtDist > 0.5 || spec.id === 'highway_north_aurora_porto') {
+        const isPortoPierTerminus = spec.id === 'highway_north_aurora_porto';
+        const finalDist = isPortoPierTerminus ? Math.max(endExtDist, 3.6) : endExtDist;
+        const endX = last.x + last.tx * finalDist;
+        const endZ = last.z + last.tz * finalDist;
         resampled.push({
           x: endX,
           z: endZ,
@@ -332,9 +334,11 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
           tz: last.tz,
           rx: last.rx,
           rz: last.rz,
-          arc: last.arc + endExtDist,
+          arc: last.arc + finalDist,
         });
-        extendedEnd = isTileKindAt(endX + last.tx * 1.1, endZ + last.tz * 1.1) === 'sidewalk';
+        extendedEnd =
+          !isPortoPierTerminus &&
+          isTileKindAt(endX + last.tx * 1.1, endZ + last.tz * 1.1) === 'sidewalk';
       }
     }
 
@@ -718,7 +722,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       dummy.updateMatrix();
       endCapMatrices.push(dummy.matrix.clone());
     }
-    if (sp.extendedEnd && nodes.length > 0) {
+    if (sp.extendedEnd && sp.id !== 'highway_north_aurora_porto' && nodes.length > 0) {
       const nL = nodes[nodes.length - 1]!;
       const yaw = Math.atan2(nL.tx, nL.tz);
       dummy.position.set(nL.x - nL.tx * 0.42, getDeckY(nL) + 0.022, nL.z - nL.tz * 0.42);

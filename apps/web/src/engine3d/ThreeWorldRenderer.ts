@@ -37,6 +37,7 @@ import {
   computeTwoFingerGestureDelta,
   snapshotTwoFingerGesture,
 } from './gestureMath';
+import { CoastalOcean3D } from './coastalOcean3d';
 import { ImpactBurstOptions, LightingAtmosphere3D } from './lightingAtmosphere3d';
 import {
   MENU_SHOWCASE_CENTER_TX,
@@ -129,6 +130,9 @@ export function disposeGroup(root: THREE.Object3D): void {
       } else if (obj.material) {
         disposeSingleMaterial(obj.material);
       }
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
     }
   });
 }
@@ -171,6 +175,7 @@ export class ThreeWorldRenderer {
   private postProcessing: PostProcessing3D | null = null;
   private horizonGroup: THREE.Group | null = null;
   private roadSystem: BuiltRoadSystem | null = null;
+  private coastalOcean: CoastalOcean3D | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
   private chunkGroup: THREE.Group | null = null;
@@ -274,6 +279,8 @@ export class ThreeWorldRenderer {
     scene.add(horizon);
     const roadSystem = buildRoadRibbons3D(matLib);
     scene.add(roadSystem.group);
+    const coastalOcean = new CoastalOcean3D();
+    scene.add(coastalOcean.group);
 
     // Dedicated viewmodel pass prevents 1P hands/weapons from clipping through closed doors/walls
     const viewmodelScene = new THREE.Scene();
@@ -329,6 +336,7 @@ export class ThreeWorldRenderer {
     this.postProcessing = postProcessing;
     this.horizonGroup = horizon;
     this.roadSystem = roadSystem;
+    this.coastalOcean = coastalOcean;
     this.chunkGroup = chunkGroup;
     this.playerCarRig = playerCarRig;
     this.carCockpitRig = carCockpitRig;
@@ -1748,6 +1756,13 @@ export class ThreeWorldRenderer {
     if (!paused) {
       this.matLib.updateWaterScroll(envWindTime);
     }
+    this.coastalOcean?.update(
+      isShowcase ? Math.min(0.05, Math.max(0.001, rawDt)) : dt,
+      isShowcase ? false : paused,
+      skyMood,
+      renderWeatherKind,
+      this.lighting.getLightningFlash(),
+    );
 
     // Sync viewmodel lighting + FOV and render via EffectComposer (selective bloom + ACES + 1P hands)
     const hasFpHands = Boolean(
@@ -1852,6 +1867,11 @@ export class ThreeWorldRenderer {
       this.scene?.remove(this.roadSystem.group);
       disposeGroup(this.roadSystem.group);
       this.roadSystem = null;
+    }
+    if (this.coastalOcean) {
+      this.scene?.remove(this.coastalOcean.group);
+      this.coastalOcean.dispose();
+      this.coastalOcean = null;
     }
     if (this.skidPool) {
       this.skidPool.dispose(this.scene);

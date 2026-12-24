@@ -393,7 +393,10 @@ export function pickFloraColor(species: FloraSpecies, tx: number, ty: number): n
  * Builds a perimeter distant tree-line skirt immediately outside the 288x288 playable world
  * so the terrain blends smoothly into forested valley foothills.
  */
-export function buildDistantTreeLine3D(lib: WorldMaterialLibrary3D): THREE.Group {
+export function buildDistantTreeLine3D(
+  lib: WorldMaterialLibrary3D,
+  shouldSkipPoint?: (worldX: number, worldZ: number) => boolean,
+): THREE.Group {
   const group = new THREE.Group();
   const worldSpan = WORLD_SIZE_TILES * TILE_WORLD_SIZE;
   const rng = makeRng(9091);
@@ -409,6 +412,7 @@ export function buildDistantTreeLine3D(lib: WorldMaterialLibrary3D): THREE.Group
       const z = side === 2 || side === 3 ? along : side === 0 ? -depth : worldSpan + depth;
       const scale = 1.65 + rng() * 1.65;
       const yaw = rng() * Math.PI * 2;
+      if (shouldSkipPoint?.(x, z)) continue;
       if (rng() > 0.45) {
         pineMats.push({ x, z, yaw, scale, color: pickFloraColor('pine_tree', Math.round(x), Math.round(z)) });
       } else {

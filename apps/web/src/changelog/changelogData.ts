@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.11.0';
+export const APP_VERSION = '3.12.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.12.0',
+    date: '24/12/2026',
+    title: 'Orla Costeira de Porto Sol, Oceano Animado, Píer de Madeira, Barcos e Farol',
+    highlights: [
+      'Identidade costeira completa a leste de Porto Sol: praia curva de areia seca e molhada, pedras nos costões norte e sul, troncos de madeira, capim de dunas, quatro guarda-sóis listrados com espreguiçadeiras e abertura natural da foz do Rio da Serra diretamente para o mar.',
+      'Oceano animado em shader customizado com ondas multi-oitava, gradiente Beer-Lambert (turquesa raso até azul-safira), brilho solar e lunar sincronizado ao céu, espuma branca quebrando na areia, neblina integrada ao horizonte e agitação maior em chuva e tempestade (congelado corretamente na pausa).',
+      'Píer de Porto Sol conectado à extremidade leste da rodovia norte, com rampa de madeira, estacas e vigas, cordas náuticas, placa de entrada, lanternas âmbar noturnas, bancos, boias salva-vidas, caixotes e dois barcos atracados (pesqueiro e veleiro) balançando nas ondas.',
+      'Farol vermelho e branco no costão norte com feixe âmbar giratório sutil ao anoitecer e em tempestades, além de recorte da planície e abertura dos três anéis de montanhas e árvores distantes sobre a baía leste.',
+    ],
+  },
   {
     version: '3.11.0',
     date: '24/12/2026',
