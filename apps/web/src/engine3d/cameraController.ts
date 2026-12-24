@@ -7,6 +7,10 @@ import {
   VehicleCameraMode,
 } from './types';
 import {
+  ISO_DEFAULT_PITCH,
+  ISO_DEFAULT_YAW,
+  ISO_MAX_PITCH,
+  ISO_MIN_PITCH,
   TILE_WORLD_SIZE,
   Vec3,
   coreHeadingToForwardXZ,
@@ -17,10 +21,7 @@ import {
   wrapAngleRad,
 } from './worldCoords';
 
-export const ISO_DEFAULT_YAW = Math.PI / 4;
-export const ISO_DEFAULT_PITCH = (35 * Math.PI) / 180;
-export const ISO_MIN_PITCH = (20 * Math.PI) / 180;
-export const ISO_MAX_PITCH = (80 * Math.PI) / 180;
+export { ISO_DEFAULT_PITCH, ISO_DEFAULT_YAW, ISO_MAX_PITCH, ISO_MIN_PITCH };
 export const ISO_MIN_DIST = 16;
 export const ISO_MAX_DIST = 54;
 export const ISO_DEFAULT_DIST = 30;

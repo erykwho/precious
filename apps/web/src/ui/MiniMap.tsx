@@ -1,6 +1,9 @@
 import { MinimapSnapshot, getFixedWorld, isResidentialBuildingKind } from '@precious/core';
-import { BUILDING_ARCHETYPE_THEME } from '../engine/buildingExteriorRenderer';
-import { DEFAULT_YAW, projectDeltaToMinimap as projectTileDeltaToMinimap } from '../engine/isoMath';
+import { BUILDING_MAP_COLORS } from './buildingMapColors';
+import {
+  ISO_DEFAULT_YAW as DEFAULT_YAW,
+  projectDeltaToMinimap as projectTileDeltaToMinimap,
+} from '../engine3d/worldCoords';
 
 interface MiniMapProps {
   minimap: MinimapSnapshot;
@@ -36,7 +39,7 @@ function getStaticMinimapLandmarks(): ReadonlyArray<StaticMinimapLandmark> {
         id: b.id,
         cx: (b.minTx + b.maxTx) / 2,
         cy: (b.minTy + b.maxTy) / 2,
-        mapColor: BUILDING_ARCHETYPE_THEME[b.kind].mapColor,
+        mapColor: BUILDING_MAP_COLORS[b.kind],
       }));
   }
   return cachedStaticLandmarks;

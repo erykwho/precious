@@ -1,6 +1,8 @@
-# SPRITES.md — Guia de Sprites 2D Isométrico (2× HiDPI Semi-Realista)
+# SPRITES.md — Guia Histórico de Sprites 2D Isométrico (Legado Removido)
 
-Todos os sprites do jogo ficam em `apps/web/public/assets/sprites-v2/` e são carregados automaticamente por [`spriteRegistry.ts`](../apps/web/src/assets/spriteRegistry.ts) com filtro `linear` (`scaleMode: 'linear'`) em resolução **2× HiDPI** (renderizados com dimensões lógicas fixas sobre o grid `64 × 32` para máxima nitidez em telas Retina mobile e desktop).
+> **Nota (Época 2 / PR 2A):** o pipeline 2D PixiJS (`sprites-v2/`, `spriteRegistry.ts` e `apps/web/scripts/generate_sprites.py`) foi **removido**. O cliente `apps/web` agora usa exclusivamente **Three.js / WebGL** (`apps/web/src/engine3d/`). Este documento é mantido apenas como referência histórica.
+
+Todos os sprites do jogo ficavam em `apps/web/public/assets/sprites-v2/` e eram carregados por `spriteRegistry.ts` com filtro `linear` (`scaleMode: 'linear'`) em resolução **2× HiDPI** (renderizados com dimensões lógicas fixas sobre o grid `64 × 32` para máxima nitidez em telas Retina mobile e desktop).
 
 Para substituir qualquer sprite por arte final desenhada à mão (Photoshop, Krita, Procreate, Blender 2D render, etc.), basta sobrescrever o PNG correspondente mantendo as dimensões e âncoras abaixo — **nenhuma linha de código precisa ser alterada**.
 

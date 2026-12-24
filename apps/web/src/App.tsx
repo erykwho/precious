@@ -17,7 +17,11 @@ import {
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import type { CameraMode } from './engine3d/types';
-import { DEFAULT_PITCH, DEFAULT_YAW, screenVectorToTileDirection } from './engine/isoMath';
+import {
+  ISO_DEFAULT_PITCH,
+  ISO_DEFAULT_YAW,
+  screenVectorToTileDirection,
+} from './engine3d/worldCoords';
 import { useKeyboardControls } from './hooks/useKeyboardControls';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
@@ -139,8 +143,8 @@ export function App() {
   const initialCamPrefs = useMemo(() => loadCameraModePrefs(), []);
   const [cameraMode, setCameraMode] = useState<CameraMode>(initialCamPrefs.footMode);
   const [cameraAngles, setCameraAngles] = useState<{ yaw: number; pitch: number }>(() => ({
-    yaw: DEFAULT_YAW,
-    pitch: DEFAULT_PITCH,
+    yaw: ISO_DEFAULT_YAW,
+    pitch: ISO_DEFAULT_PITCH,
   }));
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const anyModalOpenRef = useRef(false);

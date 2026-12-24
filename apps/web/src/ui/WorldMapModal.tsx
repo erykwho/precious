@@ -6,7 +6,7 @@ import {
   getFixedWorld,
   isResidentialBuildingKind,
 } from '@precious/core';
-import { BUILDING_ARCHETYPE_THEME } from '../engine/buildingExteriorRenderer';
+import { BUILDING_MAP_COLORS } from './buildingMapColors';
 
 interface WorldMapModalProps {
   snapshot: GameSnapshot;
@@ -139,7 +139,7 @@ export function WorldMapModal({ snapshot, onClose }: WorldMapModalProps) {
           if (b.kind === 'neighbor_house' && b.style) {
             octx.fillStyle = `#${b.style.roofColor.toString(16).padStart(6, '0')}`;
           } else {
-            octx.fillStyle = BUILDING_ARCHETYPE_THEME[b.kind].mapColor;
+            octx.fillStyle = BUILDING_MAP_COLORS[b.kind];
           }
           octx.fillRect(bx, by, bw, bh);
 

@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@precious/core": "workspace:*",
-    "pixi.js": "^8.8.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.188.0"
