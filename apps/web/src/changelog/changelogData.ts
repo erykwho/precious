@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.25.0';
+export const APP_VERSION = '3.26.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.26.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 9 e Modularização Estrutural do Motor de Simulação',
+    highlights: [
+      'Registro oficial da Época 9 no QUALITY_LOG.md: evolução consolidada das dimensões com aprovação EPOCH_9_PASS (média 7,81/10,0), detalhamento dos PRs #107 a #115, ganhos sem perda visual em draw calls e shaders, e ressalvas honestas para a Época 10.',
+      'Decomposição pura do motor engine.ts (7.009 para 2.684 linhas, redução de 61,7%): estado compartilhado e helpers extraídos para engineState.ts, inicialização e persistência em engineDeserializer.ts e despacho de interações em interactionDispatcher.ts.',
+      'Separação de domínios sem alteração de comportamento: economia, contratos e marcos movidos para economyAndProgression.ts; inventário, lojas e combate para inventoryAndCombat.ts; física e ciclo veicular expandidos em vehicleSimulation.ts; e comandos de QA em devTools.ts.',
+      'Compatibilidade total preservada: zero dependências de navegador no núcleo, determinismo mantido, SAVE_SCHEMA_VERSION = 1 inalterado, grafo de módulos sem ciclos e API pública de @precious/core intacta.',
+    ],
+  },
   {
     version: '3.25.0',
     date: '24/12/2026',

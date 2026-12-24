@@ -237,12 +237,12 @@ describe('Navigation Rescue — Safe Spawn, Deserialize & Runtime Guard (v1.3.1)
   it('self-heals at runtime in setTargetTile and steerTowardTile if player becomes stranded', () => {
     const engineForTap = new GameEngine({ seed: 'runtime-tap', enableRandomEvents: false });
     const internalTap = engineForTap as unknown as {
-      player: { x: number; y: number; tileX: number; tileY: number };
+      s: { player: { x: number; y: number; tileX: number; tileY: number } };
     };
-    internalTap.player.x = 22;
-    internalTap.player.y = -3;
-    internalTap.player.tileX = 22;
-    internalTap.player.tileY = -3;
+    internalTap.s.player.x = 22;
+    internalTap.s.player.y = -3;
+    internalTap.s.player.tileX = 22;
+    internalTap.s.player.tileY = -3;
 
     expect(engineForTap.setTargetTile(22, 2)).toBe(true);
     const tapSnap = engineForTap.getSnapshot();
@@ -253,12 +253,12 @@ describe('Navigation Rescue — Safe Spawn, Deserialize & Runtime Guard (v1.3.1)
     const engineForSteer = new GameEngine({ seed: 'runtime-steer', enableRandomEvents: false });
     const lockedTile = findWalkableInteriorTile(engineForSteer, 'neighbor_house', true);
     const internalSteer = engineForSteer as unknown as {
-      player: { x: number; y: number; tileX: number; tileY: number };
+      s: { player: { x: number; y: number; tileX: number; tileY: number } };
     };
-    internalSteer.player.x = lockedTile.tx;
-    internalSteer.player.y = lockedTile.ty;
-    internalSteer.player.tileX = lockedTile.tx;
-    internalSteer.player.tileY = lockedTile.ty;
+    internalSteer.s.player.x = lockedTile.tx;
+    internalSteer.s.player.y = lockedTile.ty;
+    internalSteer.s.player.tileX = lockedTile.tx;
+    internalSteer.s.player.tileY = lockedTile.ty;
 
     expect(engineForSteer.steerTowardTile(lockedTile.tx, lockedTile.ty + 4)).toBe(true);
     const steerSnap = engineForSteer.getSnapshot();

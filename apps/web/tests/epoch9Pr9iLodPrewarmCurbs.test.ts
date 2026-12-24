@@ -359,9 +359,10 @@ describe('Epoch 9 PR 9I — LOD1 glass, delivery_truck, prewarm regimes, curb sp
     });
   });
 
-  it('bumps APP_VERSION to 3.25.0 with accented Pt-BR entry', () => {
-    expect(APP_VERSION).toBe('3.25.0');
-    const v325 = CHANGELOG_ENTRIES[0]!;
+  it('keeps the PR 9I v3.25.0 accented Pt-BR changelog entry', () => {
+    expect(APP_VERSION).toBe(CHANGELOG_ENTRIES[0]?.version);
+    const v325 = CHANGELOG_ENTRIES.find((e) => e.version === '3.25.0')!;
+    expect(v325).toBeDefined();
     expect(v325.version).toBe('3.25.0');
     expect(v325.date).toBe('24/12/2026');
     const text = v325.highlights.join(' ');

@@ -260,10 +260,10 @@ describe('INV-BIZ-19: Realistic Rigid-Body Vehicle Collisions, Zones, Seatbelt &
       { enableRandomEvents: false },
     );
     const anyEngine = rigged as unknown as {
-      lastHealthLossSource: 'car_crash' | 'other';
+      s: { lastHealthLossSource: 'car_crash' | 'other' };
       checkPermadeath: (allowRescue?: boolean) => void;
     };
-    anyEngine.lastHealthLossSource = 'car_crash';
+    anyEngine.s.lastHealthLossSource = 'car_crash';
     rigged.devSetNeed('health', 0);
     anyEngine.checkPermadeath(false);
     expect(rigged.getSnapshot().status).toBe('dead');
@@ -279,12 +279,12 @@ describe('INV-BIZ-19: Realistic Rigid-Body Vehicle Collisions, Zones, Seatbelt &
     e20.setSpeed(20);
     e1.setVehicleControls({ throttle: 0.2 });
     e20.setVehicleControls({ throttle: 0.2 });
-    (e1 as unknown as { carCollisionCooldown: number }).carCollisionCooldown = 0.4;
-    (e20 as unknown as { carCollisionCooldown: number }).carCollisionCooldown = 0.4;
+    (e1 as unknown as { s: { carCollisionCooldown: number } }).s.carCollisionCooldown = 0.4;
+    (e20 as unknown as { s: { carCollisionCooldown: number } }).s.carCollisionCooldown = 0.4;
     e1.step(0.1);
     e20.step(0.1);
-    const cd1 = (e1 as unknown as { carCollisionCooldown: number }).carCollisionCooldown;
-    const cd20 = (e20 as unknown as { carCollisionCooldown: number }).carCollisionCooldown;
+    const cd1 = (e1 as unknown as { s: { carCollisionCooldown: number } }).s.carCollisionCooldown;
+    const cd20 = (e20 as unknown as { s: { carCollisionCooldown: number } }).s.carCollisionCooldown;
     expect(cd1).toBeCloseTo(0.3, 3);
     expect(cd20).toBeCloseTo(0.3, 3);
   });
