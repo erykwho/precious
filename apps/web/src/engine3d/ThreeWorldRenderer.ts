@@ -5,6 +5,7 @@ import {
   CollisionFeedbackEvent,
   GameSnapshot,
   ParkedVehicleKind,
+  PlayerAppearance,
   PlayerPosture,
   TileKind,
   VehicleTierId,
@@ -104,6 +105,7 @@ import { TILE_WORLD_SIZE, tileToWorld3D, world3DToTile } from './worldCoords';
 import { WorldMaterialLibrary3D, createWorldMaterialLibrary3D } from './worldMaterials';
 
 const MAX_SEEN_COLLISION_IDS = 128;
+const MAX_APPEARANCE_CACHE_SIZE = 256;
 const NPC_LOD1_ENTER_M = 13.0;
 const NPC_LOD2_ENTER_M = 15.0;
 
@@ -227,6 +229,19 @@ export class ThreeWorldRenderer {
 
   private npcRigs = new Map<string, CharacterRig3D>();
   private trafficRigs = new Map<string, { kind: ParkedVehicleKind; rig: VehicleRig3D }>();
+  private readonly npcAppearanceCache = new Map<
+    string,
+    {
+      age: number;
+      skinHex: number;
+      hairHex: number;
+      shirtHex: number;
+      pantsHex: number;
+      accentHex: number;
+      app: PlayerAppearance;
+      key: string;
+    }
+  >();
 
   private lastSnapshot: GameSnapshot | null = null;
   private lastCarHealth: number | null = null;
@@ -282,6 +297,33 @@ export class ThreeWorldRenderer {
   private lastRenderPassesPerFrame = 0;
   private lastVisibleChunks = 0;
   private lastOceanCulled = false;
+  private currentTargetFps = 60;
+
+  // Reusable per-frame scratch buffers to avoid young-gen GC churn
+  private readonly raycastNdcScratch = new THREE.Vector2();
+  private readonly raycastOutScratch = new THREE.Vector3();
+  private readonly neededChunkKeysScratch = new Set<string>();
+  private readonly activeNpcIdsScratch = new Set<string>();
+  private readonly activeTrafficIdsScratch = new Set<string>();
+  private readonly streetLightCandidatesScratch: Array<{
+    x: number;
+    y: number;
+    z: number;
+    dSq: number;
+  }> = [];
+  private readonly interiorLightCandidatesScratch: Array<{
+    anchor: InteriorLightAnchor;
+    dSq: number;
+  }> = [];
+  private readonly allBuildingsScratch: BuiltBuilding3D[] = [];
+  private readonly allStreetscapesScratch: BuiltChunkStreetscape[] = [];
+  private readonly activeInteriorLightsScratch: Array<{
+    x: number;
+    y: number;
+    z: number;
+    distance: number;
+    intensity: number;
+  }> = [];
 
   constructor(
     callbacks: ThreeWorldRendererCallbacks,
@@ -561,12 +603,12 @@ export class ThreeWorldRenderer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    const out = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(this.groundPlane, out)) {
+    this.raycastNdcScratch.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.raycastNdcScratch, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.raycastOutScratch)) {
       return null;
     }
-    return world3DToTile(out.x, out.z);
+    return world3DToTile(this.raycastOutScratch.x, this.raycastOutScratch.z);
   }
 
   private handleCanvasTap(clientX: number, clientY: number): void {
@@ -716,6 +758,10 @@ export class ThreeWorldRenderer {
     this.shadowForceDirty = true;
   }
 
+  public setTargetFps(targetFps: number): void {
+    this.currentTargetFps = Number.isFinite(targetFps) && targetFps >= 0 ? targetFps : 0;
+  }
+
   public getPerfDebugInfo(): PerfDebugInfo {
     const info = this.renderer?.info;
     const mode = !this.mounted
@@ -738,6 +784,7 @@ export class ThreeWorldRenderer {
       visibleChunks: this.lastVisibleChunks,
       totalChunks: this.chunkCache.size,
       oceanCulled: this.lastOceanCulled,
+      targetFps: this.currentTargetFps,
       frameMs: this.frameMsRing.getStats(),
       rendererMode: mode,
     };
@@ -887,6 +934,52 @@ export class ThreeWorldRenderer {
       }
       this.trafficRigs.clear();
     }
+    this.npcAppearanceCache.clear();
+  }
+
+  private getCachedNpcAppearance(
+    personaId: string,
+    base: {
+      skinHex: number;
+      hairHex: number;
+      shirtHex: number;
+      pantsHex: number;
+      accentHex: number;
+    },
+    age: number,
+  ): { app: PlayerAppearance; key: string } {
+    const cached = this.npcAppearanceCache.get(personaId);
+    if (
+      cached &&
+      cached.age === age &&
+      cached.skinHex === base.skinHex &&
+      cached.hairHex === base.hairHex &&
+      cached.shirtHex === base.shirtHex &&
+      cached.pantsHex === base.pantsHex &&
+      cached.accentHex === base.accentHex
+    ) {
+      return cached;
+    }
+    const app = deriveNpcCharacterAppearance(personaId, base, age);
+    const key = getAppearanceKey(app);
+    const entry = {
+      age,
+      skinHex: base.skinHex,
+      hairHex: base.hairHex,
+      shirtHex: base.shirtHex,
+      pantsHex: base.pantsHex,
+      accentHex: base.accentHex,
+      app,
+      key,
+    };
+    if (!cached && this.npcAppearanceCache.size >= MAX_APPEARANCE_CACHE_SIZE) {
+      const oldest = this.npcAppearanceCache.keys().next().value;
+      if (oldest !== undefined) {
+        this.npcAppearanceCache.delete(oldest);
+      }
+    }
+    this.npcAppearanceCache.set(personaId, entry);
+    return entry;
   }
 
   private getTileKindAt(tx: number, ty: number): TileKind | undefined {
@@ -985,7 +1078,8 @@ export class ThreeWorldRenderer {
   private syncChunks(chunks: Chunk[]): void {
     if (!this.chunkGroup || !this.matLib) return;
     this.loadedChunksByKey.clear();
-    const needed = new Set<string>();
+    const needed = this.neededChunkKeysScratch;
+    needed.clear();
     for (const chunk of chunks) {
       const key = chunkKey(chunk.cx, chunk.cy);
       this.loadedChunksByKey.set(key, chunk);
@@ -1215,10 +1309,14 @@ export class ThreeWorldRenderer {
           snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
           0,
         );
-    const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
-    const interiorLightCandidates: Array<{ anchor: InteriorLightAnchor; dSq: number }> = [];
-    const allBuildings: BuiltBuilding3D[] = [];
-    const allStreetscapes: BuiltChunkStreetscape[] = [];
+    const streetLightCandidates = this.streetLightCandidatesScratch;
+    streetLightCandidates.length = 0;
+    const interiorLightCandidates = this.interiorLightCandidatesScratch;
+    interiorLightCandidates.length = 0;
+    const allBuildings = this.allBuildingsScratch;
+    allBuildings.length = 0;
+    const allStreetscapes = this.allStreetscapesScratch;
+    allStreetscapes.length = 0;
     const activeBuildingId = isShowcase ? null : snapshot.player.currentBuildingId;
     for (const c of this.chunkCache.values()) {
       for (const b of c.buildings) {
@@ -1243,13 +1341,19 @@ export class ThreeWorldRenderer {
     }
     streetLightCandidates.sort((a, b) => a.dSq - b.dSq);
     interiorLightCandidates.sort((a, b) => a.dSq - b.dSq);
-    const activeInteriorLights = interiorLightCandidates.slice(0, 3).map((e) => ({
-      x: e.anchor.x,
-      y: e.anchor.y,
-      z: e.anchor.z,
-      distance: e.anchor.distance,
-      intensity: e.anchor.intensity,
-    }));
+    const activeInteriorLights = this.activeInteriorLightsScratch;
+    activeInteriorLights.length = 0;
+    const intCount = Math.min(3, interiorLightCandidates.length);
+    for (let i = 0; i < intCount; i += 1) {
+      const a = interiorLightCandidates[i]!.anchor;
+      activeInteriorLights.push({
+        x: a.x,
+        y: a.y,
+        z: a.z,
+        distance: a.distance,
+        intensity: a.intensity,
+      });
+    }
 
     // Check proximity to park/forest tiles for night fireflies
     const fTx = Math.floor((snapshot.car.inCar ? snapshot.car.x : snapshot.player.x) + 0.5);
@@ -1594,14 +1698,16 @@ export class ThreeWorldRenderer {
       }
     }
 
-    // Update active NPCs (skipping residents who are at_home) with full appearanceKey sync + LOD hysteresis
-    const activeNpcIds = new Set<string>();
+    // Update active NPCs (skipping residents who are at_home) with cached appearanceKey sync + LOD hysteresis
+    const activeNpcIds = this.activeNpcIdsScratch;
+    activeNpcIds.clear();
     const camPos = this.camera.position;
     for (const npc of snapshot.npcs) {
       if (npc.activity === 'at_home') continue;
       activeNpcIds.add(npc.id);
-      const npcApp = deriveNpcCharacterAppearance(npc.personaId, npc.appearance, npc.age);
-      const npcKey = getAppearanceKey(npcApp);
+      const cachedNpcApp = this.getCachedNpcAppearance(npc.personaId, npc.appearance, npc.age);
+      const npcApp = cachedNpcApp.app;
+      const npcKey = cachedNpcApp.key;
       const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
       const camDist = Math.hypot(npcWorld.x - camPos.x, npcWorld.z - camPos.z);
 
@@ -1669,7 +1775,8 @@ export class ThreeWorldRenderer {
         emitTrafficSmokeThisFrame = true;
       }
     }
-    const activeTrafficIds = new Set<string>();
+    const activeTrafficIds = this.activeTrafficIdsScratch;
+    activeTrafficIds.clear();
     for (const tv of snapshot.trafficVehicles) {
       activeTrafficIds.add(tv.id);
       let entry = this.trafficRigs.get(tv.id);
@@ -1687,7 +1794,7 @@ export class ThreeWorldRenderer {
         this.trafficRigs.set(tv.id, entry);
         this.scene.add(rig.root);
       }
-      const driverApp = deriveNpcCharacterAppearance(
+      const driverApp = this.getCachedNpcAppearance(
         tv.driverPersonaId,
         {
           skinHex: tv.driverAppearance.skinHex,
@@ -1697,7 +1804,7 @@ export class ThreeWorldRenderer {
           accentHex: 0xe2e8f0,
         },
         30,
-      );
+      ).app;
       setVehicleDriverAppearance(entry.rig, driverApp, this.charAssets ?? undefined);
       updateVehicleRig3D(entry.rig, {
         x: tv.x,
@@ -2234,6 +2341,7 @@ export class ThreeWorldRenderer {
     this.vmAmbientLight = null;
     this.scene = null;
     this.camera = null;
+    this.npcAppearanceCache.clear();
     this.frameMsRing.clear();
     this.shadowRate.clear();
     this.mirrorRate.clear();

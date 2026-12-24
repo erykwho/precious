@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.17.0';
+export const APP_VERSION = '3.18.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.18.0',
+    date: '24/12/2026',
+    title: 'Controle Térmico de Quadros, Fim dos Desfoques Empilhados no Mobile, Cache de Snapshot e Áudio Eficiente',
+    highlights: [
+      'Agendamento térmico de quadros sem perda visual: em telas de 90/120 Hz no celular ou 144/240 Hz no desktop o jogo é limitado suavemente a 60 FPS durante a partida, o Menu Principal gira em 30 FPS no mobile (45 FPS no desktop), pausa ou modais ociosos (> 250 ms sem toque/tecla) caem para 15 FPS com despertar instantâneo ao interagir, e abas em segundo plano param completamente o loop (0 FPS) e suspendem o áudio.',
+      'Fim do peso de backdrop-filter no compositor: 31 desfoques em tempo real sobre o canvas WebGL2 foram substituídos por gradientes escuros editoriais com friso sutil em chips, bússola, minimapa, controles, toasts e botões do menu; no mobile/toque (max-width: 768px ou pointer: coarse) todos os desfoques restantes em modais e folhas também são desativados preservando a identidade visual.',
+      'Menos trabalho de CPU e coleta de lixo por quadro: snapshot da simulação e lista de chunks visíveis agora são reaproveitados quando o jogo está pausado ou no menu sem mudanças, MiniMap usa React.memo com comparação quantizada, a aparência derivada dos NPCs e motoristas fica em cache limitado por persona e vetores/conjuntos temporários do renderizador 3D e do cockpit foram reutilizados.',
+      'Otimização térmica do áudio Web Audio: AudioContext é suspenso automaticamente no Menu Principal e em segundo plano (retomando ao iniciar/continuar), o cálculo de superfície acústica é pulado durante pausas e atualizações contínuas de ambiente/motor passam para 25 Hz sem atrasar transições de pausa nem efeitos pontuais; window.__preciousPerfDebug() agora também expõe targetFps.',
+    ],
+  },
   {
     version: '3.17.0',
     date: '24/12/2026',

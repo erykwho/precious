@@ -1635,7 +1635,10 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armDir = new THREE.Vector3();
+  const _shoulderToWristDir = new THREE.Vector3();
   const _armCuffPos = new THREE.Vector3();
+  const _expectedEnd = new THREE.Vector3();
+  const _sleeveTopEnd = new THREE.Vector3();
   const _armQuat = new THREE.Quaternion();
   const _sleeveColorTmp = new THREE.Color();
   const syncDynamicArm = (
@@ -1647,8 +1650,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     const totalLen = Math.max(0.08, _armDir.length());
     _armDir.divideScalar(totalLen);
     const wristToShoulderDir = _armDir;
-    const shoulderToWristDir = wristToShoulderDir.clone().negate();
-    _armQuat.setFromUnitVectors(unitUp, shoulderToWristDir);
+    _shoulderToWristDir.copy(wristToShoulderDir).negate();
+    _armQuat.setFromUnitVectors(unitUp, _shoulderToWristDir);
 
     const wristSegLen = Math.min(0.062, totalLen * 0.24);
     arm.wristMesh.position.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.42);
@@ -1672,13 +1675,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     arm.sleeveMesh.quaternion.copy(_armQuat);
     arm.sleeveMesh.scale.set(1, sleeveLen, 1);
 
-    const expectedEnd = _armWristPos
-      .clone()
-      .addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
-    const sleeveTopEnd = arm.sleeveMesh.position
-      .clone()
-      .addScaledVector(shoulderToWristDir, sleeveLen * 0.5);
-    arm.gapM = Math.max(0, expectedEnd.distanceTo(sleeveTopEnd) - 0.012);
+    _expectedEnd.copy(_armWristPos).addScaledVector(wristToShoulderDir, wristSegLen * 0.92);
+    _sleeveTopEnd.copy(arm.sleeveMesh.position).addScaledVector(_shoulderToWristDir, sleeveLen * 0.5);
+    arm.gapM = Math.max(0, _expectedEnd.distanceTo(_sleeveTopEnd) - 0.012);
     arm.sleeveLenM = sleeveLen;
   };
   steeringWheel.updateMatrix();

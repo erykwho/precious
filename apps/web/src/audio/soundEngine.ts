@@ -4,6 +4,8 @@ import type {
   GameSnapshot,
   TileKind,
   VehicleSurface,
+  VehicleTierId,
+  WeatherKind,
 } from '@precious/core';
 import { type AudioVolumes, DEFAULT_AUDIO_VOLUMES } from '../storage/uiPrefsStorage';
 import { SpatialAmbienceEngine } from './ambienceEngine';
@@ -16,9 +18,22 @@ import {
   type AudioSyncContext,
   type CarActionSoundKind,
   type FootstepSurface,
+  type ResolvedSurfaceContext,
   createEmptyAudioCounters,
 } from './types';
 import { VehicleAudioSynth } from './vehicleSynth';
+
+/** Throttle continuous ambient/engine AudioParam updates to 25 Hz (>= 40ms). */
+export const CONTINUOUS_AUDIO_SYNC_INTERVAL_SEC = 0.04;
+
+const PAUSED_SURFACE_CONTEXT: ResolvedSurfaceContext = {
+  surface: 'concrete',
+  isForest: false,
+  isHighwayShoulder: false,
+  isNearPuddle: false,
+  nearestWaterDistTiles: Number.POSITIVE_INFINITY,
+  nearestHydrantDistTiles: Number.POSITIVE_INFINITY,
+};
 
 export { resolveFootstepSurface };
 export type {
@@ -72,6 +87,22 @@ export class ProceduralSoundEngine {
 
   private highestSeenCollisionId = -1;
   private activeCollisionIds = new Set<number>();
+  private scratchCollisionIds = new Set<number>();
+
+  // Continuous 25 Hz AudioParam throttle & discrete-change bypass state
+  private continuousSyncAccum = 0;
+  private prevAppliedPaused: boolean | null = null;
+  private prevAppliedSpace: AcousticSpace | null = null;
+  private prevAppliedWeather: WeatherKind | null = null;
+  private prevAppliedInCar: boolean | null = null;
+  private prevAppliedCarSurface: VehicleSurface | null = null;
+  private prevAppliedTierId: VehicleTierId | null = null;
+  private prevOpenWindowsCount = -1;
+  private prevClosedCurtainsCount = -1;
+  private prevCarStalled: boolean | null = null;
+  private prevShiftingActive: boolean | null = null;
+  private prevCarWetnessBucket = -1;
+  private prevLightningActive = false;
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -120,6 +151,20 @@ export class ProceduralSoundEngine {
     this.heartbeatAccum = 0;
     this.highestSeenCollisionId = -1;
     this.activeCollisionIds.clear();
+    this.scratchCollisionIds.clear();
+    this.continuousSyncAccum = 0;
+    this.prevAppliedPaused = null;
+    this.prevAppliedSpace = null;
+    this.prevAppliedWeather = null;
+    this.prevAppliedInCar = null;
+    this.prevAppliedCarSurface = null;
+    this.prevAppliedTierId = null;
+    this.prevOpenWindowsCount = -1;
+    this.prevClosedCurtainsCount = -1;
+    this.prevCarStalled = null;
+    this.prevShiftingActive = null;
+    this.prevCarWetnessBucket = -1;
+    this.prevLightningActive = false;
     Object.assign(this.counters, createEmptyAudioCounters());
     this.vehicleSynth?.reset();
     this.ambienceEngine?.reset();
@@ -196,7 +241,41 @@ export class ProceduralSoundEngine {
         this.ctx = null;
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    const isDocHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (this.ctx && this.ctx.state === 'suspended' && !isDocHidden) {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  /**
+   * Suspends the underlying AudioContext cleanly (safe no-op when uninitialized or closed)
+   * to eliminate DSP CPU/thermal drain on MainMenu or hidden tabs.
+   */
+  public suspend(): void {
+    this.continuousSyncAccum = 0;
+    if (!this.ctx) {
+      return;
+    }
+    this.lastPauseGateTarget = 0;
+    safeSetTarget(this.worldPauseGateGain?.gain, 0, this.ctx.currentTime, 0.02);
+    if (this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  /**
+   * Resumes a suspended AudioContext when audio is enabled and the tab is visible
+   * (safe no-op when uninitialized or disabled).
+   */
+  public resume(): void {
+    if (!this.enabled || !this.ctx) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+    if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
       void this.ctx.resume().catch(() => {});
     }
   }
@@ -237,23 +316,103 @@ export class ProceduralSoundEngine {
 
     const now = this.ctx.currentTime;
     const dt = Math.max(0, Math.min(0.25, Number.isFinite(dtSeconds) ? dtSeconds : 0));
-    const effectiveSurfaceTile = syncCtx?.surfaceTile ?? surfaceTile ?? null;
-    const surfaceCtx = resolveAcousticSurfaceContext(
-      snapshot,
-      syncCtx?.visibleChunks,
-      effectiveSurfaceTile,
-      syncCtx?.sceneContext?.wetness ?? 0,
-    );
+    const pauseChanged = this.prevAppliedPaused !== isPaused;
 
-    // Instant crisp pause gating (tau = 0.03s -> -40 dB in ~0.14s) while uiGain bypasses gate
-    safeSetTarget(this.worldPauseGateGain?.gain, this.lastPauseGateTarget, now, 0.03);
-
-    this.ambienceEngine?.sync(snapshot, dt, isPaused, space, surfaceCtx, syncCtx?.sceneContext);
-    this.vehicleSynth?.sync(snapshot, dt, isPaused, surfaceCtx, syncCtx?.sceneContext?.wetness);
-
+    // Instant crisp pause gating (tau = 0.03s -> -40 dB in ~0.14s) while uiGain bypasses gate.
+    // On paused frames we NEVER run resolveAcousticSurfaceContext() (zero tile/decal/prop scans).
     if (isPaused) {
+      if (pauseChanged) {
+        safeSetTarget(this.worldPauseGateGain?.gain, 0, now, 0.03);
+        this.ambienceEngine?.sync(
+          snapshot,
+          dt,
+          true,
+          space,
+          PAUSED_SURFACE_CONTEXT,
+          syncCtx?.sceneContext,
+        );
+        this.vehicleSynth?.sync(
+          snapshot,
+          dt,
+          true,
+          PAUSED_SURFACE_CONTEXT,
+          syncCtx?.sceneContext?.wetness,
+        );
+        this.prevAppliedPaused = true;
+        this.prevAppliedSpace = space;
+        this.continuousSyncAccum = 0;
+      }
       return;
     }
+
+    if (pauseChanged) {
+      safeSetTarget(this.worldPauseGateGain?.gain, 1, now, 0.03);
+    }
+
+    const lightningActive = (syncCtx?.sceneContext?.lightningFlash ?? 0) > 0.25;
+    const lightningRising = lightningActive && !this.prevLightningActive;
+    const carSurfaceNow = snapshot.car.inCar ? snapshot.car.surface : null;
+    const carStalledNow = snapshot.carFuel <= 0 || snapshot.carHealth <= 0;
+    const shiftingActiveNow = (snapshot.car.shiftingTimer ?? 0) > 0;
+    const carWetnessBucketNow = Math.round((snapshot.car.roadWetness ?? 0) * 4);
+    const openWindowsCount = snapshot.openWindows.length;
+    const closedCurtainsCount = snapshot.closedCurtains.length;
+
+    const hasDiscreteChange =
+      pauseChanged ||
+      this.prevAppliedSpace !== space ||
+      this.prevAppliedWeather !== snapshot.weather.kind ||
+      this.prevAppliedInCar !== snapshot.car.inCar ||
+      this.prevAppliedCarSurface !== carSurfaceNow ||
+      this.prevAppliedTierId !== snapshot.vehicleTierId ||
+      this.prevOpenWindowsCount !== openWindowsCount ||
+      this.prevClosedCurtainsCount !== closedCurtainsCount ||
+      this.prevCarStalled !== carStalledNow ||
+      this.prevShiftingActive !== shiftingActiveNow ||
+      this.prevCarWetnessBucket !== carWetnessBucketNow ||
+      lightningRising;
+
+    this.continuousSyncAccum += dt;
+    const shouldSyncContinuous =
+      hasDiscreteChange || this.continuousSyncAccum >= CONTINUOUS_AUDIO_SYNC_INTERVAL_SEC;
+
+    const willStep =
+      !snapshot.car.inCar &&
+      snapshot.player.speed > 0.35 &&
+      snapshot.player.posture === 'standing' &&
+      Math.floor(snapshot.player.stridePhase / Math.PI) !== this.lastStepHalfCycle;
+
+    let surfaceCtx: ResolvedSurfaceContext | null = null;
+    if (shouldSyncContinuous || willStep) {
+      const effectiveSurfaceTile = syncCtx?.surfaceTile ?? surfaceTile ?? null;
+      surfaceCtx = resolveAcousticSurfaceContext(
+        snapshot,
+        syncCtx?.visibleChunks,
+        effectiveSurfaceTile,
+        syncCtx?.sceneContext?.wetness ?? 0,
+      );
+    }
+
+    if (shouldSyncContinuous && surfaceCtx) {
+      const batchDt = Math.min(0.25, Math.max(dt, this.continuousSyncAccum));
+      this.continuousSyncAccum = 0;
+      safeSetTarget(this.worldPauseGateGain?.gain, 1, now, 0.03);
+      this.ambienceEngine?.sync(snapshot, batchDt, false, space, surfaceCtx, syncCtx?.sceneContext);
+      this.vehicleSynth?.sync(snapshot, batchDt, false, surfaceCtx, syncCtx?.sceneContext?.wetness);
+
+      this.prevAppliedPaused = false;
+      this.prevAppliedSpace = space;
+      this.prevAppliedWeather = snapshot.weather.kind;
+      this.prevAppliedInCar = snapshot.car.inCar;
+      this.prevAppliedCarSurface = carSurfaceNow;
+      this.prevAppliedTierId = snapshot.vehicleTierId;
+      this.prevOpenWindowsCount = openWindowsCount;
+      this.prevClosedCurtainsCount = closedCurtainsCount;
+      this.prevCarStalled = carStalledNow;
+      this.prevShiftingActive = shiftingActiveNow;
+      this.prevCarWetnessBucket = carWetnessBucketNow;
+    }
+    this.prevLightningActive = lightningActive;
 
     // Car enter/exit door thud
     if (this.lastInCar !== null && snapshot.car.inCar !== this.lastInCar) {
@@ -277,10 +436,15 @@ export class ProceduralSoundEngine {
     this.lastCarSurface = snapshot.car.inCar ? snapshot.car.surface : null;
 
     // Monotonic FIFO collision deduplication (>128 safe, never clears active TTL events)
-    const currentIds = new Set<number>();
+    const needPrune = this.activeCollisionIds.size > 128;
+    if (needPrune) {
+      this.scratchCollisionIds.clear();
+    }
     for (let i = 0; i < snapshot.collisionEvents.length; i += 1) {
       const ev = snapshot.collisionEvents[i]!;
-      currentIds.add(ev.id);
+      if (needPrune) {
+        this.scratchCollisionIds.add(ev.id);
+      }
       if (ev.id > this.highestSeenCollisionId && !this.activeCollisionIds.has(ev.id)) {
         this.highestSeenCollisionId = ev.id;
         this.activeCollisionIds.add(ev.id);
@@ -293,9 +457,9 @@ export class ProceduralSoundEngine {
         });
       }
     }
-    if (this.activeCollisionIds.size > 128) {
+    if (needPrune) {
       for (const id of this.activeCollisionIds) {
-        if (!currentIds.has(id)) this.activeCollisionIds.delete(id);
+        if (!this.scratchCollisionIds.has(id)) this.activeCollisionIds.delete(id);
       }
     }
 
@@ -318,7 +482,7 @@ export class ProceduralSoundEngine {
     // Surface-differentiated footsteps synced to stridePhase zero-crossings
     if (!snapshot.car.inCar && snapshot.player.speed > 0.35 && snapshot.player.posture === 'standing') {
       const halfCycle = Math.floor(snapshot.player.stridePhase / Math.PI);
-      if (halfCycle !== this.lastStepHalfCycle) {
+      if (halfCycle !== this.lastStepHalfCycle && surfaceCtx) {
         this.lastStepHalfCycle = halfCycle;
         const isWet =
           !isIndoors &&

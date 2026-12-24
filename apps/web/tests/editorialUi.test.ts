@@ -35,9 +35,9 @@ const ALL_INTERACTION_KINDS: ReadonlyArray<WorldInteractionKind> = [
 ];
 
 describe('Epoch 5B–7B editorial UI, SVG icons & changelog', () => {
-  it('bumps APP_VERSION to 3.17.0 with matching top ChangelogEntry', () => {
-    expect(APP_VERSION).toBe('3.17.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.17.0');
+  it('bumps APP_VERSION to 3.18.0 with matching top ChangelogEntry', () => {
+    expect(APP_VERSION).toBe('3.18.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.18.0');
     expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
     expect(CHANGELOG_ENTRIES[0]?.highlights.length).toBeGreaterThanOrEqual(4);
   });

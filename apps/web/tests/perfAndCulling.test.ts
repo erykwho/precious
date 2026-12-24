@@ -444,6 +444,7 @@ describe('Epoch 9 PR 9A — lossless GPU draw-call batching, culling, shadow cad
       visibleChunks: 0,
       totalChunks: 0,
       oceanCulled: false,
+      targetFps: 60,
       frameMs: { samples: 0, min: 0, med: 0, avg: 0, max: 0 },
       rendererMode: 'unmounted',
     });

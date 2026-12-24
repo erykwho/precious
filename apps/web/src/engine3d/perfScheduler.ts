@@ -20,8 +20,66 @@ export interface PerfDebugInfo {
   visibleChunks: number;
   totalChunks: number;
   oceanCulled: boolean;
+  targetFps: number;
   frameMs: FrameMsStats;
   rendererMode: string;
+}
+
+export interface TargetFpsContext {
+  hidden: boolean;
+  menuOpen: boolean;
+  isMobile: boolean;
+  isPaused: boolean;
+  modalOpen: boolean;
+  timeSinceLastInputMs: number;
+}
+
+/** Idle delay before paused/modal views drop into 15 FPS low-power rendering. */
+export const IDLE_POWER_SAVE_MS = 250;
+export const TARGET_FPS_HIDDEN = 0;
+export const TARGET_FPS_IDLE = 15;
+export const TARGET_FPS_MENU_MOBILE = 30;
+export const TARGET_FPS_MENU_DESKTOP = 45;
+export const TARGET_FPS_ACTIVE = 60;
+
+/**
+ * Returns true when the tab/webview is hidden so rAF scheduling and audio can suspend completely.
+ */
+export function shouldSkipHiddenFrame(visibilityState?: string): boolean {
+  return visibilityState === 'hidden';
+}
+
+/**
+ * Pure thermal frame-rate cap scheduler with ZERO visual quality loss:
+ * - Tab hidden -> 0 FPS (halt rAF completely + suspend AudioContext).
+ * - MainMenu showcase -> 30 FPS mobile / 45 FPS desktop (smooth pan, half the heat).
+ * - Paused or full modal open with no input for > 250ms -> 15 FPS low-power mode.
+ * - Active gameplay (or paused/modal during active pointer/key interaction) -> 60 FPS cap
+ *   (prevents 90/120Hz phones and 144/240Hz monitors burning unnecessary GPU/CPU power).
+ */
+export function resolveTargetFps(ctx: TargetFpsContext): number {
+  if (ctx.hidden) {
+    return TARGET_FPS_HIDDEN;
+  }
+  if (ctx.menuOpen) {
+    return ctx.isMobile ? TARGET_FPS_MENU_MOBILE : TARGET_FPS_MENU_DESKTOP;
+  }
+  if (
+    (ctx.isPaused || ctx.modalOpen) &&
+    Number.isFinite(ctx.timeSinceLastInputMs) &&
+    ctx.timeSinceLastInputMs > IDLE_POWER_SAVE_MS
+  ) {
+    return TARGET_FPS_IDLE;
+  }
+  return TARGET_FPS_ACTIVE;
+}
+
+/** Converts a target FPS cap to minimum frame interval in ms (Infinity when halted). */
+export function getFrameIntervalMs(targetFps: number): number {
+  if (!Number.isFinite(targetFps) || targetFps <= 0) {
+    return Infinity;
+  }
+  return 1000 / targetFps;
 }
 
 export interface ShadowScheduleParams {
