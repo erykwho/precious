@@ -49,8 +49,8 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   curb: THREE.MeshStandardMaterial;
   bridgeDeck: THREE.MeshStandardMaterial;
   waterFoam: THREE.MeshStandardMaterial;
-  roadLineYellow: THREE.MeshBasicMaterial;
-  roadLineWhite: THREE.MeshBasicMaterial;
+  roadLineYellow: THREE.MeshStandardMaterial;
+  roadLineWhite: THREE.MeshStandardMaterial;
   drywall: THREE.MeshStandardMaterial;
   brushedMetal: THREE.MeshStandardMaterial;
   barkOak: THREE.MeshStandardMaterial;
@@ -422,16 +422,24 @@ export function createWorldMaterialLibrary3D(
     }),
   );
   const roadLineYellow = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xf4c430,
+    new THREE.MeshStandardMaterial({
+      color: 0xe6b828,
+      emissive: 0xe6b828,
+      emissiveIntensity: 0.08,
+      roughness: 0.68,
+      metalness: 0.0,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
     }),
   );
   const roadLineWhite = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xeff3f7,
+    new THREE.MeshStandardMaterial({
+      color: 0xdce3eb,
+      emissive: 0xdce3eb,
+      emissiveIntensity: 0.05,
+      roughness: 0.72,
+      metalness: 0.0,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -594,8 +602,8 @@ export function createWorldMaterialLibrary3D(
   const baseBridgeColor = bridge.color.clone();
   const baseBridgeDeckColor = bridgeDeck.color.clone();
   const baseCurbColor = curb.color.clone();
-  const wetRoadTint = new THREE.Color(0xc2ccd8);
-  const wetSidewalkTint = new THREE.Color(0xbdc8d4);
+  const wetRoadTint = new THREE.Color(0xd2dce8);
+  const wetSidewalkTint = new THREE.Color(0xc5d0dc);
   const whiteColor = new THREE.Color(0xffffff);
   let currentWetness = 0;
 
@@ -608,9 +616,9 @@ export function createWorldMaterialLibrary3D(
     const w = Math.max(0, Math.min(1, rawW));
     currentWetness = w;
 
-    const roadRough = 1.0 - w * 0.72; // 1.0 (dry) -> 0.28 (soaked)
-    const roadNorm = 0.28 - w * 0.10; // 0.28 (dry) -> 0.18 (preserves wet tarmac grain!)
-    const roadEnv = 0.55 + w * 0.95; // 0.55 -> 1.50
+    const roadRough = 1.0 - w * 0.7; // 1.0 (dry) -> 0.30 (soaked)
+    const roadNorm = 0.28 - w * 0.1; // 0.28 (dry) -> 0.18 (preserves wet tarmac grain!)
+    const roadEnv = 0.6 + w * 1.15; // 0.60 -> 1.75 (keeps shadowed wet night asphalt slate-blue, never #000!)
     for (const m of [road, roadRibbon]) {
       m.roughness = roadRough;
       m.normalScale.set(roadNorm, roadNorm);

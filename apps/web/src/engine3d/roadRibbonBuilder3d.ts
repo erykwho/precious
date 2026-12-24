@@ -23,10 +23,10 @@ export interface RoadSampleNode {
 }
 
 const ROAD_TILE_OFFSET = 0.5;
-const ASPHALT_EDGE_Y = 0.016;
-const ASPHALT_CENTER_Y = 0.032;
-const GRAVEL_SHOULDER_Y = 0.068;
-const GRASS_VERGE_Y = 0.061;
+export const ASPHALT_EDGE_Y = 0.024;
+export const ASPHALT_CENTER_Y = 0.042;
+export const GRAVEL_SHOULDER_Y = 0.012;
+export const GRASS_VERGE_Y = 0.004;
 const GRASS_UV_SCALE = 0.125;
 const BRIDGE_DECK_Y = 0.095;
 const BRIDGE_ARCH_BOOST = 0.14;
@@ -471,8 +471,35 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   const pierMatrices: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
+  // Precompute all urban zebra crosswalk positions FIRST so yellow centerlines never cross zebra stripes!
+  const crosswalkZones: Array<{ x: number; z: number; yaw: number; rx: number; rz: number; cy: number }> = [];
   const getDeckY = (n: RoadSampleNode): number =>
     ASPHALT_EDGE_Y + n.bridgeBlend * (BRIDGE_DECK_Y - ASPHALT_EDGE_Y) + (n.isBridge ? BRIDGE_ARCH_BOOST * 0.35 : 0);
+
+  for (const sp of allSplines) {
+    if (sp.roadClass !== 'urban') continue;
+    const nodes = sp.nodes;
+    for (let i = 1; i < nodes.length - 1; i += 1) {
+      const prev = nodes[i - 1]!;
+      const curr = nodes[i]!;
+      if (prev.nearIntersection !== curr.nearIntersection && !curr.isBridge) {
+        crosswalkZones.push({
+          x: curr.x,
+          z: curr.z,
+          yaw: Math.atan2(curr.tx, curr.tz),
+          rx: curr.rx,
+          rz: curr.rz,
+          cy: getDeckY(curr) + 0.022,
+        });
+      }
+    }
+  }
+  const isNearCrosswalk = (wx: number, wz: number, margin = 4.2): boolean => {
+    for (const cw of crosswalkZones) {
+      if (Math.hypot(wx - cw.x, wz - cw.z) < margin) return true;
+    }
+    return false;
+  };
 
   for (const sp of allSplines) {
     const hw = sp.halfWidthM;
@@ -526,7 +553,12 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
           const aMidZ = a.z + a.rz * side * (hw + 0.9);
           const bMidX = b.x + b.rx * side * (hw + 0.9);
           const bMidZ = b.z + b.rz * side * (hw + 0.9);
-          if (hasSidewalkNearPoint(aMidX, aMidZ, 1.35) || hasSidewalkNearPoint(bMidX, bMidZ, 1.35)) {
+          if (
+            hasSidewalkNearPoint(aMidX, aMidZ, 2.2) ||
+            hasSidewalkNearPoint(bMidX, bMidZ, 2.2) ||
+            isTileKindAt(aMidX, aMidZ) === 'road' ||
+            isTileKindAt(bMidX, bMidZ) === 'road'
+          ) {
             continue;
           }
           if (
@@ -561,20 +593,20 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
             }
           }
 
-          // Feathered gravel shoulder: inner slope (hw-0.14 -> hw+0.42), flat opaque (hw+0.42 -> hw+1.15), soft fade (hw+1.15 -> hw+2.05)
+          // Feathered gravel shoulder tucked cleanly below asphalt edge (zero raised dirt lip or z-fighting!)
           const u1AtSlope = 0.25;
           const u1AtOpaque = 0.56;
           if (side === -1) {
             shoulderGeo.addRibbonRowPair(
               [a.x - a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z - a.rz * slopeTopR],
-              [a.x - a.rx * innerR, ya - 0.004, a.z - a.rz * innerR],
+              [a.x - a.rx * innerR, GRAVEL_SHOULDER_Y - 0.003, a.z - a.rz * innerR],
               [b.x - b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z - b.rz * slopeTopR],
-              [b.x - b.rx * innerR, yb - 0.004, b.z - b.rz * innerR],
+              [b.x - b.rx * innerR, GRAVEL_SHOULDER_Y - 0.003, b.z - b.rz * innerR],
               0.25,
               0.0,
               v0 * 1.4,
               v1 * 1.4,
-              undefined,
+              [0, 1, 0],
               u1AtSlope,
               0.0,
             );
@@ -606,15 +638,15 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
             );
           } else {
             shoulderGeo.addRibbonRowPair(
-              [a.x + a.rx * innerR, ya - 0.004, a.z + a.rz * innerR],
+              [a.x + a.rx * innerR, GRAVEL_SHOULDER_Y - 0.003, a.z + a.rz * innerR],
               [a.x + a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z + a.rz * slopeTopR],
-              [b.x + b.rx * innerR, yb - 0.004, b.z + b.rz * innerR],
+              [b.x + b.rx * innerR, GRAVEL_SHOULDER_Y - 0.003, b.z + b.rz * innerR],
               [b.x + b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z + b.rz * slopeTopR],
               0.0,
               0.25,
               v0 * 1.4,
               v1 * 1.4,
-              undefined,
+              [0, 1, 0],
               0.0,
               u1AtSlope,
             );
@@ -720,17 +752,22 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         const my = (crownA + crownB) * 0.5 + 0.008;
 
         if (!a.nearIntersection && !b.nearIntersection) {
-          if (Math.floor(Math.max(0, a.arc + 180) / 4.2) % 2 === 0 && (a.arc >= -1.8 || sp.id === 'highway_north_aurora_porto')) {
+          if (
+            Math.floor(Math.max(0, a.arc + 180) / 4.2) % 2 === 0 &&
+            (a.arc >= -1.8 || sp.id === 'highway_north_aurora_porto') &&
+            !isNearCrosswalk(mx, mz, 4.2)
+          ) {
             dummy.position.set(mx, my, mz);
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, Math.min(1, segLen / 2.2));
             dummy.updateMatrix();
             dashMatrices.push(dummy.matrix.clone());
           }
-          // Fog edge lines ONLY on rural highways & bridges (granite curbs cleanly delineate urban streets —
-          // eliminates sawtooth 8cm stepping beside blocky corner sidewalk tiles!)
+          // Fog edge lines ONLY on rural in-bounds highways & bridges (suppressed on off-map west extension
+          // so zero detached bright white gravel lines float beside player_home at night!)
           const isBridgeSeg = a.isBridge || b.isBridge;
-          if ((isHighway || isBridgeSeg) && !hasSidewalkNearPoint(mx, mz, hw + 2.2)) {
+          const isWestOffMap = sp.id === 'highway_north_aurora_porto' && mx < 6.0;
+          if ((isHighway || isBridgeSeg) && !isWestOffMap && !hasSidewalkNearPoint(mx, mz, hw + 2.2)) {
             const mrx = (a.rx + b.rx) * 0.5;
             const mrz = (a.rz + b.rz) * 0.5;
             const edgeOff = hw - 0.48;
@@ -738,7 +775,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
               const ex = mx + mrx * side * edgeOff;
               const ez = mz + mrz * side * edgeOff;
               if (!hasSidewalkNearPoint(ex, ez, 0.35)) {
-                dummy.position.set(ex, (ya + yb) * 0.5 + 0.018, ez);
+                dummy.position.set(ex, (ya + yb) * 0.5 + 0.014, ez);
                 dummy.rotation.set(0, yaw, 0);
                 dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
                 dummy.updateMatrix();
@@ -860,73 +897,91 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     if (sp.extendedEnd && sp.id !== 'highway_north_aurora_porto' && nodes.length > 0) {
       emitCulDeSacCap(nodes[nodes.length - 1]!, 1);
     }
+  }
 
-    // Automatic zebra crosswalk bars right outside intersections on urban splines
-    if (sp.roadClass === 'urban') {
-      for (let i = 1; i < nodes.length - 1; i += 1) {
-        const prev = nodes[i - 1]!;
-        const curr = nodes[i]!;
-        if (prev.nearIntersection !== curr.nearIntersection && !curr.isBridge) {
-          const yaw = Math.atan2(curr.tx, curr.tz);
-          const cy = getDeckY(curr) + 0.022;
-          // 6 crisp zebra stripes strictly inside road halfWidth
-          for (let s = -2.5; s <= 2.5; s += 1.0) {
-            const off = s * 1.05;
-            dummy.position.set(curr.x + curr.rx * off, cy, curr.z + curr.rz * off);
-            dummy.rotation.set(0, yaw, 0);
-            dummy.scale.set(1, 1, 1);
-            dummy.updateMatrix();
-            crosswalkMatrices.push(dummy.matrix.clone());
-          }
-        }
-      }
+  // Emit precomputed zebra crosswalk bars cleanly clear of yellow centerlines
+  for (const cw of crosswalkZones) {
+    for (let s = -2.5; s <= 2.5; s += 1.0) {
+      const off = s * 1.05;
+      dummy.position.set(cw.x + cw.rx * off, cw.cy, cw.z + cw.rz * off);
+      dummy.rotation.set(0, cw.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      crosswalkMatrices.push(dummy.matrix.clone());
     }
   }
 
   // Smooth river ribbons (note: core paintCurvedRiver has NO +0.5 offset!)
+  // Rio da Serra flares organically east past tx=287 (574m) directly into Porto Sol's coastal ocean bay!
   const riverWaterGeo = new StripGeometryBuilder();
   const riverBankGeo = new StripGeometryBuilder();
   for (const rSpec of FIXED_RIVER_SPLINES) {
     const raw = sampleRoadSpline(rSpec.points, 48);
     const nodes = resampleSplineMeters(raw, 0, 3.0);
-    const hw = rSpec.halfWidth * TILE_WORLD_SIZE;
-    const bankOuter = hw + 2.8;
+    if (rSpec.id === 'rio_serra' && nodes.length >= 2) {
+      const last = nodes[nodes.length - 1]!;
+      for (let k = 1; k <= 6; k += 1) {
+        const d = k * 3.0;
+        nodes.push({
+          x: last.x + d,
+          z: last.z,
+          tx: 1,
+          tz: 0,
+          rx: 0,
+          rz: 1,
+          arc: last.arc + d,
+        });
+      }
+    }
+    const baseHw = rSpec.halfWidth * TILE_WORLD_SIZE;
     for (let i = 0; i < nodes.length - 1; i += 1) {
       const a = nodes[i]!;
       const b = nodes[i + 1]!;
       const v0 = a.arc / 12.0;
       const v1 = b.arc / 12.0;
+      const flareA = rSpec.id === 'rio_serra' ? Math.max(0, (a.x - 560) * 0.28) : 0;
+      const flareB = rSpec.id === 'rio_serra' ? Math.max(0, (b.x - 560) * 0.28) : 0;
+      const hwA = baseHw + flareA;
+      const hwB = baseHw + flareB;
+      const bankOuterA = hwA + 2.8;
+      const bankOuterB = hwB + 2.8;
+      const isEstuaryMouth = rSpec.id === 'rio_serra' && a.x > 570;
+
       riverWaterGeo.addRibbonRowPair(
-        [a.x - a.rx * (hw + 0.5), -0.22, a.z - a.rz * (hw + 0.5)],
-        [a.x + a.rx * (hw + 0.5), -0.22, a.z + a.rz * (hw + 0.5)],
-        [b.x - b.rx * (hw + 0.5), -0.22, b.z - b.rz * (hw + 0.5)],
-        [b.x + b.rx * (hw + 0.5), -0.22, b.z + b.rz * (hw + 0.5)],
+        [a.x - a.rx * (hwA + 0.5), -0.225, a.z - a.rz * (hwA + 0.5)],
+        [a.x + a.rx * (hwA + 0.5), -0.225, a.z + a.rz * (hwA + 0.5)],
+        [b.x - b.rx * (hwB + 0.5), -0.225, b.z - b.rz * (hwB + 0.5)],
+        [b.x + b.rx * (hwB + 0.5), -0.225, b.z + b.rz * (hwB + 0.5)],
         0,
         1.0,
         v0,
         v1,
       );
-      // Tapered gravel riverbanks
-      riverBankGeo.addRibbonRowPair(
-        [a.x - a.rx * bankOuter, 0.055, a.z - a.rz * bankOuter],
-        [a.x - a.rx * (hw - 0.6), -0.34, a.z - a.rz * (hw - 0.6)],
-        [b.x - b.rx * bankOuter, 0.055, b.z - b.rz * bankOuter],
-        [b.x - b.rx * (hw - 0.6), -0.34, b.z - b.rz * (hw - 0.6)],
-        0,
-        0.5,
-        v0,
-        v1,
-      );
-      riverBankGeo.addRibbonRowPair(
-        [a.x + a.rx * (hw - 0.6), -0.34, a.z + a.rz * (hw - 0.6)],
-        [a.x + a.rx * bankOuter, 0.055, a.z + a.rz * bankOuter],
-        [b.x + b.rx * (hw - 0.6), -0.34, b.z + b.rz * (hw - 0.6)],
-        [b.x + b.rx * bankOuter, 0.055, b.z + b.rz * bankOuter],
-        0.5,
-        1.0,
-        v0,
-        v1,
-      );
+      if (!isEstuaryMouth) {
+        // Tapered gravel riverbanks sloping seamlessly downward toward the estuary opening
+        const estSinkA = rSpec.id === 'rio_serra' ? Math.min(1, Math.max(0, (a.x - 556) / 14)) * 0.5 : 0;
+        const estSinkB = rSpec.id === 'rio_serra' ? Math.min(1, Math.max(0, (b.x - 556) / 14)) * 0.5 : 0;
+        riverBankGeo.addRibbonRowPair(
+          [a.x - a.rx * bankOuterA, 0.055 - estSinkA, a.z - a.rz * bankOuterA],
+          [a.x - a.rx * (hwA - 0.6), -0.36 - estSinkA * 0.4, a.z - a.rz * (hwA - 0.6)],
+          [b.x - b.rx * bankOuterB, 0.055 - estSinkB, b.z - b.rz * bankOuterB],
+          [b.x - b.rx * (hwB - 0.6), -0.36 - estSinkB * 0.4, b.z - b.rz * (hwB - 0.6)],
+          0,
+          0.5,
+          v0,
+          v1,
+        );
+        riverBankGeo.addRibbonRowPair(
+          [a.x + a.rx * (hwA - 0.6), -0.36 - estSinkA * 0.4, a.z + a.rz * (hwA - 0.6)],
+          [a.x + a.rx * bankOuterA, 0.055 - estSinkA, a.z + a.rz * bankOuterA],
+          [b.x + b.rx * (hwB - 0.6), -0.36 - estSinkB * 0.4, b.z + b.rz * (hwB - 0.6)],
+          [b.x + b.rx * bankOuterB, 0.055 - estSinkB, b.z + b.rz * bankOuterB],
+          0.5,
+          1.0,
+          v0,
+          v1,
+        );
+      }
     }
   }
 

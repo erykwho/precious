@@ -843,6 +843,8 @@ export function getFixedWorld(): FixedWorldData {
   for (const [rx, ry] of urbanRoadCoords) {
     for (let dy = -2; dy <= 2; dy += 1) {
       for (let dx = -2; dx <= 2; dx += 1) {
+        // Rounded Euclidean radius reduces diagonal corner sawtooth teeth cleanly
+        if (dx * dx + dy * dy > 5) continue;
         const tx = rx + dx;
         const ty = ry + dy;
         if (
@@ -860,6 +862,58 @@ export function getFixedWorld(): FixedWorldData {
       }
     }
   }
+
+  // 4b. Pure deterministic cleanup: iteratively remove lone sidewalk islands/peninsulas inside intersections
+  // (e.g. (56,29) -> (55,29)) and fill inward 1-tile notches so diagonal sidewalks flow cleanly.
+  for (let pass = 0; pass < 6; pass += 1) {
+    const toRoad: number[] = [];
+    for (let ty = 1; ty < WORLD_SIZE_TILES - 1; ty += 1) {
+      const row = ty * WORLD_SIZE_TILES;
+      for (let tx = 1; tx < WORLD_SIZE_TILES - 1; tx += 1) {
+        if (tx >= 4 && tx <= 8 && ty >= 4 && ty <= 10) continue; // protect player_home & porch apron
+        const idx = row + tx;
+        if (tiles[idx] !== 'sidewalk') continue;
+        let roadN = 0;
+        if (tiles[idx - WORLD_SIZE_TILES] === 'road') roadN += 1;
+        if (tiles[idx + WORLD_SIZE_TILES] === 'road') roadN += 1;
+        if (tiles[idx - 1] === 'road') roadN += 1;
+        if (tiles[idx + 1] === 'road') roadN += 1;
+        if (roadN >= 3) toRoad.push(idx);
+      }
+    }
+    if (toRoad.length === 0) break;
+    for (const idx of toRoad) tiles[idx] = 'road';
+  }
+  const toSidewalk: number[] = [];
+  const toGrass: number[] = [];
+  for (let ty = 1; ty < WORLD_SIZE_TILES - 1; ty += 1) {
+    const row = ty * WORLD_SIZE_TILES;
+    for (let tx = 1; tx < WORLD_SIZE_TILES - 1; tx += 1) {
+      if (tx >= 4 && tx <= 8 && ty >= 4 && ty <= 10) continue;
+      const idx = row + tx;
+      const cur = tiles[idx];
+      if (cur !== 'sidewalk' && cur !== 'grass' && cur !== 'forest') continue;
+      const n0 = tiles[idx - WORLD_SIZE_TILES]!;
+      const n1 = tiles[idx + WORLD_SIZE_TILES]!;
+      const n2 = tiles[idx - 1]!;
+      const n3 = tiles[idx + 1]!;
+      let roadN = 0;
+      let swN = 0;
+      let grassN = 0;
+      for (const n of [n0, n1, n2, n3]) {
+        if (n === 'road') roadN += 1;
+        else if (n === 'sidewalk') swN += 1;
+        else if (n === 'grass' || n === 'forest') grassN += 1;
+      }
+      if ((cur === 'grass' || cur === 'forest') && swN >= 3) {
+        toSidewalk.push(idx);
+      } else if (cur === 'sidewalk' && grassN >= 3 && roadN === 0) {
+        toGrass.push(idx);
+      }
+    }
+  }
+  for (const idx of toSidewalk) tiles[idx] = 'sidewalk';
+  for (const idx of toGrass) tiles[idx] = 'grass';
 
   // 5. Paint scenic parks in each city
   paintParkPatch(tiles, 30, 26, 5, 4); // Praça Aurora (Vila Aurora)
