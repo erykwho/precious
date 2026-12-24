@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.27.0';
+export const APP_VERSION = '3.28.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.28.0',
+    date: '24/12/2026',
+    title: 'Anatomia 3D, Oceano Orgânico, Mixagem de Áudio e Rotina Matinal',
+    highlights: [
+      'Desempenho, sombras e Porto Sol: pré-aquecimento completo dos shaders costeiros (oceano, praia, píer, letreiro, farol e barcos) eliminando compilação tardia ao viajar à noite; diagnóstico de shadowMap corrigido para preservar o passe ativo em vez do OutputPass; materiais compartilhados em carros de tráfego; e correção da sobreposição na saia traseira do caminhão de entrega.',
+      'Personagens e cockpit noturno: polegares e palmas em 1ª pessoa esculpidos em cunha com relógio ajustado ao pulso, costuras e bainhas nos tecidos com relevo mais nítido, golas traseiras fechadas, piso de luminância contra silhuetas escuras, brilho Fresnel sutil compartilhado e leve preenchimento nas mãos e aro do volante em tempestades noturnas.',
+      'Mundo, mar e atmosfera: ondas de Porto Sol com direções não harmônicas e mapa de ruído contínuo com espuma rendada congelada na pausa, colinas com 11 faixas e cristas marcadas, leitura aprimorada do asfalto em tempestades noturnas, estante movida para liberar a entrada da casa e ajuste fino no enquadramento do Menu Principal.',
+      'Áudio e profundidade de jogo: compressor reposicionado antes do controle de volume mestre (dinâmica estável em qualquer volume), novos sons para evolução de habilidade, ganhos financeiros e trovão sob demanda, limpador sincronizado no cockpit, rotina matinal Bem Preparado (+15% XP e -20% gasto de energia por 6h) e rota tracejada com sinalizador dourado para entregas ativas.',
+    ],
+  },
   {
     version: '3.27.0',
     date: '24/12/2026',

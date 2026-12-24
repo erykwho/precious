@@ -3,6 +3,7 @@ import type { WeatherKind } from '@precious/core';
 import type { SkyMood } from './skyDome3d';
 import {
   makeLighthouseStripeTexture,
+  makeOceanNoiseTexture,
   makePierPlankTextures,
   makePierSignTexture,
   makeSandTextures,
@@ -103,6 +104,8 @@ export class CoastalOcean3D {
     if (signTex) this.trackedTexs.push(signTex);
     const lighthouseTex = makeLighthouseStripeTexture();
     if (lighthouseTex) this.trackedTexs.push(lighthouseTex);
+    const oceanNoiseTex = makeOceanNoiseTexture(256);
+    this.trackedTexs.push(oceanNoiseTex);
 
     // 1. Curving Sandy Beach & Rio da Serra Estuary Delta
     this.buildBeachRibbon(sandTex);
@@ -120,6 +123,7 @@ export class CoastalOcean3D {
         uniforms: {
           uOceanTime: { value: 0 },
           uChop: { value: 0.22 },
+          uOceanNoise: { value: oceanNoiseTex },
           uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() },
           uSunColor: { value: new THREE.Color(0xfff1d4) },
           uMoonDir: { value: new THREE.Vector3(-0.3, 0.6, 0.4).normalize() },

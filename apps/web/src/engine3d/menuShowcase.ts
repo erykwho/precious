@@ -34,7 +34,7 @@ export function computeMenuShowcasePose(
   const yaw = isPortrait
     ? 1.48 + Math.sin(safeTime * 0.13) * 0.06
     : 1.62 + Math.sin(safeTime * 0.13) * 0.10;
-  const pitch = isPortrait ? 0.11 : 0.09;
+  const pitch = isPortrait ? 0.12 : 0.09;
   const dist = isPortrait ? 17.5 : 12.6;
   const fov = isPortrait ? 58 : 52;
 
@@ -50,10 +50,10 @@ export function computeMenuShowcasePose(
   // On landscape desktop, shift the look target slightly screen-left so Vila Aurora
   // shines clearly in the right 60% opposite the left editorial wordmark.
   // On portrait mobile, frame house + car cleanly below the mobile eyebrow.
-  const desktopShiftLeft = isPortrait ? 0 : -3.6;
+  const desktopShiftLeft = isPortrait ? 0 : -4.0;
   const targetX = hero.x + rightX * desktopShiftLeft;
   const targetZ = hero.z + rightZ * desktopShiftLeft;
-  const targetY = isPortrait ? 0.9 : 2.25;
+  const targetY = isPortrait ? 0.52 : 2.25;
 
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);

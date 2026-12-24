@@ -168,12 +168,14 @@ import {
   MAX_COMBINED_WORK_SPEED,
   MAX_PHYSICS_SLICE_DT,
   MAX_STEP_DT_SECONDS,
+  MORNING_BUFF_ENERGY_DRAIN_MULTIPLIER,
   WALK_TILES_PER_REAL_SECOND,
   WORK_SHIFT_PAY,
   WORK_TIME_MULTIPLIER,
   clampNeed,
   computeFineStatusTier,
   emitWorldFeedback,
+  markMorningChecklistStep,
   pushLog,
   recomputeVisibility,
   removeItemFromSlots,
@@ -534,6 +536,8 @@ export class GameEngine {
       ownedVehicleTiers: [...this.s.ownedVehicleTiers],
       homeUpgrades: [...this.s.homeUpgrades],
       hasCarInsurance: this.s.hasCarInsurance,
+      morningBuffMinutesRemaining: Math.round(this.s.morningBuffMinutesRemaining * 10) / 10,
+      morningBuffChecklist: { ...this.s.morningBuffChecklist },
     };
   }
 
@@ -1683,6 +1687,13 @@ export class GameEngine {
           this.s.player.needs.energy - expRes.extraEnergyDrainPerHour * deltaHours,
         );
       }
+      if (this.s.morningBuffMinutesRemaining > 0) {
+        this.s.morningBuffMinutesRemaining = Math.max(
+          0,
+          this.s.morningBuffMinutesRemaining - deltaGameMinutes,
+        );
+      }
+
       if (expRes.justCaughtCold) {
         pushLog(this.s, 'Você ficou tempo demais na chuva e pegou um resfriado. Descanse em casa ou tome vitaminas.');
       } else if (expRes.justRecovered) {
@@ -2025,6 +2036,13 @@ export class GameEngine {
       } else if (action.kind === 'home' || action.kind === 'bed') {
         emitWorldFeedback(this.s, 'energy', '⚡', 'Descansado');
         pushLog(this.s, 'Descanso concluído. Você se sente revigorado.');
+        const currentBuilding = this.s.world.getBuildingAt(
+          this.s.player.tileX,
+          this.s.player.tileY,
+        );
+        if (currentBuilding?.kind === 'player_home' || action.kind === 'home') {
+          markMorningChecklistStep(this.s, 'slept');
+        }
       } else if (action.kind === 'market') {
         pushLog(this.s, `Refeição concluída em ${action.poiName}.`);
       } else if (action.kind === 'fridge') {
@@ -2322,8 +2340,10 @@ export class GameEngine {
     needs.hunger = clampNeed(needs.hunger - BASE_HUNGER_DECAY_PER_HOUR * deltaHours);
 
     if (!isResting) {
+      const buffDrainMult =
+        this.s.morningBuffMinutesRemaining > 0 ? MORNING_BUFF_ENERGY_DRAIN_MULTIPLIER : 1.0;
       const energyRate = BASE_ENERGY_DECAY_PER_HOUR + WALKING_ENERGY_EXTRA_PER_HOUR * energyMult;
-      needs.energy = clampNeed(needs.energy - energyRate * deltaHours);
+      needs.energy = clampNeed(needs.energy - energyRate * buffDrainMult * deltaHours);
     }
 
     if (needs.hunger <= 0) {

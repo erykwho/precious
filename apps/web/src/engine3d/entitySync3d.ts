@@ -742,6 +742,7 @@ export function syncTrafficVehicles3D(params: {
       const rig = createVehicleRig3D(tv.kind, tv.color, vehicleAssets ?? undefined, {
         plateKey: `traffic:${tv.id}`,
         cityPrefix: tvCityPrefix,
+        isTraffic: true,
       });
       entry = { kind: tv.kind, rig };
       trafficRigs.set(tv.id, entry);

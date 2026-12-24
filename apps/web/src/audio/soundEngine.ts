@@ -55,6 +55,7 @@ export type {
 export class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private preCompBus: GainNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
   private worldPauseGateGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
@@ -80,6 +81,8 @@ export class ProceduralSoundEngine {
   private lastOpenDoorsCount = -1;
   private lastInCar: boolean | null = null;
   private lastMoney: number | null = null;
+  private lastSkillLevelSum: number | null = null;
+  private lastMoneyChimeAtMs = -1000;
   private lastSeatbeltState: boolean | null = null;
   private lastCarSurface: VehicleSurface | null = null;
   private lastCrashDazeTimer = 0;
@@ -145,6 +148,8 @@ export class ProceduralSoundEngine {
     this.lastOpenDoorsCount = -1;
     this.lastInCar = null;
     this.lastMoney = null;
+    this.lastSkillLevelSum = null;
+    this.lastMoneyChimeAtMs = -1000;
     this.lastSeatbeltState = null;
     this.lastCarSurface = null;
     this.lastCrashDazeTimer = 0;
@@ -181,31 +186,36 @@ export class ProceduralSoundEngine {
     if (!this.ctx) {
       try {
         const ctx = new AudioCtx();
+        const preCompBus = ctx.createGain();
         const masterGain = ctx.createGain();
         const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -14;
-        compressor.knee.value = 12;
-        compressor.ratio.value = 4;
-        compressor.attack.value = 0.004;
-        compressor.release.value = 0.16;
+        compressor.threshold.value = -8;
+        compressor.knee.value = 10;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.006;
+        compressor.release.value = 0.14;
 
         const worldPauseGateGain = ctx.createGain();
         const ambienceGain = ctx.createGain();
         const sfxGain = ctx.createGain();
         const uiGain = ctx.createGain();
 
+        preCompBus.gain.value = 0.85;
         masterGain.gain.value = this.enabled ? this.volumes.master * 0.55 : 0;
         worldPauseGateGain.gain.value = 0;
         ambienceGain.gain.value = this.volumes.ambience;
         sfxGain.gain.value = this.volumes.sfx;
         uiGain.gain.value = this.volumes.ui;
 
+        // Route BEFORE masterGain so user volume never alters compression pumping:
+        // worldPauseGateGain + uiGain -> preCompBus (0.85) -> masterCompressor -> masterGain -> destination
         ambienceGain.connect(worldPauseGateGain);
         sfxGain.connect(worldPauseGateGain);
-        worldPauseGateGain.connect(masterGain);
-        uiGain.connect(masterGain);
-        masterGain.connect(compressor);
-        compressor.connect(ctx.destination);
+        worldPauseGateGain.connect(preCompBus);
+        uiGain.connect(preCompBus);
+        preCompBus.connect(compressor);
+        compressor.connect(masterGain);
+        masterGain.connect(ctx.destination);
 
         const noises = generateNoiseBuffers(ctx, 1337, 2);
         this.ambienceEngine = new SpatialAmbienceEngine(
@@ -231,6 +241,7 @@ export class ProceduralSoundEngine {
         );
 
         this.ctx = ctx;
+        this.preCompBus = preCompBus;
         this.masterGain = masterGain;
         this.masterCompressor = compressor;
         this.worldPauseGateGain = worldPauseGateGain;
@@ -500,11 +511,23 @@ export class ProceduralSoundEngine {
       this.lastStepHalfCycle = -1;
     }
 
-    // Money gain chime (work shift pay / ATM bonus — seed-reset prevents frame-1 bogus fire)
+    // Income / payout warm chime (distinct from playPurchase() with >= 80ms dedup)
     if (this.lastMoney !== null && snapshot.player.needs.money - this.lastMoney >= 1) {
-      this.impactAndFoley?.playPurchase();
+      this.playIncome();
     }
     this.lastMoney = snapshot.player.needs.money;
+
+    // Skill level-up ascending arpeggio
+    const skillSum =
+      snapshot.skills.driving.level +
+      snapshot.skills.work.level +
+      snapshot.skills.social.level +
+      snapshot.skills.fitness.level +
+      snapshot.skills.survival.level;
+    if (this.lastSkillLevelSum !== null && skillSum > this.lastSkillLevelSum) {
+      this.playLevelUp();
+    }
+    this.lastSkillLevelSum = skillSum;
 
     // Melee swing rising edge
     const swingActive = snapshot.player.attackSwingTimer > 0;
@@ -571,7 +594,26 @@ export class ProceduralSoundEngine {
 
   public playPurchase(): void {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.lastMoneyChimeAtMs = this.ctx.currentTime * 1000;
     this.impactAndFoley?.playPurchase();
+  }
+
+  public playIncome(): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const nowMs = this.ctx.currentTime * 1000;
+    if (nowMs - this.lastMoneyChimeAtMs < 80) return;
+    this.lastMoneyChimeAtMs = nowMs;
+    this.impactAndFoley?.playIncome();
+  }
+
+  public playLevelUp(): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.impactAndFoley?.playLevelUp();
+  }
+
+  public playThunder(intensity = 1.0): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.ambienceEngine?.playThunder(intensity, this.lastAcousticSpace);
   }
 
   public playConsumeItem(): void {
@@ -730,8 +772,9 @@ export class ProceduralSoundEngine {
       this.sfxGain,
       this.uiGain,
       this.worldPauseGateGain,
-      this.masterGain,
+      this.preCompBus,
       this.masterCompressor,
+      this.masterGain,
     ]) {
       try {
         node?.disconnect();
@@ -744,6 +787,7 @@ export class ProceduralSoundEngine {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
+    this.preCompBus = null;
     this.masterGain = null;
     this.masterCompressor = null;
     this.worldPauseGateGain = null;

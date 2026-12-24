@@ -983,10 +983,11 @@ export function buildShirtTorsoGeometry(build: BodyBuild, lod: CharacterLod): TH
   const hSegs = lod === 1 ? 7 : 5;
   const parts: THREE.BufferGeometry[] = [];
   parts.push(buildTorsoLoft(build, 0, 0, -0.02, 0.455, radSegs, hSegs));
-  // Collar hem ring
-  const collar = new THREE.TorusGeometry(0.068 * (0.94 + BUILD_WIDTH_SCALE[build] * 0.06), 0.011, 5, 10);
+  // Collar hem ring wrapping cleanly across back of neck too
+  const collar = new THREE.TorusGeometry(0.072 * (0.94 + BUILD_WIDTH_SCALE[build] * 0.06), 0.015, 6, 14);
   collar.rotateX(Math.PI / 2);
-  collar.translate(0.004, 0.452, 0);
+  collar.scale(1.0, 1.35, 1.04);
+  collar.translate(-0.002, 0.456, 0);
   parts.push(collar);
   return mergeNormalizedGeometries(parts);
 }
@@ -1024,20 +1025,20 @@ export function buildJacketTorsoGeometry(build: BodyBuild, lod: CharacterLod): T
   hem.translate(0, -0.022, 0);
   parts.push(hem);
 
-  // Stand-up back collar curving cleanly around neck
+  // Stand-up back collar curving cleanly around back and sides of neck
   const backCollarPts: THREE.Vector3[] = [];
   for (let i = 0; i <= 6; i += 1) {
     const t = i / 6;
-    const ang = 0.68 + t * (Math.PI * 2 - 1.36);
+    const ang = 0.62 + t * (Math.PI * 2 - 1.24);
     backCollarPts.push(
       new THREE.Vector3(
-        Math.cos(ang) * 0.088 * (0.94 + ws * 0.06) - 0.005,
-        0.468 + Math.sin(t * Math.PI) * 0.014,
-        Math.sin(ang) * 0.095 * ws,
+        Math.cos(ang) * 0.090 * (0.94 + ws * 0.06) - 0.008,
+        0.474 + Math.sin(t * Math.PI) * 0.016,
+        Math.sin(ang) * 0.098 * ws,
       ),
     );
   }
-  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backCollarPts), 9, 0.016, 4, false));
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(backCollarPts), 10, 0.020, 5, false));
 
   // Left & Right tailored angled lapels framing the open shirt V-neck
   for (const side of [-1, 1]) {
@@ -1642,15 +1643,40 @@ export function buildFirstPersonForearmParts(side: -1 | 1): {
   wrist.translate(0, 0.006, 0.048);
   skinParts.push(wrist);
 
-  const palm = new THREE.SphereGeometry(0.046, 14, 10);
-  palm.scale(0.95, 0.52, 1.18);
-  palm.translate(0, 0.014, -0.025);
+  // Beveled rounded trapezoidal palm wedge (narrower at wrist, wider across knuckles)
+  const palmShape = new THREE.Shape([
+    new THREE.Vector2(side * -0.026, -0.056),
+    new THREE.Vector2(side * 0.026, -0.056),
+    new THREE.Vector2(side * 0.036, 0.002),
+    new THREE.Vector2(side * 0.031, 0.044),
+    new THREE.Vector2(side * -0.038, 0.042),
+    new THREE.Vector2(side * -0.036, 0.000),
+  ]);
+  const palm = new THREE.ExtrudeGeometry(palmShape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelThickness: 0.009,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  palm.rotateX(-Math.PI / 2);
+  palm.translate(0, 0.005, -0.028);
   skinParts.push(palm);
 
-  const thumb = new THREE.CapsuleGeometry(0.0115, 0.042, 5, 8);
-  thumb.rotateX(Math.PI * 0.4);
-  thumb.rotateY(side * 0.48);
-  thumb.translate(side * -0.042, 0.018, -0.032);
+  // Slim tapered thenar muscle pad blending thumb naturally into palm edge
+  const thenar = new THREE.CapsuleGeometry(0.011, 0.026, 4, 8);
+  thenar.scale(0.95, 1.0, 0.72);
+  thenar.rotateX(Math.PI * 0.44);
+  thenar.rotateY(side * 0.28);
+  thenar.translate(side * -0.030, 0.011, -0.014);
+  skinParts.push(thenar);
+
+  // Proportioned thumb (0.0088 radius < middle 0.0098) angled cleanly along index side
+  const thumb = new THREE.CapsuleGeometry(0.0088, 0.038, 5, 8);
+  thumb.rotateX(Math.PI * 0.40);
+  thumb.rotateY(side * 0.26);
+  thumb.translate(side * -0.036, 0.012, -0.038);
   skinParts.push(thumb);
 
   const fingerOffsets = [

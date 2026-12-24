@@ -79,6 +79,7 @@ import {
   EngineMutableState,
   MAX_FRIDGE_ITEMS,
   MAX_LOG_ENTRIES,
+  MORNING_BUFF_DURATION_MINUTES,
   clampNeed,
   computeMinimapMarkers,
   isDuskOrNight,
@@ -212,6 +213,8 @@ export function createInitialEngineState(options: CreateEngineOptions): EngineMu
   s.lastAtmBonusDay = -1;
   s.coldMinutesRemaining = 0;
   s.lastLivingCostDay = 0;
+  s.morningBuffMinutesRemaining = 0;
+  s.morningBuffChecklist = { slept: false, breakfast: false, coffee: false };
   s.activeDialogue = null;
   s.hospitalDoctor = null;
   s.lastHospitalCollapseCause = null;
@@ -319,6 +322,16 @@ export function hydrateEngineStateFromSave(
     typeof saved.lastLivingCostDay === 'number' && Number.isFinite(saved.lastLivingCostDay)
       ? Math.max(0, Math.trunc(saved.lastLivingCostDay))
       : 0;
+  s.morningBuffMinutesRemaining =
+    typeof saved.morningBuffMinutesRemaining === 'number' &&
+    Number.isFinite(saved.morningBuffMinutesRemaining)
+      ? Math.max(0, Math.min(MORNING_BUFF_DURATION_MINUTES, saved.morningBuffMinutesRemaining))
+      : 0;
+  s.morningBuffChecklist = {
+    slept: saved.morningBuffChecklist?.slept === true,
+    breakfast: saved.morningBuffChecklist?.breakfast === true,
+    coffee: saved.morningBuffChecklist?.coffee === true,
+  };
   s.carTrunkStock =
     saved.carTrunkStock !== undefined
       ? sanitizeInventorySlots(saved.carTrunkStock, CAR_TRUNK_MAX_ITEMS)
@@ -676,6 +689,8 @@ export function serializeEngineState(s: EngineMutableState): SavedLifeState {
     hasCold: s.player.hasCold,
     coldMinutesRemaining: s.coldMinutesRemaining,
     lastLivingCostDay: s.lastLivingCostDay,
+    morningBuffMinutesRemaining: s.morningBuffMinutesRemaining,
+    morningBuffChecklist: { ...s.morningBuffChecklist },
     needs: { ...s.player.needs },
     stepsTaken: s.player.stepsTaken,
     eventRollCounter: s.eventRollCounter,

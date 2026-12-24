@@ -464,10 +464,11 @@ export function Hud({
             </span>
           </button>
         );
+        const morningBuffActive = (snapshot.morningBuffMinutesRemaining ?? 0) > 0;
         const showPlayerStatusChips =
           !hideStatusChips &&
           snapshot.status === 'alive' &&
-          (player.injuries.length > 0 || player.hasCold || player.wetness >= 65);
+          (player.injuries.length > 0 || player.hasCold || player.wetness >= 65 || morningBuffActive);
         return (
           <div className={`hud-left-rail ${onboardingOpen ? 'onboarding-open' : ''}`}>
             {!car.inCar && cameraMode === 'isometric' ? (
@@ -547,6 +548,17 @@ export function Hud({
                     )}
                   </div>
                 )}
+                {morningBuffActive && (
+                  <div
+                    className="status-chip status-chip-buff"
+                    title="Bem Preparado: +15% XP de habilidades e -20% gasto de energia"
+                  >
+                    <IconSun size={13} />
+                    <span>
+                      Bem Preparado · {Math.max(1, Math.ceil((snapshot.morningBuffMinutesRemaining ?? 0) / 60))}h
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -573,6 +585,7 @@ export function Hud({
 
       <MiniMap
         minimap={snapshot.minimap}
+        activeDelivery={snapshot.activeDelivery}
         cameraYaw={cameraYaw}
         inCar={car.inCar}
         visible={minimapVisible}

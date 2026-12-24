@@ -340,6 +340,7 @@ export class LightingAtmosphere3D {
       this.sunLight.position.set(sunX, sunY, sunZ);
       this.sunLight.target.position.set(fx, 0, fz);
       this.sunLight.target.updateMatrixWorld();
+      this.sunLight.updateMatrixWorld();
       this.lastSunKeyX = sunX;
       this.lastSunKeyY = sunY;
       this.lastSunKeyZ = sunZ;

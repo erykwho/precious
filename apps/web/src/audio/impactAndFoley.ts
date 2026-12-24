@@ -791,4 +791,47 @@ export class ImpactAndFoleySynth {
     osc.stop(now + 0.09);
     this.trackVoice(0.09);
   }
+
+  public playIncome(): void {
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.counters.incomes = (this.counters.incomes ?? 0) + 1;
+    // Soft warm chime (E5 -> B5) distinct from register clink playPurchase()
+    for (const [idx, freq] of [659.25, 987.77].entries()) {
+      const t = now + idx * 0.065;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.062, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.26);
+      this.trackVoice(idx * 0.065 + 0.26);
+    }
+  }
+
+  public playLevelUp(): void {
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.counters.levelUps = (this.counters.levelUps ?? 0) + 1;
+    // Warm ascending major arpeggio on skill Nv up: A4 - C#5 - E5 - A5
+    const notes = [440.0, 554.37, 659.25, 880.0];
+    for (const [idx, freq] of notes.entries()) {
+      const t = now + idx * 0.068;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.082, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      osc.connect(gain);
+      gain.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.38);
+      this.trackVoice(idx * 0.068 + 0.38);
+    }
+  }
 }

@@ -27,33 +27,33 @@ void main() {
   float amp = (0.08 + uChop * 0.34) * swellEnv;
   float t = uOceanTime;
 
-  // 4 layered directional Gerstner-inspired wave octaves with analytical slopes
-  vec2 d1 = normalize(vec2(-0.92, 0.39));
-  vec2 d2 = normalize(vec2(-0.76, -0.65));
-  vec2 d3 = normalize(vec2(-0.98, -0.18));
-  vec2 d4 = normalize(vec2(-0.42, 0.91));
+  // 4 layered non-harmonic directional wave octaves with irrational wavelength ratios
+  vec2 d1 = normalize(vec2(-0.96, 0.28));
+  vec2 d2 = normalize(vec2(-0.55, -0.83));
+  vec2 d3 = normalize(vec2(-0.22, 0.97));
+  vec2 d4 = normalize(vec2(-0.84, -0.54));
 
-  float p1 = dot(wp.xz, d1) * 0.23 - t * 1.25;
-  float p2 = dot(wp.xz, d2) * 0.41 - t * 1.72;
-  float p3 = dot(wp.xz, d3) * 0.78 - t * 2.38;
-  float p4 = dot(wp.xz, d4) * 1.32 - t * 3.10;
+  float p1 = dot(wp.xz, d1) * 0.19 - t * 1.18;
+  float p2 = dot(wp.xz, d2) * 0.37 - t * 1.63;
+  float p3 = dot(wp.xz, d3) * 0.69 - t * 2.27;
+  float p4 = dot(wp.xz, d4) * 1.29 - t * 2.94;
 
-  float w1 = sin(p1) * 0.48;
-  float w2 = sin(p2) * 0.28;
+  float w1 = sin(p1) * 0.46;
+  float w2 = sin(p2) * 0.29;
   float w3 = sin(p3) * 0.16;
-  float w4 = sin(p4) * 0.08;
+  float w4 = sin(p4) * 0.09;
 
   float h = (w1 + w2 + w3 + w4) * amp;
   wp.y += h;
 
-  float dhdx = (cos(p1) * 0.48 * 0.23 * d1.x +
-                cos(p2) * 0.28 * 0.41 * d2.x +
-                cos(p3) * 0.16 * 0.78 * d3.x +
-                cos(p4) * 0.08 * 1.32 * d4.x) * amp * 0.82;
-  float dhdz = (cos(p1) * 0.48 * 0.23 * d1.y +
-                cos(p2) * 0.28 * 0.41 * d2.y +
-                cos(p3) * 0.16 * 0.78 * d3.y +
-                cos(p4) * 0.08 * 1.32 * d4.y) * amp * 0.82;
+  float dhdx = (cos(p1) * 0.46 * 0.19 * d1.x +
+                cos(p2) * 0.29 * 0.37 * d2.x +
+                cos(p3) * 0.16 * 0.69 * d3.x +
+                cos(p4) * 0.09 * 1.29 * d4.x) * amp * 0.85;
+  float dhdz = (cos(p1) * 0.46 * 0.19 * d1.y +
+                cos(p2) * 0.29 * 0.37 * d2.y +
+                cos(p3) * 0.16 * 0.69 * d3.y +
+                cos(p4) * 0.09 * 1.29 * d4.y) * amp * 0.85;
 
   vWaveNormal = normalize(vec3(-dhdx, 1.0, -dhdz));
   vWorldPos = wp.xyz;
@@ -77,28 +77,12 @@ uniform float uFogDensity;
 uniform float uNightFactor;
 uniform float uLightningFlash;
 uniform float uLanternGlow;
+uniform sampler2D uOceanNoise;
 
 varying vec3 vWorldPos;
 varying vec3 vWaveNormal;
 varying float vWaveCrest;
 varying float vShoreDist;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float valueNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
 
 void main() {
   float shoreDist = vShoreDist;
@@ -109,13 +93,18 @@ void main() {
     discard;
   }
 
-  // Fast trigonometric capillary ripples (cheaper than 2x valueNoise per pixel on SwiftShader!)
+  // Organic non-striped capillary ripples from rotated dual-UV seamless noise/normal texture
+  // (+17 deg and -31 deg at non-harmonic scroll speeds; freezes cleanly on pause via uOceanTime)
   float t = uOceanTime;
-  float r1 = sin(vWorldPos.x * 0.62 - t * 1.35 + vWorldPos.z * 0.28) * 0.5 +
-             cos(vWorldPos.z * 0.74 + t * 1.05 - vWorldPos.x * 0.21) * 0.5;
-  float r2 = sin(vWorldPos.x * 1.15 + vWorldPos.z * 0.88 - t * 1.85) * 0.5;
-  float ripAmp = 0.055 + uChop * 0.095;
-  vec3 N = normalize(vWaveNormal + vec3((r1 + r2) * ripAmp, 0.0, (r1 - r2) * ripAmp));
+  mat2 rotA = mat2(0.9563, -0.2924, 0.2924, 0.9563);
+  mat2 rotB = mat2(0.8572, 0.5150, -0.5150, 0.8572);
+  vec2 uvA = rotA * (vWorldPos.xz * 0.036) + vec2(-0.041 * t, 0.019 * t);
+  vec2 uvB = rotB * (vWorldPos.xz * 0.067) + vec2(-0.023 * t, -0.034 * t);
+  vec4 tapA = texture2D(uOceanNoise, uvA);
+  vec4 tapB = texture2D(uOceanNoise, uvB);
+  vec2 normXY = ((tapA.rg * 2.0 - 1.0) * 0.62 + (tapB.rg * 2.0 - 1.0) * 0.52);
+  float ripAmp = 0.20 + uChop * 0.26;
+  vec3 N = normalize(vWaveNormal + vec3(normXY.x * ripAmp, 0.0, normXY.y * ripAmp));
 
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndv = max(dot(N, V), 0.0);
@@ -156,15 +145,16 @@ void main() {
     col += vec3(1.0, 0.66, 0.28) * zFade * xWave * ripple * uLanternGlow * 0.42;
   }
 
-  // Animated lapping white shore-foam bands along curved wet-sand contour
-  float nFoam = valueNoise(vec2(vWorldPos.z * 0.22, t * 0.55));
-  float swashOsc1 = 1.5 + sin(t * (1.15 + uChop * 0.55) + vWorldPos.z * 0.09) * 1.15;
-  float swashOsc2 = 4.5 + sin(t * (0.95 + uChop * 0.45) + vWorldPos.z * 0.06 + 1.9) * 1.65;
-  float band1 = exp(-pow((effShore - swashOsc1) / (0.65 + uChop * 0.32), 2.0));
-  float band2 = exp(-pow((effShore - swashOsc2) / (0.85 + uChop * 0.38), 2.0)) * 0.62;
+  // Broken lacy shore-foam arcs modulated by rotated seamless noise texture
+  float nFoam = mix(tapA.a, tapB.a, 0.45);
+  float laceWarp = (tapA.b - 0.5) * 1.55 + (tapB.b - 0.5) * 0.9;
+  float swashOsc1 = 1.6 + sin(t * (1.12 + uChop * 0.52) + vWorldPos.z * 0.08 + laceWarp) * 1.05;
+  float swashOsc2 = 4.7 + sin(t * (0.91 + uChop * 0.43) + vWorldPos.z * 0.055 + 1.9 - laceWarp * 0.8) * 1.5;
+  float band1 = exp(-pow((effShore - swashOsc1) / (0.62 + uChop * 0.30), 2.0)) * smoothstep(0.26, 0.78, nFoam);
+  float band2 = exp(-pow((effShore - swashOsc2) / (0.82 + uChop * 0.36), 2.0)) * 0.68 * smoothstep(0.32, 0.84, tapB.a);
   float shoreContact = smoothstep(2.4, -0.2, effShore) * (1.0 - estuaryMouth * 0.75);
-  float whitecaps = smoothstep(0.64, 0.93, vWaveCrest * (0.65 + nFoam * 0.6)) * smoothstep(0.42, 0.95, uChop) * 0.48;
-  float foamMask = clamp((band1 + band2) * (0.48 + 0.72 * nFoam) + shoreContact * (0.68 + 0.32 * nFoam) + whitecaps, 0.0, 1.0);
+  float whitecaps = smoothstep(0.60, 0.90, vWaveCrest * (0.58 + nFoam * 0.72)) * smoothstep(0.42, 0.95, uChop) * 0.5;
+  float foamMask = clamp((band1 + band2) * 1.15 + shoreContact * (0.56 + 0.44 * nFoam) + whitecaps, 0.0, 1.0);
   foamMask *= (1.0 - estuaryMouth * smoothstep(0.0, 14.0, shoreDist) * 0.45);
   vec3 foamCol = mix(vec3(0.92, 0.96, 0.98), vec3(0.56, 0.65, 0.76), uNightFactor * 0.72);
   foamCol += vec3(0.32, 0.38, 0.48) * uLightningFlash;

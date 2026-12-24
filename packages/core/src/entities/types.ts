@@ -474,6 +474,15 @@ export interface GameSnapshot {
   ownedVehicleTiers: VehicleTierId[];
   homeUpgrades: HomeUpgradeId[];
   hasCarInsurance: boolean;
+  /** Epoch 10C: Optional "Bem Preparado" morning comfort buff (+15% skill XP, -20% energy drain for 6h) */
+  morningBuffMinutesRemaining?: number;
+  morningBuffChecklist?: MorningBuffChecklist;
+}
+
+export interface MorningBuffChecklist {
+  slept?: boolean;
+  breakfast?: boolean;
+  coffee?: boolean;
 }
 
 export type FineStatusTier = 'regular' | 'pendente' | 'atrasada' | 'bloqueio';

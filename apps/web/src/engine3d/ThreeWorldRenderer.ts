@@ -7,6 +7,7 @@ import {
   PlayerPosture,
   TileKind,
   VehicleTierId,
+  getFixedWorld,
 } from '@precious/core';
 import { type AudioSceneContext } from '../audio/types';
 import {
@@ -88,7 +89,7 @@ import {
   VehicleRig3D,
   disposeVehicleRig3D,
 } from './vehicleBuilder3d';
-import { shouldRenderRearMirrorPass } from './cockpitRig3d';
+import { computeWiperSweepState, shouldRenderRearMirrorPass } from './cockpitRig3d';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 import { type WorldMaterialLibrary3D } from './worldMaterials';
 import {
@@ -170,6 +171,8 @@ export class ThreeWorldRenderer {
   private mirrorWasFpCar = false;
 
   private skidPool: SkidMarkRibbonPool | null = null;
+  private deliveryBeaconMesh: THREE.Mesh | null = null;
+  private deliveryBeaconMat: THREE.MeshBasicMaterial | null = null;
   private prevPlayerCarPose = { x: 0, y: 0, heading: 0, active: false };
   private readonly collisionState: CollisionDedupState = createCollisionDedupState();
   private lastSnapshotSeed = '';
@@ -428,11 +431,20 @@ export class ThreeWorldRenderer {
         };
       }
     }
+    const weatherKind = this.lastSnapshot?.weather.kind ?? 'clear';
+    const camMode = this.getCameraMode();
+    const wiperDirection =
+      this.lastSnapshot?.car.inCar &&
+      camMode === 'first_person' &&
+      (weatherKind === 'rain' || weatherKind === 'storm')
+        ? computeWiperSweepState(weatherKind, this.simTime).sweepDirection
+        : 0;
     return {
       lightningFlash: this.lighting?.getLightningFlash(),
       wetness: this.lighting?.getWetness(),
-      cameraMode: this.getCameraMode(),
+      cameraMode: camMode,
       cameraForward,
+      wiperDirection,
     };
   }
 
@@ -1163,6 +1175,55 @@ export class ThreeWorldRenderer {
       });
     }
 
+    // Diegetic pulsing golden ground beacon at active delivery doorTile (frozen strictly on pause: INV-SIM-01)
+    const activeDel = !isShowcase ? snapshot.activeDelivery : null;
+    if (activeDel && this.scene) {
+      let targetTx = activeDel.pickedUp ? activeDel.toDoorTx : activeDel.fromDoorTx;
+      let targetTy = activeDel.pickedUp ? activeDel.toDoorTy : activeDel.fromDoorTy;
+      if (targetTx === undefined || targetTy === undefined) {
+        const bId = activeDel.pickedUp ? activeDel.toBuildingId : activeDel.fromBuildingId;
+        const b = getFixedWorld().buildings.find((item) => item.id === bId);
+        if (b) {
+          targetTx = b.doorTile.tx;
+          targetTy = b.doorTile.ty;
+        }
+      }
+      if (targetTx !== undefined && targetTy !== undefined) {
+        if (!this.deliveryBeaconMesh) {
+          const geo = new THREE.RingGeometry(0.66, 0.94, 28);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            color: 0xf5b942,
+            transparent: true,
+            opacity: 0.65,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -4,
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.name = 'ActiveDeliveryBeacon';
+          mesh.renderOrder = 6;
+          this.scene.add(mesh);
+          this.deliveryBeaconMesh = mesh;
+          this.deliveryBeaconMat = mat;
+        }
+        const bw = tileToWorld3D(targetTx, targetTy, 0.16);
+        const pulse = 0.5 + 0.5 * Math.sin(this.simTime * 3.2);
+        const scale = 0.88 + pulse * 0.24;
+        this.deliveryBeaconMesh.position.set(bw.x, bw.y, bw.z);
+        this.deliveryBeaconMesh.scale.set(scale, 1, scale);
+        if (this.deliveryBeaconMat) {
+          this.deliveryBeaconMat.opacity = 0.42 + pulse * 0.42;
+        }
+        this.deliveryBeaconMesh.visible = true;
+      } else if (this.deliveryBeaconMesh) {
+        this.deliveryBeaconMesh.visible = false;
+      }
+    } else if (this.deliveryBeaconMesh) {
+      this.deliveryBeaconMesh.visible = false;
+    }
+
     const envWindTime = isShowcase ? this.simTime + this.menuShowcaseElapsed * 0.5 : this.simTime;
     this.matLib.setWindTime(envWindTime);
     if (!paused) {
@@ -1238,6 +1299,7 @@ export class ThreeWorldRenderer {
         carCockpitRig: this.carCockpitRig,
         allStreetscapes: this.allStreetscapesScratch,
         allBuildings: this.allBuildingsScratch,
+        coastalOcean: this.coastalOcean,
         graphicsQuality: this.graphicsQuality,
         ensureMirrorTarget: () => this.ensureMirrorTarget(),
         mirrorState: this.mirrorState,
@@ -1309,6 +1371,9 @@ export class ThreeWorldRenderer {
     const beforeMainCalls = this.renderer.info.render.calls;
     const beforeMainTris = this.renderer.info.render.triangles;
     this.shadowDiag.invocations = 0;
+    this.shadowDiag.lightsLen = 0;
+    this.shadowDiag.scopeNeedsUpdate = false;
+    this.shadowDiag.scopeAutoUpdate = false;
     this.shadowDiag.callsDelta = 0;
     this.shadowDiag.trisDelta = 0;
     if (this.postProcessing) {
@@ -1384,6 +1449,13 @@ export class ThreeWorldRenderer {
     this.horizonGroup = null;
     this.roadSystem = null;
     this.coastalOcean = null;
+    if (this.deliveryBeaconMesh) {
+      this.scene?.remove(this.deliveryBeaconMesh);
+      this.deliveryBeaconMesh.geometry.dispose();
+      this.deliveryBeaconMat?.dispose();
+      this.deliveryBeaconMesh = null;
+      this.deliveryBeaconMat = null;
+    }
     this.skidPool = null;
     this.postProcessing = null;
     this.lighting = null;

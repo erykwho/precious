@@ -286,8 +286,8 @@ export function buildVehicleLod1Proxy(
     makeBoxAt(0.14, 0.1, 0.18, mirrorX, mirrorY, mirrorZ),
   ];
   if (isTruck) {
-    // Steel ladder frame supporting the white corrugated cargo box (matches LOD0)
-    darkParts.push(makeBoxAt(3.85, 0.26, spec.width * 0.62, -0.78, 0.58, 0));
+    // Steel ladder frame supporting the white corrugated cargo box (0.04m vertical clearance below y=0.72)
+    darkParts.push(makeBoxAt(3.82, 0.26, spec.width * 0.58, -0.78, 0.55, 0));
   }
   if (isPassenger) {
     bodyParts.push(makeBoxAt(0.18, 0.24, spec.width - 0.08, halfL - 0.02, fBumpY, 0));

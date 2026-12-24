@@ -99,7 +99,7 @@
 .main-menu-frameless {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 15px;
 }
 
 .main-menu-brand {
@@ -111,7 +111,7 @@
   font-weight: 700;
   letter-spacing: 0.22em;
   color: rgba(232, 178, 92, 0.94);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
 }
 
@@ -637,6 +637,28 @@
   background: rgba(34, 58, 78, 0.88);
   border: 1px solid rgba(106, 169, 201, 0.52);
   color: #c9dfeb;
+}
+
+.status-chip-buff {
+  background: rgba(58, 49, 24, 0.9);
+  border: 1px solid rgba(232, 178, 92, 0.58);
+  color: #f6dfb2;
+}
+
+@keyframes minimapBeaconPulse {
+  0%,
+  100% {
+    opacity: 0.9;
+    stroke-width: 1.2;
+  }
+  50% {
+    opacity: 0.32;
+    stroke-width: 2.2;
+  }
+}
+
+.minimap-delivery-pulse {
+  animation: minimapBeaconPulse 1.8s ease-in-out infinite;
 }
 
 /* --- Melee Combat Floating Action Button --- */

@@ -956,9 +956,13 @@ function buildMountainRidgeRing(params: {
   const cx = half;
   const cz = half;
   const power = 4.2; // superellipse hugging the square playable map cleanly!
-  // 7 terraced cross-section rows: valley foot -> foothill bench -> rocky ledge -> crest -> back upper -> back lower -> outer base
-  const rowTs: ReadonlyArray<number> = [0.0, 0.18, 0.34, 0.5, 0.66, 0.82, 1.0];
-  const rowProf: ReadonlyArray<number> = [0.0, 0.26, 0.68, 1.0, 0.72, 0.31, 0.0];
+  // 11 terraced cross-section rows: valley foot -> dual foothill benches -> cliff shoulders -> sharp ridged crest -> lee slopes -> outer base
+  const rowTs: ReadonlyArray<number> = [
+    0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.0,
+  ];
+  const rowProf: ReadonlyArray<number> = [
+    0.0, 0.14, 0.32, 0.54, 0.78, 1.0, 0.80, 0.56, 0.34, 0.15, 0.0,
+  ];
   const cols = rowTs.length;
 
   const positions: number[] = [];
@@ -1006,9 +1010,13 @@ function buildMountainRidgeRing(params: {
       const [px, pz] = pointOnSquircle(ang, off);
       const localMask = bayMask ? Math.min(mask, bayMask(px, pz)) : 1.0;
       const fbm = r === 0 || r === cols - 1 ? 0 : ridgeFbm2D(ang, t, seed);
-      // Slight bench terracing creates geological shelf contrast for slope-normal rock coloring
-      const terraced = prof + Math.sin(prof * Math.PI * 2.5) * 0.045;
-      const localH = Math.max(0, rawCrestY * Math.max(0, terraced + fbm * 0.16 * (r === 3 ? 0.55 : 1.0)));
+      // Inverted ridged multifractal crests give crisp geological skyline teeth instead of smooth wedges
+      const ridged = 1 - Math.abs(Math.max(-1, Math.min(1, fbm)) * 1.45);
+      const sharpCrest = ridged > 0 ? ridged * ridged : 0;
+      const isCrestZone = r >= 3 && r <= 7;
+      const terraced = prof + Math.sin(prof * Math.PI * 3.0) * 0.04;
+      const cragLift = isCrestZone ? (sharpCrest - 0.32) * 0.28 : fbm * 0.14;
+      const localH = Math.max(0, rawCrestY * Math.max(0, terraced + cragLift));
       const rawY = r === 0 || r === cols - 1 ? -1.0 : -1.0 + localH;
       const py = localMask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * localMask;
 
@@ -1017,15 +1025,15 @@ function buildMountainRidgeRing(params: {
         localMask > 0.02 && localMask < 0.78 ? Math.sin(((localMask - 0.02) / 0.76) * Math.PI) * 0.65 : 0;
       rockMixArr.push(headlandMix);
       hFracArr.push(Math.min(1, Math.max(0, localH / Math.max(1, peakHeight))));
-      strataArr.push(0.5 + 0.5 * Math.sin(py * 0.27 + fbm * 2.1));
+      strataArr.push(0.5 + 0.5 * Math.sin(py * 0.31 + fbm * 2.6));
 
       // Placeholder — updated after computeVertexNormals() using true slope angle!
       colors.push(baseColor.r, baseColor.g, baseColor.b);
 
       // Queue candidate trees on lower foothill benches (final Y will be sampled directly on built triangles!)
-      if (collectFoothillTrees && (r === 1 || r === 2) && i < segments && mask > 0.85) {
+      if (collectFoothillTrees && (r === 2 || r === 3) && i < segments && mask > 0.85) {
         const hash = Math.abs(Math.imul(i * 13 + r * 37, 2654435761)) % 100;
-        if ((r === 1 && hash < 78) || (r === 2 && hash < 62)) {
+        if ((r === 2 && hash < 78) || (r === 3 && hash < 58)) {
           const fx = px + (hash - 50) * 0.09;
           const fz = pz + ((hash * 7) % 100 - 50) * 0.09;
           if (
@@ -1117,9 +1125,13 @@ function buildMountainRidgeRing(params: {
     if (hFrac > 0.55) {
       tmpColor.lerp(peakColor, Math.min(1, (hFrac - 0.55) / 0.45));
     }
-    const rockFactor = Math.min(0.92, slope * 0.78 + headlandMix);
-    outcropColor.copy(graniteColor).lerp(sandstoneColor, strata * 0.55);
+    const rockFactor = Math.min(0.95, slope * 0.92 + headlandMix);
+    outcropColor.copy(graniteColor).lerp(sandstoneColor, strata * 0.58);
     tmpColor.lerp(outcropColor, rockFactor);
+    // Subtle pine shadow depth in lower concave gullies for aerial depth contrast
+    if (hFrac < 0.42 && slope < 0.28) {
+      tmpColor.multiplyScalar(0.88 + (hFrac / 0.42) * 0.12);
+    }
 
     colors[v * 3] = tmpColor.r;
     colors[v * 3 + 1] = tmpColor.g;

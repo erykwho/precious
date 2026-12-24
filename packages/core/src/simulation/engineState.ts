@@ -60,6 +60,9 @@ export const MAX_COMBINED_WORK_SPEED = 40;
 
 export const MAX_LOG_ENTRIES = 12;
 export const MAX_FRIDGE_ITEMS = 99;
+export const MORNING_BUFF_DURATION_MINUTES = 360; // 6 game hours
+export const MORNING_BUFF_XP_MULTIPLIER = 1.15;
+export const MORNING_BUFF_ENERGY_DRAIN_MULTIPLIER = 0.8;
 
 export interface CreateEngineOptions {
   seed: string;
@@ -179,6 +182,8 @@ export interface EngineMutableState {
   lastAtmBonusDay: number;
   coldMinutesRemaining: number;
   lastLivingCostDay: number;
+  morningBuffMinutesRemaining: number;
+  morningBuffChecklist: { slept: boolean; breakfast: boolean; coffee: boolean };
   activeDialogue: ActiveDialogue | null;
   hospitalDoctor: HospitalDoctorSnapshot | null;
   lastHospitalCollapseCause: CollapseCause | null;
@@ -426,4 +431,31 @@ export function recomputeVisibility(s: EngineMutableState): void {
       s.exploredTilesDirty = true;
     }
   }
+}
+
+export function markMorningChecklistStep(
+  s: EngineMutableState,
+  step: 'slept' | 'breakfast' | 'coffee',
+): boolean {
+  if (s.status === 'dead') {
+    return false;
+  }
+  s.morningBuffChecklist[step] = true;
+  if (
+    s.morningBuffChecklist.slept &&
+    s.morningBuffChecklist.breakfast &&
+    s.morningBuffChecklist.coffee
+  ) {
+    s.morningBuffMinutesRemaining = MORNING_BUFF_DURATION_MINUTES;
+    s.morningBuffChecklist.slept = false;
+    s.morningBuffChecklist.breakfast = false;
+    s.morningBuffChecklist.coffee = false;
+    emitWorldFeedback(s, 'info', '☀', 'Bem Preparado (+15% XP)', s.player.x, s.player.y, 2.2);
+    pushLog(
+      s,
+      'Rotina matinal completa: Bem Preparado (+15% XP e -20% gasto de energia por 6h).',
+    );
+    return true;
+  }
+  return false;
 }

@@ -34,6 +34,7 @@ import {
   addItemToSlots,
   clampNeed,
   emitWorldFeedback,
+  markMorningChecklistStep,
   pushLog,
   removeItemFromSlots,
 } from './engineState.js';
@@ -288,6 +289,7 @@ export function consumeInventoryItem(s: EngineMutableState, itemId: FoodItemId):
     gainSkillXp(s, 'survival', 12);
     if (item.category !== 'medical') {
       advanceDailyObjective(s, 'eat_nutritious', 1);
+      markMorningChecklistStep(s, 'breakfast');
     }
   }
   let treatedMsg = '';

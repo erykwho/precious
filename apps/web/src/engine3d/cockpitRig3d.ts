@@ -1210,11 +1210,11 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   const handSkinMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xcf9670,
-      emissive: new THREE.Color(0x281e18),
-      emissiveIntensity: 0.12,
+      emissive: new THREE.Color(0x52453b),
+      emissiveIntensity: 0.14,
       roughness: 0.86,
       metalness: 0.0,
-      envMapIntensity: 0.26,
+      envMapIntensity: 0.28,
     }),
   );
   const handSleeveMat = trackMat(
@@ -2209,10 +2209,11 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       dashMat.emissiveIntensity = domeFill;
       cowlMat.emissiveIntensity = domeFill * 0.72;
       doorCardMat.emissiveIntensity = domeFill;
-      leatherMat.emissiveIntensity = domeFill * 0.85;
+      leatherMat.emissiveIntensity = lightsOn > 0.25 ? 0.28 + lightsOn * 0.22 : domeFill * 0.85;
       seatMat.emissiveIntensity = domeFill;
-      handSkinMat.emissiveIntensity = lightsOn > 0.25 ? 0.18 + lightsOn * 0.12 : 0.1;
-      handSleeveMat.emissiveIntensity = lightsOn > 0.25 ? 0.2 + lightsOn * 0.14 : 0.12;
+      handSkinMat.emissive.setHex(lightsOn > 0.25 ? 0x5c4f44 : 0x281e18);
+      handSkinMat.emissiveIntensity = lightsOn > 0.25 ? 0.34 + lightsOn * 0.26 : 0.12;
+      handSleeveMat.emissiveIntensity = lightsOn > 0.25 ? 0.24 + lightsOn * 0.18 : 0.12;
 
       // Steering wheel + continuous shoulder-to-wrist sleeved forearms rotate seamlessly
       steeringWheel.rotation.x = car.steeringAngle * 4.4;
@@ -2221,9 +2222,11 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
       syncDynamicArm(leftArm, wristLocalTargets.left, isPortrait);
       syncDynamicArm(rightArm, wristLocalTargets.right, isPortrait);
 
-      // Sync driver hands skin (slightly softened to prevent bright highlight blowout), sleeve & cuff color
+      // Sync driver hands skin (slight lift at night keeps darker skin tones legible), sleeve & cuff color
       if (opts?.appearance) {
-        handSkinMat.color.setHex(opts.appearance.skinHex).multiplyScalar(0.88);
+        handSkinMat.color
+          .setHex(opts.appearance.skinHex)
+          .multiplyScalar(lightsOn > 0.25 ? 1.0 : 0.90);
         const sleeveHex =
           opts.appearance.jacketHex !== opts.appearance.shirtHex
             ? opts.appearance.jacketHex

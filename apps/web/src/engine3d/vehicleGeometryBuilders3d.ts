@@ -203,13 +203,14 @@ function buildLowerShellGeometry(spec: VehicleSpec): {
     pts.push(new THREE.Vector2(cabBackX + bevelS, spec.beltY - bevelS));
     const cabShell = buildExtrudedProfile(pts, spec.width, bevelT, bevelS, 3);
 
-    // Steel ladder-frame flatbed supporting cargo box & rear axle
+    // Steel ladder-frame flatbed supporting cargo box & rear axle (0.04m clear below cargoBox y=0.72)
     const frame = new THREE.BoxGeometry(3.85, 0.26, spec.width * 0.62);
-    frame.translate(-0.78, 0.58, 0);
-    const fenderL = new THREE.BoxGeometry(1.12, 0.14, 0.36);
-    fenderL.translate(spec.rearAxleX, spec.wheelRadius + archR + 0.06, -(spec.width * 0.5 - 0.2));
+    frame.translate(-0.78, 0.55, 0);
+    // Inset rear fenders cleanly inside cargoBox outer skirts (±1.00 vs ±1.07) to prevent z-fighting
+    const fenderL = new THREE.BoxGeometry(1.12, 0.12, 0.30);
+    fenderL.translate(spec.rearAxleX, spec.wheelRadius + archR - 0.02, -(spec.width * 0.5 - 0.24));
     const fenderR = fenderL.clone();
-    fenderR.translate(0, 0, spec.width - 0.4);
+    fenderR.translate(0, 0, (spec.width * 0.5 - 0.24) * 2);
     const lowerShell = mergeNormalized([cabShell, frame, fenderL, fenderR]);
 
     const hoodGeo = new THREE.BoxGeometry(0.18, 0.08, spec.width * 0.72);
