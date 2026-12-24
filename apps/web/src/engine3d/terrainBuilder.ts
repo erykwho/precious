@@ -4,6 +4,7 @@ import {
   Chunk,
   TileKind,
   WORLD_SIZE_TILES,
+  getFixedWorld,
 } from '@precious/core';
 import type { MaterialLibrary3D } from './proceduralTextures';
 import { buildDistantTreeLine3D } from './treeBuilder3d';
@@ -124,6 +125,31 @@ class TerrainMeshBuilder {
     this.idx.push(b, b + 2, b + 3, b, b + 3, b + 1);
   }
 
+  public addTopRect(
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    y: number,
+    uvScale: number,
+  ): void {
+    const b = this.pos.length / 3;
+    this.pos.push(
+      x0, y, z0,
+      x1, y, z0,
+      x0, y, z1,
+      x1, y, z1,
+    );
+    this.nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    this.uv.push(
+      x0 * uvScale, z0 * uvScale,
+      x1 * uvScale, z0 * uvScale,
+      x0 * uvScale, z1 * uvScale,
+      x1 * uvScale, z1 * uvScale,
+    );
+    this.idx.push(b, b + 2, b + 3, b, b + 3, b + 1);
+  }
+
   public addSideWall(
     x0: number,
     z0: number,
@@ -189,8 +215,25 @@ export function buildChunkTerrain3D(
   };
 
   const half = TILE_WORLD_SIZE * 0.5;
+  const curbLipW = 0.18;
+  const curbCapY = (TILE_TOP_Y.sidewalk ?? 0.14) + 0.0015;
   const tileKinds: TileKind[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
+  const rawKinds: TileKind[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
   const tileYs = new Float32Array(CHUNK_SIZE * CHUNK_SIZE);
+  const fixed = getFixedWorld();
+  const curbBuilder = new TerrainMeshBuilder();
+
+  const sampleRawWorld = (wx: number, wy: number): TileKind => {
+    const lx = wx - chunk.cx * CHUNK_SIZE;
+    const ly = wy - chunk.cy * CHUNK_SIZE;
+    if (lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE) {
+      return chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
+    }
+    if (wx >= 0 && wx < fixed.width && wy >= 0 && wy < fixed.height) {
+      return fixed.tiles[wy * fixed.width + wx] ?? 'grass';
+    }
+    return 'grass';
+  };
 
   for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
     for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
@@ -198,6 +241,7 @@ export function buildChunkTerrain3D(
       const ty = chunk.cy * CHUNK_SIZE + ly;
       const raw = chunk.tiles[ly * CHUNK_SIZE + lx] ?? 'grass';
       const idx = ly * CHUNK_SIZE + lx;
+      rawKinds[idx] = raw;
       const worldIdx = ty * WORLD_SIZE_TILES + tx;
       const inRoadCorridor =
         roadCorridorMask !== undefined &&
@@ -213,27 +257,25 @@ export function buildChunkTerrain3D(
         // Submerged gravel bed beneath the smooth river water ribbon
         tileKinds[idx] = 'water';
         tileYs[idx] = -0.44;
-      } else if (raw === 'road' || inRoadCorridor) {
-        // Check if bordered by urban sidewalk (keep seamless asphalt backing in town junctions;
-        // on rural highways outside the smooth spline ribbon, show grass so zero sawtooth steps appear!)
-        let nearSidewalk = raw === 'sidewalk';
-        if (!nearSidewalk) {
-          for (let dy = -2; dy <= 2 && !nearSidewalk; dy += 1) {
-            for (let dx = -2; dx <= 2; dx += 1) {
-              const nlx = lx + dx;
-              const nly = ly + dy;
-              if (nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE) {
-                if (chunk.tiles[nly * CHUNK_SIZE + nlx] === 'sidewalk') {
-                  nearSidewalk = true;
-                  break;
-                }
-              }
+      } else if (raw === 'sidewalk') {
+        // Sidewalks MUST stay level at y = 0.14 — never let roadCorridorMask carve sunken trenches across slabs
+        tileKinds[idx] = 'sidewalk';
+        tileYs[idx] = TILE_TOP_Y.sidewalk ?? 0.14;
+      } else if (raw === 'road' || (inRoadCorridor && (raw === 'grass' || raw === 'forest'))) {
+        // Check cross-chunk neighborhood for urban sidewalks (keep seamless asphalt backing in towns;
+        // on rural highways outside the smooth spline ribbon, tuck grass underneath the verge skirt)
+        let nearSidewalk = false;
+        for (let dy = -2; dy <= 2 && !nearSidewalk; dy += 1) {
+          for (let dx = -2; dx <= 2; dx += 1) {
+            if (sampleRawWorld(tx + dx, ty + dy) === 'sidewalk') {
+              nearSidewalk = true;
+              break;
             }
           }
         }
         if (nearSidewalk) {
-          tileKinds[idx] = raw === 'sidewalk' ? 'sidewalk' : 'road';
-          tileYs[idx] = raw === 'road' ? 0.008 : -0.04;
+          tileKinds[idx] = 'road';
+          tileYs[idx] = 0.008;
         } else {
           tileKinds[idx] = 'grass';
           tileYs[idx] = -0.04;
@@ -263,41 +305,90 @@ export function buildChunkTerrain3D(
       b.addTopQuad(cx, cz, half, topY, uvScale);
 
       // Add vertical side lips where this tile sits noticeably higher than its neighbor
-      // (sidewalks, interior floor slabs, grass edges)
+      // (sidewalks, interior floor slabs, grass edges) and flush granite curbs on sidewalk-to-road seams
       if (topY > 0.0) {
         const x0 = cx - half;
         const x1 = cx + half;
         const z0 = cz - half;
         const z1 = cz + half;
-        const lipNeighbors: Array<{ dx: number; dy: number; x0: number; z0: number; x1: number; z1: number; nx: number; nz: number }> = [
-          { dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1 },
-          { dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1 },
-          { dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0 },
-          { dx: 1, dy: 0, x0: x1, z0: z1, x1: x1, z1: z0, nx: 1, nz: 0 },
+        const lipNeighbors: Array<{
+          dx: number;
+          dy: number;
+          x0: number;
+          z0: number;
+          x1: number;
+          z1: number;
+          nx: number;
+          nz: number;
+          cap: [number, number, number, number];
+        }> = [
+          { dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1, cap: [x0, x1, z0, z0 + curbLipW] },
+          { dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1, cap: [x0, x1, z1 - curbLipW, z1] },
+          { dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0, cap: [x0, x0 + curbLipW, z0, z1] },
+          { dx: 1, dy: 0, x0: x1, z0: z1, x1: x1, z1: z0, nx: 1, nz: 0, cap: [x1 - curbLipW, x1, z0, z1] },
         ];
         for (const nb of lipNeighbors) {
           const nlx = lx + nb.dx;
           const nly = ly + nb.dy;
-          let neighborY = 0.0;
+          let neighborRaw: TileKind;
+          let neighborY: number;
           if (nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE) {
+            neighborRaw = rawKinds[nly * CHUNK_SIZE + nlx]!;
             neighborY = tileYs[nly * CHUNK_SIZE + nlx]!;
+          } else {
+            neighborRaw = sampleRawWorld(tx + nb.dx, ty + nb.dy);
+            neighborY =
+              neighborRaw === 'road'
+                ? 0.008
+                : neighborRaw === 'bridge'
+                  ? -0.45
+                  : neighborRaw === 'water'
+                    ? -0.44
+                    : neighborRaw === 'building'
+                      ? 0.06
+                      : (TILE_TOP_Y[neighborRaw] ?? 0.06);
           }
           if (topY - neighborY > 0.03) {
             // Skip harsh grass vertical edges facing submerged road corridors so highway shoulders blend smoothly
             if ((kind === 'grass' || kind === 'park' || kind === 'forest') && neighborY < 0.0) {
               continue;
             }
-            b.addSideWall(
-              nb.x0,
-              nb.z0,
-              nb.x1,
-              nb.z1,
-              Math.max(-0.08, neighborY),
-              topY,
-              nb.nx,
-              nb.nz,
-              uvScale,
-            );
+            if (kind === 'sidewalk' && neighborRaw === 'road') {
+              curbBuilder.addSideWall(
+                nb.x0,
+                nb.z0,
+                nb.x1,
+                nb.z1,
+                Math.max(-0.08, neighborY),
+                topY,
+                nb.nx,
+                nb.nz,
+                uvScale,
+              );
+              let cx0 = nb.cap[0];
+              let cx1 = nb.cap[1];
+              const cz0 = nb.cap[2];
+              const cz1 = nb.cap[3];
+              if (nb.dy !== 0) {
+                if (sampleRawWorld(tx - 1, ty) === 'road') cx0 += curbLipW;
+                if (sampleRawWorld(tx + 1, ty) === 'road') cx1 -= curbLipW;
+              }
+              if (cx1 > cx0 && cz1 > cz0) {
+                curbBuilder.addTopRect(cx0, cx1, cz0, cz1, curbCapY, uvScale);
+              }
+            } else {
+              b.addSideWall(
+                nb.x0,
+                nb.z0,
+                nb.x1,
+                nb.z1,
+                Math.max(-0.08, neighborY),
+                topY,
+                nb.nx,
+                nb.nz,
+                uvScale,
+              );
+            }
           }
         }
       }
@@ -312,6 +403,15 @@ export function buildChunkTerrain3D(
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     group.add(mesh);
+  }
+
+  const curbGeo = curbBuilder.build();
+  if (curbGeo) {
+    const wLib = lib as Partial<WorldMaterialLibrary3D>;
+    const curbMesh = new THREE.Mesh(curbGeo, wLib.curb ?? lib.sidewalk);
+    curbMesh.receiveShadow = true;
+    curbMesh.castShadow = false;
+    group.add(curbMesh);
   }
 
   return { group, disposables: [] };

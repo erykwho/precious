@@ -43,6 +43,8 @@ export type RoofMaterialKind = 'terracotta' | 'shingle' | 'cedar';
 
 export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   gravel: THREE.MeshStandardMaterial;
+  gravelShoulder: THREE.MeshStandardMaterial;
+  grassVerge: THREE.MeshStandardMaterial;
   roadRibbon: THREE.MeshStandardMaterial;
   curb: THREE.MeshStandardMaterial;
   bridgeDeck: THREE.MeshStandardMaterial;
@@ -198,8 +200,9 @@ function makeStandardFromSet(
     side: opts.side ?? THREE.FrontSide,
     vertexColors: opts.vertexColors ?? false,
   };
-  if (set) {
-    params.normalScale = new THREE.Vector2(opts.normalScale ?? 0.85, opts.normalScale ?? 0.85);
+  if (set || opts.normalScale !== undefined) {
+    const ns = opts.normalScale ?? 0.85;
+    params.normalScale = new THREE.Vector2(ns, ns);
   }
   const mat = new THREE.MeshStandardMaterial(params);
   mat.userData.shared = true;
@@ -303,39 +306,98 @@ export function createWorldMaterialLibrary3D(
   const foliageSet = addSet('foliage', () => generateFoliageSet(aniso));
   const waterSet = addSet('water', () => generateWaterSet(aniso));
 
-  const grass = trackMat(makeStandardFromSet(grassSet, { color: grassSet ? 0xffffff : 0x4e783a, normalScale: 0.65, aoIntensity: 0.55 }));
-  attachMacroGroundVariation(grass, 0.11);
+  const grass = trackMat(makeStandardFromSet(grassSet, { color: grassSet ? 0xffffff : 0x4e783a, normalScale: 0.4, aoIntensity: 0.42 }));
+  attachMacroGroundVariation(grass, 0.12);
 
-  const park = trackMat(makeStandardFromSet(parkSet, { color: parkSet ? 0xffffff : 0x548642, normalScale: 0.6, aoIntensity: 0.5 }));
-  attachMacroGroundVariation(park, 0.085);
+  const grassVerge = trackMat(makeStandardFromSet(grassSet, { color: grassSet ? 0xffffff : 0x4e783a, normalScale: 0.4, aoIntensity: 0.42 }));
+  grassVerge.polygonOffset = true;
+  grassVerge.polygonOffsetFactor = -1;
+  grassVerge.polygonOffsetUnits = -1;
+  attachMacroGroundVariation(grassVerge, 0.12);
 
-  const forest = trackMat(makeStandardFromSet(forestSet, { color: forestSet ? 0xffffff : 0x3a562e, normalScale: 0.72, aoIntensity: 0.6 }));
+  const park = trackMat(makeStandardFromSet(parkSet, { color: parkSet ? 0xffffff : 0x548642, normalScale: 0.36, aoIntensity: 0.4 }));
+  attachMacroGroundVariation(park, 0.1);
+
+  const forest = trackMat(makeStandardFromSet(forestSet, { color: forestSet ? 0xffffff : 0x3a562e, normalScale: 0.65, aoIntensity: 0.55 }));
   attachMacroGroundVariation(forest, 0.12);
 
-  const gravel = trackMat(makeStandardFromSet(gravelSet, { color: gravelSet ? 0xffffff : 0x8a7a62, normalScale: 0.9, aoIntensity: 0.55 }));
+  const gravel = trackMat(makeStandardFromSet(gravelSet, { color: gravelSet ? 0xffffff : 0x8a7a62, normalScale: 0.72, aoIntensity: 0.48 }));
   attachMacroGroundVariation(gravel, 0.09);
 
-  const road = trackMat(makeStandardFromSet(asphaltSet, { color: asphaltSet ? 0xffffff : 0x343840, metalness: 0.04, normalScale: 0.85, aoIntensity: 0.5 }));
-  attachMacroGroundVariation(road, 0.075);
+  const shoulderAlphaTex = (() => {
+    if (!hasDom) return undefined;
+    const w = 64;
+    const h = 4;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    const img = ctx.createImageData(w, h);
+    for (let x = 0; x < w; x += 1) {
+      const u = x / (w - 1);
+      // Solid opaque gravel across inner road verge (0..0.56), smoothstep feather to transparent outer edge (0.56..1.0)
+      const t = u <= 0.56 ? 0 : (u - 0.56) / 0.44;
+      const alpha = Math.round((1 - t * t * (3 - 2 * t)) * 255);
+      for (let y = 0; y < h; y += 1) {
+        const idx = (y * w + x) * 4;
+        img.data[idx] = alpha;
+        img.data[idx + 1] = alpha;
+        img.data[idx + 2] = alpha;
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.channel = 1;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.userData.shared = true;
+    tex.needsUpdate = true;
+    textures.push(tex);
+    return tex;
+  })();
+
+  const gravelShoulder = trackMat(
+    makeStandardFromSet(gravelSet, {
+      color: gravelSet ? 0xffffff : 0x8a7a62,
+      normalScale: 0.58,
+      aoIntensity: 0.42,
+      transparent: true,
+      opacity: 1.0,
+    }),
+  );
+  gravelShoulder.alphaMap = shoulderAlphaTex ?? null;
+  gravelShoulder.depthWrite = false;
+  gravelShoulder.polygonOffset = true;
+  gravelShoulder.polygonOffsetFactor = -2;
+  gravelShoulder.polygonOffsetUnits = -2;
+  attachMacroGroundVariation(gravelShoulder, 0.08);
+
+  const road = trackMat(makeStandardFromSet(asphaltSet, { color: asphaltSet ? 0xffffff : 0x343840, metalness: 0.04, normalScale: 0.28, aoIntensity: 0.36 }));
+  attachMacroGroundVariation(road, 0.065);
 
   const roadRibbon = trackMat(makeStandardFromSet(asphaltSet, {
     color: asphaltSet ? 0xffffff : 0x343840,
     metalness: 0.04,
-    normalScale: 0.9,
-    aoIntensity: 0.55,
+    normalScale: 0.28,
+    aoIntensity: 0.38,
   }));
   roadRibbon.polygonOffset = true;
   roadRibbon.polygonOffsetFactor = -1;
   roadRibbon.polygonOffsetUnits = -1;
-  attachMacroGroundVariation(roadRibbon, 0.07);
+  attachMacroGroundVariation(roadRibbon, 0.065);
 
-  const bridge = trackMat(makeStandardFromSet(asphaltSet, { color: 0xadb5bd, metalness: 0.06, normalScale: 0.8, aoIntensity: 0.55 }));
-  const bridgeDeck = trackMat(makeStandardFromSet(asphaltSet, { color: 0xb7bfc7, metalness: 0.06, normalScale: 0.85, aoIntensity: 0.5 }));
+  const bridge = trackMat(makeStandardFromSet(asphaltSet, { color: 0xadb5bd, metalness: 0.06, normalScale: 0.3, aoIntensity: 0.38 }));
+  const bridgeDeck = trackMat(makeStandardFromSet(asphaltSet, { color: 0xb7bfc7, metalness: 0.06, normalScale: 0.3, aoIntensity: 0.36 }));
 
-  const sidewalk = trackMat(makeStandardFromSet(sidewalkSet, { color: sidewalkSet ? 0xffffff : 0xb9bcc0, normalScale: 0.48, aoIntensity: 0.32 }));
+  const sidewalk = trackMat(makeStandardFromSet(sidewalkSet, { color: sidewalkSet ? 0xffffff : 0xb9bcc0, normalScale: 0.42, aoIntensity: 0.3 }));
   attachMacroGroundVariation(sidewalk, 0.055);
 
-  const curb = trackMat(makeStandardFromSet(sidewalkSet, { color: 0xaab0b7, normalScale: 0.5, aoIntensity: 0.35 }));
+  const curb = trackMat(makeStandardFromSet(sidewalkSet, { color: 0xaab0b7, normalScale: 0.42, aoIntensity: 0.32 }));
+  curb.polygonOffset = true;
+  curb.polygonOffsetFactor = -1;
+  curb.polygonOffsetUnits = -1;
 
   const water = trackMat(
     makeStandardFromSet(waterSet, {
@@ -517,9 +579,11 @@ export function createWorldMaterialLibrary3D(
 
   return {
     grass,
+    grassVerge,
     park,
     forest,
     gravel,
+    gravelShoulder,
     road,
     roadRibbon,
     bridge,

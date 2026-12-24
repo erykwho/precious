@@ -225,4 +225,72 @@ describe('engine3d — PR 2B World PBR, Cross-Chunk Buildings, Roads, Flora & Di
   it('keeps heightToNormalCanvas reference exported & valid', () => {
     expect(typeof heightToNormalCanvas).toBe('function');
   });
+
+  it('keeps all sidewalk top slabs level at y=0.14 even inside roadCorridorMask and emits flush curbs', () => {
+    const lib = createWorldMaterialLibrary3D(4, false);
+    const roads = buildRoadRibbons3D(lib);
+
+    // Confirm chunk (0,0) actually has sidewalk tiles inside roadCorridorMask (tiles 7..16, 11)
+    const chunk00 = generateChunk('test-seed', 0, 0);
+    let maskedSidewalkTiles = 0;
+    for (let tx = 7; tx <= 16; tx += 1) {
+      if (chunk00.tiles[11 * 24 + tx] === 'sidewalk' && roads.roadCorridorMask[11 * 288 + tx] === 1) {
+        maskedSidewalkTiles += 1;
+      }
+    }
+    expect(maskedSidewalkTiles).toBeGreaterThanOrEqual(8);
+
+    for (const [cx, cy] of [
+      [0, 0],
+      [8, 0],
+      [4, 8],
+    ] as const) {
+      const chunk = generateChunk('test-seed', cx, cy);
+      const terrain = buildChunkTerrain3D(chunk, lib, roads.roadCorridorMask);
+      const sidewalkMesh = terrain.group.children.find(
+        (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.material === lib.sidewalk,
+      );
+      expect(sidewalkMesh).toBeDefined();
+      const pos = sidewalkMesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const nrm = sidewalkMesh!.geometry.getAttribute('normal') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i += 1) {
+        if (nrm.getY(i) > 0.5) {
+          expect(pos.getY(i)).toBeCloseTo(0.14, 4);
+        }
+      }
+
+      const curbMesh = terrain.group.children.find(
+        (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.material === lib.curb,
+      );
+      expect(curbMesh).toBeDefined();
+      disposeGroup(terrain.group);
+    }
+
+    disposeGroup(roads.group);
+    lib.dispose();
+  });
+
+  it('uses feathered highway shoulder + grass verge skirt and restrained asphalt/grass normalScale', () => {
+    const lib = createWorldMaterialLibrary3D(4, false);
+    const roads = buildRoadRibbons3D(lib);
+
+    expect(lib.roadRibbon.normalScale.x).toBeLessThanOrEqual(0.35);
+    expect(lib.road.normalScale.x).toBeLessThanOrEqual(0.35);
+    expect(lib.grass.normalScale.x).toBeLessThanOrEqual(0.45);
+    expect(lib.park.normalScale.x).toBeLessThanOrEqual(0.45);
+    expect(lib.gravelShoulder.transparent).toBe(true);
+    expect(lib.gravelShoulder.depthWrite).toBe(false);
+
+    const hasShoulderMesh = roads.group.children.some(
+      (c) => c instanceof THREE.Mesh && c.material === lib.gravelShoulder,
+    );
+    const hasVergeMesh = roads.group.children.some(
+      (c) => c instanceof THREE.Mesh && c.material === lib.grassVerge,
+    );
+    expect(hasShoulderMesh).toBe(true);
+    expect(hasVergeMesh).toBe(true);
+
+    disposeGroup(roads.group);
+    lib.dispose();
+  });
 });

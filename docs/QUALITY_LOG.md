@@ -37,7 +37,8 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
 | **Época 1 — Baseline** | `main` @ `9c347ae` (`v3.0.0`) | 1.8 | 2.5 | 2.8 | 3.0 | 4.2 | 5.5 | 3.8 | 3.0 | 4.5 | 5.5 | **3.7** | **VETO** |
 | **Época 1 — Pós-Correção** | `main` @ `31470f0` (PR #86, #87) | 5.6 | 2.5 | 3.1 | 3.1 | 4.2 | 5.9 | 3.9 | 3.0 | 5.0 | 5.9 | **4.2** | **EPOCH_1_PASS** *(VETO geral)* |
-| **Época 2 — Em andamento** | PR 2A+ (`main` pós-`31470f0`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
+| **Época 2 — Pós-Correção** | `main` @ `f4068fc` (PR #88, #89, #90) | 5.9 | 5.1 | 3.5 | 3.4 | 4.9 | 6.0 | 4.0 | 3.0 | 5.6 | 7.2 | **4.9** | **EPOCH_2_PASS** *(VETO geral)* |
+| **Época 3 — Em andamento** | PR 3A+ (`main` pós-`f4068fc`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
 
 ---
 
@@ -196,7 +197,69 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 ---
 
-## 5. Época 2 — Em andamento (Mundo 3D, Materiais PBR, Arquitetura, Veículos & Remoção PixiJS legado)
+## 5. Época 2 — Pós-Correção (`main` @ `f4068fc`, PR #88 + PR #89 + PR #90)
 
-- **Foco principal da Época 2:** atacar os menores scores restantes (**Mundo 3D `2.5`**, **Iluminação/Atmosfera `3.1`**, **Câmeras/Cockpit `3.1`**, **UI/UX `3.9`**, **Física/Veículos `4.2`**) e eliminar a dívida técnica legada do renderizador 2D PixiJS.
-- **PR 2A (`chore/epoch2-log-and-remove-legacy-pixi`):** registro deste fechamento da Época 1, unificação das constantes de câmera (`ISO_DEFAULT_YAW = 45°`, `ISO_DEFAULT_PITCH = 35°`, `ISO_MAX_PITCH = 80°`) em `apps/web/src/engine3d/worldCoords.ts`, extração de `BUILDING_MAP_COLORS` e remoção completa da camada legada 2D PixiJS (`apps/web/src/engine/`, `apps/web/src/assets/`, 6 testes legados, 30 PNGs `sprites-v2/`, dependência `pixi.js` e chunk `vendor-pixi`).
+- **Veredito da Época 2:** **`EPOCH_2_PASS`** *(remoção do PixiJS legado, unificação `35°`/`80°` da câmera, arquitetura PBR das 3 cidades, rodovias spline suaves, mobiliário/cozinha esculpidos, veículos esculpidos com placas Mercosul e motoristas com braços/mãos segurando o volante entregaram saltos visuais e arquiteturais inegáveis, FPS melhorado em todos os benchmarks SwiftShader e `0` erros/warnings — liberado para avançar para a **Época 3**. **Regressão P1 registrada honestamente:** PR #89 introduziu uma vala/meio-fio escuro cortando lajes de calçada ao lado do carro do jogador, acostamento serrote em *Serra Verde*, asfalto com relevo exagerado e grama com pontinhos brancos — atacados imediatamente no PR 3A.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética: `48.6 / 10 = 4.86` → **`4.9 / 10.0`**, **`+0.64`** vs Época 1 Pós-Correção `4.22` (`4.2`) e **`+1.20`** vs Época 1 Baseline `3.66` (`3.7`) — ainda **4.1+ pontos abaixo** do gate `>= 9.0 / 10.0`.)*
+- **Data da auditoria:** `2026-12-24`
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch2_after/` (**40 PNGs** inspecionados: `29` desktop + `11` mobile; JSONs `metrics_suite_a.json`, `metrics_suite_a2.json`, `metrics_world_rest.json`, `metrics_suite_b2.json`, `metrics_night_reload.json`, `metrics_suite_c.json`, `metrics_reload.json`).
+- **PRs entregues na Época 2:**
+  - **PR #88 (`24a54f9`, `chore/epoch2-log-and-remove-legacy-pixi`):** fechamento da Época 1, unificação das constantes de câmera (`ISO_DEFAULT_YAW = 45°`, `ISO_DEFAULT_PITCH = 35°`, `ISO_MAX_PITCH = 80°`) em `worldCoords.ts`, extração de `BUILDING_MAP_COLORS` e remoção de `27.122` linhas do renderizador legado 2D PixiJS (`pixi.js` / `vendor-pixi` removidos, `123` módulos Vite vs `880`, precache PWA `-29,7%`).
+  - **PR #89 (`fbde5f1`, `feat(3d): PBR world materials, 3-city architecture, smooth spline roads & prop overhaul`):** materiais PBR procedurais para o mundo, resolução cross-chunk de todas as edificações (restaurando paredes frontais de *Porto Sol*), rodovias spline suaves com pontes/acostamentos, árvores instanciadas com vento GPU, mobiliário completo (25 tipos incluindo cozinha esculpida) e placas/mobiliário urbano legíveis.
+  - **PR #90 (`f4068fc`, `feat(3d): sculpted vehicles, shared GPU pool, damage zone visuals & armed driver bust`):** frota 3D esculpida (`compact_sedan`, `pickup`, `taxi`, `van`, `delivery_truck`) com placas Mercosul, rodas de liga leve, para-choques arredondados, pool GPU compartilhado, dano visual de vidro/painel `ENG` e **motoristas com braços e mãos contínuos segurando o volante** (zero tocos de bola).
+
+### 5.1 Resposta Obrigatória — Página da Steam
+
+> *"Se isso estivesse na página da Steam hoje, pareceria um jogo indie comercial ou um projeto amador?"*
+>
+> **Pareceria um projeto indie em pré-alpha promissor — evoluiu muito desde o protótipo de blocos da Época 1, mas ainda parece amador em screenshots de gameplay real e não está pronto para venda na Steam.**
+>
+> *Porto Sol* recuperou 100% das paredes frontais com revestimento em ardósia costeira, a rodovia em escada de *Serra Verde* virou asfalto curvo suave ao lado de um chalé de pedra e cedro, a cozinha em 1ª pessoa ganhou fogão/geladeira/armários/rodapés/pisos reais, os veículos têm placas legíveis (`AUR-1042`, `BRS-4820`) e motoristas com braços segurando o volante, o botão `↺` falso sumiu nos `35°` e o FPS em software subiu até 20%. Porém, o cockpit ainda exibe barra preta flutuando no para-brisa (`P` vs `N`, ~65% obstruído no mobile), a câmera 3P atravessa paredes e telhados, há vala/meio-fio cortando a calçada, o tráfego faz T-bone/clipping e estaciona em grama/calçada, a fumaça ainda são octógonos cinza chapados, a chuva noturna carece de IBL/bloom/nuvens/estrelas/poças e persistem sobreposições/alvos `< 44px` no HUD.
+
+### 5.2 Tabela Comparativa E1 Base → E1 After → E2 After (10 Dimensões — 0.0 a 10.0)
+
+| # | Dimensão | E1 Base (`9c347ae`) | E1 After (`31470f0`) | E2 After (`f4068fc`) | Delta (E1→E2) | Delta (Base→E2) | Evidência / Justificativa |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 1.8 | 5.6 | **5.9** | **+0.3** | **+4.1** | Tocos de bola do motorista **100% eliminados** (`e2a_d16`, `d18`, `d19`); retrato↔3D e guarda-chuvas verticais mantidos. Pendências: ombros "ombreira", esclera larga, cotovelo rígido no guarda-chuva, mãos 1P fora do FOV mobile e mangas cortadas no desktop. |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 2.5 | 2.5 | **5.1** | **+2.6** | **+2.6** | **Salto principal:** paredes de *Porto Sol* 100% restauradas (`e2a_d09`), rodovia curva suave em *Serra Verde* (`e2a_d11`), PBR em *Vila Aurora* (`e2a_d03`, `d05b`) e cozinha/móveis esculpidos (`e2a_d06`, `d08`, `d08b`). Dívidas: vala/meio-fio escuro cortando calçada (`d03`, `d13`–`d19`, `d22`–`d24`, `m04`, `m10`), acostamento serrote (`d11`), asfalto vulcanizado (`d16`, `d22`), grama com pontinhos brancos (`d04`), *Porto Sol* sem mar (`d10`), stub viário (`d05b`). |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 2.8 | 3.1 | **3.5** | **+0.4** | **+0.7** | Shadow-acne sob beirais limpo (`e2a_d03`, `d05b`, `d09`); janelas acesas, arandelas e postes valorizam `23:15` storm (`e2a_d22`, `d24`). Faltam `PMREM` IBL, bloom seletivo, SSAO, sky dome com nuvens/sol/lua/estrelas/relâmpagos, poças refletivas, cones volumétricos de farol, chuva em riscos suaves e fumaça billboard (hoje octógonos cinza). |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 3.0 | 3.1 | **3.4** | **+0.3** | **+0.4** | Bloqueio estrito da Iso no carro **`PASS`** (Desktop/Mobile); `↺` falso eliminado nos `35°` (`e2a_d03`, `m04`); capô azul no cockpit. Graves: 4× clips 3P em parede/telhado (`d05c`, `d07`, `d10`, `d12`), barra preta no para-brisa, retrovisor plano, `P` vs `N`, cockpit mobile ~65% obstruído (`m11`) e 1P mobile sem mãos (`m07`). |
+| 5 | **Física, Direção e Colisão de Veículos** | 4.2 | 4.2 | **4.9** | **+0.7** | **+0.7** | Frota esculpida com placas Mercosul, caçamba oca, táxi com luminoso, rodas de liga e pneus rentes ao solo (`e2a_d13`–`d16`, `d19`, `m05`, `m10`); vidro trincado e luz `ENG` em `35% HP` (`d20`, `d21`). Pendências: zero amassado externo em `35% HP`, tráfego bloqueando faixa/fazendo T-bone (`d15`–`d19`), carros na grama/calçada e divergência `dano 7%` vs `95%`. |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 5.5 | 5.9 | **6.0** | **+0.1** | **+0.5** | Controles Dev QA operacionais, marco `"Viajante do Vale"` (`d11`) e save/reload `PASS` (`len=2824`). Pendências: teleporte atrás do ponto de ônibus/porta-malas, `"Acender Luz (Sala)"` em cutaway e falta seletor dev de tier veicular. |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 3.8 | 3.9 | **4.0** | **+0.1** | **+0.2** | `↺` falso eliminado (`e2a_d03`, `m04`). Demais bugs intocados: `CameraCompass` × `Iso` (`80×44px`/`78×44px`), `Iso` sobre Onboarding (`m03`), `Trancar Porta` cortado (`right: 394 > 390`), `Auto`/`Sempre`/`Oculto` com `28px`, 36/36 botões `.dev-panel` com `43px` no mobile, dica falsa de 2 dedos e card SaaS escuro no menu. |
+| 8 | **Áudio e Game Feel** | 3.0 | 3.0 | **3.0** | **0.0** | **0.0** | Sem mudanças (`--mute-audio` em headless Chromium). Fumaça octogonal e partículas circulares prejudicam game feel. |
+| 9 | **Performance e Estabilidade** | 4.5 | 5.0 | **5.6** | **+0.6** | **+1.1** | **`0` erros, `0` warnings, `0` pageerrors e `0` falhas de rede em todas as 7 execuções!** FPS SwiftShader subiu em todos os benchmarks (Desktop Iso `2.43 → 2.76`, Desktop 3P `1.52 → 1.76`, Mobile Iso `3.43 → 4.29`). GPU real 60 FPS segue pendente. |
+| 10 | **Saúde Arquitetural e Cobertura** | 5.5 | 5.9 | **7.2** | **+1.3** | **+1.7** | **`27.122` linhas de PixiJS 2D removidas**, `123` módulos Vite vs `880`, precache PWA `-29,7%`, câmera unificada (`35°`/`80°`), builders 3D modulares com pool compartilhado `userData.shared` e `packages/core` puro/determinístico. Dívida: `vehicleAssets3d.ts` (`2001` LOC), `worldTextures.ts` (`1508` LOC), `engine.ts`, `styles.css`, `App.tsx`. |
+
+**Média aritmética:** `48.6 / 10 = 4.86` → **`4.9 / 10.0`** *(E1 Base `3.7` → E1 After `4.2` → E2 After `4.9`; **`+0.64`** vs E1 After, **`+1.20`** vs E1 Base).*
+
+### 5.3 Checklist de Verificações Aprovadas (PASS)
+
+- **Console / Warnings / Rede (`7` execuções):** **PASS** — `0` `pageerrors`, `0` `console.error`, `0` `console.warning`, `0` `failed_requests`, `contextLost: false`.
+- **Performance SwiftShader (melhora universal após PR #88):** **PASS** — Desktop Iso `411.95 ms → 362.49 ms` (`2.43 → 2.76 FPS`, **`-12%`**), Desktop 3P `658.25 ms → 566.63 ms` (`1.52 → 1.76 FPS`, **`-14%`**), Mobile Iso `291.50 ms → 233.32 ms` (`3.43 → 4.29 FPS`, **`-20%`**). *(Ressalva: rasterização CPU SwiftShader; 60 FPS em GPU real ainda não comprovado.)*
+- **`↺` falso removido na Iso padrão `35°` (PR #88):** **PASS** (`e2a_d03`, `e2a_m04`).
+- **Paredes frontais de *Porto Sol* restauradas (PR #89):** **PASS** (`e2a_d09`).
+- **Rodovia curva suave em *Serra Verde* + ponto de ônibus desobstruído (PR #89):** **PASS** *(dívida de acabamento no acostamento serrote em `e2a_d11`)*.
+- **Cozinha/mobiliário esculpidos & veículos com placas Mercosul (PR #89 / #90):** **PASS** (`e2a_d06`, `d08`, `d08b`, `d13`–`d16`, `d19`, `m05`, `m10`).
+- **Braços e mãos no busto do motorista (PR #90):** **PASS** — tocos de bola eliminados (`e2a_d16`, `d18`, `d19`).
+- **Guarda-chuvas verticais na tempestade `23:15`:** **PASS** (`e2a_d22`, `d24`, `e2a_m09`).
+- **Bloqueio estrito da câmera isométrica no carro:** **PASS** — Desktop e Mobile (`compass_in_car: 0`, `iso_ever: false`, alternando exclusivamente `3ª P. ↔ Cockpit`).
+- **Save / Reload:** **PASS** (`saved: true`, `save_len: 2824`, `continue_visible: true`, `cam_after: "◈ Iso V"`).
+
+### 5.4 Top 8 Defeitos Remanescentes (Direcionando a Época 3)
+
+1. **[CRÍTICO / P0] Cockpit 3D quebrado (barra preta flutuando no para-brisa, `P` vs `N`, retrovisor plano) e injogável no mobile (~65% obstruído)** (`e2a_d18`, `d21`, `d23`, `m11`).
+2. **[CRÍTICO / P0] Overlaps / clipping de UI e touch targets `< 44px` intocados na Época 2** (`CameraCompass` × `Iso`, `Iso` acima do Onboarding, `Trancar Porta` `right: 394 > 390`, `Auto`/`Sempre`/`Oculto` `28px`, `36/36` botões `.dev-panel` `43px` no mobile, `Multas $30` × `1 ferimento`, dica falsa de 2 dedos).
+3. **[CRÍTICO / P0] Câmera 3P atravessa paredes e telhados (4× reproduzidos) + 1P mobile sem mãos** (`e2a_d05c`, `d07`, `d10`, `d12`, `m07`).
+4. **[MAJOR / P1] Iluminação, clima e partículas amadoras** (zero `PMREM` IBL, bloom, SSAO, céu/nuvens/sol/lua/estrelas/raios, poças refletivas e cones volumétricos de farol; chuva palito `1px`, gotas em bolinhas e **fumaça em octógonos cinza**).
+5. **[MAJOR / P1] Regressão de costura urbana (PR #89): vala/meio-fio escuro cortando calçada + acostamento serrote em *Serra Verde* + stub viário** (`e2a_d03`, `d05b`, `d11`, `d13`–`d19`, `d22`–`d24`, `m04`, `m10`) — *corrigido no PR 3A*.
+6. **[MAJOR / P1] Tráfego em engavetamento/T-bone + carros na grama/calçada + zero amassado externo em `35% HP`** (`e2a_d05`, `d15`–`d20b`, `m05`).
+7. **[MINOR / P2] Ambientação/materiais residuais em *Porto Sol*, *Vila Aurora* e *Serra Verde*** (*Porto Sol* sem mar/praia, colina lisa, casas gêmeas, muros soltos, asfalto vulcanizado e grama com pontinhos brancos — *asfalto e grama ajustados no PR 3A*).
+8. **[MINOR / P2] Polimento anatômico residual e teleportes/contexto** (ombros "ombreira", esclera larga, cotovelo rígido no guarda-chuva, teleporte atrás do ponto de ônibus/porta-malas, `"Acender Luz (Sala)"` em cutaway e card SaaS escuro no menu).
+
+---
+
+## 6. Época 3 — Em andamento (Iluminação, Atmosfera, Céu Dinâmico, IBL, Bloom, Chuva, Poças & Partículas)
+
+- **Foco principal da Época 3:** atacar a menor nota com impacto global imediato (**Iluminação/Atmosfera/Clima `3.5`**) e eliminar regressões de terreno/materiais da Época 2, preparando o salto visual para céu dinâmico, `PMREM` IBL, bloom seletivo, chuva/poças refletivas e partículas orgânicas.
+- **PR 3A (`chore/epoch3-log-and-curb-fixes`):** fechamento oficial da Época 2 neste log e correção cirúrgica das regressões do PR #89: vala/meio-fio escuro cortando calçadas (`115` tiles), acostamentos serrote em *Serra Verde* (substituídos por fita suave com *alpha feather* sobre saia de grama em UV de mundo), acabamento de ponta viária (`highway_north_aurora_porto`), normal/rugosidade de asfalto (fim do efeito "lava") e suavização dos pontinhos brancos na grama.
