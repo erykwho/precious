@@ -12,12 +12,19 @@ import {
   formatClockTime,
 } from '@precious/core';
 import { APP_VERSION } from '../changelog/changelogData';
-import type { AudioChannel, AudioVolumes, TouchControlsMode } from '../storage/uiPrefsStorage';
+import {
+  AudioChannel,
+  AudioVolumes,
+  GRAPHICS_QUALITY_OPTIONS,
+  GraphicsQuality,
+  TouchControlsMode,
+} from '../storage/uiPrefsStorage';
 
 interface SettingsModalProps {
   minimapVisible: boolean;
   showLogs: boolean;
   touchControlsMode?: TouchControlsMode;
+  graphicsQuality?: GraphicsQuality;
   soundEnabled?: boolean;
   audioVolumes?: AudioVolumes;
   devMode: boolean;
@@ -36,6 +43,7 @@ interface SettingsModalProps {
   onToggleMinimap: () => void;
   onToggleLogs: () => void;
   onChangeTouchControlsMode?: (mode: TouchControlsMode) => void;
+  onChangeGraphicsQuality?: (quality: GraphicsQuality) => void;
   onToggleSound?: () => void;
   onChangeAudioVolume?: (channel: AudioChannel, value: number) => void;
   onToggleDevMode: () => void;
@@ -58,6 +66,15 @@ interface SettingsModalProps {
   onInstallPwa: () => void;
   onClose: () => void;
 }
+
+const GRAPHICS_QUALITY_META: Record<
+  GraphicsQuality,
+  { label: string; hint: string }
+> = {
+  low: { label: 'Baixa', hint: 'Sem bloom · máximo FPS' },
+  medium: { label: 'Média', hint: 'Bloom leve · equilibrado' },
+  high: { label: 'Alta', hint: 'Bloom completo · nítido' },
+};
 
 const AUDIO_CHANNEL_SPECS: ReadonlyArray<{ key: AudioChannel; label: string }> = [
   { key: 'master', label: 'Geral (Master)' },
@@ -91,6 +108,7 @@ export function SettingsModal({
   minimapVisible,
   showLogs,
   touchControlsMode = 'auto',
+  graphicsQuality = 'high',
   soundEnabled = true,
   audioVolumes,
   devMode,
@@ -109,6 +127,7 @@ export function SettingsModal({
   onToggleMinimap,
   onToggleLogs,
   onChangeTouchControlsMode,
+  onChangeGraphicsQuality,
   onToggleSound,
   onChangeAudioVolume,
   onToggleDevMode,
@@ -178,6 +197,33 @@ export function SettingsModal({
                     onClick={() => onChangeTouchControlsMode(m)}
                   >
                     {m === 'auto' ? 'Auto' : m === 'always' ? 'Sempre' : 'Oculto'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {onChangeGraphicsQuality && (
+            <div className="settings-row settings-row-static settings-row-quality">
+              <div className="settings-quality-label">
+                <span>✨ Qualidade Gráfica</span>
+                <small className="settings-quality-hint">
+                  {GRAPHICS_QUALITY_META[graphicsQuality].hint}
+                </small>
+              </div>
+              <div
+                className="settings-quality-group"
+                role="group"
+                aria-label="Qualidade Gráfica e Bloom"
+              >
+                {GRAPHICS_QUALITY_OPTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    aria-pressed={graphicsQuality === q}
+                    className={`settings-quality-btn ${graphicsQuality === q ? 'active' : ''}`}
+                    onClick={() => onChangeGraphicsQuality(q)}
+                  >
+                    {GRAPHICS_QUALITY_META[q].label}
                   </button>
                 ))}
               </div>

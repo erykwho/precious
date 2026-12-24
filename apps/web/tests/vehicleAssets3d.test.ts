@@ -185,8 +185,8 @@ describe('engine3d — PR 2C Sculpted Vehicles, Driver Arms, Damage Zones & Pool
       expect(rig.scuffLeftMat.opacity).toBe(0);
       expect(rig.scuffRightMat.opacity).toBe(0);
       expect(rig.windshieldCrackMat.opacity).toBe(0);
-      expect(rig.headlightMats[0]!.emissiveIntensity).toBeCloseTo(2.6, 2);
-      expect(rig.taillightMats[0]!.emissiveIntensity).toBeCloseTo(2.5, 2);
+      expect(rig.headlightMats[0]!.emissiveIntensity).toBeCloseTo(2.05, 2);
+      expect(rig.taillightMats[0]!.emissiveIntensity).toBeCloseTo(2.15, 2);
       expect(rig.reverseMats[0]!.emissiveIntensity).toBeCloseTo(2.2, 2);
 
       // Severe directional damage across front/engine/rear/left/windshield (right intact)

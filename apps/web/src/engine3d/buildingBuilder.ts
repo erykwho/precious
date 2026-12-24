@@ -915,11 +915,11 @@ export function buildChunkBuildings3D(
     // Downward-facing drywall ceiling slab strictly BELOW roof open bottom (fixes terracotta leak!)
     // Slight warm emissive bounce offsets green HemisphereLight groundColor hitting -Y ceiling normals.
     const ceilMat = new THREE.MeshStandardMaterial({
-      color: 0xf7f4ee,
+      color: 0xeae5db,
       map: lib.drywall.map,
       normalMap: lib.drywall.normalMap,
-      emissive: 0xdfd8cc,
-      emissiveIntensity: 0.42,
+      emissive: 0xd8d0c2,
+      emissiveIntensity: 0.24,
       roughness: 0.94,
       metalness: 0.0,
     });
@@ -961,8 +961,10 @@ export function buildChunkBuildings3D(
       fp.kind === 'bakery' ||
       fp.kind === 'bookstore'
     ) {
-      interiorLight = new THREE.PointLight(0xffe1a8, 0, Math.max(widthM, depthM) * 1.4, 1.5);
-      interiorLight.position.set(centerWorldX, ceilingY - 0.45, centerWorldZ);
+      interiorLight = new THREE.PointLight(0xffe1a8, 0, Math.max(widthM, depthM) * 1.65, 1.0);
+      // Shift player_home light slightly south into open living room to prevent hotspot on dividing wall
+      const lightOffsetZ = fp.kind === 'player_home' ? 1.15 : 0;
+      interiorLight.position.set(centerWorldX, ceilingY - 0.72, centerWorldZ + lightOffsetZ);
       interiorLight.castShadow = false;
       root.add(interiorLight);
     }
@@ -1366,15 +1368,20 @@ export function updateBuildingsState(
       }
     }
     const isPlayerInside = activeBuildingId === b.id;
-    const targetLightIntensity =
-      anyRoomLit ? 14 : isPlayerInside ? 8.5 : lightsOnFactor > 0.25 ? 4.5 * lightsOnFactor : 0;
+    const targetLightIntensity = anyRoomLit
+      ? 3.4 + lightsOnFactor * 1.2
+      : isPlayerInside
+        ? 0.45 + lightsOnFactor * 2.1
+        : lightsOnFactor > 0.25
+          ? 2.2 * lightsOnFactor
+          : 0;
 
     if (b.interiorLight) {
       b.interiorLight.intensity +=
         (targetLightIntensity - b.interiorLight.intensity) * Math.min(1, dt * 8);
     }
     for (const bm of b.interiorBulbs) {
-      bm.emissiveIntensity = anyRoomLit ? 1.45 : isPlayerInside ? 0.72 : 0.14;
+      bm.emissiveIntensity = anyRoomLit ? 1.15 : isPlayerInside ? 0.45 : 0.12;
     }
     for (const wm of b.windowNightMeta) {
       if (anyRoomLit) {
@@ -1386,7 +1393,7 @@ export function updateBuildingsState(
       }
     }
     for (const sm of b.sconceMats) {
-      sm.emissiveIntensity = 0.1 + lightsOnFactor * 1.65; // -> 1.75 HDR night
+      sm.emissiveIntensity = 0.1 + lightsOnFactor * 1.45; // -> 1.55 restrained warm HDR night
     }
     for (const ssm of b.sconceSpillMats) {
       ssm.opacity = lightsOnFactor * 0.34;
@@ -1397,7 +1404,7 @@ export function updateBuildingsState(
       sgn.emissiveIntensity = 0.06 + lightsOnFactor * 1.08; // -> 1.14 HDR night
     }
     for (const cm of b.canopyLedMats) {
-      cm.emissiveIntensity = 0.18 + lightsOnFactor * 1.47; // -> 1.65 HDR night
+      cm.emissiveIntensity = 0.16 + lightsOnFactor * 1.32; // -> 1.48 crisp canopy LED
     }
 
     for (const d of b.doors) {

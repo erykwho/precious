@@ -17,10 +17,12 @@ import {
   DEFAULT_AUDIO_VOLUMES,
   StorageLike,
   loadAudioVolumes,
+  loadGraphicsQuality,
   loadOnboardingDismissed,
   loadUiPref,
   loadUiPrefs,
   saveAudioVolume,
+  saveGraphicsQuality,
   saveOnboardingDismissed,
   saveUiPref,
 } from '../src/storage/uiPrefsStorage';
@@ -286,6 +288,31 @@ describe('uiPrefsStorage', () => {
     expect(loadOnboardingDismissed(store)).toBe(false);
     expect(loadOnboardingDismissed(null)).toBe(false);
     expect(saveOnboardingDismissed(true, null)).toBe(false);
+  });
+
+  it('persists graphicsQuality (low/medium/high) and sanitizes invalid/unavailable storage safely', () => {
+    const store = createMemoryStorage();
+    expect(loadGraphicsQuality(store)).toBe('high');
+    expect(saveGraphicsQuality('low', store)).toBe(true);
+    expect(loadGraphicsQuality(store)).toBe('low');
+    expect(saveGraphicsQuality('medium', store)).toBe(true);
+    expect(loadGraphicsQuality(store)).toBe('medium');
+    expect(saveGraphicsQuality('high', store)).toBe(true);
+    expect(loadGraphicsQuality(store)).toBe('high');
+
+    store.setItem('precious:graphicsQuality', 'ultra-invalid');
+    expect(loadGraphicsQuality(store)).toBe('high');
+
+    const throwingStore = createMemoryStorage({ throwOnGet: true, throwOnSet: true });
+    expect(loadGraphicsQuality(throwingStore)).toBe('high');
+    expect(saveGraphicsQuality('low', throwingStore)).toBe(false);
+    expect(loadGraphicsQuality(null)).toBe('high');
+    expect(saveGraphicsQuality('low', null)).toBe(false);
+
+    withThrowingWindowLocalStorage(() => {
+      expect(loadGraphicsQuality()).toBe('high');
+      expect(saveGraphicsQuality('low')).toBe(false);
+    });
   });
 });
 

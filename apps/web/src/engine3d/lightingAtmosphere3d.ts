@@ -89,9 +89,9 @@ export class LightingAtmosphere3D {
     this.fog = new THREE.FogExp2(0x94c6e8, 0.0022);
     scene.fog = this.fog;
 
-    // Pooled warm streetlights (6 nearest active lights at dusk/night/rain)
+    // Pooled warm streetlights (6 nearest active lights at dusk/night/rain, calibrated against roof glare)
     for (let i = 0; i < 6; i += 1) {
-      const pl = new THREE.PointLight(0xffcb82, 0, 19, 1.55);
+      const pl = new THREE.PointLight(0xffb866, 0, 20, 1.35);
       pl.castShadow = false;
       pl.visible = false;
       scene.add(pl);
@@ -99,13 +99,13 @@ export class LightingAtmosphere3D {
     }
 
     // Dual player car headlight spotlights (anchored at sculpted front lamp position)
-    this.headlightLeft = new THREE.SpotLight(0xfff4d6, 0, 46, Math.PI * 0.21, 0.58, 1.35);
+    this.headlightLeft = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightLeftTarget = new THREE.Object3D();
     this.headlightLeft.target = this.headlightLeftTarget;
     this.headlightLeft.visible = false;
     scene.add(this.headlightLeft, this.headlightLeftTarget);
 
-    this.headlightRight = new THREE.SpotLight(0xfff4d6, 0, 46, Math.PI * 0.21, 0.58, 1.35);
+    this.headlightRight = new THREE.SpotLight(0xfff0cc, 0, 48, Math.PI * 0.23, 0.62, 1.25);
     this.headlightRightTarget = new THREE.Object3D();
     this.headlightRight.target = this.headlightRightTarget;
     this.headlightRight.visible = false;
@@ -266,10 +266,10 @@ export class LightingAtmosphere3D {
       const rz = cosH;
       const nightBoost =
         mood.nightFactor > 0.3 || mood.duskFactor > 0.25 || weatherKind === 'storm'
-          ? 5.2
+          ? 9.5
           : weatherKind === 'rain'
-            ? 2.8
-            : 1.4;
+            ? 5.2
+            : 2.2;
       const hlY = hl.y || 0.72;
       this.headlightLeft.visible = true;
       this.headlightRight.visible = true;
@@ -300,7 +300,7 @@ export class LightingAtmosphere3D {
       if (lightsOn && c) {
         pl.visible = true;
         pl.position.set(c.x, c.y, c.z);
-        pl.intensity = mood.nightFactor > 0.45 ? 11 : weatherKind === 'storm' ? 9 : 6;
+        pl.intensity = mood.nightFactor > 0.45 ? 6.5 : weatherKind === 'storm' ? 5.5 : 3.8;
       } else {
         pl.visible = false;
       }

@@ -76,16 +76,16 @@ export function createVehicleRig3D(
   const body = new THREE.Group();
   root.add(body);
 
-  // Per-instance paint material (MeshPhysicalMaterial extends MeshStandardMaterial for clearcoat luster)
+  // Per-instance paint material (satin clearcoat prevents blinding overhead streetlamp ovals at night)
   const isCommercial = spec.bodyStyle === 'truck' || spec.bodyStyle === 'van';
   const isLuxuryOrSport = spec.bodyStyle === 'coupe' || spec.bodyStyle === 'executive';
   const bodyPaintMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
-    roughness: isCommercial ? 0.38 : isLuxuryOrSport ? 0.25 : 0.32,
-    metalness: isCommercial ? 0.24 : isLuxuryOrSport ? 0.44 : 0.34,
-    clearcoat: isCommercial ? 0.32 : isLuxuryOrSport ? 0.88 : 0.72,
-    clearcoatRoughness: isCommercial ? 0.36 : isLuxuryOrSport ? 0.18 : 0.24,
-    envMapIntensity: 1.08,
+    roughness: isCommercial ? 0.50 : isLuxuryOrSport ? 0.36 : 0.44,
+    metalness: isCommercial ? 0.20 : isLuxuryOrSport ? 0.36 : 0.28,
+    clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
+    clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
+    envMapIntensity: 0.72,
   });
 
   const isPassenger =
@@ -223,29 +223,36 @@ export function createVehicleRig3D(
   // Headlight, taillight, and reverse lamp clusters (per-side materials enable single-lamp damage!)
   const hlLeftMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
-    emissive: 0xfff0c4,
-    emissiveIntensity: 0.16,
-    roughness: 0.12,
-    metalness: 0.2,
+    emissive: 0xffe8b0,
+    emissiveIntensity: 0.14,
+    roughness: 0.14,
+    metalness: 0.18,
   });
   const hlRightMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
-    emissive: 0xfff0c4,
-    emissiveIntensity: 0.16,
-    roughness: 0.12,
-    metalness: 0.2,
+    emissive: 0xffe8b0,
+    emissiveIntensity: 0.14,
+    roughness: 0.14,
+    metalness: 0.18,
   });
+  // Deep ruby crimson with g/b near 0 avoids ACES Filmic salmon/coral-pink hue shift!
   const tlLeftMat = new THREE.MeshStandardMaterial({
-    color: 0x7f1d1d,
-    emissive: 0xef4444,
-    emissiveIntensity: 0.16,
-    roughness: 0.2,
+    color: 0x3b0509,
+    map: assets.taillightLensTex ?? null,
+    emissive: 0xc8040c,
+    emissiveMap: assets.taillightLensTex ?? null,
+    emissiveIntensity: 0.08,
+    roughness: 0.18,
+    metalness: 0.08,
   });
   const tlRightMat = new THREE.MeshStandardMaterial({
-    color: 0x7f1d1d,
-    emissive: 0xef4444,
-    emissiveIntensity: 0.16,
-    roughness: 0.2,
+    color: 0x3b0509,
+    map: assets.taillightLensTex ?? null,
+    emissive: 0xc8040c,
+    emissiveMap: assets.taillightLensTex ?? null,
+    emissiveIntensity: 0.08,
+    roughness: 0.18,
+    metalness: 0.08,
   });
   const revLeftMat = new THREE.MeshStandardMaterial({
     color: 0xd1d5db,
@@ -522,32 +529,32 @@ export function updateVehicleRig3D(
       : 1.0;
   const hlLeftMult = frontHp < 32 ? 0.12 : frontHp < 65 ? 0.72 : 1.0;
   if (rig.headlightMats[0]) {
-    rig.headlightMats[0].emissiveIntensity = params.headlightsOn ? 2.6 * hlLeftMult : 0.12;
+    rig.headlightMats[0].emissiveIntensity = params.headlightsOn ? 2.05 * hlLeftMult : 0.12;
     rig.headlightMats[0].color.setHex(frontHp < 32 ? 0x3b3d42 : 0xf8fafc);
   }
   if (rig.headlightMats[1]) {
-    rig.headlightMats[1].emissiveIntensity = params.headlightsOn ? 2.6 * rightFlicker : 0.12;
+    rig.headlightMats[1].emissiveIntensity = params.headlightsOn ? 2.05 * rightFlicker : 0.12;
     rig.headlightMats[1].color.setHex(frontHp < 55 ? 0x9ca3af : 0xf8fafc);
   }
 
-  // Sync volumetric headlight cones & road spill quad (visible on BOTH player & traffic cars!)
+  // Sync volumetric headlight cones & twin-lobe road spill quad (visible on BOTH player & traffic cars!)
   const beamNight = params.headlightNightFactor ?? (params.headlightsOn ? 1.0 : 0);
   const showBeams = params.headlightsOn && !params.hideRoofForCockpit && beamNight > 0.02;
   rig.headlightBeamGroup.visible = showBeams;
   if (showBeams) {
     rig.headlightBeamGroup.rotation.z = rig.body.rotation.z;
     rig.headlightBeamGroup.rotation.x = rig.body.rotation.x;
-    const beamBase = 0.05 + beamNight * 0.22; // 0.05 faint overcast -> 0.27 night/storm
+    const beamBase = 0.06 + beamNight * 0.30; // 0.06 faint overcast -> 0.36 night/storm
     rig.beamLeftMat.uniforms.uIntensity!.value = beamBase * hlLeftMult;
     rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightFlicker;
     rig.headlightBeamLeft.visible = hlLeftMult > 0.2;
     rig.headlightBeamRight.visible = rightFlicker > 0.2;
-    const poolStrength = (0.08 + beamNight * 0.28) * Math.max(hlLeftMult, rightFlicker) * 0.9;
+    const poolStrength = (0.10 + beamNight * 0.42) * Math.max(hlLeftMult, rightFlicker);
     rig.beamPoolMat.uniforms.uIntensity!.value = poolStrength;
   }
 
-  // Taillight clusters (HDR night running lights kiss selective bloom; left cracks on rear hit!)
-  const tlBase = params.brakeLightsOn ? 2.5 : params.headlightsOn ? 1.28 : 0.12;
+  // Taillight clusters (pure crimson stays deep ruby-red under ACES tone mapping; left cracks on rear hit!)
+  const tlBase = params.brakeLightsOn ? 2.15 : params.headlightsOn ? 1.45 : 0.06;
   if (rig.taillightMats[0]) {
     rig.taillightMats[0].emissiveIntensity = rearHp < 38 ? tlBase * 0.25 : tlBase;
   }
@@ -658,10 +665,11 @@ export function createCarCockpitRig3D(lib: MaterialLibrary3D): CarCockpitRig3D {
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.85 });
   const hoodMat = new THREE.MeshPhysicalMaterial({
     color: 0x2563eb,
-    roughness: 0.28,
-    metalness: 0.36,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.16,
+    roughness: 0.38,
+    metalness: 0.30,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.34,
+    envMapIntensity: 0.72,
   });
 
   // Sculpted visible hood extending out past the windshield (color-synced to player VehicleTierId!)

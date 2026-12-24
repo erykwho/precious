@@ -415,11 +415,11 @@ export function evaluateSkyMood(
             : 0.96) +
     flash * 0.55;
 
-  // Selective bloom stays gentle in daylight (sun disc kiss only) and richer at night/dusk/storm
+  // Restrained selective bloom keeps signage/lamps crisp without blowing out car roofs or walls
   const isMoody = out.nightFactor * 0.95 + Math.max(out.duskFactor, out.dawnFactor) * 0.65;
   out.bloomStrength = Math.min(
-    0.42,
-    0.18 + isMoody * 0.16 + (weatherKind === 'storm' ? 0.06 : 0) + flash * 0.08,
+    0.28,
+    0.10 + isMoody * 0.12 + (weatherKind === 'storm' ? 0.03 : 0) + flash * 0.05,
   );
 
   return out;
