@@ -175,6 +175,21 @@ uniform float uHeadlightOn;
 varying vec2 vUv;
 varying vec3 vWorldPos;
 
+float puddleHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float puddleNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(puddleHash(i), puddleHash(i + vec2(1.0, 0.0)), u.x),
+    mix(puddleHash(i + vec2(0.0, 1.0)), puddleHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
 float rippleRing(vec2 wp, vec2 offset, float freq, float phase) {
   vec2 cell = floor(wp * freq + offset);
   vec2 local = fract(wp * freq + offset) - 0.5;
@@ -182,28 +197,36 @@ float rippleRing(vec2 wp, vec2 offset, float freq, float phase) {
   float t = fract(uRainTime * 1.15 + rnd * 6.28 + phase);
   float dist = length(local);
   float ringR = t * 0.44;
-  float band = exp(-pow((dist - ringR) * 22.0, 2.0));
-  return band * (1.0 - t) * step(0.18, rnd);
+  float band = exp(-pow((dist - ringR) * 20.0, 2.0));
+  return band * (1.0 - t) * step(0.22, rnd);
 }
 
 void main() {
-  float mask = texture2D(uPuddleMask, vUv).a;
-  float puddleAlpha = mask * smoothstep(0.06, 0.92, uWetness);
+  float texMask = texture2D(uPuddleMask, vUv).a;
+  // Break up repeated silhouettes organically in world space so edges melt into wet tarmac
+  float nA = puddleNoise(vWorldPos.xz * 0.85 + vec2(4.2, -1.7));
+  float nB = puddleNoise(vWorldPos.xz * 2.15 - vec2(2.3, 6.4));
+  float organicNoise = nA * 0.65 + nB * 0.35;
+  float eroded = texMask * mix(0.62, 1.24, organicNoise);
+  float mask = smoothstep(0.18, 0.86, eroded);
+  float puddleAlpha = mask * smoothstep(0.08, 0.90, uWetness);
   if (puddleAlpha < 0.02) discard;
 
   // Perturb normal via 3 deterministic animated raindrop ripple layers (frozen when paused!)
-  float r1 = rippleRing(vWorldPos.xz, vec2(0.13, 0.47), 0.72, 0.0);
-  float r2 = rippleRing(vWorldPos.xz, vec2(0.61, 0.23), 0.96, 0.37);
-  float r3 = rippleRing(vWorldPos.xz, vec2(0.35, 0.82), 1.18, 0.71);
-  float ripple = (r1 + r2 * 0.8 + r3 * 0.65) * uRaining;
+  float r1 = rippleRing(vWorldPos.xz, vec2(0.13, 0.47), 0.66, 0.0);
+  float r2 = rippleRing(vWorldPos.xz, vec2(0.61, 0.23), 0.88, 0.37);
+  float r3 = rippleRing(vWorldPos.xz, vec2(0.35, 0.82), 1.12, 0.71);
+  float ripple = (r1 + r2 * 0.75 + r3 * 0.6) * uRaining;
 
-  vec3 N = normalize(vec3((r1 - r2) * 0.32 * uRaining, 1.0, (r2 - r3) * 0.32 * uRaining));
+  vec3 N = normalize(vec3((r1 - r2) * 0.28 * uRaining, 1.0, (r2 - r3) * 0.28 * uRaining));
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 R = reflect(-V, N);
-  float fresnel = mix(0.22, 0.94, pow(1.0 - max(dot(N, V), 0.0), 3.0));
+  float ndv = max(dot(N, V), 0.0);
+  float fresnel = mix(0.08, 0.58, pow(1.0 - ndv, 3.4));
 
-  vec3 refl = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 1.35, 0.0, 1.0));
-  refl += vec3(0.55, 0.65, 0.92) * uLightningFlash * 0.75;
+  // Keep wet sky reflection dark/glossy like real night tarmac (no milky grey rims!)
+  vec3 refl = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 1.45, 0.0, 1.0)) * 0.40;
+  refl += vec3(0.45, 0.56, 0.82) * uLightningFlash * 0.48;
 
   // Warm streetlamp specular reflections
   for (int i = 0; i < 6; i++) {
@@ -213,9 +236,9 @@ void main() {
       if (d < 16.0 && d > 0.05) {
         vec3 L = toL / d;
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 42.0);
-        float att = smoothstep(16.0, 1.5, d);
-        refl += vec3(1.55, 1.08, 0.48) * spec * att * 0.95;
+        float spec = pow(max(dot(N, H), 0.0), 48.0);
+        float att = smoothstep(16.0, 1.6, d);
+        refl += vec3(1.25, 0.82, 0.32) * spec * att * 0.72;
       }
     }
   }
@@ -226,18 +249,19 @@ void main() {
     float proj = dot(toP.xz, uHeadlightDir.xz);
     if (proj > 0.5 && proj < 24.0) {
       vec2 sideVec = toP.xz - uHeadlightDir.xz * proj;
-      float beamW = smoothstep(2.2 + proj * 0.14, 0.0, length(sideVec));
+      float beamW = smoothstep(2.4 + proj * 0.14, 0.0, length(sideVec));
       float beamL = smoothstep(24.0, 2.0, proj);
-      refl += vec3(1.15, 1.08, 0.88) * beamW * beamL * 0.42;
+      refl += vec3(1.18, 1.06, 0.84) * beamW * beamL * 0.48;
     }
   }
 
-  // Subtle dark wet base + bright Fresnel sky/ripple sheen
-  vec3 baseDark = vec3(0.035, 0.04, 0.048);
-  vec3 rippleHighlight = vec3(0.75, 0.86, 1.0) * ripple * 0.34;
-  vec3 col = mix(baseDark, refl, fresnel * 0.88) + rippleHighlight;
+  vec3 baseDark = vec3(0.012, 0.015, 0.020);
+  vec3 rippleHighlight = vec3(0.56, 0.70, 0.90) * ripple * 0.22 * smoothstep(0.15, 0.65, mask);
+  vec3 col = mix(baseDark, refl, fresnel) + rippleHighlight;
 
-  float outAlpha = clamp(puddleAlpha * (0.48 + fresnel * 0.44), 0.0, 0.88);
+  // Feather edge opacity smoothly into asphalt with zero bright outer band
+  float edgeFade = smoothstep(0.0, 0.55, mask);
+  float outAlpha = clamp(puddleAlpha * edgeFade * (0.28 + fresnel * 0.48), 0.0, 0.68);
   gl_FragColor = vec4(col, outAlpha);
 }
 `;
@@ -280,8 +304,8 @@ export function collectChunkPuddles(chunk: Chunk): PuddlePlacement[] {
       x: dec.tx * TILE_WORLD_SIZE + (hashInt(dec.tx, dec.ty, 3) - 0.5) * 0.35,
       y: isRoad ? PUDDLE_ROAD_Y : PUDDLE_SIDEWALK_Y,
       z: dec.ty * TILE_WORLD_SIZE + (hashInt(dec.tx, dec.ty, 7) - 0.5) * 0.35,
-      scaleX: isRoad ? 1.35 + r * 0.65 : 0.95 + r * 0.45,
-      scaleZ: isRoad ? 1.15 + hashInt(dec.tx, dec.ty, 19) * 0.55 : 0.85 + hashInt(dec.tx, dec.ty, 23) * 0.4,
+      scaleX: isRoad ? 1.85 + r * 1.15 : 1.2 + r * 0.65,
+      scaleZ: isRoad ? 1.35 + hashInt(dec.tx, dec.ty, 19) * 0.85 : 0.95 + hashInt(dec.tx, dec.ty, 23) * 0.5,
       rotY: hashInt(dec.tx, dec.ty, 29) * Math.PI * 2,
       source: 'core',
     });
@@ -298,7 +322,7 @@ export function collectChunkPuddles(chunk: Chunk): PuddlePlacement[] {
       if (kind !== 'road' && kind !== 'sidewalk') continue;
 
       const roll = hashInt(tx, ty, 701);
-      const chance = kind === 'road' ? 0.14 : 0.06;
+      const chance = kind === 'road' ? 0.09 : 0.045;
       if (roll > chance) continue;
 
       // Keep clear of curbs & building doors/bridges
@@ -315,8 +339,8 @@ export function collectChunkPuddles(chunk: Chunk): PuddlePlacement[] {
         x: tx * TILE_WORLD_SIZE + (hashInt(tx, ty, 709) - 0.5) * 0.25,
         y: isRoad ? PUDDLE_ROAD_Y : PUDDLE_SIDEWALK_Y,
         z: ty * TILE_WORLD_SIZE + (hashInt(tx, ty, 719) - 0.5) * 0.25,
-        scaleX: isRoad ? 1.15 + hashInt(tx, ty, 727) * 0.75 : 0.8 + hashInt(tx, ty, 733) * 0.35,
-        scaleZ: isRoad ? 0.95 + hashInt(tx, ty, 739) * 0.65 : 0.72 + hashInt(tx, ty, 743) * 0.3,
+        scaleX: isRoad ? 1.7 + hashInt(tx, ty, 727) * 1.25 : 1.1 + hashInt(tx, ty, 733) * 0.55,
+        scaleZ: isRoad ? 1.25 + hashInt(tx, ty, 739) * 0.9 : 0.9 + hashInt(tx, ty, 743) * 0.42,
         rotY: hashInt(tx, ty, 751) * Math.PI * 2,
         source: 'rain',
       });

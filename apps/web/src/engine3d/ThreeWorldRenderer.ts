@@ -29,7 +29,11 @@ import {
   updateCharacterRig3D,
 } from './characterBuilder3d';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
-import { PostProcessing3D } from './postProcessing3d';
+import {
+  GraphicsQualityMode,
+  PostProcessing3D,
+  resolveGraphicsQualityBloomConfig,
+} from './postProcessing3d';
 import { BuiltRoadSystem, buildRoadRibbons3D } from './roadRibbonBuilder3d';
 import {
   BuiltChunkStreetscape,
@@ -187,26 +191,32 @@ export class ThreeWorldRenderer {
   private openWindowsSet = new Set<string>();
   private closedCurtainsSet = new Set<string>();
 
+  private isMobileViewport = false;
+  private graphicsQuality: GraphicsQualityMode;
   private mounted = false;
 
   constructor(
     callbacks: ThreeWorldRendererCallbacks,
     initialPrefs?: Partial<CameraPreferences>,
+    initialGraphicsQuality: GraphicsQualityMode = 'high',
   ) {
     this.callbacks = callbacks;
     this.cameraController = new CameraController(initialPrefs);
+    this.graphicsQuality = initialGraphicsQuality;
   }
 
   public async mount(host: HTMLElement): Promise<void> {
     this.host = host;
     const isMobile = window.innerWidth <= 768;
+    this.isMobileViewport = isMobile;
+    const qCfg = resolveGraphicsQualityBloomConfig(this.graphicsQuality, isMobile);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qCfg.pixelRatioCap));
     renderer.setSize(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -292,6 +302,7 @@ export class ThreeWorldRenderer {
       width: host.clientWidth || window.innerWidth,
       height: host.clientHeight || window.innerHeight,
       pixelRatio: renderer.getPixelRatio(),
+      graphicsQuality: this.graphicsQuality,
     });
 
     this.renderer = renderer;
@@ -320,6 +331,8 @@ export class ThreeWorldRenderer {
       if (!this.host || !this.renderer || !this.camera) return;
       const w = Math.max(1, this.host.clientWidth);
       const h = Math.max(1, this.host.clientHeight);
+      this.isMobileViewport = window.innerWidth <= 768;
+      const nextCfg = resolveGraphicsQualityBloomConfig(this.graphicsQuality, this.isMobileViewport);
       const nextAspect = w / h;
       this.camera.aspect = nextAspect;
       this.camera.updateProjectionMatrix();
@@ -327,6 +340,7 @@ export class ThreeWorldRenderer {
         this.viewmodelCamera.aspect = nextAspect;
         this.viewmodelCamera.updateProjectionMatrix();
       }
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextCfg.pixelRatioCap));
       this.renderer.setSize(w, h);
       this.postProcessing?.setSize(w, h, this.renderer.getPixelRatio());
     });
@@ -537,6 +551,23 @@ export class ThreeWorldRenderer {
 
   public setMapNavigationMode(enabled: boolean): void {
     this.mapNavMode = enabled;
+  }
+
+  public getGraphicsQuality(): GraphicsQualityMode {
+    return this.graphicsQuality;
+  }
+
+  public setGraphicsQuality(quality: GraphicsQualityMode): void {
+    this.graphicsQuality = quality;
+    const cfg = resolveGraphicsQualityBloomConfig(quality, this.isMobileViewport);
+    if (this.renderer && this.host) {
+      const w = Math.max(1, this.host.clientWidth || window.innerWidth);
+      const h = Math.max(1, this.host.clientHeight || window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap));
+      this.renderer.setSize(w, h);
+      this.postProcessing?.setSize(w, h, this.renderer.getPixelRatio());
+    }
+    this.postProcessing?.setQuality(quality);
   }
 
   public getRequiredChunkRadius(): number {

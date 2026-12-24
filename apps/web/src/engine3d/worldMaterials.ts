@@ -445,7 +445,7 @@ export function createWorldMaterialLibrary3D(
   const floorCarpet = trackMat(makeStandardFromSet(floorCarpetSet, { color: floorCarpetSet ? 0xffffff : 0x6d7889, normalScale: 0.45 }));
   const floorConcrete = trackMat(makeStandardFromSet(floorConcreteSet, { color: 0x9aa2aa, normalScale: 0.48, aoIntensity: 0.32 }));
 
-  const drywall = trackMat(makeStandardFromSet(drywallSet, { color: 0xf2eee6, normalScale: 0.22 }));
+  const drywall = trackMat(makeStandardFromSet(drywallSet, { color: 0xe6e0d5, normalScale: 0.22 }));
   const brushedMetal = trackMat(makeStandardFromSet(brushedMetalSet, { color: 0xd8dfe6, metalness: 0.82, normalScale: 0.4 }));
   const barkOak = trackMat(makeStandardFromSet(barkOakSet, { color: barkOakSet ? 0xffffff : 0x5c3e28, normalScale: 0.85, aoIntensity: 0.45 }));
   const barkBirch = trackMat(makeStandardFromSet(barkBirchSet, { color: barkBirchSet ? 0xffffff : 0xdcd6cb, normalScale: 0.65, aoIntensity: 0.35 }));

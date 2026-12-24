@@ -29,14 +29,17 @@ import { LocalStorageAdapter } from './storage/localStorageAdapter';
 import {
   AudioChannel,
   AudioVolumes,
+  GraphicsQuality,
   TouchControlsMode,
   loadAudioVolumes,
   loadCameraModePrefs,
+  loadGraphicsQuality,
   loadOnboardingDismissed,
   loadTouchControlsMode,
   loadUiPref,
   saveAudioVolume,
   saveCameraModePrefs,
+  saveGraphicsQuality,
   saveOnboardingDismissed,
   saveTouchControlsMode,
   saveUiPref,
@@ -111,6 +114,11 @@ export function App() {
   const [touchControlsMode, setTouchControlsMode] = useState<TouchControlsMode>(() =>
     loadTouchControlsMode(),
   );
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
+    loadGraphicsQuality(),
+  );
+  const graphicsQualityRef = useRef<GraphicsQuality>(graphicsQuality);
+  graphicsQualityRef.current = graphicsQuality;
   const [isTouchLayout, setIsTouchLayout] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const coarse =
@@ -585,6 +593,7 @@ export function App() {
         },
       },
       initialCamPrefs,
+      graphicsQualityRef.current,
     );
     rendererRef.current = renderer;
 
@@ -1192,6 +1201,12 @@ export function App() {
     saveTouchControlsMode(mode);
   }, []);
 
+  const handleChangeGraphicsQuality = useCallback((quality: GraphicsQuality) => {
+    setGraphicsQuality(quality);
+    saveGraphicsQuality(quality);
+    rendererRef.current?.setGraphicsQuality(quality);
+  }, []);
+
   const handleOpenCareerHub = useCallback((tab: CareerHubTab = 'career') => {
     soundEngineRef.current?.playUiOpen();
     setCareerHubTab(tab);
@@ -1548,6 +1563,7 @@ export function App() {
             minimapVisible={minimapVisible}
             showLogs={showLogs}
             touchControlsMode={touchControlsMode}
+            graphicsQuality={graphicsQuality}
             soundEnabled={soundEnabled}
             audioVolumes={audioVolumes}
             devMode={devMode}
@@ -1566,6 +1582,7 @@ export function App() {
             onToggleMinimap={handleToggleMinimap}
             onToggleLogs={handleToggleLogs}
             onChangeTouchControlsMode={handleChangeTouchControlsMode}
+            onChangeGraphicsQuality={handleChangeGraphicsQuality}
             onToggleSound={handleToggleSound}
             onChangeAudioVolume={handleChangeAudioVolume}
             onToggleDevMode={handleToggleDevMode}

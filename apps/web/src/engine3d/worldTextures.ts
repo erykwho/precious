@@ -1512,31 +1512,70 @@ export function makeWindshieldRainTexture(): THREE.CanvasTexture {
   return configureTexture(canvas, true, 2, true);
 }
 
+function hash2(ix: number, iy: number, seed: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function vNoise2(x: number, y: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy, seed);
+  const b = hash2(ix + 1, iy, seed);
+  const c = hash2(ix, iy + 1, seed);
+  const d = hash2(ix + 1, iy + 1, seed);
+  return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
+}
+
+function fbm2(x: number, y: number, seed: number): number {
+  let sum = 0;
+  let amp = 0.52;
+  let freq = 1;
+  for (let i = 0; i < 4; i += 1) {
+    sum += vNoise2(x * freq, y * freq, seed + i * 97) * amp;
+    freq *= 2.07;
+    amp *= 0.48;
+  }
+  return sum;
+}
+
 export function generatePuddleMaskTexture(): THREE.CanvasTexture {
   const size = 256;
   const { canvas, ctx } = makeCanvas(size, size);
-  ctx.clearRect(0, 0, size, size);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Overlapping organic lobes create realistic irregular asphalt puddle silhouettes
-  const lobes: Array<[number, number, number, number]> = [
-    [128, 128, 74, 0.92],
-    [92, 118, 52, 0.8],
-    [164, 134, 56, 0.82],
-    [124, 90, 44, 0.72],
-    [138, 166, 46, 0.76],
-    [82, 152, 34, 0.56],
-    [176, 102, 36, 0.58],
-    [110, 148, 38, 0.65],
-  ];
-  for (const [cx, cy, rad, alpha] of lobes) {
-    const grad = ctx.createRadialGradient(cx, cy, rad * 0.16, cx, cy, rad);
-    grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
-    grad.addColorStop(0.58, `rgba(255,255,255,${alpha * 0.74})`);
-    grad.addColorStop(0.84, `rgba(255,255,255,${alpha * 0.25})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+  // Domain-warped organic asymmetric puddle field with wide feathered edge (zero pebble rims!)
+  for (let y = 0; y < size; y += 1) {
+    const ny = (y / (size - 1)) * 2 - 1;
+    for (let x = 0; x < size; x += 1) {
+      const nx = (x / (size - 1)) * 2 - 1;
+      const wx = fbm2(nx * 2.1 + 3.7, ny * 2.1 + 1.3, 411) - 0.5;
+      const wy = fbm2(nx * 2.1 - 2.4, ny * 2.1 + 5.9, 577) - 0.5;
+      const rx = (nx + wx * 0.62) * 1.02;
+      const ry = (ny + wy * 0.68) * 1.24;
+      const dist = Math.hypot(rx, ry);
+      const breakNoise = fbm2(nx * 4.3 + 9.2, ny * 4.3 - 4.1, 829) - 0.5;
+      const edge = dist + breakNoise * 0.32;
+      // Gentle wide feathering from inner wet core (0.28) all the way out to 0.92
+      const t = Math.max(0, Math.min(1, (edge - 0.22) / 0.7));
+      const feather = 1 - t * t * (3 - 2 * t);
+      const radialClamp = Math.max(0, Math.min(1, (0.98 - Math.hypot(nx, ny)) / 0.22));
+      const dampVariation = 0.78 + 0.22 * vNoise2(nx * 6.5, ny * 6.5, 919);
+      const alpha = Math.round(Math.max(0, Math.min(1, feather * radialClamp * dampVariation)) * 255);
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = alpha;
+    }
   }
+  ctx.putImageData(img, 0, 0);
   return configureTexture(canvas, false, 2, false);
 }
 

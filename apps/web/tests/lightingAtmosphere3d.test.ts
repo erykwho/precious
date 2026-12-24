@@ -7,8 +7,12 @@ import {
 } from '../src/engine3d/lightingAtmosphere3d';
 import { Particles3D } from '../src/engine3d/particles3d';
 import {
+  CALIBRATED_BLOOM_RADIUS,
+  CALIBRATED_BLOOM_THRESHOLD,
+  PostProcessing3D,
   ViewmodelRenderPass,
   disposeComposerPasses,
+  resolveGraphicsQualityBloomConfig,
 } from '../src/engine3d/postProcessing3d';
 import {
   computeEnvBucketKey,
@@ -57,7 +61,8 @@ describe('engine3d — PR 3B Sky Dome, PMREM Bucket, Bloom/Viewmodel Pass, Wet W
     expect(mood.nightFactor).toBe(1);
     expect(mood.zenithColor.r).toBeLessThan(0.05);
     expect(mood.fogDensity).toBeGreaterThan(0.004);
-    expect(mood.bloomStrength).toBeGreaterThan(0.3);
+    expect(mood.bloomStrength).toBeGreaterThan(0.18);
+    expect(mood.bloomStrength).toBeLessThan(0.30);
 
     evaluateSkyMood(mood, 23, 15, 'storm', 0.95, 0);
     expect(mood.cloudCover).toBeGreaterThan(0.9);
@@ -228,10 +233,11 @@ describe('engine3d — PR 3B Sky Dome, PMREM Bucket, Bloom/Viewmodel Pass, Wet W
     expect(spawnSpy).toHaveBeenCalled();
     expect(spawnSpy.mock.calls[0]?.[8]).toBe('spray');
 
-    // Streetlamp spill decal & HDR bulb toggle smoothly with lightsOnFactor
+    // Streetlamp spill decal & calibrated amber HDR bulb toggle smoothly with lightsOnFactor
     updateStreetscapeAtmosphere([street], 100, 1.0, 1.0);
     if (street.streetLights[0]) {
-      expect(street.streetLights[0].bulbMat.emissiveIntensity).toBeGreaterThan(2.0);
+      expect(street.streetLights[0].bulbMat.emissiveIntensity).toBeGreaterThan(1.45);
+      expect(street.streetLights[0].bulbMat.emissiveIntensity).toBeLessThan(1.75);
       expect(street.streetLights[0].spillMat?.opacity).toBeGreaterThan(0.2);
     }
     updateStreetscapeAtmosphere([street], 100, 1.0, 0.0);
@@ -306,6 +312,89 @@ describe('engine3d — PR 3B Sky Dome, PMREM Bucket, Bloom/Viewmodel Pass, Wet W
       expect(assets.taxiSignFaceMat.emissiveIntensity).toBeGreaterThan(1.2);
       assets.setNightGlow(0.0);
       expect(assets.taxiSignFaceMat.emissiveIntensity).toBeLessThan(0.2);
+    } finally {
+      disposeVehicleRig3D(rig);
+      assets.dispose();
+    }
+  });
+
+  it('calibrates PostProcessing3D quality tiers, bypasses composer in low mode, and keeps ACES crimson taillights & satin clearcoat', () => {
+    expect(CALIBRATED_BLOOM_THRESHOLD).toBeGreaterThanOrEqual(1.45);
+    expect(CALIBRATED_BLOOM_RADIUS).toBeLessThanOrEqual(0.32);
+
+    const lowDesk = resolveGraphicsQualityBloomConfig('low', false);
+    const medDesk = resolveGraphicsQualityBloomConfig('medium', false);
+    const highDesk = resolveGraphicsQualityBloomConfig('high', false);
+    const medMob = resolveGraphicsQualityBloomConfig('medium', true);
+    expect(lowDesk.useComposer).toBe(false);
+    expect(lowDesk.bloomEnabled).toBe(false);
+    expect(medDesk.bloomScale).toBeLessThan(highDesk.bloomScale);
+    expect(medDesk.bloomStrengthScale).toBeLessThan(highDesk.bloomStrengthScale);
+    expect(medMob.bloomScale).toBeLessThanOrEqual(medDesk.bloomScale);
+
+    // Headless PostProcessing3D direct ACES render path preserves 1P clearDepth()
+    const calls: string[] = [];
+    const fakeRenderer = {
+      capabilities: { isWebGL2: false },
+      autoClear: true,
+      toneMappingExposure: 1.06,
+      clear: vi.fn(() => calls.push('clear')),
+      clearDepth: vi.fn(() => calls.push('clearDepth')),
+      render: vi.fn(() => calls.push('render')),
+    } as unknown as THREE.WebGLRenderer;
+    const pp = new PostProcessing3D({
+      renderer: fakeRenderer,
+      scene: new THREE.Scene(),
+      camera: new THREE.PerspectiveCamera(),
+      viewmodelScene: new THREE.Scene(),
+      viewmodelCamera: new THREE.PerspectiveCamera(),
+      isMobile: false,
+      width: 1280,
+      height: 720,
+      pixelRatio: 1,
+      graphicsQuality: 'low',
+    });
+    expect(pp.getGraphicsQuality()).toBe('low');
+    expect(pp.isUsingComposer()).toBe(false);
+    expect(pp.isBloomEnabled()).toBe(false);
+    expect(pp.getBloomStrength()).toBe(0);
+    pp.render(true);
+    expect(calls).toEqual(['clear', 'render', 'clearDepth', 'render']);
+    pp.setQuality('medium');
+    expect(pp.getGraphicsQuality()).toBe('medium');
+    expect(pp.isBloomEnabled()).toBe(true);
+    pp.setBloomEnabled(false);
+    expect(pp.isBloomEnabled()).toBe(false);
+    expect(pp.getBloomStrength()).toBe(0);
+    pp.dispose();
+
+    // Pure deep crimson taillights prevent ACES salmon/coral-pink washout & satin clearcoat stops roof glare
+    const assets = createVehicleAssetLibrary3D();
+    const rig = createVehicleRig3D('compact_sedan', 0x2563eb, assets);
+    try {
+      const phys = rig.bodyPaintMat as THREE.MeshPhysicalMaterial;
+      expect(phys.clearcoatRoughness).toBeGreaterThanOrEqual(0.35);
+      expect(phys.clearcoat).toBeLessThanOrEqual(0.5);
+      const tlEmissive = rig.taillightMats[0]!.emissive;
+      expect(tlEmissive.r).toBeGreaterThan(0.45);
+      expect(tlEmissive.g).toBeLessThan(0.02);
+      expect(tlEmissive.b).toBeLessThan(0.02);
+      updateVehicleRig3D(rig, {
+        x: 5,
+        y: 5,
+        heading: 0,
+        steeringAngle: 0,
+        wheelSpinPhase: 0,
+        pitch: 0,
+        roll: 0,
+        headlightsOn: true,
+        brakeLightsOn: false,
+        reverseLightsOn: false,
+        hasDriver: true,
+        headlightNightFactor: 1.0,
+      });
+      expect(rig.beamLeftMat.uniforms.uIntensity!.value).toBeGreaterThan(0.34);
+      expect(rig.beamPoolMat.uniforms.uIntensity!.value).toBeGreaterThan(0.5);
     } finally {
       disposeVehicleRig3D(rig);
       assets.dispose();

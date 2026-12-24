@@ -336,10 +336,10 @@ function buildPropMesh(
       }
       // Hexagonal glass lantern housing + finial cap
       const bulbMat = new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        emissive: 0xffcf75,
-        emissiveIntensity: 0.12,
-        roughness: 0.28,
+        color: 0xfde2a8,
+        emissive: 0xffaa44,
+        emissiveIntensity: 0.10,
+        roughness: 0.32,
       });
       addM(g, pCyl(0.14, 0.11, 0.24, 6), bulbMat, reach, h - (isLantern ? -0.14 : 0.22), 0);
       const capY = h + (isLantern ? 0.31 : -0.06);
@@ -828,9 +828,9 @@ export function updateStreetscapeAtmosphere(
   const f = Math.max(0, Math.min(1, lightsOnFactor));
   for (const b of built) {
     for (const sl of b.streetLights) {
-      sl.bulbMat.emissiveIntensity = 0.12 + f * 2.1; // -> 2.22 HDR night
+      sl.bulbMat.emissiveIntensity = 0.10 + f * 1.48; // -> 1.58 crisp warm-amber glow
       if (sl.spillMat) {
-        sl.spillMat.opacity = f * 0.36;
+        sl.spillMat.opacity = f * 0.34;
         const m = sl.spillMat.userData.mesh as THREE.Mesh | undefined;
         if (m) m.visible = f > 0.02;
       }

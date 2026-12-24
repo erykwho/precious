@@ -250,3 +250,38 @@ export function saveTouchControlsMode(
     return false;
   }
 }
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export const GRAPHICS_QUALITY_OPTIONS: ReadonlyArray<GraphicsQuality> = ['low', 'medium', 'high'];
+
+const GRAPHICS_QUALITY_KEY = 'precious:graphicsQuality';
+
+export function loadGraphicsQuality(storage?: StorageLike | null): GraphicsQuality {
+  const store = resolveStorage(storage);
+  if (!store) return 'high';
+  try {
+    const raw = store.getItem(GRAPHICS_QUALITY_KEY);
+    if (raw === 'low' || raw === 'medium' || raw === 'high') {
+      return raw;
+    }
+    return 'high';
+  } catch {
+    return 'high';
+  }
+}
+
+export function saveGraphicsQuality(
+  quality: GraphicsQuality,
+  storage?: StorageLike | null,
+): boolean {
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    store.setItem(GRAPHICS_QUALITY_KEY, quality);
+    return true;
+  } catch {
+    return false;
+  }
+}
+

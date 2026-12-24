@@ -38,6 +38,58 @@ export class ViewmodelRenderPass extends Pass {
   }
 }
 
+export type GraphicsQualityMode = 'low' | 'medium' | 'high';
+
+export interface GraphicsQualityBloomConfig {
+  useComposer: boolean;
+  bloomEnabled: boolean;
+  bloomScale: number;
+  bloomStrengthScale: number;
+  pixelRatioCap: number;
+}
+
+/**
+ * Pure configuration resolver for graphics quality tiers.
+ * - `low`: bypasses EffectComposer/HalfFloatType FBO & UnrealBloomPass completely (direct ACES render).
+ * - `medium`: keeps selective bloom at leaner quarter-res scale and gentler strength.
+ * - `high`: balanced selective bloom at half-res (0.35 on mobile).
+ */
+export function resolveGraphicsQualityBloomConfig(
+  quality: GraphicsQualityMode,
+  isMobile: boolean,
+): GraphicsQualityBloomConfig {
+  if (quality === 'low') {
+    return {
+      useComposer: false,
+      bloomEnabled: false,
+      bloomScale: 0,
+      bloomStrengthScale: 0,
+      pixelRatioCap: 1.0,
+    };
+  }
+  if (quality === 'medium') {
+    return {
+      useComposer: true,
+      bloomEnabled: true,
+      bloomScale: isMobile ? 0.2 : 0.25,
+      bloomStrengthScale: 0.72,
+      pixelRatioCap: isMobile ? 1.25 : 1.5,
+    };
+  }
+  return {
+    useComposer: true,
+    bloomEnabled: true,
+    bloomScale: isMobile ? 0.35 : 0.5,
+    bloomStrengthScale: 1.0,
+    pixelRatioCap: isMobile ? 1.5 : 2.0,
+  };
+}
+
+export const CALIBRATED_BLOOM_THRESHOLD = 1.48;
+export const CALIBRATED_BLOOM_RADIUS = 0.28;
+export const CALIBRATED_BLOOM_SMOOTH_WIDTH = 0.12;
+export const CALIBRATED_BLOOM_MAX_STRENGTH = 0.42;
+
 export interface PostProcessingOptions {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -48,6 +100,7 @@ export interface PostProcessingOptions {
   width: number;
   height: number;
   pixelRatio: number;
+  graphicsQuality?: GraphicsQualityMode;
 }
 
 export class PostProcessing3D {
@@ -56,7 +109,17 @@ export class PostProcessing3D {
   private readonly camera: THREE.Camera;
   private readonly viewmodelScene: THREE.Scene | null;
   private readonly viewmodelCamera: THREE.Camera | null;
-  private readonly bloomScale: number;
+  private readonly isMobile: boolean;
+
+  private quality: GraphicsQualityMode;
+  private useComposer = true;
+  private bloomEnabled = true;
+  private bloomScale: number;
+  private bloomStrengthScale: number;
+  private baseBloomStrength = 0.12;
+  private lastWidth: number;
+  private lastHeight: number;
+  private lastPixelRatio: number;
 
   private composer: EffectComposer | null = null;
   private composerTarget: THREE.WebGLRenderTarget | null = null;
@@ -73,10 +136,21 @@ export class PostProcessing3D {
     this.camera = opts.camera;
     this.viewmodelScene = opts.viewmodelScene;
     this.viewmodelCamera = opts.viewmodelCamera;
-    // Half-resolution bloom (0.35 on mobile) yields silkier halos at 4x lower fillrate cost
-    this.bloomScale = opts.isMobile ? 0.35 : 0.5;
+    this.isMobile = opts.isMobile;
+    this.lastWidth = Math.max(1, Math.round(opts.width));
+    this.lastHeight = Math.max(1, Math.round(opts.height));
+    this.lastPixelRatio = Math.max(1, opts.pixelRatio);
 
-    this.tryInitComposer(opts.width, opts.height, opts.pixelRatio);
+    this.quality = opts.graphicsQuality ?? 'high';
+    const cfg = resolveGraphicsQualityBloomConfig(this.quality, this.isMobile);
+    this.useComposer = cfg.useComposer;
+    this.bloomEnabled = cfg.bloomEnabled;
+    this.bloomScale = cfg.bloomScale || (this.isMobile ? 0.35 : 0.5);
+    this.bloomStrengthScale = cfg.bloomStrengthScale;
+
+    if (this.useComposer) {
+      this.tryInitComposer(this.lastWidth, this.lastHeight, this.lastPixelRatio);
+    }
   }
 
   private tryInitComposer(width: number, height: number, pixelRatio: number): void {
@@ -133,23 +207,24 @@ export class PostProcessing3D {
       const bloomH = Math.max(1, Math.round(rtH * this.bloomScale));
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(bloomW, bloomH),
-        0.18,
-        0.4,
-        1.24,
+        this.baseBloomStrength * this.bloomStrengthScale,
+        CALIBRATED_BLOOM_RADIUS,
+        CALIBRATED_BLOOM_THRESHOLD,
       );
       const highPassUniforms = bloomPass.highPassUniforms as Record<string, THREE.IUniform> | undefined;
       if (highPassUniforms?.smoothWidth) {
-        highPassUniforms.smoothWidth.value = 0.14;
+        highPassUniforms.smoothWidth.value = CALIBRATED_BLOOM_SMOOTH_WIDTH;
       }
-      // Wrap setSize so mobile keeps half-resolution bloom mip chain on addPass() & resize
+      // Wrap setSize dynamically so switching quality tiers immediately updates mip targets
       const rawBloomSetSize = bloomPass.setSize.bind(bloomPass);
-      const scale = this.bloomScale;
       bloomPass.setSize = (w: number, h: number) => {
+        const s = Math.max(0.15, Math.min(1, this.bloomScale));
         rawBloomSetSize(
-          Math.max(1, Math.round(w * scale)),
-          Math.max(1, Math.round(h * scale)),
+          Math.max(1, Math.round(w * s)),
+          Math.max(1, Math.round(h * s)),
         );
       };
+      bloomPass.enabled = this.bloomEnabled && bloomPass.strength > 0.001;
       composer.addPass(bloomPass);
 
       const outputPass = new OutputPass();
@@ -170,48 +245,100 @@ export class PostProcessing3D {
     }
   }
 
+  private syncBloomPassState(): void {
+    if (!this.bloomPass) return;
+    const effectiveStrength = Math.max(
+      0,
+      Math.min(CALIBRATED_BLOOM_MAX_STRENGTH, this.baseBloomStrength * this.bloomStrengthScale),
+    );
+    this.bloomPass.strength = effectiveStrength;
+    this.bloomPass.enabled = this.bloomEnabled && effectiveStrength > 0.001;
+  }
+
+  public getGraphicsQuality(): GraphicsQualityMode {
+    return this.quality;
+  }
+
+  public isBloomEnabled(): boolean {
+    return this.bloomEnabled;
+  }
+
+  public getBloomScale(): number {
+    return this.useComposer ? this.bloomScale : 0;
+  }
+
   public isUsingComposer(): boolean {
-    return !this.fallbackActive && this.composer !== null;
+    return !this.fallbackActive && this.useComposer && this.composer !== null;
   }
 
   public getBloomStrength(): number {
-    return this.bloomPass?.strength ?? 0;
+    if (!this.bloomEnabled || !this.useComposer) return 0;
+    return this.bloomPass?.strength ?? this.baseBloomStrength * this.bloomStrengthScale;
   }
 
   public getBloomThreshold(): number {
-    return this.bloomPass?.threshold ?? 0;
+    return this.bloomPass?.threshold ?? CALIBRATED_BLOOM_THRESHOLD;
+  }
+
+  public getBloomRadius(): number {
+    return this.bloomPass?.radius ?? CALIBRATED_BLOOM_RADIUS;
+  }
+
+  public setQuality(quality: GraphicsQualityMode): void {
+    if (this.disposed) return;
+    this.quality = quality;
+    const cfg = resolveGraphicsQualityBloomConfig(quality, this.isMobile);
+    this.useComposer = cfg.useComposer;
+    this.bloomEnabled = cfg.bloomEnabled;
+    this.bloomStrengthScale = cfg.bloomStrengthScale;
+
+    if (cfg.useComposer) {
+      const nextScale = cfg.bloomScale;
+      const scaleChanged = Math.abs(this.bloomScale - nextScale) > 0.001;
+      this.bloomScale = nextScale;
+      if (!this.composer && !this.fallbackActive) {
+        this.tryInitComposer(this.lastWidth, this.lastHeight, this.lastPixelRatio);
+      } else if (this.composer && scaleChanged) {
+        this.composer.setSize(this.lastWidth, this.lastHeight);
+      }
+      this.syncBloomPassState();
+    } else {
+      this.syncBloomPassState();
+    }
   }
 
   public setBloomEnabled(enabled: boolean): void {
-    if (this.bloomPass) {
-      this.bloomPass.enabled = enabled;
-    }
+    this.bloomEnabled = enabled;
+    this.syncBloomPassState();
   }
 
   public setMood(bloomStrength: number, exposure?: number): void {
-    if (this.bloomPass) {
-      this.bloomPass.strength = Math.max(0, Math.min(0.65, bloomStrength));
-    }
+    this.baseBloomStrength = Math.max(0, Math.min(CALIBRATED_BLOOM_MAX_STRENGTH, bloomStrength));
+    this.syncBloomPassState();
     if (exposure !== undefined) {
       this.renderer.toneMappingExposure = exposure;
     }
   }
 
   public setSize(width: number, height: number, pixelRatio: number): void {
+    this.lastWidth = Math.max(1, Math.round(width));
+    this.lastHeight = Math.max(1, Math.round(height));
+    this.lastPixelRatio = Math.max(1, pixelRatio);
     if (!this.composer) return;
-    const safeW = Math.max(1, Math.round(width));
-    const safeH = Math.max(1, Math.round(height));
-    this.composer.setPixelRatio(Math.max(1, pixelRatio));
-    this.composer.setSize(safeW, safeH);
+    this.composer.setPixelRatio(this.lastPixelRatio);
+    this.composer.setSize(this.lastWidth, this.lastHeight);
   }
 
   public render(hasFpHands: boolean): void {
     if (this.disposed) return;
 
-    if (this.composer && !this.fallbackActive) {
+    if (this.useComposer && this.composer && !this.fallbackActive) {
       try {
         if (this.vmPass) {
           this.vmPass.enabled = Boolean(hasFpHands && this.viewmodelScene && this.viewmodelCamera);
+        }
+        if (this.bloomPass) {
+          this.bloomPass.enabled = this.bloomEnabled && this.bloomPass.strength > 0.001;
         }
         this.composer.render();
         return;
@@ -220,7 +347,7 @@ export class PostProcessing3D {
       }
     }
 
-    // Graceful direct fallback preserving 1P clearDepth() behavior
+    // Fast direct ACES path (used in 'low' graphics quality & WebGL fallback), preserving 1P clearDepth()
     if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
       this.renderer.autoClear = false;
       this.renderer.clear();

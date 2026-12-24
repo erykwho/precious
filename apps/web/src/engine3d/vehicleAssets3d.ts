@@ -1750,6 +1750,7 @@ export class VehicleAssetLibrary3D {
   public readonly taxiSignFaceMat: THREE.MeshStandardMaterial;
   public readonly taxiCheckerMat: THREE.MeshStandardMaterial;
   public readonly crackTex: THREE.CanvasTexture | null;
+  public readonly taillightLensTex: THREE.CanvasTexture | null;
   public readonly headlightBeamGeo: THREE.BufferGeometry;
   public readonly headlightBeamMat: THREE.ShaderMaterial;
   public readonly headlightPoolGeo: THREE.BufferGeometry;
@@ -1915,12 +1916,54 @@ export class VehicleAssetLibrary3D {
       this.sharedTexs.push(this.crackTex);
     }
 
+    // Shared ribbed ruby-red taillight lens map (horizontal Fresnel flutes + smoked crimson depth)
+    this.taillightLensTex = (() => {
+      if (typeof document === 'undefined') return null;
+      const w = 128;
+      const h = 64;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0.0, '#4f0408');
+      bg.addColorStop(0.22, '#9e060b');
+      bg.addColorStop(0.5, '#d1080f');
+      bg.addColorStop(0.78, '#94050a');
+      bg.addColorStop(1.0, '#470307');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      // Horizontal automotive optical ribs
+      for (let y = 0; y < h; y += 6) {
+        ctx.fillStyle = 'rgba(255, 70, 50, 0.22)';
+        ctx.fillRect(0, y, w, 2);
+        ctx.fillStyle = 'rgba(24, 2, 4, 0.42)';
+        ctx.fillRect(0, y + 3, w, 2);
+      }
+      // Subtle vertical Fresnel micro-flutes breaking up flat color blocks
+      for (let x = 0; x < w; x += 8) {
+        ctx.fillStyle = x % 16 === 0 ? 'rgba(255, 45, 35, 0.14)' : 'rgba(30, 0, 4, 0.22)';
+        ctx.fillRect(x, 0, 3, h);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    })();
+    if (this.taillightLensTex) {
+      tagShared(this.taillightLensTex);
+      this.sharedTexs.push(this.taillightLensTex);
+    }
+
     // Shared feathered volumetric headlight cone (apex at origin pointing +X, pitched down gently)
-    const beamLen = 11.2;
-    const beamGeo = new THREE.CylinderGeometry(0.08, 1.32, beamLen, 14, 1, true);
+    const beamLen = 13.5;
+    const beamGeo = new THREE.CylinderGeometry(0.11, 1.65, beamLen, 16, 1, true);
     beamGeo.translate(0, -beamLen * 0.5, 0);
     beamGeo.rotateZ(Math.PI / 2); // local -Y -> +X
-    beamGeo.rotateZ(-0.052); // hug asphalt smoothly
+    beamGeo.rotateZ(-0.048); // hug asphalt smoothly
     tagShared(beamGeo);
     this.headlightBeamGeo = beamGeo;
     this.sharedGeos.push(beamGeo);
@@ -1928,8 +1971,8 @@ export class VehicleAssetLibrary3D {
     this.headlightBeamMat = this.trackMat(
       new THREE.ShaderMaterial({
         uniforms: {
-          uColor: { value: new THREE.Color(0xfff0c8) },
-          uIntensity: { value: 0.24 },
+          uColor: { value: new THREE.Color(0xffecc0) },
+          uIntensity: { value: 0.32 },
         },
         vertexShader: /* glsl */ `
           varying vec2 vUv;
@@ -1954,8 +1997,9 @@ export class VehicleAssetLibrary3D {
           varying float vDistCam;
           void main() {
             float along = 1.0 - vUv.y;
-            float longFade = pow(max(1.0 - along, 0.0), 1.85) * smoothstep(0.0, 0.08, along);
-            float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.2);
+            float longFade = pow(max(1.0 - along, 0.0), 1.45) * smoothstep(0.0, 0.06, along);
+            // Lower Fresnel power so cones remain legible from rear chase & isometric angles
+            float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.35);
             float camFade = smoothstep(0.6, 2.2, vDistCam);
             float a = longFade * fresnel * camFade * uIntensity;
             if (a < 0.004) discard;
@@ -1969,10 +2013,10 @@ export class VehicleAssetLibrary3D {
       }),
     );
 
-    // Shared ground light-pool ellipse projected ahead of vehicles with headlights on
-    const poolGeo = new THREE.PlaneGeometry(11.0, 4.8);
+    // Shared twin-lobe ground light-pool projected ahead of vehicles with headlights on
+    const poolGeo = new THREE.PlaneGeometry(14.0, 5.8);
     poolGeo.rotateX(-Math.PI / 2);
-    poolGeo.translate(6.2, 0.045, 0);
+    poolGeo.translate(7.6, 0.045, 0);
     tagShared(poolGeo);
     this.headlightPoolGeo = poolGeo;
     this.sharedGeos.push(poolGeo);
@@ -1980,8 +2024,8 @@ export class VehicleAssetLibrary3D {
     this.headlightPoolMat = this.trackMat(
       new THREE.ShaderMaterial({
         uniforms: {
-          uColor: { value: new THREE.Color(0xffeeb8) },
-          uIntensity: { value: 0.34 },
+          uColor: { value: new THREE.Color(0xffeab2) },
+          uIntensity: { value: 0.44 },
         },
         vertexShader: /* glsl */ `
           varying vec2 vUv;
@@ -1996,9 +2040,13 @@ export class VehicleAssetLibrary3D {
           varying vec2 vUv;
           void main() {
             vec2 p = vec2(vUv.x, (vUv.y - 0.5) * 2.0);
-            float sideFade = smoothstep(1.0, 0.15, abs(p.y));
-            float fwdFade = smoothstep(0.0, 0.14, p.x) * pow(max(1.0 - p.x, 0.0), 1.6);
-            float a = sideFade * sideFade * fwdFade * uIntensity;
+            float spread = 0.20 + p.x * 0.28;
+            float lobeL = exp(-pow((p.y + spread) / (0.34 + p.x * 0.16), 2.0));
+            float lobeR = exp(-pow((p.y - spread) / (0.34 + p.x * 0.16), 2.0));
+            float beamProfile = max(lobeL, lobeR) * 0.85 + (lobeL + lobeR) * 0.22;
+            float edgeClamp = smoothstep(1.0, 0.62, abs(p.y));
+            float fwdFade = smoothstep(0.0, 0.10, p.x) * pow(max(1.0 - p.x, 0.0), 1.38);
+            float a = clamp(beamProfile * edgeClamp * fwdFade * uIntensity, 0.0, 0.62);
             if (a < 0.004) discard;
             gl_FragColor = vec4(uColor * a, a);
           }
