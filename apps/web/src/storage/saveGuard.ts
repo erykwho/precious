@@ -23,3 +23,36 @@ export function decidePersistAction(input: PersistDecisionInput): PersistDecisio
   }
   return 'save';
 }
+
+/**
+ * Serialized monotonic write queue preventing older async saves from overwriting
+ * newer life generations or resurrecting a cleared save after permadeath.
+ */
+export class MonotonicSaveQueue {
+  private generation = 0;
+  private chain: Promise<void> = Promise.resolve();
+
+  public getGeneration(): number {
+    return this.generation;
+  }
+
+  public advanceGeneration(): number {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  public enqueue(gen: number, op: () => Promise<void>): Promise<void> {
+    if (gen < this.generation) {
+      return this.chain;
+    }
+    this.chain = this.chain
+      .catch(() => undefined)
+      .then(async () => {
+        if (gen < this.generation) {
+          return;
+        }
+        await op();
+      });
+    return this.chain;
+  }
+}

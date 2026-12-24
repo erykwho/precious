@@ -944,7 +944,12 @@ export class ThreeWorldRenderer {
     }
     this.lastSnapshot = snapshot;
     const isShowcase = this.menuShowcaseMode;
-    const paused = !isShowcase && (snapshot.speed === 0 || snapshot.status === 'dead');
+    const paused =
+      !isShowcase &&
+      (snapshot.speed === 0 ||
+        snapshot.status === 'dead' ||
+        snapshot.activeEvent !== null ||
+        snapshot.activeDialogue !== null);
     const dt = this.cameraController.consumeHitStop(
       Math.min(0.1, Math.max(0.001, rawDt)),
       paused,

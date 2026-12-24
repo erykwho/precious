@@ -174,6 +174,19 @@ export type EverydayEventId =
   | 'highway_breakdown'
   | 'neighbor_emergency';
 
+export const ON_FOOT_EVENT_IDS: ReadonlyArray<EverydayEventId> = [
+  'lost_wallet',
+  'street_musician',
+  'neighbor_favor',
+  'power_outage',
+  'neighbor_emergency',
+];
+
+export const DRIVING_EVENT_IDS: ReadonlyArray<EverydayEventId> = [
+  'highway_breakdown',
+  'urgent_delivery_offer',
+];
+
 export const EVERYDAY_EVENT_IDS: ReadonlyArray<EverydayEventId> = [
   'lost_wallet',
   'street_musician',
@@ -188,6 +201,66 @@ export function pickEverydayEventId(seed: string, rollCounter: number): Everyday
   const r = deterministicEventRoll(seed, rollCounter, 773);
   const idx = Math.floor(r * EVERYDAY_EVENT_IDS.length) % EVERYDAY_EVENT_IDS.length;
   return EVERYDAY_EVENT_IDS[idx]!;
+}
+
+export function pickOnFootEventId(seed: string, rollCounter: number): EverydayEventId {
+  const r = deterministicEventRoll(seed, rollCounter, 773);
+  const idx = Math.floor(r * ON_FOOT_EVENT_IDS.length) % ON_FOOT_EVENT_IDS.length;
+  return ON_FOOT_EVENT_IDS[idx]!;
+}
+
+export function pickDrivingEventId(
+  seed: string,
+  rollCounter: number,
+  preferBreakdown = false,
+): EverydayEventId {
+  const r = deterministicEventRoll(seed, rollCounter, 787);
+  if (preferBreakdown && r < 0.72) {
+    return 'highway_breakdown';
+  }
+  const idx = Math.floor(r * DRIVING_EVENT_IDS.length) % DRIVING_EVENT_IDS.length;
+  return DRIVING_EVENT_IDS[idx]!;
+}
+
+export const FINE_ENFORCEMENT_THRESHOLD = 150;
+export const FINE_CREDIT_BLOCK_THRESHOLD = 250;
+
+export function createFineEnforcementEvent(
+  unpaidFines: number,
+  money: number,
+  socialLevel = 1,
+): ActiveRandomEvent {
+  const fineAmt = Math.max(0, Math.round(unpaidFines));
+  const payable = Math.min(fineAmt, Math.max(0, Math.round(money)));
+  const negotiateChancePct = Math.min(85, 35 + Math.max(0, socialLevel - 1) * 4);
+  return {
+    id: 'fine_enforcement',
+    title: 'Blitz de Trânsito',
+    description: `Um agente de trânsito identifica $${fineAmt} em multas pendentes no seu registro e pede regularização imediata.`,
+    npc: null,
+    choices: [
+      {
+        id: 'pay_fines',
+        label: payable > 0 ? `Pagar agora ($${payable})` : 'Sem saldo para pagar agora',
+        description:
+          payable >= fineAmt
+            ? 'Quita 100% das multas e libera seu registro'
+            : payable > 0
+              ? `Abate $${payable} do saldo devedor`
+              : 'Mantém pendência com advertência formal',
+      },
+      {
+        id: 'negotiate_fines',
+        label: 'Negociar parcelamento / desconto',
+        description: `${negotiateChancePct}% de reduzir 25% do valor (Comunicação Nv.${Math.max(1, Math.trunc(socialLevel))})`,
+      },
+      {
+        id: 'take_warning',
+        label: 'Receber advertência e seguir',
+        description: 'Zero custo imediato, mas juros e bloqueio continuam correndo',
+      },
+    ],
+  };
 }
 
 export function createEverydayEvent(id: EverydayEventId, needs: Readonly<Needs>): ActiveRandomEvent {

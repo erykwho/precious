@@ -32,6 +32,8 @@ export interface DeliveryContract {
   fromName: string;
   fromCityId: CityId;
   fromCityName: string;
+  fromDoorTx?: number;
+  fromDoorTy?: number;
   toBuildingId: string;
   toName: string;
   toCityId: CityId;
@@ -47,6 +49,53 @@ export interface DeliveryContract {
 export interface ActiveDelivery extends DeliveryContract {
   acceptedAtCarHealth: number;
   damagedDuringTrip: boolean;
+  pickedUp?: boolean;
+  deadlineMinute?: number;
+  cargoIntegrity?: number;
+}
+
+export const WEATHER_HAZARD_DELIVERY_BONUS = 12;
+export const LATE_DELIVERY_PAYOUT_FACTOR = 0.7;
+
+export function computeDeliveryDeadlineMinute(acceptedAtMinute: number, distanceTiles: number): number {
+  const safeStart = Number.isFinite(acceptedAtMinute) ? Math.max(0, acceptedAtMinute) : 0;
+  const safeDist = Number.isFinite(distanceTiles) ? Math.max(0, distanceTiles) : 0;
+  return Math.round(safeStart + 180 + safeDist * 2.5);
+}
+
+export function computeDeliveryIntegrityFactor(cargoIntegrity: number): number {
+  const pct = Math.max(0, Math.min(100, Number.isFinite(cargoIntegrity) ? cargoIntegrity : 100));
+  return Math.round((0.75 + (pct / 100) * 0.25) * 100) / 100;
+}
+
+export function computeDeliveryFragileBonus(
+  fragile: boolean,
+  fragileBonus: number,
+  cargoIntegrity: number,
+  damagedDuringTrip: boolean,
+): number {
+  if (!fragile) return 0;
+  const pct = Math.max(0, Math.min(100, Number.isFinite(cargoIntegrity) ? cargoIntegrity : damagedDuringTrip ? 60 : 100));
+  if (pct >= 85) return fragileBonus;
+  if (pct >= 50) return Math.round(fragileBonus * 0.5);
+  return 0;
+}
+
+export function sanitizeCompletedDeliveryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 128) break;
+  }
+  return out;
 }
 
 const CITY_LABELS: Record<CityId, string> = {
@@ -243,6 +292,8 @@ export function generateDeliveryContracts(seed: string, day: number): DeliveryCo
       fromName: from.name,
       fromCityId,
       fromCityName: CITY_LABELS[fromCityId],
+      fromDoorTx: from.doorTile.tx,
+      fromDoorTy: from.doorTile.ty,
       toBuildingId: to.id,
       toName: to.name,
       toCityId,
@@ -289,6 +340,10 @@ export function sanitizeActiveDelivery(raw: unknown): ActiveDelivery | null {
     fromName: typeof d.fromName === 'string' ? d.fromName : CITY_LABELS[fromCityId],
     fromCityId,
     fromCityName: CITY_LABELS[fromCityId],
+    fromDoorTx:
+      typeof d.fromDoorTx === 'number' && Number.isFinite(d.fromDoorTx) ? d.fromDoorTx : undefined,
+    fromDoorTy:
+      typeof d.fromDoorTy === 'number' && Number.isFinite(d.fromDoorTy) ? d.fromDoorTy : undefined,
     toBuildingId: d.toBuildingId,
     toName: typeof d.toName === 'string' ? d.toName : CITY_LABELS[toCityId],
     toCityId,
@@ -307,5 +362,16 @@ export function sanitizeActiveDelivery(raw: unknown): ActiveDelivery | null {
         ? Math.max(0, Math.min(100, d.acceptedAtCarHealth))
         : 100,
     damagedDuringTrip: Boolean(d.damagedDuringTrip),
+    pickedUp: Boolean(d.pickedUp),
+    deadlineMinute:
+      typeof d.deadlineMinute === 'number' && Number.isFinite(d.deadlineMinute) && d.deadlineMinute >= 0
+        ? Math.round(d.deadlineMinute)
+        : undefined,
+    cargoIntegrity:
+      typeof d.cargoIntegrity === 'number' && Number.isFinite(d.cargoIntegrity)
+        ? Math.max(0, Math.min(100, Math.round(d.cargoIntegrity * 10) / 10))
+        : d.damagedDuringTrip
+          ? 60
+          : 100,
   };
 }

@@ -516,13 +516,17 @@ export class VehicleAudioSynth {
       car.brakeLightsOn && absSpeed > 2.8 ? 0.55 : 0,
       clampUnit((Math.abs(car.lateralVelocity) - (isRaining ? 1.1 : 1.7)) / 2.2),
     );
-    const maxSkid = car.inCar ? clampUnit(car.skidIntensity ?? wheelSkidMax ?? fallbackSkid) : 0;
+    const isMovingForSkid = absSpeed > 0.25;
+    const maxSkid =
+      car.inCar && isMovingForSkid
+        ? clampUnit(car.skidIntensity ?? wheelSkidMax ?? fallbackSkid)
+        : 0;
 
     const onOffroad =
       car.surface === 'grass' || car.surface === 'park' || surfaceCtx.isHighwayShoulder;
 
     const dryGainTarget =
-      car.inCar && !onOffroad
+      car.inCar && isMovingForSkid && !onOffroad
         ? clampUnit((maxSkid - 0.14) / 0.86) * (1 - roadWetness * 0.72) * 0.22
         : 0;
     const wetGainTarget =

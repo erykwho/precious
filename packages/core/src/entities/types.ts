@@ -9,7 +9,7 @@ import { NpcRelationshipMemory } from '../npcs/relationships.js';
 import { CarDamageZone, CarDamageZones } from '../physics/carCondition.js';
 import { ObstacleMaterial } from '../physics/colliders.js';
 import { LifeMilestoneState } from '../progression/milestones.js';
-import { CareerRankDef, PlayerSkills } from '../progression/skills.js';
+import { CareerRankDef, CareerTrackId, PlayerSkills } from '../progression/skills.js';
 import { ActiveDelivery, DailyObjective, DeliveryContract } from '../progression/contracts.js';
 import { HomeUpgradeId, VehicleTierId } from '../progression/upgrades.js';
 import { FacingDirection } from '../vision/visibility.js';
@@ -457,15 +457,23 @@ export interface GameSnapshot {
   crashDazeTimer: number;
   /** Pillar 2: Accumulated unpaid traffic fines */
   unpaidFines: number;
+  /** Epoch 8: Days fines have been overdue and derived enforcement status tier */
+  fineOverdueDays: number;
+  fineStatusTier: FineStatusTier;
   /** Pillar 4: Organic skills, career progression, daily objectives, deliveries & upgrades (INV-BIZ-20) */
   skills: PlayerSkills;
+  careerTrack: CareerTrackId;
   careerRank: CareerRankDef;
   careerSalary: number;
   dailyObjectives: DailyObjective[];
   availableDeliveries: DeliveryContract[];
   activeDelivery: ActiveDelivery | null;
+  completedDeliveryIds: string[];
+  lastReadBookDay: Partial<Record<FoodItemId, number>>;
   vehicleTierId: VehicleTierId;
   ownedVehicleTiers: VehicleTierId[];
   homeUpgrades: HomeUpgradeId[];
   hasCarInsurance: boolean;
 }
+
+export type FineStatusTier = 'regular' | 'pendente' | 'atrasada' | 'bloqueio';

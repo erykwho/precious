@@ -691,6 +691,7 @@ export class ImpactAndFoleySynth {
 
   public playUiOpen(): void {
     if (this.ctx.state !== 'running') return;
+    this.counters.uiOpens += 1;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -708,6 +709,7 @@ export class ImpactAndFoleySynth {
 
   public playUiClose(): void {
     if (this.ctx.state !== 'running') return;
+    this.counters.uiCloses += 1;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -725,6 +727,7 @@ export class ImpactAndFoleySynth {
 
   public playPageTurn(): void {
     if (this.ctx.state !== 'running') return;
+    this.counters.pageTurns += 1;
     this.playNoiseBurst(this.uiBus, this.noises.pink, 0.11, 'bandpass', 1650, 1.3, 0.06);
   }
 

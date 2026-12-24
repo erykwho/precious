@@ -1,4 +1,7 @@
 import {
+  CAREER_TRACKS,
+  CareerTrackId,
+  FineStatusTier,
   GameSnapshot,
   HOME_UPGRADES,
   HomeUpgradeId,
@@ -29,6 +32,7 @@ export interface CareerHubModalProps {
   snapshot: GameSnapshot;
   initialTab?: CareerHubTab;
   onClose: () => void;
+  onSelectCareerTrack?: (trackId: CareerTrackId) => void;
   onAcceptDelivery: (contractId: string) => void;
   onCancelDelivery: () => void;
   onBuyVehicleTier: (tierId: VehicleTierId) => void;
@@ -37,10 +41,18 @@ export interface CareerHubModalProps {
   onPayFines: () => void;
 }
 
+const FINE_TIER_LABELS: Record<FineStatusTier, string> = {
+  regular: 'Regular',
+  pendente: 'Pendente',
+  atrasada: 'Atrasada',
+  bloqueio: 'Bloqueio de Crédito',
+};
+
 export function CareerHubModal({
   snapshot,
   initialTab = 'career',
   onClose,
+  onSelectCareerTrack,
   onAcceptDelivery,
   onCancelDelivery,
   onBuyVehicleTier,
@@ -51,6 +63,8 @@ export function CareerHubModal({
   const [tab, setTab] = useState<CareerHubTab>(initialTab);
   const money = Math.round(snapshot.player.needs.money);
   const nextRank = getNextCareerRank(snapshot.skills.work.level);
+  const fineTier = snapshot.fineStatusTier;
+  const creditBlocked = fineTier === 'bloqueio';
 
   return (
     <div
@@ -133,6 +147,28 @@ export function CareerHubModal({
                 </div>
               </section>
 
+              {onSelectCareerTrack && (
+                <section className="career-section">
+                  <h3>Trilha de Carreira</h3>
+                  <div className="career-track-grid">
+                    {CAREER_TRACKS.map((track) => {
+                      const active = snapshot.careerTrack === track.id;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          className={`career-track-btn ${active ? 'active' : ''}`}
+                          onClick={() => onSelectCareerTrack(track.id)}
+                        >
+                          <strong>{track.label}</strong>
+                          <span className="muted-sm">{track.description}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               <section className="career-section">
                 <h3>Metas Diárias (Dia {snapshot.clock.day})</h3>
                 <div className="career-list">
@@ -202,16 +238,39 @@ export function CareerHubModal({
                   <div className="career-item-head">
                     <strong className="ui-inline-row">
                       <IconPackage size={15} />
-                      <span>Entrega Ativa: {snapshot.activeDelivery.toName}</span>
+                      <span>
+                        {snapshot.activeDelivery.pickedUp
+                          ? `Em trânsito: ${snapshot.activeDelivery.toName}`
+                          : `Coletar em: ${snapshot.activeDelivery.fromName}`}
+                      </span>
                     </strong>
                     <span className="career-reward">+${snapshot.activeDelivery.payout}</span>
                   </div>
                   <p className="muted-sm">
-                    {snapshot.activeDelivery.cargoLabel} · Destino: {snapshot.activeDelivery.toCityName}
+                    {snapshot.activeDelivery.pickedUp
+                      ? `Etapa 2/2 · Entregar em ${snapshot.activeDelivery.toName} (${snapshot.activeDelivery.toCityName})`
+                      : `Etapa 1/2 · Retirar carga em ${snapshot.activeDelivery.fromName} (${snapshot.activeDelivery.fromCityName})`}
+                    {' · '}
+                    {snapshot.activeDelivery.cargoLabel}
+                  </p>
+                  <p className="muted-sm">
+                    Integridade: {Math.round(snapshot.activeDelivery.cargoIntegrity ?? 100)}%
+                    {snapshot.activeDelivery.deadlineMinute !== undefined
+                      ? (() => {
+                          const remMin = Math.round(
+                            snapshot.activeDelivery.deadlineMinute - snapshot.clock.elapsedMinutes,
+                          );
+                          return remMin >= 0
+                            ? ` · Prazo: ${Math.floor(remMin / 60)}h${String(remMin % 60).padStart(2, '0')}m`
+                            : ' · Atrasada (pagamento 70%)';
+                        })()
+                      : ''}
                     {snapshot.activeDelivery.fragile
-                      ? snapshot.activeDelivery.damagedDuringTrip
+                      ? (snapshot.activeDelivery.cargoIntegrity ?? 100) < 50
                         ? ' · Carga frágil (bônus perdido)'
-                        : ` · Frágil (+$${snapshot.activeDelivery.fragileBonus} se intacto)`
+                        : (snapshot.activeDelivery.cargoIntegrity ?? 100) < 85
+                          ? ` · Frágil (metade do bônus: +$${Math.round(snapshot.activeDelivery.fragileBonus * 0.5)})`
+                          : ` · Frágil (+$${snapshot.activeDelivery.fragileBonus} se intacto)`
                       : ''}
                   </p>
                   <button
@@ -224,7 +283,7 @@ export function CareerHubModal({
                 </div>
               ) : (
                 <p className="muted-sm">
-                  Aceite um contrato e dirija até a porta do destino (chegada automática em até 4,5 tiles).
+                  Aceite um contrato, retire a carga na origem e entregue no destino (bônus extra em chuva/tempestade).
                 </p>
               )}
 
@@ -263,27 +322,44 @@ export function CareerHubModal({
 
           {tab === 'upgrades' && (
             <>
-              {snapshot.unpaidFines > 0 && (
-                <section className="career-section">
-                  <div className="career-item fine-alert-card">
-                    <div className="career-item-head">
-                      <strong className="ui-inline-row">
-                        <IconSiren size={15} />
-                        <span>Multas Pendentes</span>
-                      </strong>
-                      <span className="career-fine-amt">${snapshot.unpaidFines}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="primary-btn career-action-btn"
-                      disabled={money <= 0}
-                      onClick={onPayFines}
-                    >
-                      Quitar Multas (${Math.min(money, snapshot.unpaidFines)})
-                    </button>
+              <section className="career-section">
+                <div className={`career-item ${snapshot.unpaidFines > 0 ? 'fine-alert-card' : ''}`}>
+                  <div className="career-item-head">
+                    <strong className="ui-inline-row">
+                      <IconSiren size={15} />
+                      <span>Situação de Multas</span>
+                    </strong>
+                    <span className={`fine-status-badge ${fineTier}`}>
+                      {FINE_TIER_LABELS[fineTier]}
+                    </span>
                   </div>
-                </section>
-              )}
+                  {snapshot.unpaidFines > 0 ? (
+                    <>
+                      <div className="muted-sm">
+                        Total devido: <strong className="career-fine-amt">${snapshot.unpaidFines}</strong>
+                        {snapshot.fineOverdueDays > 0
+                          ? ` · ${snapshot.fineOverdueDays} dia(s) em atraso`
+                          : ''}
+                        {creditBlocked
+                          ? ' · Compras bloqueadas e 20% do turno retido até quitar.'
+                          : fineTier === 'atrasada'
+                            ? ' · Sujeito a juros semanais (+10%) e blitz.'
+                            : ''}
+                      </div>
+                      <button
+                        type="button"
+                        className="primary-btn career-action-btn"
+                        disabled={money <= 0}
+                        onClick={onPayFines}
+                      >
+                        Quitar Multas (${Math.min(money, snapshot.unpaidFines)})
+                      </button>
+                    </>
+                  ) : (
+                    <div className="muted-sm">Nenhuma pendência no seu registro.</div>
+                  )}
+                </div>
+              </section>
 
               <section className="career-section">
                 <h3>Seguro Automotivo</h3>
@@ -327,10 +403,14 @@ export function CareerHubModal({
                           <button
                             type="button"
                             className="primary-btn career-action-btn"
-                            disabled={!owned && money < tier.price}
+                            disabled={!owned && (money < tier.price || creditBlocked)}
                             onClick={() => onBuyVehicleTier(tier.id)}
                           >
-                            {owned ? 'Usar Veículo' : `Comprar ($${tier.price})`}
+                            {owned
+                              ? 'Usar Veículo'
+                              : creditBlocked
+                                ? 'Bloqueado (Multas)'
+                                : `Comprar ($${tier.price})`}
                           </button>
                         )}
                       </div>
@@ -358,10 +438,10 @@ export function CareerHubModal({
                           <button
                             type="button"
                             className="primary-btn career-action-btn"
-                            disabled={money < up.price}
+                            disabled={money < up.price || creditBlocked}
                             onClick={() => onBuyHomeUpgrade(up.id)}
                           >
-                            Instalar (${up.price})
+                            {creditBlocked ? 'Bloqueado (Multas)' : `Instalar ($${up.price})`}
                           </button>
                         )}
                       </div>

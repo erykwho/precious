@@ -84,6 +84,9 @@ export interface AudioDebugCounters {
   passingTraffic: number;
   doorEvents: number;
   uiClicks: number;
+  uiOpens: number;
+  uiCloses: number;
+  pageTurns: number;
   purchases: number;
   heartbeats: number;
 }
@@ -171,6 +174,9 @@ export function createEmptyAudioCounters(): AudioDebugCounters {
     passingTraffic: 0,
     doorEvents: 0,
     uiClicks: 0,
+    uiOpens: 0,
+    uiCloses: 0,
+    pageTurns: 0,
     purchases: 0,
     heartbeats: 0,
   };

@@ -83,12 +83,34 @@ describe('INV-BIZ-20: Skills, Careers, Daily Objectives, Deliveries, Upgrades & 
     expect(engine.cancelDeliveryContract()).toBe(true);
     expect(engine.getSnapshot().activeDelivery).toBeNull();
 
-    // Re-accept and teleport near dropoff to verify automatic arrival payout
+    // Re-accept and verify dropoff BEFORE pickup does not complete
     expect(engine.acceptDeliveryContract(contract.id)).toBe(true);
     const startMoney = engine.getSnapshot().player.needs.money;
     const saved = engine.serialize();
-    const arrived = GameEngine.deserialize({
+    const atDestTooEarly = GameEngine.deserialize({
       ...saved,
+      tileX: contract.toDoorTx,
+      tileY: contract.toDoorTy,
+      playerX: contract.toDoorTx + 0.5,
+      playerY: contract.toDoorTy + 0.5,
+    });
+    atDestTooEarly.step(0.1);
+    expect(atDestTooEarly.getSnapshot().activeDelivery?.id).toBe(contract.id);
+    expect(atDestTooEarly.getSnapshot().activeDelivery?.pickedUp).toBe(false);
+
+    // Pick up at origin, then deliver at destination
+    const atOrigin = GameEngine.deserialize({
+      ...atDestTooEarly.serialize(),
+      tileX: contract.fromDoorTx ?? 6,
+      tileY: contract.fromDoorTy ?? 9,
+      playerX: (contract.fromDoorTx ?? 6) + 0.5,
+      playerY: (contract.fromDoorTy ?? 9) + 0.5,
+    });
+    atOrigin.step(0.1);
+    expect(atOrigin.getSnapshot().activeDelivery?.pickedUp).toBe(true);
+
+    const arrived = GameEngine.deserialize({
+      ...atOrigin.serialize(),
       tileX: contract.toDoorTx,
       tileY: contract.toDoorTy,
       playerX: contract.toDoorTx + 0.5,
@@ -97,8 +119,15 @@ describe('INV-BIZ-20: Skills, Careers, Daily Objectives, Deliveries, Upgrades & 
     arrived.step(0.1);
     const snapAfter = arrived.getSnapshot();
     expect(snapAfter.activeDelivery).toBeNull();
+    expect(snapAfter.completedDeliveryIds).toContain(contract.id);
+    expect(snapAfter.availableDeliveries.some((c) => c.id === contract.id)).toBe(false);
+    expect(arrived.acceptDeliveryContract(contract.id)).toBe(false);
     const expectedBonus = contract.fragile ? contract.fragileBonus : 0;
-    expect(snapAfter.player.needs.money).toBeGreaterThanOrEqual(startMoney + contract.payout + expectedBonus);
+    const weatherBonus =
+      snapAfter.weather.kind === 'rain' || snapAfter.weather.kind === 'storm' ? 12 : 0;
+    expect(snapAfter.player.needs.money).toBeGreaterThanOrEqual(
+      startMoney + contract.payout + expectedBonus + weatherBonus,
+    );
     expect(snapAfter.skills.driving.xp).toBeGreaterThan(0);
   });
 
