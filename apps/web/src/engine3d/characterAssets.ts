@@ -236,7 +236,7 @@ export class CharacterAssetLibrary3D {
     const shadowParams: THREE.MeshBasicMaterialParameters = {
       color: this.textures.contactShadowTex ? 0xffffff : 0x0b101b,
       transparent: true,
-      opacity: this.textures.contactShadowTex ? 0.65 : 0.28,
+      opacity: this.textures.contactShadowTex ? 0.72 : 0.34,
       depthWrite: false,
     };
     if (this.textures.contactShadowTex) {

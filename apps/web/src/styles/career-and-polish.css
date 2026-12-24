@@ -102,17 +102,22 @@
 
 .virtual-joystick {
   position: fixed;
-  left: calc(env(safe-area-inset-left, 0px) + 18px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 224px);
-  width: 98px;
-  height: 98px;
+  left: calc(env(safe-area-inset-left, 0px) + 14px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 278px);
+  width: 88px;
+  height: 88px;
   z-index: 30;
+  opacity: 0.78;
   display: flex;
   align-items: center;
   justify-content: center;
   touch-action: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.virtual-joystick.active {
+  opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) {

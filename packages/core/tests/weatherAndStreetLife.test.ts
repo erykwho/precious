@@ -240,11 +240,12 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     const transitionSave: SavedLifeState = {
       ...base.serialize(),
       elapsedMinutes: 120,
-      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 130 },
+      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 160 },
     };
     const transEngine = GameEngine.deserialize(transitionSave, { enableRandomEvents: false });
     transEngine.setSpeed(2);
-    for (let i = 0; i < 40; i += 1) {
+    // Allow sidewalk + zebra-crosswalk detour (PR 11A prevents jaywalking straight across Avenida Aurora; finishes by tick 95)
+    for (let i = 0; i < 120; i += 1) {
       transEngine.step(0.25);
     }
     expect(transEngine.getSnapshot().npcs.length).toBe(0);

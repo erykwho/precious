@@ -367,9 +367,64 @@ export function buildEyeballGeometry(lod: CharacterLod): THREE.BufferGeometry {
 }
 
 export function buildEyelidGeometry(): THREE.BufferGeometry {
-  // Upper hemisphere lid oriented over +X front of eyeball; rotating z downward closes eye.
-  const g = new THREE.SphereGeometry(0.0169, 7, 4, Math.PI * 0.55, Math.PI * 0.9, 0, Math.PI * 0.5);
-  return g;
+  // Upper hemisphere lid oriented over +X front of eyeball with a subtle sculpted upper lash-line ridge.
+  const lid = new THREE.SphereGeometry(0.0169, 7, 4, Math.PI * 0.55, Math.PI * 0.9, 0, Math.PI * 0.5);
+  const lashRidge = new THREE.TorusGeometry(0.0172, 0.0014, 4, 8, Math.PI * 0.62);
+  lashRidge.rotateX(Math.PI / 2);
+  lashRidge.rotateY(Math.PI * 0.31);
+  lashRidge.translate(0, 0.001, 0);
+  return mergeNormalizedGeometries([lid, lashRidge]);
+}
+
+function buildTaperedCurveTube(
+  curve: THREE.CatmullRomCurve3,
+  segments: number,
+  radialSegments: number,
+  radiusAt: (t: number) => number,
+): THREE.BufferGeometry {
+  const frames = curve.computeFrenetFrames(segments, false);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const pt = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const b = new THREE.Vector3();
+
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    curve.getPointAt(t, pt);
+    n.copy(frames.normals[i]!);
+    b.copy(frames.binormals[i]!);
+    const r = radiusAt(t);
+    for (let j = 0; j <= radialSegments; j += 1) {
+      const v = j / radialSegments;
+      const ang = v * Math.PI * 2;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      positions.push(
+        pt.x + r * (cos * n.x + sin * b.x),
+        pt.y + r * (cos * n.y + sin * b.y),
+        pt.z + r * (cos * n.z + sin * b.z),
+      );
+      uvs.push(t, v);
+    }
+  }
+
+  const stride = radialSegments + 1;
+  for (let i = 0; i < segments; i += 1) {
+    for (let j = 0; j < radialSegments; j += 1) {
+      const a = i * stride + j;
+      const c = a + stride;
+      indices.push(a, c, a + 1, c, c + 1, a + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function buildEyebrowsGeometry(build: BodyBuild): THREE.BufferGeometry {
@@ -384,7 +439,8 @@ export function buildEyebrowsGeometry(build: BodyBuild): THREE.BufferGeometry {
       pts.push(skullSurfacePoint(phi, theta, 0.0045, build));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    parts.push(new THREE.TubeGeometry(curve, 5, 0.0046, 4, false));
+    // Thicker medial head tapering gracefully toward temple tail
+    parts.push(buildTaperedCurveTube(curve, 6, 4, (t) => 0.0056 - t * 0.0028));
   }
   return mergeNormalizedGeometries(parts);
 }
@@ -480,16 +536,17 @@ export function buildHairGeometry(
         build,
         offsetFn: (phi, theta) => {
           const frontLift = smoothstep(0.95, 0.0, Math.abs(theta)) * smoothstep(Math.PI * 0.4, 0.15, phi);
-          return 0.011 + frontLift * 0.011;
+          const strandRidge = Math.sin(theta * 22) * 0.0022 * smoothstep(0.06, 0.24, phi);
+          return 0.010 + frontLift * 0.009 + strandRidge;
         },
         maskFn: (phi, theta) => isInsideHairline(phi, theta, Math.PI * 0.27, Math.PI * 0.69, 0.16),
       }),
     );
-    // Textured front fringe tuft
-    const tuft = new THREE.SphereGeometry(0.056, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
-    tuft.scale(0.95 * sx, 0.42 * sy, 1.32 * sz);
-    tuft.rotateZ(-0.24);
-    tuft.translate(0.052 * sx, 0.098 * sy, 0.008 * sz);
+    // Flatter sculpted brow-swept fringe tuft seated flush above brow
+    const tuft = new THREE.SphereGeometry(0.054, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
+    tuft.scale(0.92 * sx, 0.30 * sy, 1.38 * sz);
+    tuft.rotateZ(-0.28);
+    tuft.translate(0.056 * sx, 0.091 * sy, 0.006 * sz);
     parts.push(tuft);
     // Tapered sideburns
     for (const side of [-1, 1]) {
@@ -515,24 +572,26 @@ export function buildHairGeometry(
           const partDist = Math.abs(theta + 0.34);
           const partGroove =
             smoothstep(0.0, 0.18, partDist) * 1.0 + (1 - smoothstep(0.0, 0.18, partDist)) * 0.32;
-          const sweepVolume = theta > -0.34 && theta < 1.15 ? 0.014 : 0.008;
-          return 0.009 + sweepVolume * partGroove * (1 - smoothstep(0.55, 0.8, phi / Math.PI));
+          const sweepVolume = theta > -0.34 && theta < 1.15 ? 0.012 : 0.007;
+          const strandRidge = Math.sin((theta + 0.34) * 20) * 0.0022 * partGroove * smoothstep(0.06, 0.24, phi);
+          return 0.0085 + sweepVolume * partGroove * (1 - smoothstep(0.55, 0.8, phi / Math.PI)) + strandRidge;
         },
         maskFn: (phi, theta) => isInsideHairline(phi, theta, Math.PI * 0.28, Math.PI * 0.7, 0.15),
       }),
     );
-    // Swept right wave crest over forehead
-    const wave = new THREE.SphereGeometry(0.062, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
-    wave.scale(0.9 * sx, 0.45 * sy, 1.1 * sz);
+    // Sculpted brow-swept right wave crest seated flush with hairline
+    const wave = new THREE.SphereGeometry(0.06, lod === 1 ? 10 : 7, lod === 1 ? 8 : 6);
+    wave.scale(0.88 * sx, 0.32 * sy, 1.16 * sz);
     wave.rotateX(0.18);
-    wave.rotateZ(-0.22);
-    wave.translate(0.056 * sx, 0.095 * sy, 0.028 * sz);
+    wave.rotateZ(-0.27);
+    wave.translate(0.058 * sx, 0.089 * sy, 0.026 * sz);
     parts.push(wave);
-    // Neater left side sweep
-    const leftWave = new THREE.SphereGeometry(0.044, 8, 6);
-    leftWave.scale(0.92 * sx, 0.36 * sy, 0.72 * sz);
+    // Tapered left side sweep
+    const leftWave = new THREE.SphereGeometry(0.043, 8, 6);
+    leftWave.scale(0.9 * sx, 0.26 * sy, 0.78 * sz);
     leftWave.rotateX(-0.14);
-    leftWave.translate(0.036 * sx, 0.088 * sy, -0.045 * sz);
+    leftWave.rotateZ(-0.18);
+    leftWave.translate(0.042 * sx, 0.084 * sy, -0.044 * sz);
     parts.push(leftWave);
     return mergeNormalizedGeometries(parts);
   }
@@ -597,14 +656,29 @@ export function buildHairGeometry(
         maskFn: (phi, theta) => isInsideHairline(phi, theta, Math.PI * 0.26, Math.PI * 0.72, 0.08),
       }),
     );
+    // Thin hair-tie band torus anchoring bun cleanly to crown
+    const hairTie = new THREE.TorusGeometry(0.031, 0.0068, 5, 10);
+    hairTie.rotateY(Math.PI / 2);
+    hairTie.translate(-0.093 * sx, 0.044 * sy, 0);
+    parts.push(hairTie);
     // Twisted sculpted chignon bun at occiput
     const bunCore = new THREE.SphereGeometry(0.052, lod === 1 ? 8 : 6, lod === 1 ? 6 : 5);
     bunCore.scale(0.95, 0.92, 1.02);
     bunCore.translate(-0.118 * sx, 0.044 * sy, 0);
     parts.push(bunCore);
-    const bunTwist = new THREE.TorusGeometry(0.036, 0.014, 5, 8);
+    const bunTwist = new THREE.TorusGeometry(0.036, 0.0135, 5, 10);
+    const twistPos = bunTwist.getAttribute('position');
+    for (let i = 0; i < twistPos.count; i += 1) {
+      const tx = twistPos.getX(i);
+      const ty = twistPos.getY(i);
+      const tz = twistPos.getZ(i);
+      const ang = Math.atan2(ty, tx);
+      const wave = 1 + Math.sin(ang * 3) * 0.08;
+      twistPos.setXYZ(i, tx * wave, ty * wave, tz + Math.cos(ang * 3) * 0.003);
+    }
+    bunTwist.computeVertexNormals();
     bunTwist.rotateY(Math.PI / 2);
-    bunTwist.translate(-0.104 * sx, 0.044 * sy, 0);
+    bunTwist.translate(-0.105 * sx, 0.044 * sy, 0);
     parts.push(bunTwist);
     return mergeNormalizedGeometries(parts);
   }
@@ -626,17 +700,18 @@ export function buildHairGeometry(
       }),
     );
     const rng = seededRand(13379);
-    const curlCount = lod === 1 ? 8 : 6;
+    const curlCount = lod === 1 ? 10 : 7;
     const p = new THREE.Vector3();
     for (let i = 0; i < curlCount; i += 1) {
       const frac = (i + 0.5) / curlCount;
       const phi = Math.acos(1 - frac * 1.44);
       const theta = ((i * 2.3999632 + rng() * 0.28) % (Math.PI * 2)) - Math.PI;
       if (!isInsideHairline(phi, theta, Math.PI * 0.31, Math.PI * 0.68, 0.18)) continue;
-      skullSurfacePoint(phi, theta, 0.010 + rng() * 0.004, build, p);
-      const r = 0.026 + rng() * 0.009;
-      const curl = new THREE.SphereGeometry(r, lod === 1 ? 5 : 4, lod === 1 ? 4 : 3);
-      curl.scale(0.95 + rng() * 0.18, 0.62, 0.95 + rng() * 0.18);
+      // Seated 0.004m deeper with larger overlapping flattened clusters so curls blend cohesively
+      skullSurfacePoint(phi, theta, 0.006 + rng() * 0.003, build, p);
+      const r = 0.032 + rng() * 0.011;
+      const curl = new THREE.SphereGeometry(r, lod === 1 ? 6 : 4, lod === 1 ? 4 : 3);
+      curl.scale(1.06 + rng() * 0.18, 0.48, 1.06 + rng() * 0.18);
       curl.translate(p.x, p.y, p.z);
       parts.push(curl);
     }
@@ -1276,10 +1351,10 @@ export function buildHandGeometry(side: -1 | 1, lod: CharacterLod): THREE.Buffer
       parts.push(fg);
     }
   } else {
-    const mitten = new THREE.CapsuleGeometry(0.02, 0.032, 2, 5);
-    mitten.scale(1.18, 1.0, 0.56);
-    mitten.rotateX(side * -0.22);
-    mitten.translate(0.002, -0.084, side * -0.004);
+    const mitten = new THREE.SphereGeometry(0.029, 7, 5);
+    mitten.scale(0.92, 1.24, 0.56);
+    mitten.rotateX(side * -0.2);
+    mitten.translate(0.002, -0.078, side * -0.004);
     parts.push(mitten);
   }
   return mergeNormalizedGeometries(parts);

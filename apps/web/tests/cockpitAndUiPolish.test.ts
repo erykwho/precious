@@ -254,8 +254,8 @@ describe('Epoch 8 PR 8D — Cockpit 3D, 3P Driver Sightline, Mobile Framing & UI
     expect(primaryMatches.length).toBe(1);
     // Driving toast sits clear above 62px telemetry bar (bottom 14px + 62px = 76px)
     expect(stylesCss).toMatch(/\.hud-bottom-center\.desktop-driving\s*\{[\s\S]*?bottom:\s*max\(92px/);
-    // VirtualJoystick sits clear above 2-row wrapped mobile context action bar (~206px)
-    expect(stylesCss).toMatch(/\.virtual-joystick\s*\{[\s\S]*?bottom:\s*calc\(env\(safe-area-inset-bottom,\s*0px\)\s*\+\s*224px\)/);
+    // VirtualJoystick sits clear above MiniMap (14..91px), mobile context action pills (108..204px), watch (201..226px), and 1P fingers (213..268px)
+    expect(stylesCss).toMatch(/\.virtual-joystick\s*\{[\s\S]*?bottom:\s*calc\(env\(safe-area-inset-bottom,\s*0px\)\s*\+\s*278px\)/);
     // ChangelogModal title group has explicit flex gap
     expect(stylesCss).toMatch(/\.changelog-title-group\s*\{[\s\S]*?gap:\s*6px\s+10px/);
     // Main menu footer & version button have dark high-contrast surfaces without backdrop-filter blur

@@ -4,7 +4,7 @@ export interface VirtualJoystickProps {
   onMove: (sx: number, sy: number, sprint: boolean) => void;
 }
 
-const PAD_RADIUS = 46;
+const PAD_RADIUS = 42;
 const DEADZONE = 0.14;
 
 /**

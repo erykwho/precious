@@ -165,10 +165,24 @@ export function createCharacterTextures(): CharacterTextures {
         const isHem = y >= 118;
         const isHemRib = isHem && ((x >> 1) & 1) === 0;
         const isYoke = y >= 24 && y <= 26;
-        const seamDarken = (isSeam ? 18 : 0) + (isYoke ? 16 : 0) + (isHem ? (isHemRib ? 22 : 10) : 0);
-        const seamBump = (isSeam ? -48 : 0) + (isYoke ? -42 : 0) + (isHemRib ? 36 : isHem ? -18 : 0);
+        // Subtle waist/elbow/knee crease fold waves baked into shared fabric maps (zero extra shaders)
+        const creaseWave = Math.sin((y / 128) * Math.PI * 6 + Math.sin((x / 128) * Math.PI * 2) * 0.6);
+        const creaseMask =
+          Math.exp(-((y - 54) ** 2) / 90) * 0.7 +
+          Math.exp(-((y - 88) ** 2) / 110) * 0.55;
+        const foldDelta = creaseWave * creaseMask;
+        const seamDarken =
+          (isSeam ? 18 : 0) +
+          (isYoke ? 16 : 0) +
+          (isHem ? (isHemRib ? 22 : 10) : 0) +
+          Math.round(Math.max(0, -foldDelta) * 14);
+        const seamBump =
+          (isSeam ? -48 : 0) +
+          (isYoke ? -42 : 0) +
+          (isHemRib ? 36 : isHem ? -18 : 0) +
+          Math.round(foldDelta * 26);
 
-        const cFinal = Math.max(176, Math.min(255, cVal - seamDarken));
+        const cFinal = Math.max(172, Math.min(255, cVal - seamDarken));
         imgC.data[idx] = cFinal;
         imgC.data[idx + 1] = cFinal;
         imgC.data[idx + 2] = cFinal;
@@ -284,18 +298,44 @@ export function createCharacterTextures(): CharacterTextures {
   const hB = createCanvas(128, 128);
   if (hC && hB) {
     const rng = makeRng(6067);
-    hC.ctx.fillStyle = '#dcdcdc';
-    hC.ctx.fillRect(0, 0, 128, 128);
-    hB.ctx.fillStyle = '#808080';
-    hB.ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 240; i += 1) {
+    // Soft anisotropic strand streaks + subtle sinusoidal lock modulation (seamless X/Y)
+    const imgHC = hC.ctx.createImageData(128, 128);
+    const imgHB = hB.ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y += 1) {
+      const yNorm = y / 128;
+      // Gentle crown-to-tip sheen band (subtle anisotropic highlight)
+      const sheenBand = Math.exp(-((yNorm - 0.34) ** 2) / 0.032) * 18;
+      const rootAO = Math.min(1, yNorm * 4.5) * 0.14 + 0.86;
+      for (let x = 0; x < 128; x += 1) {
+        const wave = Math.sin(yNorm * Math.PI * 2 + x * 0.09817477) * 1.1;
+        const s1 = Math.sin((x + wave) * 0.49087385);
+        const s2 = Math.sin((x + wave * 0.7) * 1.47262155 + 1.1);
+        const s3 = Math.sin((x - wave * 0.4) * 2.94524311 + 2.3);
+        const strand = s1 * 0.42 + s2 * 0.38 + s3 * 0.2;
+        const idx = (y * 128 + x) * 4;
+        const cVal = Math.max(148, Math.min(255, Math.round((206 + strand * 30 + sheenBand) * rootAO)));
+        imgHC.data[idx] = cVal;
+        imgHC.data[idx + 1] = cVal;
+        imgHC.data[idx + 2] = cVal;
+        imgHC.data[idx + 3] = 255;
+        const bVal = Math.max(40, Math.min(240, Math.round(128 + strand * 68)));
+        imgHB.data[idx] = bVal;
+        imgHB.data[idx + 1] = bVal;
+        imgHB.data[idx + 2] = bVal;
+        imgHB.data[idx + 3] = 255;
+      }
+    }
+    hC.ctx.putImageData(imgHC, 0, 0);
+    hB.ctx.putImageData(imgHB, 0, 0);
+    // Fine deterministic accent highlights layered atop waves
+    for (let i = 0; i < 120; i += 1) {
       const sx = rng() * 128;
-      const w = 0.8 + rng() * 2.2;
-      const light = Math.round(170 + rng() * 82);
-      hC.ctx.fillStyle = `rgb(${light},${light},${light})`;
+      const w = 0.6 + rng() * 1.4;
+      const light = Math.round(188 + rng() * 62);
+      hC.ctx.fillStyle = `rgba(${light},${light},${light},0.28)`;
       hC.ctx.fillRect(sx, 0, w, 128);
-      const bVal = Math.round(70 + rng() * 150);
-      hB.ctx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      const bVal = Math.round(80 + rng() * 135);
+      hB.ctx.fillStyle = `rgba(${bVal},${bVal},${bVal},0.24)`;
       hB.ctx.fillRect(sx, 0, w, 128);
     }
     hairColorMul = track(finalizeTexture(hC.canvas, true, 2, 1));
@@ -344,20 +384,20 @@ export function createCharacterTextures(): CharacterTextures {
     ctx.fillStyle = '#f5f2ed';
     ctx.fillRect(0, 0, 128, 128);
 
-    // Subtle sclera corner warmth & upper lid shadow
-    const scleraGrad = ctx.createRadialGradient(64, 64, 22, 64, 64, 66);
+    // Subtle sclera corner warmth & recessed upper-lid socket shadow (zero vertexColors fork)
+    const scleraGrad = ctx.createRadialGradient(64, 64, 20, 64, 64, 66);
     scleraGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    scleraGrad.addColorStop(0.76, 'rgba(218,195,188,0.22)');
-    scleraGrad.addColorStop(1, 'rgba(130,96,90,0.48)');
+    scleraGrad.addColorStop(0.72, 'rgba(210,184,176,0.28)');
+    scleraGrad.addColorStop(1, 'rgba(104,74,68,0.58)');
     ctx.fillStyle = scleraGrad;
     ctx.fillRect(0, 0, 128, 128);
 
-    const lidGrad = ctx.createLinearGradient(0, 0, 0, 68);
-    lidGrad.addColorStop(0, 'rgba(36,24,20,0.50)');
-    lidGrad.addColorStop(0.55, 'rgba(36,24,20,0.22)');
+    const lidGrad = ctx.createLinearGradient(0, 0, 0, 74);
+    lidGrad.addColorStop(0, 'rgba(28,18,14,0.62)');
+    lidGrad.addColorStop(0.5, 'rgba(32,20,16,0.28)');
     lidGrad.addColorStop(1, 'rgba(36,24,20,0)');
     ctx.fillStyle = lidGrad;
-    ctx.fillRect(0, 0, 128, 68);
+    ctx.fillRect(0, 0, 128, 74);
 
     // Iris dark limbal ring
     const irisR = 36;
@@ -458,10 +498,10 @@ export function createCharacterTextures(): CharacterTextures {
   if (shC) {
     const ctx = shC.ctx;
     ctx.clearRect(0, 0, 128, 128);
-    const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
-    g.addColorStop(0, 'rgba(10,14,24,0.62)');
-    g.addColorStop(0.45, 'rgba(12,18,30,0.36)');
-    g.addColorStop(0.75, 'rgba(12,18,30,0.12)');
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g.addColorStop(0, 'rgba(8,12,22,0.74)');
+    g.addColorStop(0.42, 'rgba(10,16,28,0.44)');
+    g.addColorStop(0.72, 'rgba(12,18,30,0.16)');
     g.addColorStop(1, 'rgba(12,18,30,0.0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);

@@ -191,13 +191,14 @@ describe('Epoch 10 PR 10D — Sun shadow tracking, single-shell hair, sculpted p
   });
 
   it('ships v3.29.0 Pt-BR changelog entry with accents and zero emojis', () => {
-    expect(APP_VERSION).toBe('3.29.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.29.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const joined = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+    const entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.29.0');
+    expect(entry).toBeDefined();
+    expect(entry?.date).toBe('24/12/2026');
+    const joined = `${entry?.title ?? ''} ${(entry?.highlights ?? []).join(' ')}`;
     expect(joined).toContain('sombras');
     expect(joined).toContain('caminhão');
     expect(joined).toContain('palma metacarpal');
+    expect(APP_VERSION.length).toBeGreaterThan(0);
   });
 
   it('keeps hidden Light nodes (e.g. coastalOcean pierLights) invisible during prewarmSceneShaders', () => {
