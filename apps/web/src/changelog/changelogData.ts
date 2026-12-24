@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.19.0';
+export const APP_VERSION = '3.20.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.20.0',
+    date: '24/12/2026',
+    title: 'Câmera 3P Segura, Portas Internas Alinhadas, Rodovia Oeste Livre, Junção Limpa e Modularização',
+    highlights: [
+      'Câmera de perseguição em 3ª pessoa e vans corrigidas: em colisões próximas a paredes ou veículos altos, a câmera agora mantém folga mínima fora da cabine do jogador e se eleva suavemente sobre o teto em vez de atravessar o motorista; furgões receberam divisória interna opaca atrás dos bancos dianteiros e material DoubleSide interno.',
+      'Correção global das portas internas em todas as 124 edificações: o pivô das portas orientadas a oeste foi realinhado ao batente correto, eliminando folhas e maçanetas atravessando paredes externas e janelas adjacentes (como nas casas vizinhas de Vila Aurora).',
+      'Cenário urbano e rodoviário limpo: filtro de corredor da rodovia oeste remove pinheiros da pista e do acostamento; a ilha estreita de calçada presa no entroncamento de Vila Aurora (47..54, 28..29) virou asfalto contínuo, junções cercadas de asfalto não exibem mais cunha verde, faixas de pedestres sobrepostas em cruzamentos agudos foram deduplicadas e linhas de parada ficam recuadas atrás das zebras.',
+      'Higiene editorial, persistência e arquitetura modular: removido o emoji bruto dos registros de Marco de vida, desserialização agora redefine postura driving residual para standing fora do carro, e grandes módulos (ThreeWorldRenderer, buildingBuilder e App) foram divididos em arquivos coesos com nova suíte de testes unitários de utilitários do núcleo.',
+    ],
+  },
   {
     version: '3.19.0',
     date: '24/12/2026',

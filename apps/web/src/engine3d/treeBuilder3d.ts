@@ -494,13 +494,17 @@ export interface FoothillTreePlacement {
 export function buildFoothillTreeClusters3D(
   lib: WorldMaterialLibrary3D,
   placements: ReadonlyArray<FoothillTreePlacement>,
+  shouldSkipPoint?: (worldX: number, worldZ: number) => boolean,
 ): THREE.Group {
   const group = new THREE.Group();
-  if (placements.length === 0) return group;
+  const filtered = shouldSkipPoint
+    ? placements.filter((p) => !shouldSkipPoint(p.x, p.z))
+    : placements;
+  if (filtered.length === 0) return group;
 
   const pines: FoothillTreePlacement[] = [];
   const oaks: FoothillTreePlacement[] = [];
-  for (const p of placements) {
+  for (const p of filtered) {
     if (p.isPine) pines.push(p);
     else oaks.push(p);
   }
@@ -516,11 +520,11 @@ export function buildFoothillTreeClusters3D(
   ]);
   const fastTrunk = mergeGeos([makeLimb(0.18, 0.3, 2.1, 0, 0, 0, 0, 0)]);
 
-  const tInst = new THREE.InstancedMesh(fastTrunk, lib.barkOak, placements.length);
+  const tInst = new THREE.InstancedMesh(fastTrunk, lib.barkOak, filtered.length);
   tInst.castShadow = false;
   tInst.receiveShadow = false;
-  for (let i = 0; i < placements.length; i += 1) {
-    const t = placements[i]!;
+  for (let i = 0; i < filtered.length; i += 1) {
+    const t = filtered[i]!;
     dummy.position.set(t.x, t.y - 0.6, t.z);
     dummy.rotation.set(0, t.yaw, 0);
     dummy.scale.set(t.scale, t.scale, t.scale);

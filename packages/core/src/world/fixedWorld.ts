@@ -863,8 +863,29 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
-  // 4b. Pure deterministic cleanup: iteratively remove lone sidewalk islands/peninsulas inside intersections
-  // (e.g. (56,29) -> (55,29)) and fill inward 1-tile notches so diagonal sidewalks flow cleanly.
+  // 4b. Pure deterministic cleanup: first remove the pinched Vila Aurora Y-junction median strip
+  // (47..54, 28..29) strictly sandwiched N/S between converging roads, then iteratively remove any
+  // lone sidewalk islands/peninsulas (roadN >= 3) so diagonal sidewalks flow cleanly.
+  const medianToRoad: number[] = [];
+  for (let ty = 2; ty < WORLD_SIZE_TILES - 2; ty += 1) {
+    const row = ty * WORLD_SIZE_TILES;
+    for (let tx = 2; tx < WORLD_SIZE_TILES - 2; tx += 1) {
+      if (tx >= 4 && tx <= 8 && ty >= 4 && ty <= 10) continue; // protect player_home & porch apron
+      const idx = row + tx;
+      if (tiles[idx] !== 'sidewalk') continue;
+      if (tx < 46 || tx > 56 || ty < 27 || ty > 30) continue;
+      const roadNorth =
+        tiles[(ty - 1) * WORLD_SIZE_TILES + tx] === 'road' ||
+        tiles[(ty - 2) * WORLD_SIZE_TILES + tx] === 'road';
+      const roadSouth =
+        tiles[(ty + 1) * WORLD_SIZE_TILES + tx] === 'road' ||
+        tiles[(ty + 2) * WORLD_SIZE_TILES + tx] === 'road';
+      if (roadNorth && roadSouth) {
+        medianToRoad.push(idx);
+      }
+    }
+  }
+  for (const idx of medianToRoad) tiles[idx] = 'road';
   for (let pass = 0; pass < 6; pass += 1) {
     const toRoad: number[] = [];
     for (let ty = 1; ty < WORLD_SIZE_TILES - 1; ty += 1) {

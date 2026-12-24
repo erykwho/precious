@@ -3,8 +3,6 @@ import {
   CHUNK_SIZE,
   CareerTrackId,
   Chunk,
-  DevNeedKey,
-  DevTeleportTarget,
   FoodItemId,
   GameEngine,
   GameSnapshot,
@@ -15,7 +13,6 @@ import {
   TileKind,
   VehicleControlInput,
   VehicleTierId,
-  WeatherKind,
   deriveCarGearLabel,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
@@ -31,7 +28,9 @@ import {
   ISO_DEFAULT_YAW,
   screenVectorToTileDirection,
 } from './engine3d/worldCoords';
+import { useDevQaHandlers } from './hooks/useDevQaHandlers';
 import { useKeyboardControls } from './hooks/useKeyboardControls';
+import { useSaveLifecycle } from './hooks/useSaveLifecycle';
 import { forceAppUpdate } from './pwa/forceUpdate';
 import { usePwaInstall } from './pwa/usePwaInstall';
 import { LocalStorageAdapter } from './storage/localStorageAdapter';
@@ -74,7 +73,6 @@ import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEng
 import {
   AUTOSAVE_INTERVAL_SEC,
   MonotonicSaveQueue,
-  decidePersistAction,
   scheduleIdleTask,
   shouldApplyInitResult,
 } from './storage/saveGuard';
@@ -403,212 +401,41 @@ export function App() {
     });
   }, []);
 
-  const handleToggleDevMode = useCallback(() => {
-    soundEngineRef.current?.playUiClick();
-    setDevMode((prev) => {
-      const next = !prev;
-      saveUiPref('devMode', next);
-      return next;
-    });
-  }, []);
+  const { enqueueSave, enqueueClear, cancelPendingIdleAutosave, persistEngine } = useSaveLifecycle({
+    engineRef,
+    menuOpenRef,
+    hasPersistedSaveRef,
+    saveQueueRef,
+    cancelIdleAutosaveRef,
+    storage,
+    setHasPersistedSave,
+  });
 
-  const enqueueSave = useCallback(
-    (engine: GameEngine, gen = saveQueueRef.current.getGeneration()) => {
-      const serialized = engine.serialize();
-      void saveQueueRef.current.enqueue(gen, () => storage.saveCurrentLife(serialized));
-    },
-    [storage],
-  );
-
-  const enqueueClear = useCallback(() => {
-    const gen = saveQueueRef.current.advanceGeneration();
-    void saveQueueRef.current.enqueue(gen, () => storage.clearCurrentLife());
-  }, [storage]);
-
-  const cancelPendingIdleAutosave = useCallback(() => {
-    if (cancelIdleAutosaveRef.current) {
-      cancelIdleAutosaveRef.current();
-      cancelIdleAutosaveRef.current = null;
-    }
-  }, []);
-
-  const persistEngine = useCallback(() => {
-    cancelPendingIdleAutosave();
-    const engine = engineRef.current;
-    const decision = decidePersistAction({
-      hasEngine: Boolean(engine),
-      isAlive: engine?.isAlive() ?? false,
-      menuOpen: menuOpenRef.current,
-      hasPersistedSave: hasPersistedSaveRef.current,
-    });
-    if (decision === 'skip' || !engine) {
-      return;
-    }
-    if (decision === 'clear') {
-      hasPersistedSaveRef.current = false;
-      setHasPersistedSave(false);
-      enqueueClear();
-      return;
-    }
-    enqueueSave(engine);
-  }, [cancelPendingIdleAutosave, enqueueClear, enqueueSave]);
-
-  const handleDevAddMoney = useCallback(
-    (amount: number) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devAddMoney(amount)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevSetInfiniteFuel = useCallback(
-    (enabled: boolean) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetInfiniteFuel(enabled)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevSetCarHealth = useCallback(
-    (value: number) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetCarHealth(value)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevSetVehicleTier = useCallback(
-    (tierId: VehicleTierId) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetVehicleTier(tierId)) {
-        soundEngineRef.current?.playUiClick();
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevSetTimeOfDay = useCallback(
-    (hour: number, minute = 0) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetTimeOfDay(hour, minute)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevAdvanceHour = useCallback(
-    (hours = 1) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devAdvanceHour(hours)) {
-        const updated = engine.getSnapshot();
-        publishSnapshot(updated);
-        persistEngine();
-        if (
-          updated.status === 'dead' &&
-          updated.summary &&
-          recordedDeathSeedRef.current !== updated.seed
-        ) {
-          recordedDeathSeedRef.current = updated.seed;
-          hasPersistedSaveRef.current = false;
-          setHasPersistedSave(false);
-          setSettingsOpen(false);
-          void storage.appendMemorial(updated.summary).then(async () => {
-            const list = await storage.loadMemorial();
-            setMemorial(list);
-          });
-        }
-      }
-    },
-    [persistEngine, publishSnapshot, storage],
-  );
-
-  const handleDevSetWeather = useCallback(
-    (kind: WeatherKind, intensity?: number) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetWeather(kind, intensity)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevTeleport = useCallback(
-    (target: DevTeleportTarget) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devTeleport(target)) {
-        publishSnapshot(engine.getSnapshot());
-        persistEngine();
-      }
-    },
-    [persistEngine, publishSnapshot],
-  );
-
-  const handleDevSetNeed = useCallback(
-    (need: DevNeedKey, value: number) => {
-      const engine = engineRef.current;
-      if (!engine || activeEventRef.current) {
-        return;
-      }
-      if (engine.devSetNeed(need, value)) {
-        const updated = engine.getSnapshot();
-        publishSnapshot(updated);
-        persistEngine();
-        if (
-          updated.status === 'dead' &&
-          updated.summary &&
-          recordedDeathSeedRef.current !== updated.seed
-        ) {
-          recordedDeathSeedRef.current = updated.seed;
-          hasPersistedSaveRef.current = false;
-          setHasPersistedSave(false);
-          setSettingsOpen(false);
-          void storage.appendMemorial(updated.summary).then(async () => {
-            const list = await storage.loadMemorial();
-            setMemorial(list);
-          });
-        }
-      }
-    },
-    [persistEngine, publishSnapshot, storage],
-  );
+  const {
+    handleToggleDevMode,
+    handleDevAddMoney,
+    handleDevSetInfiniteFuel,
+    handleDevSetCarHealth,
+    handleDevSetVehicleTier,
+    handleDevSetTimeOfDay,
+    handleDevAdvanceHour,
+    handleDevSetWeather,
+    handleDevTeleport,
+    handleDevSetNeed,
+  } = useDevQaHandlers({
+    engineRef,
+    activeEventRef,
+    recordedDeathSeedRef,
+    hasPersistedSaveRef,
+    soundEngineRef,
+    storage,
+    setDevMode,
+    setHasPersistedSave,
+    setSettingsOpen,
+    setMemorial,
+    publishSnapshot,
+    persistEngine,
+  });
 
   const startNewLife = useCallback(
     (customSeed?: string) => {

@@ -1544,6 +1544,15 @@ function buildInteriorGeometry(spec: VehicleSpec): THREE.BufferGeometry {
   sw.translate(wheelX, wheelY, -seatZ);
   parts.push(sw);
 
+  // Solid opaque cargo bulkhead / rear cab partition on vans so open cab side windows
+  // never look straight through an empty hollow back-face-culled cargo shell.
+  if (spec.bodyStyle === 'van') {
+    const bulkH = Math.max(0.85, spec.roofY - floorY - 0.08);
+    const bulk = new THREE.BoxGeometry(0.10, bulkH, halfW * 2 + 0.04);
+    bulk.translate(0.06, floorY + bulkH * 0.5, 0);
+    parts.push(bulk);
+  }
+
   // 2 sculpted front bucket seats + angled backrests + slimmed headrests (clear 3P driver sightline)
   for (const side of [-1, 1]) {
     const cz = side * seatZ;
@@ -2051,6 +2060,7 @@ export class VehicleAssetLibrary3D {
         color: 0x262b33,
         roughness: 0.86,
         metalness: 0.06,
+        side: THREE.DoubleSide,
       }),
     );
 

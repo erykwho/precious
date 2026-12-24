@@ -14,6 +14,7 @@ import {
   buildValleyEastSkirtBounds,
   coastLineX,
   coastalBayMask,
+  isInsideWestHighwayCorridor,
   shouldSkipBayTree,
 } from './coastalOcean3d';
 import type { MaterialLibrary3D } from './proceduralTextures';
@@ -312,7 +313,13 @@ export function buildChunkTerrain3D(
             }
           }
         }
-        if (nearSidewalk) {
+        const enclosedJunctionRoad =
+          raw === 'road' &&
+          sampleRawWorld(tx, ty - 1) === 'road' &&
+          sampleRawWorld(tx, ty + 1) === 'road' &&
+          sampleRawWorld(tx - 1, ty) === 'road' &&
+          sampleRawWorld(tx + 1, ty) === 'road';
+        if (nearSidewalk || enclosedJunctionRoad) {
           tileKinds[idx] = 'road';
           tileYs[idx] = 0.008;
         } else {
@@ -662,7 +669,11 @@ function buildMountainRidgeRing(params: {
         if ((r === 1 && hash < 78) || (r === 2 && hash < 62)) {
           const fx = px + (hash - 50) * 0.09;
           const fz = pz + ((hash * 7) % 100 - 50) * 0.09;
-          if (!shouldSkipBayTree(fx, fz) && (!bayMask || bayMask(fx, fz) > 0.85)) {
+          if (
+            !shouldSkipBayTree(fx, fz) &&
+            !isInsideWestHighwayCorridor(fx, fz) &&
+            (!bayMask || bayMask(fx, fz) > 0.85)
+          ) {
             treeCandidates.push({
               i,
               r,
@@ -932,10 +943,19 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
   group.userData.foothillTrees = foothillTrees;
   group.userData.innerRidgeMesh = innerRidge;
 
-  // Dense organic tree-line skirt bridging playable world edge to foothills + pine/oak hillside clusters (skipping ocean bay!)
+  const shouldSkipPerimeterTree = (wx: number, wz: number): boolean =>
+    shouldSkipBayTree(wx, wz) || isInsideWestHighwayCorridor(wx, wz);
+
+  // Dense organic tree-line skirt bridging playable world edge to foothills + pine/oak hillside clusters (skipping ocean bay & west highway!)
   if (wLib.foliageOpaque && wLib.barkOak) {
-    group.add(buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D, shouldSkipBayTree));
-    group.add(buildFoothillTreeClusters3D(wLib as WorldMaterialLibrary3D, foothillTrees));
+    group.add(buildDistantTreeLine3D(wLib as WorldMaterialLibrary3D, shouldSkipPerimeterTree));
+    group.add(
+      buildFoothillTreeClusters3D(
+        wLib as WorldMaterialLibrary3D,
+        foothillTrees,
+        shouldSkipPerimeterTree,
+      ),
+    );
   }
 
   return group;

@@ -841,13 +841,13 @@ export class GameEngine {
 
     const restoredConsciousness: 'awake' | 'hospital_recovery' =
       saved.consciousness === 'hospital_recovery' && !inCar ? 'hospital_recovery' : 'awake';
-    const restoredPosture: PlayerPosture =
-      saved.posture === 'lying' || saved.posture === 'seated' || saved.posture === 'standing'
-        ? inCar
-          ? 'seated'
-          : saved.posture
-        : inCar
-          ? 'seated'
+    const rawPosture = saved.posture as string | undefined;
+    const restoredPosture: PlayerPosture = inCar
+      ? 'seated'
+      : rawPosture === 'driving'
+        ? 'standing'
+        : rawPosture === 'lying' || rawPosture === 'seated' || rawPosture === 'standing'
+          ? rawPosture
           : restoredConsciousness === 'hospital_recovery'
             ? 'lying'
             : 'standing';
@@ -1226,7 +1226,7 @@ export class GameEngine {
     if (recordNew && res.newlyUnlocked.length > 0 && this.status === 'alive') {
       for (const m of res.newlyUnlocked) {
         this.unlockedMilestoneDays[m.id] = m.unlockedDay ?? this.clock.day;
-        this.pushLog(`🏆 Marco de vida alcançado: ${m.title} — ${m.description}`);
+        this.pushLog(`Marco de vida alcançado: ${m.title} — ${m.description}`);
         this.emitWorldFeedback('info', m.icon, m.title);
       }
       this.cachedMilestonesKey = '';

@@ -602,6 +602,16 @@ export interface CameraObstacleVehicle {
 export const CHASE_CAM_WALL_MARGIN_M = 0.52;
 export const CHASE_CAM_PROBE_RADIUS_M = 0.40;
 export const CHASE_CAM_MIN_DIST_M = 2.15;
+export const CHASE_CAM_MIN_CABIN_CLEARANCE_M = 3.25;
+
+/**
+ * Returns the minimum safe radial chase-camera distance that stays strictly
+ * outside the player vehicle's own cabin mesh.
+ */
+export function resolveChaseCamMinCabinDist(vehicleTierId?: VehicleTierId): number {
+  const spec = VEHICLE_SPECS[vehicleTierId ?? 'compact_sedan'] ?? VEHICLE_SPECS.compact_sedan;
+  return Math.max(CHASE_CAM_MIN_CABIN_CLEARANCE_M, spec.len * 0.5 + 1.05);
+}
 
 function intersectSegmentWithVehicleObb2D(
   origin: Vec3,
@@ -673,6 +683,7 @@ export function clampVehicleChaseCameraAgainstObstacles(
     trafficVehicles?: ReadonlyArray<CameraObstacleVehicle>;
     isBlocked?: CameraWallCheckFn;
     opts?: CameraWallQueryOptions;
+    playerVehicleTierId?: VehicleTierId;
   } = {},
 ): Vec3 {
   const dx = desired.x - carOrigin.x;
@@ -680,6 +691,11 @@ export function clampVehicleChaseCameraAgainstObstacles(
   const dz = desired.z - carOrigin.z;
   const totalDist = Math.hypot(dx, dy, dz);
   if (totalDist < 0.08) return { ...desired };
+
+  const playerSpec =
+    VEHICLE_SPECS[obstacles.playerVehicleTierId ?? 'compact_sedan'] ?? VEHICLE_SPECS.compact_sedan;
+  const minCabinDist = resolveChaseCamMinCabinDist(obstacles.playerVehicleTierId);
+  const carRoofLiftY = Math.max(3.85, playerSpec.roofY + 1.85);
 
   // 1. 7-ray DDA against solid walls/building tiles
   const xzLen = Math.hypot(dx, dz);
@@ -706,15 +722,34 @@ export function clampVehicleChaseCameraAgainstObstacles(
   }
 
   let out: Vec3 = { ...desired };
+  let liftedByObstacle = false;
   if (minWallT !== null) {
     const hitDist = totalDist * minWallT;
-    const safeDist = Math.max(CAMERA_MIN_SAFE_DIST_M, hitDist - CHASE_CAM_WALL_MARGIN_M);
-    const scale = safeDist / totalDist;
-    out = {
-      x: carOrigin.x + dx * scale,
-      y: carOrigin.y + dy * scale,
-      z: carOrigin.z + dz * scale,
-    };
+    const safeDist = hitDist - CHASE_CAM_WALL_MARGIN_M;
+    if (safeDist >= minCabinDist) {
+      const scale = safeDist / totalDist;
+      out = {
+        x: carOrigin.x + dx * scale,
+        y: carOrigin.y + dy * scale,
+        z: carOrigin.z + dz * scale,
+      };
+    } else {
+      // Wall blocks close behind the car: keep XZ strictly in front of the wall and lift Y
+      // along the minCabinDist sphere arc above the car roof (zero wall clip AND zero cabin collapse!).
+      const clampedHoriz = Math.max(0.25, safeDist);
+      const scale = clampedHoriz / totalDist;
+      const liftedX = carOrigin.x + dx * scale;
+      const liftedZ = carOrigin.z + dz * scale;
+      const horizActual = Math.hypot(liftedX - carOrigin.x, liftedZ - carOrigin.z);
+      const sphereLiftY =
+        carOrigin.y + Math.sqrt(Math.max(0, minCabinDist * minCabinDist - horizActual * horizActual));
+      out = {
+        x: liftedX,
+        y: Math.max(desired.y, carRoofLiftY, sphereLiftY),
+        z: liftedZ,
+      };
+      liftedByObstacle = true;
+    }
   }
 
   // 2. Ray-vs-OBB check against nearby parked & live traffic vehicles
@@ -748,7 +783,7 @@ export function clampVehicleChaseCameraAgainstObstacles(
     const curDz = out.z - carOrigin.z;
     const curDist = Math.hypot(curDx, curDy, curDz);
     const pullDist = vehHit.hitT * curDist - 0.38;
-    if (pullDist >= CHASE_CAM_MIN_DIST_M && curDist > 0.1) {
+    if (!liftedByObstacle && pullDist >= minCabinDist && curDist > 0.1) {
       const scale = pullDist / curDist;
       out = {
         x: carOrigin.x + curDx * scale,
@@ -756,13 +791,32 @@ export function clampVehicleChaseCameraAgainstObstacles(
         z: carOrigin.z + curDz * scale,
       };
     } else {
-      // Too close to pull in front of truck/van: lift cleanly above its roof line!
+      // Too close to pull in front of truck/van without entering the player's own cabin:
+      // lift smoothly above BOTH the player car and obstacle roof lines!
+      const liftY = Math.max(out.y, vehHit.roofY + 1.25, carRoofLiftY);
+      const liftScale = curDist > 0.05 ? Math.max(minCabinDist / curDist, 1) : 1;
+      const keepDist = Math.min(totalDist, curDist * Math.min(1, liftScale));
+      const baseScale = curDist > 0.05 ? keepDist / curDist : 1;
       out = {
-        x: out.x,
-        y: Math.max(out.y, vehHit.roofY + 0.85),
-        z: out.z,
+        x: carOrigin.x + curDx * baseScale,
+        y: liftY,
+        z: carOrigin.z + curDz * baseScale,
       };
     }
+  }
+
+  // Final hard radial floor guaranteeing camera stays strictly outside the player car cabin
+  const outDx = out.x - carOrigin.x;
+  const outDy = out.y - carOrigin.y;
+  const outDz = out.z - carOrigin.z;
+  const outDist = Math.hypot(outDx, outDy, outDz);
+  if (outDist < minCabinDist && outDist > 1e-4) {
+    const liftY = Math.max(out.y, carRoofLiftY);
+    return {
+      x: out.x,
+      y: liftY,
+      z: out.z,
+    };
   }
 
   return out;
@@ -1217,13 +1271,15 @@ export class CameraController {
         trafficVehicles: input.trafficVehicles,
         isBlocked: input.isWallBlocked,
         opts: { ...wallOpts, activeBuildingId: null },
+        playerVehicleTierId: input.vehicleTierId,
       });
 
       // Instant collision pull-in / smooth damped pull-out so turning past walls/trucks never clips!
       const cdx = clampedChase.x - carOrigin.x;
       const cdy = clampedChase.y - carOrigin.y;
       const cdz = clampedChase.z - carOrigin.z;
-      const chaseTargetDist = Math.hypot(cdx, cdy, cdz);
+      const minCabinDist = resolveChaseCamMinCabinDist(input.vehicleTierId);
+      const chaseTargetDist = Math.max(minCabinDist, Math.hypot(cdx, cdy, cdz));
       let snappedChasePullIn = false;
       if (this.vehicleChaseNeedsReset || chaseTargetDist < this.vehicleChaseDist) {
         this.vehicleChaseDist = chaseTargetDist;

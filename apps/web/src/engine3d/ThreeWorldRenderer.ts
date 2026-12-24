@@ -18,7 +18,6 @@ import { type AudioSceneContext } from '../audio/types';
 import {
   BuiltBuilding3D,
   InteriorLightAnchor,
-  buildChunkBuildings3D,
   disposeBuildingSharedCaches,
   isUnderExteriorCanopy,
   updateBuildingsState,
@@ -66,26 +65,32 @@ import {
 import { BuiltRoadSystem, buildRoadRibbons3D } from './roadRibbonBuilder3d';
 import {
   BuiltChunkStreetscape,
-  buildChunkStreetscape3D,
   disposeStreetscapeSharedCaches,
   syncBrokenProps3D,
   updateStreetscapeAtmosphere,
 } from './streetscapeBuilder3d';
 import { disposeFurnitureSharedGeos } from './furnitureBuilder3d';
 import {
-  MAX_CACHED_CHUNKS,
+  CachedChunk3D,
+  disposeGroup,
+  getGroundElevationFromChunks,
+  getTileKindAtFromChunks,
+  getVehicleGroundYFromChunks,
+  syncChunkStreamPool,
+} from './chunkStreamPool3d';
+import {
   PARKED_CAR_SHADOW_DIST_SQ,
   PerfDebugInfo,
   PerfRingBuffer,
   RIG_CULL_DIST_SQ,
   RollingRateCounter,
-  selectChunksToBuildThisFrame,
-  selectLruChunksToEvict,
   shouldCullCoastalOcean,
   shouldUpdateShadowMap,
 } from './perfScheduler';
-import { buildChunkTerrain3D, buildHorizonValley3D, getTileTopY } from './terrainBuilder';
+import { buildHorizonValley3D } from './terrainBuilder';
 import { CameraMode, CameraPreferences, ThreeWorldRendererCallbacks } from './types';
+
+export { disposeGroup };
 import {
   SkidMarkRibbonPool,
   getSkidRibbonGroundY,
@@ -116,73 +121,7 @@ const MAX_APPEARANCE_CACHE_SIZE = 256;
 const NPC_LOD1_ENTER_M = 18.0;
 const NPC_LOD2_ENTER_M = 28.0;
 
-const MATERIAL_MAP_KEYS = [
-  'map',
-  'normalMap',
-  'roughnessMap',
-  'aoMap',
-  'metalnessMap',
-  'emissiveMap',
-] as const;
-
-interface CachedChunk3D {
-  key: string;
-  group: THREE.Group;
-  bounds: THREE.Box3;
-  centerX: number;
-  centerZ: number;
-  lastUsedFrame: number;
-  inActiveWindow: boolean;
-  buildings: BuiltBuilding3D[];
-  streetscape: BuiltChunkStreetscape;
-  parkedCars: VehicleRig3D[];
-}
-
-function disposeSingleMaterial(m: THREE.Material): void {
-  if (m.userData?.shared === true) return;
-  const rec = m as unknown as Record<string, unknown>;
-  for (const key of MATERIAL_MAP_KEYS) {
-    const tex = rec[key];
-    if (tex instanceof THREE.Texture && tex.userData?.shared !== true) {
-      tex.dispose();
-    }
-  }
-  m.dispose();
-}
-
-export function disposeGroup(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-      if (obj.geometry && obj.geometry.userData?.shared !== true) {
-        obj.geometry.dispose();
-      }
-      if (Array.isArray(obj.material)) {
-        for (const m of obj.material) {
-          disposeSingleMaterial(m);
-        }
-      } else if (obj.material) {
-        disposeSingleMaterial(obj.material);
-      }
-      if (obj instanceof THREE.InstancedMesh) {
-        obj.dispose();
-      }
-    }
-  });
-}
-
-function cardinalToHeading(facing: 'N' | 'S' | 'E' | 'W'): number {
-  switch (facing) {
-    case 'E':
-      return 0;
-    case 'S':
-      return Math.PI / 2;
-    case 'W':
-      return Math.PI;
-    case 'N':
-    default:
-      return -Math.PI / 2;
-  }
-}
+// CachedChunk3D, disposeSingleMaterial, disposeGroup, and cardinalToHeading live in chunkStreamPool3d.ts.
 
 export class ThreeWorldRenderer {
   private readonly callbacks: ThreeWorldRendererCallbacks;
@@ -1036,24 +975,11 @@ export class ThreeWorldRenderer {
   }
 
   private getTileKindAt(tx: number, ty: number): TileKind | undefined {
-    const itx = Math.floor(tx + 0.5);
-    const ity = Math.floor(ty + 0.5);
-    const cx = Math.floor(itx / CHUNK_SIZE);
-    const cy = Math.floor(ity / CHUNK_SIZE);
-    const chunk = this.loadedChunksByKey.get(chunkKey(cx, cy));
-    if (!chunk) return undefined;
-    const lx = itx - cx * CHUNK_SIZE;
-    const ly = ity - cy * CHUNK_SIZE;
-    return lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
-      ? chunk.tiles[ly * CHUNK_SIZE + lx]
-      : undefined;
+    return getTileKindAtFromChunks(this.loadedChunksByKey, tx, ty);
   }
 
   private getVehicleGroundY(tx: number, ty: number): number {
-    const tileKind = this.getTileKindAt(tx, ty);
-    if (tileKind === undefined || tileKind === 'road') return 0.026;
-    if (tileKind === 'bridge') return 0.10;
-    return getTileTopY(tileKind);
+    return getVehicleGroundYFromChunks(this.loadedChunksByKey, tx, ty);
   }
 
   private getGroundElevation(
@@ -1061,227 +987,34 @@ export class ThreeWorldRenderer {
     ty: number,
     posture: PlayerPosture,
   ): { groundY: number; seatTopY: number; lyingSurfaceY: number } {
-    const itx = Math.floor(tx + 0.5);
-    const ity = Math.floor(ty + 0.5);
-    const cx = Math.floor(itx / CHUNK_SIZE);
-    const cy = Math.floor(ity / CHUNK_SIZE);
-    const chunk = this.loadedChunksByKey.get(chunkKey(cx, cy));
-    if (!chunk) {
-      return { groundY: 0.14, seatTopY: 0.65, lyingSurfaceY: 0.14 };
-    }
-    const lx = itx - cx * CHUNK_SIZE;
-    const ly = ity - cy * CHUNK_SIZE;
-    const tileKind =
-      lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
-        ? chunk.tiles[ly * CHUNK_SIZE + lx]
-        : undefined;
-    let groundY = getTileTopY(tileKind);
-
-    // Check player_home concrete porch top (0.14 + 0.16/2 = 0.22m)
-    for (const b of chunk.buildings) {
-      if (b.kind === 'player_home') {
-        if (
-          Math.abs(tx - b.doorTile.tx) <= 0.55 &&
-          ty >= b.maxTy + 0.48 &&
-          ty <= b.maxTy + 0.96
-        ) {
-          groundY = Math.max(groundY, 0.22);
-        }
-      }
-    }
-
-    let seatTopY = 0.65;
-    let lyingSurfaceY = groundY;
-
-    if (posture === 'lying') {
-      for (const furn of chunk.furniture) {
-        if (
-          (furn.kind === 'bed' || furn.kind === 'medical_bed') &&
-          Math.hypot(furn.tx - tx, furn.ty - ty) < 1.15
-        ) {
-          lyingSurfaceY = 0.73;
-          break;
-        }
-      }
-    } else if (posture === 'seated') {
-      let foundSeat = false;
-      for (const furn of chunk.furniture) {
-        if (
-          (furn.kind === 'sofa' || furn.kind === 'chair') &&
-          Math.hypot(furn.tx - tx, furn.ty - ty) < 1.05
-        ) {
-          seatTopY = furn.kind === 'chair' ? 0.665 : 0.64;
-          foundSeat = true;
-          break;
-        }
-      }
-      if (!foundSeat) {
-        for (const prop of chunk.streetProps) {
-          if (prop.kind === 'bench' && Math.hypot(prop.tx - tx, prop.ty - ty) < 1.1) {
-            seatTopY = 0.65;
-            break;
-          }
-        }
-      }
-    }
-
-    return { groundY, seatTopY, lyingSurfaceY };
+    return getGroundElevationFromChunks(this.loadedChunksByKey, tx, ty, posture);
   }
 
   private syncChunks(chunks: Chunk[], focusTx: number, focusTy: number): void {
     if (!this.chunkGroup || !this.matLib) return;
     this.chunkFrameTick += 1;
-    this.loadedChunksByKey.clear();
-    const needed = this.neededChunkKeysScratch;
-    needed.clear();
-    const cachedKeys = this.cachedChunkKeysScratch;
-    cachedKeys.clear();
-    for (const entry of this.chunkCache.values()) {
-      entry.inActiveWindow = false;
-      cachedKeys.add(entry.key);
-    }
-
-    let activeSig = '';
-    for (let i = 0; i < chunks.length; i += 1) {
-      const chunk = chunks[i]!;
-      const key = chunkKey(chunk.cx, chunk.cy);
-      this.loadedChunksByKey.set(key, chunk);
-      needed.add(key);
-      activeSig += `${key};`;
-      const existing = this.chunkCache.get(key);
-      if (existing) {
-        existing.inActiveWindow = true;
-        existing.lastUsedFrame = this.chunkFrameTick;
-      }
-    }
-
-    // Time-sliced incremental streaming: build AT MOST 1 uncached chunk per frame
-    // (prioritizing the immediate player chunk on spawn/teleport, else nearest-to-camera).
-    const focusCx = Math.floor(focusTx / CHUNK_SIZE);
-    const focusCy = Math.floor(focusTy / CHUNK_SIZE);
-    const immediateKey = chunkKey(focusCx, focusCy);
-    const toBuild = selectChunksToBuildThisFrame(
+    const res = syncChunkStreamPool({
+      chunkGroup: this.chunkGroup,
+      matLib: this.matLib,
+      vehicleAssets: this.vehicleAssets,
+      roadCorridorMask: this.roadSystem?.roadCorridorMask,
       chunks,
-      chunkKey,
-      cachedKeys,
-      focusCx,
-      focusCy,
-      immediateKey,
-      1,
-    );
-
-    let builtCount = 0;
-    for (let bi = 0; bi < toBuild.length; bi += 1) {
-      const chunk = toBuild[bi]!;
-      const key = chunkKey(chunk.cx, chunk.cy);
-      const group = new THREE.Group();
-      const terrain = buildChunkTerrain3D(
-        chunk,
-        this.matLib,
-        this.roadSystem?.roadCorridorMask,
-      );
-      group.add(terrain.group);
-
-      const buildings = buildChunkBuildings3D(chunk, this.matLib);
-      for (const b of buildings) {
-        group.add(b.root);
-      }
-
-      const streetscape = buildChunkStreetscape3D(chunk, this.matLib);
-      group.add(streetscape.group);
-
-      const parkedCars: VehicleRig3D[] = [];
-      for (const pv of chunk.parkedVehicles) {
-        const pvCityPrefix = cityIdToPlatePrefix(getCityAtTile(pv.tx, pv.ty).id);
-        const rig = createVehicleRig3D(
-          pv.kind,
-          pv.color,
-          this.vehicleAssets ?? undefined,
-          { plateKey: `parked:${pv.tx},${pv.ty}`, cityPrefix: pvCityPrefix },
-        );
-        const lx = pv.tx - chunk.cx * CHUNK_SIZE;
-        const ly = pv.ty - chunk.cy * CHUNK_SIZE;
-        const pvTile =
-          lx >= 0 && lx < CHUNK_SIZE && ly >= 0 && ly < CHUNK_SIZE
-            ? chunk.tiles[ly * CHUNK_SIZE + lx]
-            : undefined;
-        const pvGroundY =
-          pvTile === 'road' ? 0.026 : pvTile === 'bridge' ? 0.10 : getTileTopY(pvTile);
-        updateVehicleRig3D(rig, {
-          x: pv.tx,
-          y: pv.ty,
-          groundY: pvGroundY,
-          heading: cardinalToHeading(pv.facing),
-          steeringAngle: 0,
-          wheelSpinPhase: 0,
-          pitch: 0,
-          roll: 0,
-          headlightsOn: false,
-          brakeLightsOn: false,
-          reverseLightsOn: false,
-          hasDriver: false,
-        });
-        group.add(rig.root);
-        parkedCars.push(rig);
-      }
-
-      const minX = chunk.cx * CHUNK_SIZE * TILE_WORLD_SIZE - 4;
-      const maxX = (chunk.cx + 1) * CHUNK_SIZE * TILE_WORLD_SIZE + 4;
-      const minZ = chunk.cy * CHUNK_SIZE * TILE_WORLD_SIZE - 4;
-      const maxZ = (chunk.cy + 1) * CHUNK_SIZE * TILE_WORLD_SIZE + 4;
-      const bounds = new THREE.Box3(
-        new THREE.Vector3(minX, -2, minZ),
-        new THREE.Vector3(maxX, 16, maxZ),
-      );
-
-      this.chunkGroup.add(group);
-      this.chunkCache.set(key, {
-        key,
-        group,
-        bounds,
-        centerX: (minX + maxX) * 0.5,
-        centerZ: (minZ + maxZ) * 0.5,
-        lastUsedFrame: this.chunkFrameTick,
-        inActiveWindow: true,
-        buildings,
-        streetscape,
-        parkedCars,
-      });
+      focusTx,
+      focusTy,
+      chunkFrameTick: this.chunkFrameTick,
+      lastActiveChunkKeysSig: this.lastActiveChunkKeysSig,
+      chunkCache: this.chunkCache,
+      loadedChunksByKey: this.loadedChunksByKey,
+      neededChunkKeysScratch: this.neededChunkKeysScratch,
+      cachedChunkKeysScratch: this.cachedChunkKeysScratch,
+      lruEntriesScratch: this.lruEntriesScratch,
+      onSyncPuddles: (activeChunks) => {
+        this.lighting?.syncChunkPuddles(activeChunks);
+      },
+    });
+    this.lastActiveChunkKeysSig = res.activeSig;
+    if (res.shadowDirty) {
       this.shadowForceDirty = true;
-      builtCount += 1;
-    }
-
-    // LRU cache retention (MAX_CACHED_CHUNKS = 40): hide outside-radius chunks instead of thrash-disposing!
-    const lruEntries = this.lruEntriesScratch;
-    lruEntries.length = 0;
-    for (const entry of this.chunkCache.values()) {
-      if (!entry.inActiveWindow) {
-        entry.group.visible = false;
-      }
-      lruEntries.push(entry);
-    }
-
-    let evictedCount = 0;
-    const evictKeys = selectLruChunksToEvict(lruEntries, needed, MAX_CACHED_CHUNKS);
-    for (let i = 0; i < evictKeys.length; i += 1) {
-      const key = evictKeys[i]!;
-      const entry = this.chunkCache.get(key);
-      if (!entry) continue;
-      for (const car of entry.parkedCars) {
-        entry.group.remove(car.root);
-        disposeVehicleRig3D(car);
-      }
-      this.chunkGroup.remove(entry.group);
-      disposeGroup(entry.group);
-      this.chunkCache.delete(key);
-      this.shadowForceDirty = true;
-      evictedCount += 1;
-    }
-
-    // Keep GPU puddle decals synchronized only when chunk set or builds/evictions changed
-    if (builtCount > 0 || evictedCount > 0 || activeSig !== this.lastActiveChunkKeysSig) {
-      this.lastActiveChunkKeysSig = activeSig;
-      this.lighting?.syncChunkPuddles(chunks);
     }
   }
 
