@@ -96,7 +96,7 @@ export class LightingAtmosphere3D {
 
     // Pooled warm streetlights (6 nearest active lights at dusk/night/rain, calibrated against roof glare)
     for (let i = 0; i < 6; i += 1) {
-      const pl = new THREE.PointLight(0xffb866, 0, 20, 1.35);
+      const pl = new THREE.PointLight(0xffd9a0, 0, 20, 1.6);
       pl.castShadow = false;
       pl.visible = false;
       scene.add(pl);
@@ -311,7 +311,7 @@ export class LightingAtmosphere3D {
       if (lightsOn && c) {
         pl.visible = true;
         pl.position.set(c.x, c.y, c.z);
-        pl.intensity = mood.nightFactor > 0.45 ? 6.5 : weatherKind === 'storm' ? 5.5 : 3.8;
+        pl.intensity = mood.nightFactor > 0.45 ? 4.2 : weatherKind === 'storm' ? 3.8 : 3.0;
       } else {
         pl.visible = false;
       }

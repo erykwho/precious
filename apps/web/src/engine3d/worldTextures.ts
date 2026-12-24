@@ -239,7 +239,7 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
       // Fine-grained tarmac aggregate (avoid chunky height waves that look like lava rock)
       const h = 0.5 + (macro - 0.5) * 0.08 + (med - 0.5) * 0.12 + (speck - 0.5) * 0.22;
       heights[y * size + x] = h;
-      const base = 52 + (macro - 0.5) * 14 + (med - 0.5) * 8 + (speck - 0.5) * 14;
+      const base = 82 + (macro - 0.5) * 14 + (med - 0.5) * 8 + (speck - 0.5) * 14;
       const idx = (y * size + x) * 4;
       d[idx] = clampByte(base);
       d[idx + 1] = clampByte(base + 2);

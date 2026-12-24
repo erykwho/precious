@@ -53,7 +53,7 @@ interface RibbonSegmentMeta {
  */
 export const MAX_SKID_JUMP_DIST_M = 8.5;
 const MIN_STEP_DIST_M = 0.08;
-const SEGMENT_MAX_AGE_S = 28.0;
+export const SEGMENT_MAX_AGE_S = 90.0;
 
 const _tmpColor = new THREE.Color();
 
@@ -495,7 +495,11 @@ export class SkidMarkRibbonPool {
         continue;
       }
       const frac = meta.age / meta.maxAge;
-      const fade = frac > 0.45 ? Math.max(0, 1 - (frac - 0.45) / 0.55) : 1;
+      let fade = 1;
+      if (frac > 0.7) {
+        const tail = Math.min(1, (frac - 0.7) / 0.3);
+        fade = (1 - tail) * (1 - tail) * (1 - tail);
+      }
       const a0 = meta.baseAlpha0 * fade;
       const a1 = meta.baseAlpha1 * fade;
       col[c4 + 3] = a0;

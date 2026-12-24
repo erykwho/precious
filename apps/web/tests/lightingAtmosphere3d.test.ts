@@ -238,7 +238,8 @@ describe('engine3d — PR 3B Sky Dome, PMREM Bucket, Bloom/Viewmodel Pass, Wet W
     if (street.streetLights[0]) {
       expect(street.streetLights[0].bulbMat.emissiveIntensity).toBeGreaterThan(1.45);
       expect(street.streetLights[0].bulbMat.emissiveIntensity).toBeLessThan(1.75);
-      expect(street.streetLights[0].spillMat?.opacity).toBeGreaterThan(0.2);
+      expect(street.streetLights[0].spillMat?.opacity).toBeGreaterThan(0.1);
+      expect(street.streetLights[0].spillMat?.opacity).toBeLessThanOrEqual(0.2);
     }
     updateStreetscapeAtmosphere([street], 100, 1.0, 0.0);
     if (street.streetLights[0]) {

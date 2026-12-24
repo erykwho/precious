@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.12.0';
+export const APP_VERSION = '3.13.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.13.0',
+    date: '24/12/2026',
+    title: 'Acabamento Urbano, Gêiser de Hidrante, Asfalto Noturno, Golden Hour e Anatomia Humana',
+    highlights: [
+      'Malha viária e calçadas refinadas: fim das faixas brancas em zigue-zague junto aos meios-fios urbanos, mitragem simétrica nos cantos, retorno arredondado (cul-de-sac) no lugar das barras brancas retas e extensão visual oeste da rodovia norte até o horizonte.',
+      'Correções de posicionamento e spawn: caminhões de entrega afastados das paredes dos mercados, zero veículos estacionados sobre gramados residenciais, abrigo de ônibus recuado da guia e jogador iniciando na porta de casa virado para o sul (rua e jardim).',
+      'Edificações, iluminação e efeitos: calhas presas à fachada com abraçadeiras e joelhos, toldos comerciais sem hastes atravessando a lona, porta principal da casa abrindo para o lado oposto à estante, fim da penetração da varanda e frestas brancas nas portas, UVs contínuos sem emendas, floreiras naturais, contraste real ao acender a luz da sala, guarda-chuva recolhido sob coberturas, muros de tijolo com pilares finais, jorro de água animado em hidrantes quebrados (congelado na pausa) e marcas de pneu durando 90 segundos.',
+      'Atmosfera, relevo e personagens: asfalto molhado noturno com relevo azul-ardósia visível (sem manchas pretas), iluminação de postes suavizada, câmera do menu principal enquadrando o céu de golden hour sem neblina oliva, colinas estratificadas com rochas e árvores nas encostas, ombros mais naturais, íris e sombra de pálpebra refinadas, orelhas e óculos ajustados e pose natural ao segurar o guarda-chuva.',
+    ],
+  },
   {
     version: '3.12.0',
     date: '24/12/2026',

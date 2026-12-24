@@ -326,14 +326,22 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
     }
   }
 
-  // Sculpted outer ears L/R
+  // Sculpted outer ears L/R with curved helix rim recessed flush against skull
   for (const side of [-1, 1]) {
-    const ear = new THREE.SphereGeometry(0.022, lod === 1 ? 8 : 6, lod === 1 ? 8 : 6);
-    ear.scale(0.62, 1.32, 0.34);
-    ear.rotateY(side * -0.22);
-    ear.rotateX(side * 0.12);
-    ear.translate(-0.008 * sx, -0.002 * sy, side * (HEAD_RADIUS_Z * sz + 0.003));
+    const earZ = side * (HEAD_RADIUS_Z * sz - 0.003);
+    const ear = new THREE.SphereGeometry(0.02, lod === 1 ? 8 : 6, lod === 1 ? 8 : 6);
+    ear.scale(0.58, 1.24, 0.28);
+    ear.rotateY(side * -0.18);
+    ear.rotateX(side * 0.1);
+    ear.translate(-0.008 * sx, -0.002 * sy, earZ);
     parts.push(ear);
+
+    const helix = new THREE.TorusGeometry(0.0155, 0.0042, 5, lod === 1 ? 10 : 7, Math.PI * 1.18);
+    helix.rotateZ(Math.PI * 0.38);
+    helix.scale(0.76, 1.18, 0.65);
+    helix.rotateY(side * -0.16);
+    helix.translate(-0.01 * sx, 0.001 * sy, earZ + side * 0.002);
+    parts.push(helix);
   }
 
   return mergeNormalizedGeometries(parts);
@@ -862,12 +870,12 @@ export function buildGlassesGeometries(
       lensParts.push(lens);
     }
 
-    // Temple arm resting straight back to ear top
+    // Temple arm tucked snugly behind top ear-skull crease
     const templePts = [
       new THREE.Vector3(frameX, eyeY + 0.005, zCenter + side * 0.022),
-      new THREE.Vector3(frameX - 0.04, eyeY + 0.008, side * (HEAD_RADIUS_Z * sz + 0.004)),
-      new THREE.Vector3(-0.005, eyeY + 0.006, side * (HEAD_RADIUS_Z * sz + 0.006)),
-      new THREE.Vector3(-0.024, eyeY - 0.012, side * (HEAD_RADIUS_Z * sz + 0.004)),
+      new THREE.Vector3(frameX - 0.04, eyeY + 0.007, side * (HEAD_RADIUS_Z * sz + 0.003)),
+      new THREE.Vector3(-0.004, eyeY + 0.005, side * (HEAD_RADIUS_Z * sz + 0.002)),
+      new THREE.Vector3(-0.012, eyeY - 0.012, side * (HEAD_RADIUS_Z * sz + 0.001)),
     ];
     frameParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(templePts), 8, 0.0022, 4, false));
   }
@@ -1159,20 +1167,21 @@ export function buildUpperArmGeometry(build: BodyBuild, lod: CharacterLod): THRE
   const ws = BUILD_WIDTH_SCALE[build];
   const rs = lod === 1 ? 12 : 8;
   const parts: THREE.BufferGeometry[] = [];
-  // Shoulder deltoid sphere
-  const delt = new THREE.SphereGeometry(0.056 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
-  delt.scale(0.95, 1.06, 0.92);
+  // Tapered shoulder deltoid cap seated beneath sloped trapezius (zero football-pad bulge!)
+  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
+  delt.scale(0.92, 0.86, 0.84);
+  delt.translate(0, -0.014, 0);
   parts.push(delt);
   // Tapered upper arm (bicep/tricep contour)
   const pts = [
     new THREE.Vector2(0.04 * (0.9 + ws * 0.1), -0.29),
     new THREE.Vector2(0.045 * (0.9 + ws * 0.1), -0.22),
     new THREE.Vector2(0.054 * (0.9 + ws * 0.1), -0.11),
-    new THREE.Vector2(0.056 * (0.9 + ws * 0.1), -0.02),
-    new THREE.Vector2(0.044 * (0.9 + ws * 0.1), 0.02),
+    new THREE.Vector2(0.054 * (0.9 + ws * 0.1), -0.025),
+    new THREE.Vector2(0.042 * (0.9 + ws * 0.1), 0.01),
   ];
   const shaft = new THREE.LatheGeometry(pts, rs);
-  shaft.scale(1.04, 1.0, 0.92);
+  shaft.scale(1.02, 1.0, 0.9);
   parts.push(shaft);
   return mergeNormalizedGeometries(parts);
 }
@@ -1184,8 +1193,9 @@ export function buildShortSleeveUpperArmParts(
   const ws = BUILD_WIDTH_SCALE[build];
   const rs = lod === 1 ? 12 : 8;
   const sParts: THREE.BufferGeometry[] = [];
-  const delt = new THREE.SphereGeometry(0.058 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
-  delt.scale(0.95, 1.06, 0.94);
+  const delt = new THREE.SphereGeometry(0.049 * (0.9 + ws * 0.1), rs, Math.max(6, rs - 2));
+  delt.scale(0.92, 0.86, 0.84);
+  delt.translate(0, -0.014, 0);
   sParts.push(delt);
   const sleevePts = [
     new THREE.Vector2(0.052 * (0.9 + ws * 0.1), -0.16),

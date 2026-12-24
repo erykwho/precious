@@ -32,7 +32,7 @@ export function computeMenuShowcasePose(
 
   // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun raking across facades
   const yaw = 1.18 + Math.sin(safeTime * 0.13) * 0.28;
-  const pitch = isPortrait ? 0.30 : 0.26;
+  const pitch = isPortrait ? 0.19 : 0.15;
   const dist = isPortrait ? 29.0 : 25.5;
   const fov = isPortrait ? 48 : 37;
 
