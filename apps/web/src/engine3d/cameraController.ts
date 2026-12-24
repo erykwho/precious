@@ -60,8 +60,8 @@ export const VEHICLE_COCKPIT_LOCAL = {
 };
 export const VEHICLE_COCKPIT_PORTRAIT_ASPECT_THRESHOLD = 0.72;
 export const VEHICLE_COCKPIT_PORTRAIT_LOCAL = {
-  forward: -0.46,
-  right: -0.20,
+  forward: -0.54,
+  right: -0.22,
   up: 1.24,
 };
 
@@ -127,7 +127,7 @@ export function resolveModeVerticalFov(
   const s = clamp(Number.isFinite(speedRatio) ? speedRatio : 0, 0, 1);
   if (mode === 'isometric') return 32;
   if (inCar && mode === 'first_person') {
-    return Math.min(89, computeResponsiveVerticalFov(66, 56, aspect, 86) + s * 3);
+    return Math.min(89, computeResponsiveVerticalFov(66, 62, aspect, 86) + s * 3);
   }
   if (!inCar && mode === 'first_person') {
     return computeResponsiveVerticalFov(70, 62, aspect, 96);

@@ -163,6 +163,9 @@ function configureTexture(
   tex.wrapS = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.anisotropy = anisotropy;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.channel = channel;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.userData.shared = true;
@@ -564,13 +567,15 @@ export function generateClapboardSet(anisotropy: number): PbrTextureSet {
     const b = Math.floor(y / bh);
     const ly = y - b * bh;
     const slope = ly / bh; // bottom overlaps top -> higher at bottom
-    const shadowLip = ly < 3 ? 0.45 : 1.0;
-    const boardShift = (hash2D(b, 0, 503) - 0.5) * 18;
+    const bevel = smoothstep(Math.min(1, Math.max(0, ly / 6)));
+    const shadowLip = 0.72 + 0.28 * bevel;
+    const boardShift = (hash2D(b, 0, 503) - 0.5) * 14;
     for (let x = 0; x < size; x += 1) {
       const u = x / size;
       const grain = sampleToroidalNoise(u * 2, v * 16, 8, 521);
-      heights[y * size + x] = ly < 3 ? 0.1 : 0.35 + slope * 0.55 + grain * 0.1;
-      const lum = (218 + boardShift + (grain - 0.5) * 18) * shadowLip * (0.9 + 0.12 * slope);
+      const boardH = 0.35 + slope * 0.55 + grain * 0.08;
+      heights[y * size + x] = 0.28 + (boardH - 0.28) * bevel;
+      const lum = (218 + boardShift + (grain - 0.5) * 16) * shadowLip * (0.92 + 0.1 * slope);
       const idx = (y * size + x) * 4;
       d[idx] = clampByte(lum);
       d[idx + 1] = clampByte(lum - 3);
@@ -579,7 +584,7 @@ export function generateClapboardSet(anisotropy: number): PbrTextureSet {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return buildSetFromField(size, canvas, heights, 2.8, 0.72, 0.88, anisotropy, true, 0.52);
+  return buildSetFromField(size, canvas, heights, 1.25, 0.76, 0.9, anisotropy, true, 0.64);
 }
 
 export function generateCoastalSlateSet(anisotropy: number): PbrTextureSet {

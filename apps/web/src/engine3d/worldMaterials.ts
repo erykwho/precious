@@ -285,7 +285,7 @@ export function createWorldMaterialLibrary3D(
   const gravelSet = addSet('gravel', () => generateGravelSet(aniso));
   const brickSet = addSet('brick', () => generateBrickSet(aniso));
   const stuccoSet = addSet('stucco', () => generateStuccoSet(aniso));
-  const clapboardSet = addSet('clapboard', () => generateClapboardSet(aniso));
+  const clapboardSet = addSet('clapboard', () => generateClapboardSet(isMobile ? aniso : Math.max(4, aniso)));
   const coastalSlateSet = addSet('coastalSlate', () => generateCoastalSlateSet(aniso));
   const alpineStoneSet = addSet('alpineStone', () => generateAlpineStoneSet(aniso));
   const roofTerracottaSet = addSet('roofTerracotta', () => generateRoofTerracottaSet(aniso));
@@ -543,7 +543,7 @@ export function createWorldMaterialLibrary3D(
     const mat = trackMat(
       makeStandardFromSet(set, {
         color: colorHex,
-        normalScale: kind === 'stucco' ? 0.4 : kind === 'brick' ? 0.55 : 0.72,
+        normalScale: kind === 'stucco' ? 0.4 : kind === 'brick' ? 0.55 : kind === 'clapboard' ? 0.36 : 0.72,
         aoIntensity: 0.34,
         metalness: kind === 'coastal_slate' ? 0.08 : 0.02,
       }),

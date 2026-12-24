@@ -1674,6 +1674,14 @@ export class ThreeWorldRenderer {
     const camPos = this.camera.position;
     for (const npc of snapshot.npcs) {
       if (npc.activity === 'at_home') continue;
+      if (isShowcase && npc.y > 9.5) {
+        const hiddenRig = this.npcRigs.get(npc.id);
+        if (hiddenRig) {
+          hiddenRig.root.visible = false;
+        }
+        culledRigs += 1;
+        continue;
+      }
       activeNpcIds.add(npc.id);
       const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
       const camDx = npcWorld.x - camPos.x;

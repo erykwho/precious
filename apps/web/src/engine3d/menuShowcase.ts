@@ -30,9 +30,9 @@ export function computeMenuShowcasePose(
   const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
   const isPortrait = safeAspect < 0.85;
 
-  // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun raking across facades & glowing sunset sky
-  const yaw = 1.18 + Math.sin(safeTime * 0.13) * 0.28;
-  const pitch = isPortrait ? 0.055 : 0.045;
+  // Smooth SSE-to-S sweeping orbit catching the warm 17:15 WSW sun while keeping left edge clear of poles
+  const yaw = 1.38 + Math.sin(safeTime * 0.13) * 0.14;
+  const pitch = isPortrait ? 0.085 : 0.085;
   const dist = isPortrait ? 25.5 : 18.8;
   const fov = isPortrait ? 52 : 41;
 
@@ -47,11 +47,11 @@ export function computeMenuShowcasePose(
 
   // On landscape desktop, shift the look target slightly screen-left so Vila Aurora
   // shines clearly in the unblurred right 60% opposite the left editorial wordmark.
-  // On portrait mobile, frame the town in the lower-mid third with luminous sunset sky above.
-  const desktopShiftLeft = isPortrait ? 0 : -3.8;
+  // On portrait mobile, frame house + car cleanly below the mobile eyebrow.
+  const desktopShiftLeft = isPortrait ? 0 : -4.6;
   const targetX = hero.x + rightX * desktopShiftLeft;
   const targetZ = hero.z + rightZ * desktopShiftLeft;
-  const targetY = isPortrait ? 1.65 : 3.3;
+  const targetY = isPortrait ? 0.35 : 3.3;
 
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);

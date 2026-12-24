@@ -547,6 +547,7 @@ export class CoastalOcean3D {
   private oceanMaterial: THREE.ShaderMaterial;
   private beamMaterial: THREE.ShaderMaterial;
   private lanternGlassMat: THREE.MeshStandardMaterial;
+  private pierSignMat: THREE.MeshStandardMaterial | null = null;
   private lighthouseCoreMat: THREE.MeshStandardMaterial;
   private lighthouseWindowMat: THREE.MeshStandardMaterial;
   private beamPivot: THREE.Group;
@@ -994,12 +995,37 @@ export class CoastalOcean3D {
     }
     const headerGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 1.0, w + 0.2));
     const headerMat = signTex
-      ? this.trackMat(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.55 }))
+      ? this.trackMat(
+          new THREE.MeshStandardMaterial({
+            map: signTex,
+            emissive: new THREE.Color(0xffe4b8),
+            emissiveMap: signTex,
+            emissiveIntensity: 0.08,
+            roughness: 0.55,
+          }),
+        )
       : beamMat;
+    if (signTex) {
+      this.pierSignMat = headerMat;
+    }
     const headerMesh = new THREE.Mesh(headerGeo, headerMat);
     headerMesh.position.set(archX, deckY + 3.55, cz);
     headerMesh.castShadow = true;
     pierGroup.add(headerMesh);
+
+    // Warm arch beam downlight hoods highlighting the pier sign at night
+    const hoodGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 0.08, 0.34));
+    const hoodLensGeo = this.trackGeo(new THREE.PlaneGeometry(0.18, 0.26));
+    for (const side of [-1, 1] as const) {
+      const hz = cz + side * (w * 0.28);
+      const hood = new THREE.Mesh(hoodGeo, ironMat);
+      hood.position.set(archX - 0.22, deckY + 4.08, hz);
+      pierGroup.add(hood);
+      const lens = new THREE.Mesh(hoodLensGeo, this.lanternGlassMat);
+      lens.rotation.x = Math.PI / 2;
+      lens.position.set(archX - 0.22, deckY + 4.038, hz);
+      pierGroup.add(lens);
+    }
 
     // Warm amber nautical harbor lantern posts
     const lanternPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.06, 0.085, 2.35, 7));
@@ -1697,8 +1723,11 @@ export class CoastalOcean3D {
     );
     u.uLanternGlow!.value = lanternGlow;
 
-    // Warm HDR harbor lanterns & lighthouse core (kept well below bloom whiteout)
+    // Warm HDR harbor lanterns, pier sign & lighthouse core (kept well below 1.65 bloom threshold)
     this.lanternGlassMat.emissiveIntensity = 0.08 + lanternGlow * 1.48;
+    if (this.pierSignMat) {
+      this.pierSignMat.emissiveIntensity = 0.08 + lanternGlow * 1.15;
+    }
     for (const pl of this.pierLights) {
       pl.visible = lanternGlow > 0.08;
       pl.intensity = lanternGlow * 3.6;

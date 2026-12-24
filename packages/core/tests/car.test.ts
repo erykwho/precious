@@ -23,8 +23,8 @@ describe('Drivable Car & Collision-Avoiding Road Navigation', () => {
       expect(engine.world.getTile(node.tx, node.ty)).toBe('road');
     }
 
-    // Advance 10 real seconds -> at 9.5 tiles/s the car covers ~95 tiles and reaches Porto Sol!
-    for (let i = 0; i < 40; i += 1) {
+    // Advance up to 20 real seconds so the car yields to live turning NPC traffic and reaches Porto Sol
+    for (let i = 0; i < 80; i += 1) {
       engine.step(0.25);
     }
 

@@ -85,7 +85,7 @@ export function resolveGraphicsQualityBloomConfig(
   };
 }
 
-export const CALIBRATED_BLOOM_THRESHOLD = 1.48;
+export const CALIBRATED_BLOOM_THRESHOLD = 1.65;
 export const CALIBRATED_BLOOM_RADIUS = 0.28;
 export const CALIBRATED_BLOOM_SMOOTH_WIDTH = 0.12;
 export const CALIBRATED_BLOOM_MAX_STRENGTH = 0.42;

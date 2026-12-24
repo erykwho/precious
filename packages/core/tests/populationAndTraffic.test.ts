@@ -27,6 +27,7 @@ import {
   resolveVehicleDynamicVehicleCollision,
   stepVehiclePhysics,
 } from '../src/index.js';
+import { computeEffectiveLaneOffset } from '../src/traffic/trafficManager.js';
 
 describe('City Population Scaling (200–500 per city)', () => {
   it('builds a deterministic census with 260/420/300 residents and unique names/IDs', () => {
@@ -578,7 +579,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     }
   });
 
-  it('converges turnBlendTimer monotonically to zero lag at 1x (60fps) and avoids post-blend snap excess at 20x (dt=0.25s)', () => {
+  it('converges turnArcActive/turnBlendTimer monotonically to zero lag at 1x (60fps) and avoids post-blend snap excess at 20x (dt=0.25s)', () => {
     interface InspectableTrafficVehicle {
       id: string;
       splineIndex: number;
@@ -587,6 +588,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
       x: number;
       y: number;
       speed: number;
+      turnArcActive: boolean;
       turnBlendTimer: number;
       blendOffsetX: number;
       blendOffsetY: number;
@@ -598,7 +600,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 99999 };
     const network = getRoadLaneNetwork();
 
-    // 1. 1x (dt = 1/60s): turnBlendTimer streak <= Math.ceil(0.25 / (1/60)) + 2 and lagTiles converges strictly to 0.000
+    // 1. 1x (dt = 1/60s): Bezier turn arcs settle cleanly onto the destination lane with zero residual lag
     const tm60 = new TrafficManager('p2-1x_60fps-Porto Sol North-0');
     tm60.seedInitialTraffic(world, census.residents, 200, 25, 280, 280, 12, clearWeather);
     const dt60 = 1 / 60;
@@ -631,11 +633,12 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
         const fy = sample.ty * v.direction;
         const rx = -fy;
         const ry = fx;
-        const targetX = Math.max(1.0, Math.min(286.0, sample.x + rx * TRAFFIC_LANE_OFFSET));
-        const targetY = Math.max(1.0, Math.min(286.0, sample.y + ry * TRAFFIC_LANE_OFFSET));
+        const effOff = computeEffectiveLaneOffset(sp.roadClass, sample.curvature);
+        const targetX = Math.max(1.0, Math.min(286.0, sample.x + rx * effOff));
+        const targetY = Math.max(1.0, Math.min(286.0, sample.y + ry * effOff));
         const lagTiles = Math.hypot(targetX - v.x, targetY - v.y);
 
-        if (v.turnBlendTimer > 0) {
+        if (v.turnArcActive || v.turnBlendTimer > 0) {
           const nextStreak = (streaks.get(v.id) ?? 0) + 1;
           streaks.set(v.id, nextStreak);
           if (nextStreak > maxStreak) {
@@ -656,7 +659,7 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     }
 
     expect(settledTurns).toBeGreaterThan(0);
-    expect(maxStreak).toBeLessThanOrEqual(Math.ceil(0.25 / dt60) + 2);
+    expect(maxStreak).toBeLessThanOrEqual(Math.ceil(1.8 / dt60) + 2);
     expect(maxSettledLag).toBeLessThan(1e-4);
 
     // 2. 20x (dt = 0.25s): zero artificial blend lag and no post-blend snap excess > v.speed * dt + 0.5 tiles
@@ -793,8 +796,8 @@ describe('Epoch 6 Traffic AI: Curbside Bypass, Junction Occupancy & Zero Ghostin
     const tm = new TrafficManager('bypass-tm');
     const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 500 };
 
-    // Spawn a westbound car on highway_north_aurora_porto (spline 0) east of (6, 12)
-    const id = tm.spawnVehicleOnSpline(0, -1, 14, [], 12, clearWeather, undefined, 4.0)!;
+    // Spawn a westbound car on highway_north_aurora_porto (spline 0) west of junction s=12, approaching (6, 12)
+    const id = tm.spawnVehicleOnSpline(0, -1, 11.5, [], 12, clearWeather, undefined, 4.0)!;
     expect(id).toBeTruthy();
 
     for (let i = 0; i < 120; i += 1) {

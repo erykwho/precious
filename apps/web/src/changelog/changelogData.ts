@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.21.0';
+export const APP_VERSION = '3.22.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.22.0',
+    date: '24/12/2026',
+    title: 'Arcos de Curva no Tráfego, Acabamento Visual, Cockpit Esculpido, Meio-Fio Chanfrado e Menu Principal',
+    highlights: [
+      'Vidros automotivos e bloom calibrados: o material dos vidros de veículos foi suavizado (menos reflexo especular diurno) e o limiar seletivo de bloom subiu para 1,65, eliminando estouros brancos ao sol enquanto faróis, lanternas de freio e setas continuam brilhando com nitidez.',
+      'Fachadas, calçadas diagonais e píer noturno: o revestimento de tábuas ganhou chanfro suave de 6 px com menor força normal e filtragem anisotrópica/mipmaps reforçados (fim do moiré no Centro Cívico); cantos convexos de calçada adjacentes a duas ruas ortogonais receberam chanfro de 45 graus com meio-fio de granito; e o letreiro do Píer de Porto Sol ganhou iluminação emissiva quente controlada com refletores sob a viga.',
+      'Tráfego sem corte de esquina: transições em cruzamentos deixaram de encurtar caminho em linha reta e agora seguem arcos quadráticos de Bézier validados sobre o asfalto com recuo lateral suave (±0,72 tile) em curvas urbanas acentuadas.',
+      'Cockpit e Menu Principal polidos: a tela de multimídia subiu acima da barra compacta de telemetria no desktop, as mãos no volante foram esculpidas em palma chanfrada com quatro dedos articulados e polegar contínuo (sem juntas esféricas), os braços ganharam dobra anatômica em dois segmentos fora dos pedais mobile com câmera retrato recuada mantendo a mão esquerda visível, e o Menu Principal recebeu enquadramento livre de postes, céu dourado mais limpo, gradiente reduzido e NPCs ocultos na faixa do título.',
+    ],
+  },
   {
     version: '3.21.0',
     date: '24/12/2026',

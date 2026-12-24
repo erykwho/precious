@@ -3272,9 +3272,9 @@ body,
   .main-menu-scrim {
     background: linear-gradient(
       90deg,
-      rgba(13, 15, 18, 0.92) 0%,
-      rgba(13, 15, 18, 0.62) 40%,
-      rgba(13, 15, 18, 0.0) 70%
+      rgba(13, 15, 18, 0.78) 0%,
+      rgba(13, 15, 18, 0.4) 26%,
+      rgba(13, 15, 18, 0.0) 50%
     );
   }
 
@@ -4022,14 +4022,14 @@ body,
 /* Compact desktop telemetry bar (replaces large touch pedals when using keyboard/mouse) */
 .desktop-driving-telemetry {
   position: fixed;
-  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: 8px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(26, 28, 36, 0.94), rgba(16, 18, 23, 0.92));
   border: 1px solid var(--border-strong);
