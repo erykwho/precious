@@ -1048,10 +1048,13 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3b. Streetlamps along curb sidewalks
+  // 3b. Streetlamps along curb sidewalks (clear of bus stop shelters)
   const streetlampGrid = new SpatialPointGrid(8);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx + curb.ty) % 7 !== 0) {
+      continue;
+    }
+    if (!busStopGrid.isFarEnoughChebyshev(curb.tx, curb.ty, 3)) {
       continue;
     }
     if (!streetlampGrid.isFarEnough(curb.tx, curb.ty, 7)) {
@@ -1066,10 +1069,13 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3c. Power poles (offset from streetlamps)
+  // 3c. Power poles (offset from streetlamps and clear of bus stop shelters)
   const powerPoleGrid = new SpatialPointGrid(12);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx + curb.ty) % 11 !== 3) {
+      continue;
+    }
+    if (!busStopGrid.isFarEnoughChebyshev(curb.tx, curb.ty, 3)) {
       continue;
     }
     if (!powerPoleGrid.isFarEnough(curb.tx, curb.ty, 12)) {
@@ -1080,10 +1086,13 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3d. Fire hydrants along curb sidewalks
+  // 3d. Fire hydrants along curb sidewalks (clear of bus stop shelters)
   const hydrantGrid = new SpatialPointGrid(14);
   for (const curb of curbSidewalkTiles) {
     if ((curb.tx * 3 + curb.ty * 5) % 13 !== 0) {
+      continue;
+    }
+    if (!busStopGrid.isFarEnoughChebyshev(curb.tx, curb.ty, 3)) {
       continue;
     }
     if (!hydrantGrid.isFarEnough(curb.tx, curb.ty, 14)) {

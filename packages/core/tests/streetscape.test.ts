@@ -280,4 +280,37 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
       }
     }
   });
+
+  it('keeps every bus_stop clear of power poles, streetlamps, and hydrants across all 3 cities', () => {
+    const fixed = getFixedWorld();
+    const busStops = fixed.streetProps.filter((p) => p.kind === 'bus_stop');
+    const polesAndLamps = fixed.streetProps.filter(
+      (p) => p.kind === 'power_pole' || p.kind === 'streetlamp' || p.kind === 'fire_hydrant',
+    );
+    expect(busStops.length).toBeGreaterThanOrEqual(3);
+
+    const dirDelta: Record<string, [number, number]> = {
+      N: [0, -1],
+      S: [0, 1],
+      E: [1, 0],
+      W: [-1, 0],
+    };
+
+    for (const stop of busStops) {
+      const [dx, dy] = dirDelta[stop.facing]!;
+      const facingTile = fixed.tiles[(stop.ty + dy) * WORLD_SIZE_TILES + (stop.tx + dx)];
+      expect(
+        facingTile === 'road' || facingTile === 'bridge',
+        `bus_stop ${stop.id} at (${stop.tx},${stop.ty}) facing ${stop.facing} should face a road tile, got ${facingTile}`,
+      ).toBe(true);
+
+      for (const prop of polesAndLamps) {
+        const dist = Math.hypot(prop.tx - stop.tx, prop.ty - stop.ty);
+        expect(
+          dist,
+          `${prop.kind} ${prop.id} at (${prop.tx},${prop.ty}) overlaps bus_stop ${stop.id} at (${stop.tx},${stop.ty})`,
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+    }
+  });
 });
