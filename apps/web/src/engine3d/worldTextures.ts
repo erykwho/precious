@@ -236,14 +236,14 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
       const macro = sampleToroidalFbm(u, v, 4, 3, 101);
       const med = sampleToroidalFbm(u, v, 16, 2, 109);
       const speck = hash2D(x, y, 127);
-      // Subtle sealed tar patches & aggregate sparkle
-      const h = macro * 0.35 + med * 0.35 + speck * 0.3;
+      // Fine-grained tarmac aggregate (avoid chunky height waves that look like lava rock)
+      const h = 0.5 + (macro - 0.5) * 0.08 + (med - 0.5) * 0.12 + (speck - 0.5) * 0.22;
       heights[y * size + x] = h;
-      const base = 46 + macro * 22 + (speck - 0.5) * 26 + (med - 0.5) * 14;
+      const base = 52 + (macro - 0.5) * 14 + (med - 0.5) * 8 + (speck - 0.5) * 14;
       const idx = (y * size + x) * 4;
       d[idx] = clampByte(base);
       d[idx + 1] = clampByte(base + 2);
-      d[idx + 2] = clampByte(base + 6);
+      d[idx + 2] = clampByte(base + 5);
       d[idx + 3] = 255;
     }
   }
@@ -251,8 +251,8 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
 
   // Subtle hairline tar cracks (wrapped seamlessly)
   const rng = makeRng(1041);
-  ctx.strokeStyle = 'rgba(20, 22, 26, 0.55)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(24, 26, 30, 0.32)';
+  ctx.lineWidth = 1.05;
   for (let c = 0; c < 4; c += 1) {
     let cx = rng() * size;
     let cy = rng() * size;
@@ -276,7 +276,7 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
     for (const [px, py] of pts) {
       const ix = ((Math.round(px) % size) + size) % size;
       const iy = ((Math.round(py) % size) + size) % size;
-      heights[iy * size + ix] = Math.max(0, heights[iy * size + ix]! - 0.35);
+      heights[iy * size + ix] = Math.max(0, heights[iy * size + ix]! - 0.12);
     }
   }
 
@@ -284,13 +284,13 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
   for (const lane of [0.26, 0.74]) {
     const grad = ctx.createLinearGradient((lane - 0.14) * size, 0, (lane + 0.14) * size, 0);
     grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(0.5, 'rgba(18,20,24,0.16)');
+    grad.addColorStop(0.5, 'rgba(18,20,24,0.12)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
 
-  return buildSetFromField(size, canvas, heights, 1.9, 0.78, 0.96, anisotropy, true, 0.65);
+  return buildSetFromField(size, canvas, heights, 0.55, 0.8, 0.94, anisotropy, true, 0.78);
 }
 
 export function generateSidewalkSet(anisotropy: number): PbrTextureSet {
@@ -352,10 +352,10 @@ export function generateOrganicGroundSet(
       const fine = hash2D(x, y, seed + 71);
       const h = macro * 0.42 + micro * 0.34 + fine * 0.24;
       heights[y * size + x] = h;
-      const lift = (macro - 0.5) * 32 + (micro - 0.5) * 18 + (fine - 0.5) * 12;
+      const lift = (macro - 0.5) * 24 + (micro - 0.5) * 12 + (fine - 0.5) * 8;
       const idx = (y * size + x) * 4;
       d[idx] = clampByte(baseRgb[0] + lift * 0.9);
-      d[idx + 1] = clampByte(baseRgb[1] + lift * 1.1);
+      d[idx + 1] = clampByte(baseRgb[1] + lift * 1.05);
       d[idx + 2] = clampByte(baseRgb[2] + lift * 0.7);
       d[idx + 3] = 255;
     }
@@ -402,22 +402,34 @@ export function generateOrganicGroundSet(
       });
     }
   } else {
-    // Subtle tiny wildflowers/clover flecks
-    for (let i = 0; i < 42; i += 1) {
+    // Soft low-contrast organic clover & moss flecks (no repeating white polka-dot circles)
+    const cloverCols = [
+      'rgba(102, 144, 70, 0.24)',
+      'rgba(74, 114, 52, 0.24)',
+      'rgba(126, 160, 84, 0.18)',
+      'rgba(88, 128, 60, 0.22)',
+    ];
+    for (let i = 0; i < 64; i += 1) {
       const x = rng() * size;
       const y = rng() * size;
-      const r = 1.1 + rng() * 1.4;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(235, 240, 210, 0.45)' : 'rgba(116, 168, 86, 0.45)';
+      const rx = 1.4 + rng() * 2.2;
+      const ry = 0.8 + rng() * 1.4;
+      const rot = rng() * Math.PI;
+      ctx.fillStyle = cloverCols[i % cloverCols.length]!;
       drawWrapped(size, (ox, oy) => {
-        if (x + ox < -6 || x + ox > size + 6 || y + oy < -6 || y + oy > size + 6) return;
+        if (x + ox < -8 || x + ox > size + 8 || y + oy < -8 || y + oy > size + 8) return;
+        ctx.save();
+        ctx.translate(x + ox, y + oy);
+        ctx.rotate(rot);
         ctx.beginPath();
-        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       });
     }
   }
 
-  return buildSetFromField(size, canvas, heights, 1.45, 0.88, 0.99, anisotropy, true, 0.72);
+  return buildSetFromField(size, canvas, heights, 0.88, 0.88, 0.99, anisotropy, true, 0.78);
 }
 
 export function generateGravelSet(anisotropy: number): PbrTextureSet {

@@ -24,10 +24,11 @@ export interface RoadSampleNode {
 const ROAD_TILE_OFFSET = 0.5;
 const ASPHALT_EDGE_Y = 0.016;
 const ASPHALT_CENTER_Y = 0.032;
-const SHOULDER_Y = 0.004;
+const GRAVEL_SHOULDER_Y = 0.068;
+const GRASS_VERGE_Y = 0.061;
+const GRASS_UV_SCALE = 0.125;
 const BRIDGE_DECK_Y = 0.095;
 const BRIDGE_ARCH_BOOST = 0.14;
-const CURB_TOP_Y = 0.142;
 
 /**
  * Resamples a raw polyline to roughly uniform world-space arc-length intervals
@@ -98,6 +99,7 @@ class StripGeometryBuilder {
   private positions: number[] = [];
   private normals: number[] = [];
   private uvs: number[] = [];
+  private uv1s: number[] = [];
   private indices: number[] = [];
 
   public addQuad(
@@ -112,11 +114,16 @@ class StripGeometryBuilder {
     nx = 0,
     ny = 1,
     nz = 0,
+    u1a: [number, number] = ua,
+    u1b: [number, number] = ub,
+    u1c: [number, number] = uc,
+    u1d: [number, number] = ud,
   ): void {
     const base = this.positions.length / 3;
     this.positions.push(...a, ...b, ...c, ...d);
     this.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
     this.uvs.push(...ua, ...ub, ...uc, ...ud);
+    this.uv1s.push(...u1a, ...u1b, ...u1c, ...u1d);
     this.indices.push(base, base + 1, base + 3, base, base + 3, base + 2);
   }
 
@@ -130,6 +137,8 @@ class StripGeometryBuilder {
     v0: number,
     v1: number,
     normal?: [number, number, number],
+    uv1Left?: number,
+    uv1Right?: number,
   ): void {
     let nx = 0;
     let ny = 1;
@@ -151,13 +160,52 @@ class StripGeometryBuilder {
       ny /= len;
       nz /= len;
       if (ny < 0 && !normal) {
-        // Flip if inverted
         nx = -nx;
         ny = -ny;
         nz = -nz;
       }
     }
-    this.addQuad(left0, right0, left1, right1, [u0, v0], [u1, v0], [u0, v1], [u1, v1], nx, ny, nz);
+    const a1 = uv1Left ?? u0;
+    const b1 = uv1Right ?? u1;
+    this.addQuad(
+      left0,
+      right0,
+      left1,
+      right1,
+      [u0, v0],
+      [u1, v0],
+      [u0, v1],
+      [u1, v1],
+      nx,
+      ny,
+      nz,
+      [a1, v0],
+      [b1, v0],
+      [a1, v1],
+      [b1, v1],
+    );
+  }
+
+  public addWorldUvRibbonRowPair(
+    left0: [number, number, number],
+    right0: [number, number, number],
+    left1: [number, number, number],
+    right1: [number, number, number],
+    uvScale: number,
+  ): void {
+    this.addQuad(
+      left0,
+      right0,
+      left1,
+      right1,
+      [left0[0] * uvScale, left0[2] * uvScale],
+      [right0[0] * uvScale, right0[2] * uvScale],
+      [left1[0] * uvScale, left1[2] * uvScale],
+      [right1[0] * uvScale, right1[2] * uvScale],
+      0,
+      1,
+      0,
+    );
   }
 
   public build(): THREE.BufferGeometry | null {
@@ -165,10 +213,11 @@ class StripGeometryBuilder {
     const geo = new THREE.BufferGeometry();
     const posArr = new Float32Array(this.positions);
     const uvArr = new Float32Array(this.uvs);
+    const uv1Arr = new Float32Array(this.uv1s);
     geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.normals), 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-    geo.setAttribute('uv1', new THREE.BufferAttribute(uvArr.slice(), 2));
+    geo.setAttribute('uv1', new THREE.BufferAttribute(uv1Arr, 2));
     geo.setIndex(this.indices);
     geo.computeBoundingSphere();
     return geo;
@@ -196,26 +245,98 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   const group = new THREE.Group();
   const roadCorridorMask = new Uint8Array(W * H);
 
-  const isWaterOrBridgeAt = (wx: number, wz: number): boolean => {
+  const isTileKindAt = (wx: number, wz: number): string | undefined => {
     const tx = Math.round(wx / TILE_WORLD_SIZE);
     const ty = Math.round(wz / TILE_WORLD_SIZE);
-    if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
-    const t = fixed.tiles[ty * W + tx];
+    if (tx < 0 || ty < 0 || tx >= W || ty >= H) return undefined;
+    return fixed.tiles[ty * W + tx];
+  };
+
+  const isWaterOrBridgeAt = (wx: number, wz: number): boolean => {
+    const t = isTileKindAt(wx, wz);
     return t === 'water' || t === 'bridge';
   };
 
-  // Sample all 11 road splines with exact (+0.5, +0.5) offset
+  const hasSidewalkNearPoint = (wx: number, wz: number, radiusMeters = 1.65): boolean => {
+    const minTx = Math.max(0, Math.floor((wx - radiusMeters) / TILE_WORLD_SIZE + 0.5));
+    const maxTx = Math.min(W - 1, Math.floor((wx + radiusMeters) / TILE_WORLD_SIZE + 0.5));
+    const minTy = Math.max(0, Math.floor((wz - radiusMeters) / TILE_WORLD_SIZE + 0.5));
+    const maxTy = Math.min(H - 1, Math.floor((wz + radiusMeters) / TILE_WORLD_SIZE + 0.5));
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      for (let tx = minTx; tx <= maxTx; tx += 1) {
+        if (fixed.tiles[ty * W + tx] === 'sidewalk') {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // Sample all 11 road splines with exact (+0.5, +0.5) offset and cleanly extend terminal dead-end stubs
   const allSplines: Array<{
     id: string;
     roadClass: 'highway' | 'urban';
     halfWidthM: number;
     nodes: RoadSampleNode[];
+    extendedStart: boolean;
+    extendedEnd: boolean;
   }> = [];
 
   for (const spec of FIXED_ROAD_SPLINES) {
     const raw = sampleRoadSpline(spec.points, 36);
     const resampled = resampleSplineMeters(raw, ROAD_TILE_OFFSET, 2.2);
     const halfWidthM = (spec.halfWidth + 0.08) * TILE_WORLD_SIZE;
+    let extendedStart = false;
+    let extendedEnd = false;
+
+    if (resampled.length >= 2) {
+      const first = resampled[0]!;
+      let extDist = 0;
+      while (extDist < 3.9) {
+        const probeX = first.x - first.tx * (extDist + 0.65);
+        const probeZ = first.z - first.tz * (extDist + 0.65);
+        if (isTileKindAt(probeX, probeZ) !== 'road') break;
+        extDist += 0.55;
+      }
+      if (extDist > 0.5) {
+        const startX = first.x - first.tx * extDist;
+        const startZ = first.z - first.tz * extDist;
+        resampled.unshift({
+          x: startX,
+          z: startZ,
+          tx: first.tx,
+          tz: first.tz,
+          rx: first.rx,
+          rz: first.rz,
+          arc: -extDist,
+        });
+        extendedStart = isTileKindAt(startX - first.tx * 1.1, startZ - first.tz * 1.1) === 'sidewalk';
+      }
+
+      const last = resampled[resampled.length - 1]!;
+      let endExtDist = 0;
+      while (endExtDist < 3.9) {
+        const probeX = last.x + last.tx * (endExtDist + 0.65);
+        const probeZ = last.z + last.tz * (endExtDist + 0.65);
+        if (isTileKindAt(probeX, probeZ) !== 'road') break;
+        endExtDist += 0.55;
+      }
+      if (endExtDist > 0.5) {
+        const endX = last.x + last.tx * endExtDist;
+        const endZ = last.z + last.tz * endExtDist;
+        resampled.push({
+          x: endX,
+          z: endZ,
+          tx: last.tx,
+          tz: last.tz,
+          rx: last.rx,
+          rz: last.rz,
+          arc: last.arc + endExtDist,
+        });
+        extendedEnd = isTileKindAt(endX + last.tx * 1.1, endZ + last.tz * 1.1) === 'sidewalk';
+      }
+    }
+
     const nodes: RoadSampleNode[] = resampled.map((r) => ({
       ...r,
       isBridge: isWaterOrBridgeAt(r.x, r.z),
@@ -251,7 +372,14 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       }
     }
 
-    allSplines.push({ id: spec.id, roadClass: spec.roadClass, halfWidthM, nodes });
+    allSplines.push({
+      id: spec.id,
+      roadClass: spec.roadClass,
+      halfWidthM,
+      nodes,
+      extendedStart,
+      extendedEnd,
+    });
   }
 
   // Detect spline intersections (for skipping centerlines inside box & placing crosswalks/stop lines)
@@ -296,15 +424,28 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     }
   }
 
+  const isInsideOtherRoadAsphalt = (wx: number, wz: number, selfId: string): boolean => {
+    for (const other of allSplines) {
+      if (other.id === selfId) continue;
+      const clearance = other.halfWidthM + 0.15;
+      for (let k = 0; k < other.nodes.length; k += 2) {
+        const on = other.nodes[k]!;
+        if (Math.hypot(on.x - wx, on.z - wz) < clearance) return true;
+      }
+    }
+    return false;
+  };
+
   const asphaltGeo = new StripGeometryBuilder();
   const shoulderGeo = new StripGeometryBuilder();
-  const curbGeo = new StripGeometryBuilder();
+  const grassVergeGeo = new StripGeometryBuilder();
   const bridgeDeckGeo = new StripGeometryBuilder();
   const bridgeBarrierGeo = new StripGeometryBuilder();
 
   const dashMatrices: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
+  const endCapMatrices: THREE.Matrix4[] = [];
   const railPostMatrices: THREE.Matrix4[] = [];
   const railBarMatrices: THREE.Matrix4[] = [];
   const pierMatrices: THREE.Matrix4[] = [];
@@ -316,8 +457,10 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   for (const sp of allSplines) {
     const hw = sp.halfWidthM;
     const isHighway = sp.roadClass === 'highway';
-    const shoulderW = isHighway ? 1.45 : 0;
-    const curbW = isHighway ? 0 : 0.34;
+    const shoulderOpaqueOuter = hw + 1.15;
+    const shoulderFadeOuter = hw + 2.05;
+    const vergeInner = hw + 0.34;
+    const vergeOuter = hw + 2.55;
     const nodes = sp.nodes;
 
     for (let i = 0; i < nodes.length - 1; i += 1) {
@@ -353,83 +496,140 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         v1,
       );
 
-      // Highway gravel shoulders (ONLY in rural corridors without sidewalks!)
-      const hasNearbySidewalk = (wx: number, wz: number): boolean => {
-        const cx = Math.round(wx / TILE_WORLD_SIZE);
-        const cz = Math.round(wz / TILE_WORLD_SIZE);
-        for (let dy = -3; dy <= 3; dy += 1) {
-          for (let dx = -3; dx <= 3; dx += 1) {
-            const tx = cx + dx;
-            const ty = cz + dy;
-            if (tx >= 0 && tx < W && ty >= 0 && ty < H && fixed.tiles[ty * W + tx] === 'sidewalk') {
-              return true;
+      // Smooth rural highway gravel shoulders with feathered outer edge over a seamless world-UV grass verge skirt.
+      // Evaluated per-side so sidewalks on one side never cut off the opposite shoulder.
+      if (isHighway && !a.isBridge && !b.isBridge && !a.nearIntersection && !b.nearIntersection) {
+        const innerR = hw - 0.14;
+        const slopeTopR = hw + 0.42;
+        for (const side of [-1, 1] as const) {
+          const aMidX = a.x + a.rx * side * (hw + 0.9);
+          const aMidZ = a.z + a.rz * side * (hw + 0.9);
+          const bMidX = b.x + b.rx * side * (hw + 0.9);
+          const bMidZ = b.z + b.rz * side * (hw + 0.9);
+          if (hasSidewalkNearPoint(aMidX, aMidZ, 1.35) || hasSidewalkNearPoint(bMidX, bMidZ, 1.35)) {
+            continue;
+          }
+          if (
+            isInsideOtherRoadAsphalt(aMidX, aMidZ, sp.id) ||
+            isInsideOtherRoadAsphalt(bMidX, bMidZ, sp.id)
+          ) {
+            continue;
+          }
+
+          // World-UV grass verge skirt completely hides submerged -0.04 tile corners (zero sawtooth!)
+          const aVOx = a.x + a.rx * side * vergeOuter;
+          const aVOz = a.z + a.rz * side * vergeOuter;
+          const bVOx = b.x + b.rx * side * vergeOuter;
+          const bVOz = b.z + b.rz * side * vergeOuter;
+          if (!isInsideOtherRoadAsphalt(aVOx, aVOz, sp.id) && !isInsideOtherRoadAsphalt(bVOx, bVOz, sp.id)) {
+            if (side === -1) {
+              grassVergeGeo.addWorldUvRibbonRowPair(
+                [aVOx, GRASS_VERGE_Y, aVOz],
+                [a.x + a.rx * side * vergeInner, GRASS_VERGE_Y, a.z + a.rz * side * vergeInner],
+                [bVOx, GRASS_VERGE_Y, bVOz],
+                [b.x + b.rx * side * vergeInner, GRASS_VERGE_Y, b.z + b.rz * side * vergeInner],
+                GRASS_UV_SCALE,
+              );
+            } else {
+              grassVergeGeo.addWorldUvRibbonRowPair(
+                [a.x + a.rx * side * vergeInner, GRASS_VERGE_Y, a.z + a.rz * side * vergeInner],
+                [aVOx, GRASS_VERGE_Y, aVOz],
+                [b.x + b.rx * side * vergeInner, GRASS_VERGE_Y, b.z + b.rz * side * vergeInner],
+                [bVOx, GRASS_VERGE_Y, bVOz],
+                GRASS_UV_SCALE,
+              );
             }
           }
-        }
-        return false;
-      };
-      if (
-        isHighway &&
-        !a.isBridge &&
-        !b.isBridge &&
-        !hasNearbySidewalk(a.x, a.z) &&
-        !hasNearbySidewalk(b.x, b.z)
-      ) {
-        const outer = hw + shoulderW;
-        shoulderGeo.addRibbonRowPair(
-          [a.x - a.rx * outer, SHOULDER_Y, a.z - a.rz * outer],
-          [a.x - a.rx * (hw - 0.15), ya - 0.008, a.z - a.rz * (hw - 0.15)],
-          [b.x - b.rx * outer, SHOULDER_Y, b.z - b.rz * outer],
-          [b.x - b.rx * (hw - 0.15), yb - 0.008, b.z - b.rz * (hw - 0.15)],
-          0,
-          0.4,
-          v0 * 1.4,
-          v1 * 1.4,
-        );
-        shoulderGeo.addRibbonRowPair(
-          [a.x + a.rx * (hw - 0.15), ya - 0.008, a.z + a.rz * (hw - 0.15)],
-          [a.x + a.rx * outer, SHOULDER_Y, a.z + a.rz * outer],
-          [b.x + b.rx * (hw - 0.15), yb - 0.008, b.z + b.rz * (hw - 0.15)],
-          [b.x + b.rx * outer, SHOULDER_Y, b.z + b.rz * outer],
-          0.6,
-          1.0,
-          v0 * 1.4,
-          v1 * 1.4,
-        );
-      }
 
-      // Urban beveled granite curbs along non-intersection, non-bridge segments
-      if (!isHighway && !a.isBridge && !b.isBridge && !a.nearIntersection && !b.nearIntersection) {
-        const inner = hw - 0.05;
-        const top = hw + curbW;
-        for (const side of [-1, 1] as const) {
-          const iA = side * inner;
-          const tA = side * top;
+          // Feathered gravel shoulder: inner slope (hw-0.14 -> hw+0.42), flat opaque (hw+0.42 -> hw+1.15), soft fade (hw+1.15 -> hw+2.05)
+          const u1AtSlope = 0.25;
+          const u1AtOpaque = 0.56;
           if (side === -1) {
-            curbGeo.addRibbonRowPair(
-              [a.x + a.rx * tA, CURB_TOP_Y, a.z + a.rz * tA],
-              [a.x + a.rx * iA, ya - 0.005, a.z + a.rz * iA],
-              [b.x + b.rx * tA, CURB_TOP_Y, b.z + b.rz * tA],
-              [b.x + b.rx * iA, yb - 0.005, b.z + b.rz * iA],
-              0,
+            shoulderGeo.addRibbonRowPair(
+              [a.x - a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z - a.rz * slopeTopR],
+              [a.x - a.rx * innerR, ya - 0.004, a.z - a.rz * innerR],
+              [b.x - b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z - b.rz * slopeTopR],
+              [b.x - b.rx * innerR, yb - 0.004, b.z - b.rz * innerR],
               0.25,
-              v0 * 1.5,
-              v1 * 1.5,
+              0.0,
+              v0 * 1.4,
+              v1 * 1.4,
+              undefined,
+              u1AtSlope,
+              0.0,
+            );
+            shoulderGeo.addRibbonRowPair(
+              [a.x - a.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, a.z - a.rz * shoulderOpaqueOuter],
+              [a.x - a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z - a.rz * slopeTopR],
+              [b.x - b.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, b.z - b.rz * shoulderOpaqueOuter],
+              [b.x - b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z - b.rz * slopeTopR],
+              0.55,
+              0.25,
+              v0 * 1.4,
+              v1 * 1.4,
+              [0, 1, 0],
+              u1AtOpaque,
+              u1AtSlope,
+            );
+            shoulderGeo.addRibbonRowPair(
+              [a.x - a.rx * shoulderFadeOuter, GRAVEL_SHOULDER_Y, a.z - a.rz * shoulderFadeOuter],
+              [a.x - a.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, a.z - a.rz * shoulderOpaqueOuter],
+              [b.x - b.rx * shoulderFadeOuter, GRAVEL_SHOULDER_Y, b.z - b.rz * shoulderFadeOuter],
+              [b.x - b.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, b.z - b.rz * shoulderOpaqueOuter],
+              1.0,
+              0.55,
+              v0 * 1.4,
+              v1 * 1.4,
+              [0, 1, 0],
+              1.0,
+              u1AtOpaque,
             );
           } else {
-            curbGeo.addRibbonRowPair(
-              [a.x + a.rx * iA, ya - 0.005, a.z + a.rz * iA],
-              [a.x + a.rx * tA, CURB_TOP_Y, a.z + a.rz * tA],
-              [b.x + b.rx * iA, yb - 0.005, b.z + b.rz * iA],
-              [b.x + b.rx * tA, CURB_TOP_Y, b.z + b.rz * tA],
-              0,
+            shoulderGeo.addRibbonRowPair(
+              [a.x + a.rx * innerR, ya - 0.004, a.z + a.rz * innerR],
+              [a.x + a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z + a.rz * slopeTopR],
+              [b.x + b.rx * innerR, yb - 0.004, b.z + b.rz * innerR],
+              [b.x + b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z + b.rz * slopeTopR],
+              0.0,
               0.25,
-              v0 * 1.5,
-              v1 * 1.5,
+              v0 * 1.4,
+              v1 * 1.4,
+              undefined,
+              0.0,
+              u1AtSlope,
+            );
+            shoulderGeo.addRibbonRowPair(
+              [a.x + a.rx * slopeTopR, GRAVEL_SHOULDER_Y, a.z + a.rz * slopeTopR],
+              [a.x + a.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, a.z + a.rz * shoulderOpaqueOuter],
+              [b.x + b.rx * slopeTopR, GRAVEL_SHOULDER_Y, b.z + b.rz * slopeTopR],
+              [b.x + b.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, b.z + b.rz * shoulderOpaqueOuter],
+              0.25,
+              0.55,
+              v0 * 1.4,
+              v1 * 1.4,
+              [0, 1, 0],
+              u1AtSlope,
+              u1AtOpaque,
+            );
+            shoulderGeo.addRibbonRowPair(
+              [a.x + a.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, a.z + a.rz * shoulderOpaqueOuter],
+              [a.x + a.rx * shoulderFadeOuter, GRAVEL_SHOULDER_Y, a.z + a.rz * shoulderFadeOuter],
+              [b.x + b.rx * shoulderOpaqueOuter, GRAVEL_SHOULDER_Y, b.z + b.rz * shoulderOpaqueOuter],
+              [b.x + b.rx * shoulderFadeOuter, GRAVEL_SHOULDER_Y, b.z + b.rz * shoulderFadeOuter],
+              0.55,
+              1.0,
+              v0 * 1.4,
+              v1 * 1.4,
+              [0, 1, 0],
+              u1AtOpaque,
+              1.0,
             );
           }
         }
       }
+
+      // Note: urban granite curbs are emitted flush along sidewalk-to-road tile edges in terrainBuilder.ts
+      // so zero diagonal curb ribbons ever slice across concrete sidewalk slabs.
 
       // Bridge barrier curbs, steel railings, and riverbed piers
       if (a.isBridge || b.isBridge) {
@@ -489,7 +689,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         }
       }
 
-      // Dashed yellow centerlines + solid white edge fog lines
+      // Dashed yellow centerlines + solid white edge fog lines (kept clear of sidewalks!)
       const segDx = b.x - a.x;
       const segDz = b.z - a.z;
       const segLen = Math.hypot(segDx, segDz);
@@ -500,24 +700,56 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         const my = (crownA + crownB) * 0.5 + 0.008;
 
         if (!a.nearIntersection && !b.nearIntersection) {
-          if (Math.floor(a.arc / 4.2) % 2 === 0) {
+          if (Math.floor(Math.max(0, a.arc + 100) / 4.2) % 2 === 0 && a.arc >= -1.8) {
             dummy.position.set(mx, my, mz);
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, Math.min(1, segLen / 2.2));
             dummy.updateMatrix();
             dashMatrices.push(dummy.matrix.clone());
           }
-          // Solid white edge lines
-          const edgeOff = hw - 0.48;
+          // Solid white edge lines hugging the road edge without diving beneath sidewalk curbs
+          const mrx = (a.rx + b.rx) * 0.5;
+          const mrz = (a.rz + b.rz) * 0.5;
+          const baseEdgeOff = hw - 0.48;
           for (const side of [-1, 1] as const) {
-            dummy.position.set(mx + ((a.rx + b.rx) * 0.5) * side * edgeOff, (ya + yb) * 0.5 + 0.014, mz + ((a.rz + b.rz) * 0.5) * side * edgeOff);
-            dummy.rotation.set(0, yaw, 0);
-            dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
-            dummy.updateMatrix();
-            edgeLineMatrices.push(dummy.matrix.clone());
+            let edgeOff = baseEdgeOff;
+            let ex = mx + mrx * side * edgeOff;
+            let ez = mz + mrz * side * edgeOff;
+            while (edgeOff > hw - 1.35 && hasSidewalkNearPoint(ex, ez, 0.28)) {
+              edgeOff -= 0.08;
+              ex = mx + mrx * side * edgeOff;
+              ez = mz + mrz * side * edgeOff;
+            }
+            if (!hasSidewalkNearPoint(ex, ez, 0.22)) {
+              dummy.position.set(ex, (ya + yb) * 0.5 + 0.018, ez);
+              dummy.rotation.set(0, yaw, 0);
+              dummy.scale.set(1, 1, Math.max(0.5, segLen + 0.12));
+              dummy.updateMatrix();
+              edgeLineMatrices.push(dummy.matrix.clone());
+            }
           }
         }
       }
+    }
+
+    // Crisp white terminal bar across urban dead-end stubs meeting a sidewalk
+    if (sp.extendedStart && nodes.length > 0) {
+      const n0 = nodes[0]!;
+      const yaw = Math.atan2(n0.tx, n0.tz);
+      dummy.position.set(n0.x + n0.tx * 0.42, getDeckY(n0) + 0.022, n0.z + n0.tz * 0.42);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      endCapMatrices.push(dummy.matrix.clone());
+    }
+    if (sp.extendedEnd && nodes.length > 0) {
+      const nL = nodes[nodes.length - 1]!;
+      const yaw = Math.atan2(nL.tx, nL.tz);
+      dummy.position.set(nL.x - nL.tx * 0.42, getDeckY(nL) + 0.022, nL.z - nL.tz * 0.42);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      endCapMatrices.push(dummy.matrix.clone());
     }
 
     // Automatic zebra crosswalk bars right outside intersections on urban splines
@@ -594,18 +826,20 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     mat: THREE.Material,
     receiveShadow: boolean,
     castShadow = false,
+    renderOrder = 0,
   ) => {
     const geo = builder.build();
     if (!geo) return;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = receiveShadow;
     mesh.castShadow = castShadow;
+    mesh.renderOrder = renderOrder;
     group.add(mesh);
   };
 
-  addBuiltMesh(shoulderGeo, lib.gravel, true);
+  addBuiltMesh(grassVergeGeo, lib.grassVerge, true, false, 0);
+  addBuiltMesh(shoulderGeo, lib.gravelShoulder, true, false, 1);
   addBuiltMesh(asphaltGeo, lib.roadRibbon, true);
-  addBuiltMesh(curbGeo, lib.curb, true, false);
   addBuiltMesh(bridgeDeckGeo, lib.bridgeDeck, true, true);
   addBuiltMesh(bridgeBarrierGeo, lib.stoneTrim, true, true);
   addBuiltMesh(riverBankGeo, lib.gravel, true);
@@ -642,6 +876,10 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   const zebraGeo = new THREE.PlaneGeometry(0.55, 2.4);
   zebraGeo.rotateX(-Math.PI / 2);
   addInstanced(zebraGeo, lib.roadLineWhite, crosswalkMatrices);
+
+  const endCapGeo = new THREE.PlaneGeometry(7.2, 0.24);
+  endCapGeo.rotateX(-Math.PI / 2);
+  addInstanced(endCapGeo, lib.roadLineWhite, endCapMatrices);
 
   const railBarGeo = new THREE.BoxGeometry(0.12, 0.1, 1.0);
   addInstanced(railBarGeo, lib.ironDark, railBarMatrices, true);
