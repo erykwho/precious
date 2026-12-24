@@ -45,14 +45,57 @@ export interface StreetLightAnchor {
   y: number;
   z: number;
   bulbMat: THREE.MeshStandardMaterial;
+  spillMat?: THREE.MeshBasicMaterial;
+}
+
+export interface EmissiveSignEntry {
+  mat: THREE.MeshStandardMaterial;
+  dayIntensity: number;
+  nightIntensity: number;
 }
 
 export interface BuiltChunkStreetscape {
   group: THREE.Group;
   streetLights: StreetLightAnchor[];
   trafficLights: TrafficLightEntry[];
+  emissiveSigns: EmissiveSignEntry[];
   waterJets: THREE.Mesh[];
   propMeshMap: Map<string, THREE.Object3D>;
+}
+
+let sharedStreetSpillGeo: THREE.PlaneGeometry | null = null;
+let sharedStreetSpillTex: THREE.Texture | null = null;
+function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture } {
+  if (!sharedStreetSpillGeo) {
+    sharedStreetSpillGeo = new THREE.PlaneGeometry(7.2, 7.2);
+    sharedStreetSpillGeo.rotateX(-Math.PI / 2);
+    sharedStreetSpillGeo.userData.shared = true;
+  }
+  if (!sharedStreetSpillTex) {
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      g.addColorStop(0, 'rgba(255,212,128,0.92)');
+      g.addColorStop(0.38, 'rgba(255,184,88,0.46)');
+      g.addColorStop(0.75, 'rgba(255,156,64,0.12)');
+      g.addColorStop(1, 'rgba(255,156,64,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.userData.shared = true;
+      sharedStreetSpillTex = t;
+    } else {
+      const dt = new THREE.DataTexture(new Uint8Array([255, 208, 120, 180]), 1, 1);
+      dt.needsUpdate = true;
+      dt.userData.shared = true;
+      sharedStreetSpillTex = dt;
+    }
+  }
+  return { geo: sharedStreetSpillGeo, tex: sharedStreetSpillTex };
 }
 
 const geoPool = new Map<string, THREE.BufferGeometry>();
@@ -109,6 +152,7 @@ export function buildChunkStreetscape3D(
   const group = new THREE.Group();
   const streetLights: StreetLightAnchor[] = [];
   const trafficLights: TrafficLightEntry[] = [];
+  const emissiveSigns: EmissiveSignEntry[] = [];
   const waterJets: THREE.Mesh[] = [];
   const propMeshMap = new Map<string, THREE.Object3D>();
   const floraBuckets = new Map<FloraSpecies, FloraInstanceTransform[]>();
@@ -158,7 +202,7 @@ export function buildChunkStreetscape3D(
       continue;
     }
 
-    const built = buildPropMesh(prop, pos, lib, streetLights, trafficLights, waterJets);
+    const built = buildPropMesh(prop, pos, lib, streetLights, trafficLights, emissiveSigns, waterJets);
     if (built) {
       built.userData.propId = prop.id;
       built.userData.propKind = prop.kind;
@@ -219,7 +263,7 @@ export function buildChunkStreetscape3D(
     group.add(plinth, topRail, botRail, pickets);
   }
 
-  return { group, streetLights, trafficLights, waterJets, propMeshMap };
+  return { group, streetLights, trafficLights, emissiveSigns, waterJets, propMeshMap };
 }
 
 export function syncBrokenProps3D(
@@ -249,9 +293,9 @@ export function syncBrokenProps3D(
         Math.sin(simTime * 31) * 1.1,
         4.6 + Math.abs(Math.sin(simTime * 13)) * 1.8,
         Math.cos(simTime * 27) * 1.1,
-        0.75,
-        0.65,
-        'dust',
+        0.9,
+        0.68,
+        'spray',
       );
     }
   }
@@ -263,11 +307,13 @@ function buildPropMesh(
   lib: WorldMaterialLibrary3D,
   streetLights: StreetLightAnchor[],
   trafficLights: TrafficLightEntry[],
+  emissiveSigns: EmissiveSignEntry[],
   waterJets: THREE.Mesh[],
 ): THREE.Object3D | null {
   const g = new THREE.Group();
+  const yaw = facingToYaw(prop.facing);
   g.position.set(pos.x, pos.y, pos.z);
-  g.rotation.y = facingToYaw(prop.facing);
+  g.rotation.y = yaw;
 
   const cMat = (hex: number, r = 0.72, m = 0.05) => lib.getColorMaterial(hex, r, m);
   // Note: local +X ALWAYS faces the road/viewer when rotated by facingToYaw(prop.facing)!
@@ -292,7 +338,7 @@ function buildPropMesh(
       const bulbMat = new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
         emissive: 0xffcf75,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.12,
         roughness: 0.28,
       });
       addM(g, pCyl(0.14, 0.11, 0.24, 6), bulbMat, reach, h - (isLantern ? -0.14 : 0.22), 0);
@@ -302,7 +348,29 @@ function buildPropMesh(
       g.add(cap);
       addM(g, pCyl(0.025, 0.035, 0.1, 6), lib.ironDark, reach, capY + 0.1, 0);
 
-      streetLights.push({ x: pos.x, y: pos.y + h - 0.18, z: pos.z, bulbMat });
+      // Soft warm amber radial ground spill decal under every streetlamp (beyond the 6 PointLight pool!)
+      const spillAssets = getStreetSpillAssets();
+      const spillMat = new THREE.MeshBasicMaterial({
+        map: spillAssets.tex,
+        color: 0xffc870,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+      const spill = new THREE.Mesh(spillAssets.geo, spillMat);
+      spill.position.set(reach, -pos.y + 0.052, 0);
+      spill.visible = false;
+      spill.renderOrder = 2;
+      g.add(spill);
+
+      // Rotate local bracket tip (+reach, 0, 0) into world space!
+      const tipX = pos.x + reach * Math.cos(yaw);
+      const tipZ = pos.z - reach * Math.sin(yaw);
+      streetLights.push({ x: tipX, y: pos.y + h - 0.18, z: tipZ, bulbMat, spillMat });
+      spillMat.userData.mesh = spill;
       return g;
     }
 
@@ -441,9 +509,10 @@ function buildPropMesh(
         map: busTex,
         emissive: 0xffffff,
         emissiveMap: busTex,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.12,
         roughness: 0.35,
       });
+      emissiveSigns.push({ mat: signMat, dayIntensity: 0.12, nightIntensity: 1.18 });
       addM(g, pBox(0.14, 0.36, 0.96), lib.darkTrim, 0.5, 2.58, 0, true);
       const sFront = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.3), signMat);
       sFront.position.set(0.575, 2.58, 0);
@@ -466,9 +535,10 @@ function buildPropMesh(
         map: lib.getAtmScreenTexture(),
         emissive: 0xffffff,
         emissiveMap: lib.getAtmScreenTexture(),
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.14,
         roughness: 0.18,
       });
+      emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.24 });
       const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), scrMat);
       scr.position.set(0.355, 1.32, -0.06);
       scr.rotation.y = Math.PI / 2;
@@ -492,9 +562,10 @@ function buildPropMesh(
         map: vfTex,
         emissive: 0xffffff,
         emissiveMap: vfTex,
-        emissiveIntensity: 0.34,
+        emissiveIntensity: 0.14,
         roughness: 0.16,
       });
+      emissiveSigns.push({ mat: vfMat, dayIntensity: 0.14, nightIntensity: 1.26 });
       const frontWin = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 1.18), vfMat);
       frontWin.position.set(0.345, 1.2, -0.09);
       frontWin.rotation.y = Math.PI / 2;
@@ -515,9 +586,10 @@ function buildPropMesh(
         map: scrTex,
         emissive: 0xffffff,
         emissiveMap: scrTex,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.14,
         roughness: 0.2,
       });
+      emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.15 });
       for (const sd of [-1, 1]) {
         const s = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.34), scrMat);
         s.position.set(sd * 0.236, 1.2, 0);
@@ -753,15 +825,24 @@ export function updateStreetscapeAtmosphere(
   simTime: number,
   lightsOnFactor: number,
 ): void {
+  const f = Math.max(0, Math.min(1, lightsOnFactor));
   for (const b of built) {
     for (const sl of b.streetLights) {
-      sl.bulbMat.emissiveIntensity = lightsOnFactor > 0.5 ? 2.4 : 0.12;
+      sl.bulbMat.emissiveIntensity = 0.12 + f * 2.1; // -> 2.22 HDR night
+      if (sl.spillMat) {
+        sl.spillMat.opacity = f * 0.36;
+        const m = sl.spillMat.userData.mesh as THREE.Mesh | undefined;
+        if (m) m.visible = f > 0.02;
+      }
     }
     for (const tl of b.trafficLights) {
       const phase = getTrafficLightPhase(elapsedMinutes, tl.axis);
-      tl.redMat.emissiveIntensity = phase === 'red' ? 2.2 : 0.05;
-      tl.yellowMat.emissiveIntensity = phase === 'yellow' ? 2.2 : 0.05;
-      tl.greenMat.emissiveIntensity = phase === 'green' ? 2.2 : 0.05;
+      tl.redMat.emissiveIntensity = phase === 'red' ? 2.0 : 0.05;
+      tl.yellowMat.emissiveIntensity = phase === 'yellow' ? 2.0 : 0.05;
+      tl.greenMat.emissiveIntensity = phase === 'green' ? 2.0 : 0.05;
+    }
+    for (const es of b.emissiveSigns) {
+      es.mat.emissiveIntensity = es.dayIntensity + f * (es.nightIntensity - es.dayIntensity);
     }
     for (let i = 0; i < b.waterJets.length; i += 1) {
       const j = b.waterJets[i]!;

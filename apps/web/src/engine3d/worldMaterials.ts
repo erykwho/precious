@@ -99,6 +99,8 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   windTimeUniform: { value: number };
   setWindTime: (simTime: number) => void;
   updateWaterScroll: (simTime: number) => void;
+  setWetness: (wetness: number) => void;
+  getWetness: () => number;
 }
 
 const MAX_SIGN_CACHE = 96;
@@ -577,6 +579,70 @@ export function createWorldMaterialLibrary3D(
     return mat;
   };
 
+  // Calibrate IBL fill so matte ground stays rich while metal/glass/wet surfaces gleam
+  for (const m of [grass, grassVerge, park, forest, gravel, gravelShoulder, barkOak, barkBirch, foliageOpaque, foliageBlossom, drywall, woodTrim, cedarTimber, stoneTrim, terracottaPot, concreteDark, alpineStoneBase, brickBase, floorCarpet, floorConcrete, floorWood, floorParquet]) {
+    m.envMapIntensity = 0.36;
+  }
+  for (const m of [darkTrim, whiteTrim, floorTile, floorCheckered]) {
+    m.envMapIntensity = 0.52;
+  }
+  brushedMetal.envMapIntensity = 1.45;
+  ironDark.envMapIntensity = 1.25;
+  glassArchitectural.envMapIntensity = 1.4;
+  water.envMapIntensity = 1.35;
+
+  const baseBridgeColor = bridge.color.clone();
+  const baseBridgeDeckColor = bridgeDeck.color.clone();
+  const baseCurbColor = curb.color.clone();
+  const wetRoadTint = new THREE.Color(0x8e9cae);
+  const wetSidewalkTint = new THREE.Color(0xbdc8d4);
+  const whiteColor = new THREE.Color(0xffffff);
+  let currentWetness = 0;
+
+  const applyRoofWetness = (m: THREE.MeshStandardMaterial, w: number) => {
+    m.roughness = 1.0 - w * 0.54;
+    m.envMapIntensity = 0.45 + w * 0.58;
+  };
+
+  const setWetness = (rawW: number) => {
+    const w = Math.max(0, Math.min(1, rawW));
+    currentWetness = w;
+
+    const roadRough = 1.0 - w * 0.76; // 1.0 (dry) -> 0.24 (soaked)
+    const roadNorm = 0.28 - w * 0.16; // 0.28 (dry) -> 0.12 (wet sheen)
+    const roadEnv = 0.55 + w * 0.95; // 0.55 -> 1.50
+    for (const m of [road, roadRibbon]) {
+      m.roughness = roadRough;
+      m.normalScale.set(roadNorm, roadNorm);
+      m.color.copy(whiteColor).lerp(wetRoadTint, w);
+      m.envMapIntensity = roadEnv;
+    }
+    bridge.roughness = roadRough;
+    bridge.normalScale.set(0.3 - w * 0.16, 0.3 - w * 0.16);
+    bridge.color.copy(baseBridgeColor).lerp(wetRoadTint, w * 0.7);
+    bridge.envMapIntensity = roadEnv;
+
+    bridgeDeck.roughness = roadRough;
+    bridgeDeck.normalScale.set(0.3 - w * 0.16, 0.3 - w * 0.16);
+    bridgeDeck.color.copy(baseBridgeDeckColor).lerp(wetRoadTint, w * 0.7);
+    bridgeDeck.envMapIntensity = roadEnv;
+
+    const swRough = 1.0 - w * 0.6; // 1.0 -> 0.40
+    const swEnv = 0.45 + w * 0.72; // 0.45 -> 1.17
+    sidewalk.roughness = swRough;
+    sidewalk.color.copy(whiteColor).lerp(wetSidewalkTint, w);
+    sidewalk.envMapIntensity = swEnv;
+    curb.roughness = swRough;
+    curb.color.copy(baseCurbColor).lerp(wetSidewalkTint, w * 0.7);
+    curb.envMapIntensity = swEnv;
+
+    applyRoofWetness(roofFlat, w);
+    for (const rm of roofCache.values()) {
+      applyRoofWetness(rm, w);
+    }
+  };
+  setWetness(0);
+
   return {
     grass,
     grassVerge,
@@ -642,8 +708,18 @@ export function createWorldMaterialLibrary3D(
         water.normalMap.offset.x = (-simTime * 0.032) % 1;
       }
     },
-    getFacadeMaterial,
-    getRoofMaterial,
+    setWetness,
+    getWetness: () => currentWetness,
+    getFacadeMaterial: (kind: FacadeKind, colorHex: number) => {
+      const m = getFacadeMaterial(kind, colorHex);
+      m.envMapIntensity = 0.45;
+      return m;
+    },
+    getRoofMaterial: (kind: RoofMaterialKind, colorHex: number) => {
+      const m = getRoofMaterial(kind, colorHex);
+      applyRoofWetness(m, currentWetness);
+      return m;
+    },
     getColorMaterial,
     getSignTexture,
     getAwningTexture: (a, b) => getSignTexture(`awning:${a}:${b}`, () => makeAwningTexture(a, b)),

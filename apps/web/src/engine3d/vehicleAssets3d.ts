@@ -1750,6 +1750,10 @@ export class VehicleAssetLibrary3D {
   public readonly taxiSignFaceMat: THREE.MeshStandardMaterial;
   public readonly taxiCheckerMat: THREE.MeshStandardMaterial;
   public readonly crackTex: THREE.CanvasTexture | null;
+  public readonly headlightBeamGeo: THREE.BufferGeometry;
+  public readonly headlightBeamMat: THREE.ShaderMaterial;
+  public readonly headlightPoolGeo: THREE.BufferGeometry;
+  public readonly headlightPoolMat: THREE.ShaderMaterial;
 
   private readonly rimMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly caliperMats = new Map<number, THREE.MeshStandardMaterial>();
@@ -1784,6 +1788,7 @@ export class VehicleAssetLibrary3D {
         color: 0xe2e8f0,
         roughness: 0.20,
         metalness: 0.85,
+        envMapIntensity: 1.5,
       }),
     );
 
@@ -1795,16 +1800,17 @@ export class VehicleAssetLibrary3D {
       }),
     );
 
-    // Subtle sky-tint reflection keeps translucent windows readable even without scene.environment
+    // Real PMREM sky/city reflections on tinted curved automotive glass
     this.glassMat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x29445c,
         emissive: 0x183047,
-        emissiveIntensity: 0.28,
+        emissiveIntensity: 0.08,
         roughness: 0.08,
         metalness: 0.32,
         clearcoat: 1.0,
         clearcoatRoughness: 0.08,
+        envMapIntensity: 1.35,
         transparent: true,
         opacity: 0.44,
         side: THREE.DoubleSide,
@@ -1875,7 +1881,7 @@ export class VehicleAssetLibrary3D {
       new THREE.MeshStandardMaterial({
         color: 0xfbbf24,
         emissive: 0xf59e0b,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.12,
         roughness: 0.32,
       }),
     );
@@ -1885,7 +1891,7 @@ export class VehicleAssetLibrary3D {
         map: taxiSignTex ?? null,
         emissive: 0xfef08a,
         emissiveMap: taxiSignTex ?? null,
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.12,
         roughness: 0.3,
       }),
     );
@@ -1909,6 +1915,102 @@ export class VehicleAssetLibrary3D {
       this.sharedTexs.push(this.crackTex);
     }
 
+    // Shared feathered volumetric headlight cone (apex at origin pointing +X, pitched down gently)
+    const beamLen = 11.2;
+    const beamGeo = new THREE.CylinderGeometry(0.08, 1.32, beamLen, 14, 1, true);
+    beamGeo.translate(0, -beamLen * 0.5, 0);
+    beamGeo.rotateZ(Math.PI / 2); // local -Y -> +X
+    beamGeo.rotateZ(-0.052); // hug asphalt smoothly
+    tagShared(beamGeo);
+    this.headlightBeamGeo = beamGeo;
+    this.sharedGeos.push(beamGeo);
+
+    this.headlightBeamMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(0xfff0c8) },
+          uIntensity: { value: 0.24 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          varying float vDistCam;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPos.xyz);
+            vDistCam = length(mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uIntensity;
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          varying float vDistCam;
+          void main() {
+            float along = 1.0 - vUv.y;
+            float longFade = pow(max(1.0 - along, 0.0), 1.85) * smoothstep(0.0, 0.08, along);
+            float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.2);
+            float camFade = smoothstep(0.6, 2.2, vDistCam);
+            float a = longFade * fresnel * camFade * uIntensity;
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(uColor * a, a);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    // Shared ground light-pool ellipse projected ahead of vehicles with headlights on
+    const poolGeo = new THREE.PlaneGeometry(11.0, 4.8);
+    poolGeo.rotateX(-Math.PI / 2);
+    poolGeo.translate(6.2, 0.045, 0);
+    tagShared(poolGeo);
+    this.headlightPoolGeo = poolGeo;
+    this.sharedGeos.push(poolGeo);
+
+    this.headlightPoolMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(0xffeeb8) },
+          uIntensity: { value: 0.34 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uIntensity;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vec2(vUv.x, (vUv.y - 0.5) * 2.0);
+            float sideFade = smoothstep(1.0, 0.15, abs(p.y));
+            float fwdFade = smoothstep(0.0, 0.14, p.x) * pow(max(1.0 - p.x, 0.0), 1.6);
+            float a = sideFade * sideFade * fwdFade * uIntensity;
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(uColor * a, a);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+      }),
+    );
+
     for (const plate of LICENSE_PLATE_POOL) {
       const tex = makeLicensePlateTexture(plate);
       if (tex) this.sharedTexs.push(tex);
@@ -1923,6 +2025,12 @@ export class VehicleAssetLibrary3D {
         ),
       );
     }
+  }
+
+  public setNightGlow(factor: number): void {
+    const f = Math.max(0, Math.min(1, factor));
+    this.taxiSignBoxMat.emissiveIntensity = 0.12 + f * 1.06; // -> 1.18 HDR night
+    this.taxiSignFaceMat.emissiveIntensity = 0.12 + f * 1.3; // -> 1.42 HDR night
   }
 
   private trackMat<T extends THREE.Material>(mat: T): T {

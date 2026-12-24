@@ -40,6 +40,13 @@ export interface VehicleRig3D {
   scuffLeftMat: THREE.MeshBasicMaterial;
   scuffRightMat: THREE.MeshBasicMaterial;
   windshieldCrackMat: THREE.MeshBasicMaterial;
+  headlightBeamGroup: THREE.Group;
+  headlightBeamLeft: THREE.Mesh;
+  headlightBeamRight: THREE.Mesh;
+  headlightPoolMesh: THREE.Mesh;
+  beamLeftMat: THREE.ShaderMaterial;
+  beamRightMat: THREE.ShaderMaterial;
+  beamPoolMat: THREE.ShaderMaterial;
   hoodWorldAnchor: THREE.Vector3;
   ownedVehicleAssets?: VehicleAssetLibrary3D;
 }
@@ -74,10 +81,11 @@ export function createVehicleRig3D(
   const isLuxuryOrSport = spec.bodyStyle === 'coupe' || spec.bodyStyle === 'executive';
   const bodyPaintMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
-    roughness: isCommercial ? 0.36 : isLuxuryOrSport ? 0.22 : 0.28,
-    metalness: isCommercial ? 0.24 : isLuxuryOrSport ? 0.46 : 0.36,
-    clearcoat: isCommercial ? 0.35 : isLuxuryOrSport ? 0.95 : 0.78,
-    clearcoatRoughness: isCommercial ? 0.32 : isLuxuryOrSport ? 0.11 : 0.16,
+    roughness: isCommercial ? 0.38 : isLuxuryOrSport ? 0.25 : 0.32,
+    metalness: isCommercial ? 0.24 : isLuxuryOrSport ? 0.44 : 0.34,
+    clearcoat: isCommercial ? 0.32 : isLuxuryOrSport ? 0.88 : 0.72,
+    clearcoatRoughness: isCommercial ? 0.36 : isLuxuryOrSport ? 0.18 : 0.24,
+    envMapIntensity: 1.08,
   });
 
   const isPassenger =
@@ -329,6 +337,39 @@ export function createVehicleRig3D(
     }
   }
 
+  // Volumetric feathered headlight cones + soft road spill quad (sibling of body so hull Box3 stays exact!)
+  const hlY = spec.noseY - 0.12;
+  const hlZ = spec.width * 0.5 - 0.28;
+  const beamLeftMat = assets.headlightBeamMat.clone();
+  beamLeftMat.uniforms = {
+    uColor: { value: new THREE.Color(0xfff0c8) },
+    uIntensity: { value: 0 },
+  };
+  const beamRightMat = assets.headlightBeamMat.clone();
+  beamRightMat.uniforms = {
+    uColor: { value: new THREE.Color(0xfff0c8) },
+    uIntensity: { value: 0 },
+  };
+  const beamPoolMat = assets.headlightPoolMat.clone();
+  beamPoolMat.uniforms = {
+    uColor: { value: new THREE.Color(0xffeeb8) },
+    uIntensity: { value: 0 },
+  };
+
+  const headlightBeamGroup = new THREE.Group();
+  headlightBeamGroup.visible = false;
+  const headlightBeamLeft = new THREE.Mesh(assets.headlightBeamGeo, beamLeftMat);
+  headlightBeamLeft.position.set(spec.len * 0.5 + 0.04, hlY, -hlZ);
+  headlightBeamLeft.renderOrder = 12;
+  const headlightBeamRight = new THREE.Mesh(assets.headlightBeamGeo, beamRightMat);
+  headlightBeamRight.position.set(spec.len * 0.5 + 0.04, hlY, hlZ);
+  headlightBeamRight.renderOrder = 12;
+  const headlightPoolMesh = new THREE.Mesh(assets.headlightPoolGeo, beamPoolMat);
+  headlightPoolMesh.position.set(spec.len * 0.5 - 0.25, 0, 0);
+  headlightPoolMesh.renderOrder = 4;
+  headlightBeamGroup.add(headlightBeamLeft, headlightBeamRight, headlightPoolMesh);
+  root.add(headlightBeamGroup);
+
   return {
     root,
     body,
@@ -353,6 +394,13 @@ export function createVehicleRig3D(
     scuffLeftMat,
     scuffRightMat,
     windshieldCrackMat,
+    headlightBeamGroup,
+    headlightBeamLeft,
+    headlightBeamRight,
+    headlightPoolMesh,
+    beamLeftMat,
+    beamRightMat,
+    beamPoolMat,
     hoodWorldAnchor: new THREE.Vector3(),
     ownedVehicleAssets,
   };
@@ -379,6 +427,9 @@ export function disposeVehicleRig3D(rig: VehicleRig3D): void {
   rig.scuffLeftMat.dispose();
   rig.scuffRightMat.dispose();
   rig.windshieldCrackMat.dispose();
+  rig.beamLeftMat.dispose();
+  rig.beamRightMat.dispose();
+  rig.beamPoolMat.dispose();
   if (rig.ownedVehicleAssets) {
     rig.ownedVehicleAssets.dispose();
     rig.ownedVehicleAssets = undefined;
@@ -428,6 +479,7 @@ export function updateVehicleRig3D(
     reverseLightsOn: boolean;
     hasDriver: boolean;
     hideRoofForCockpit?: boolean;
+    headlightNightFactor?: number;
     carHealth?: number;
     frontHealth?: number;
     damageZones?: Partial<CarDamageZones>;
@@ -478,8 +530,24 @@ export function updateVehicleRig3D(
     rig.headlightMats[1].color.setHex(frontHp < 55 ? 0x9ca3af : 0xf8fafc);
   }
 
-  // Taillight clusters (left dims/cracks on severe rear hit!)
-  const tlBase = params.brakeLightsOn ? 2.5 : params.headlightsOn ? 0.92 : 0.16;
+  // Sync volumetric headlight cones & road spill quad (visible on BOTH player & traffic cars!)
+  const beamNight = params.headlightNightFactor ?? (params.headlightsOn ? 1.0 : 0);
+  const showBeams = params.headlightsOn && !params.hideRoofForCockpit && beamNight > 0.02;
+  rig.headlightBeamGroup.visible = showBeams;
+  if (showBeams) {
+    rig.headlightBeamGroup.rotation.z = rig.body.rotation.z;
+    rig.headlightBeamGroup.rotation.x = rig.body.rotation.x;
+    const beamBase = 0.05 + beamNight * 0.22; // 0.05 faint overcast -> 0.27 night/storm
+    rig.beamLeftMat.uniforms.uIntensity!.value = beamBase * hlLeftMult;
+    rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightFlicker;
+    rig.headlightBeamLeft.visible = hlLeftMult > 0.2;
+    rig.headlightBeamRight.visible = rightFlicker > 0.2;
+    const poolStrength = (0.08 + beamNight * 0.28) * Math.max(hlLeftMult, rightFlicker) * 0.9;
+    rig.beamPoolMat.uniforms.uIntensity!.value = poolStrength;
+  }
+
+  // Taillight clusters (HDR night running lights kiss selective bloom; left cracks on rear hit!)
+  const tlBase = params.brakeLightsOn ? 2.5 : params.headlightsOn ? 1.28 : 0.12;
   if (rig.taillightMats[0]) {
     rig.taillightMats[0].emissiveIntensity = rearHp < 38 ? tlBase * 0.25 : tlBase;
   }

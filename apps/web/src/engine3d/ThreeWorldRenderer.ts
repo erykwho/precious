@@ -29,6 +29,7 @@ import {
   updateCharacterRig3D,
 } from './characterBuilder3d';
 import { LightingAtmosphere3D } from './lightingAtmosphere3d';
+import { PostProcessing3D } from './postProcessing3d';
 import { BuiltRoadSystem, buildRoadRibbons3D } from './roadRibbonBuilder3d';
 import {
   BuiltChunkStreetscape,
@@ -138,6 +139,7 @@ export class ThreeWorldRenderer {
   private charAssets: CharacterAssetLibrary3D | null = null;
   private vehicleAssets: VehicleAssetLibrary3D | null = null;
   private lighting: LightingAtmosphere3D | null = null;
+  private postProcessing: PostProcessing3D | null = null;
   private horizonGroup: THREE.Group | null = null;
   private roadSystem: BuiltRoadSystem | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -280,6 +282,18 @@ export class ThreeWorldRenderer {
     skidMesh.instanceMatrix.needsUpdate = true;
     scene.add(skidMesh);
 
+    const postProcessing = new PostProcessing3D({
+      renderer,
+      scene,
+      camera,
+      viewmodelScene,
+      viewmodelCamera,
+      isMobile,
+      width: host.clientWidth || window.innerWidth,
+      height: host.clientHeight || window.innerHeight,
+      pixelRatio: renderer.getPixelRatio(),
+    });
+
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -292,6 +306,7 @@ export class ThreeWorldRenderer {
     this.charAssets = charAssets;
     this.vehicleAssets = vehicleAssets;
     this.lighting = lighting;
+    this.postProcessing = postProcessing;
     this.horizonGroup = horizon;
     this.roadSystem = roadSystem;
     this.chunkGroup = chunkGroup;
@@ -313,6 +328,7 @@ export class ThreeWorldRenderer {
         this.viewmodelCamera.updateProjectionMatrix();
       }
       this.renderer.setSize(w, h);
+      this.postProcessing?.setSize(w, h, this.renderer.getPixelRatio());
     });
     this.resizeObserver.observe(host);
 
@@ -766,6 +782,9 @@ export class ThreeWorldRenderer {
         this.chunkCache.delete(key);
       }
     }
+
+    // Keep GPU puddle decals synchronized with loaded chunks
+    this.lighting?.syncChunkPuddles(chunks);
   }
 
   public render(snapshot: GameSnapshot, chunks: Chunk[], rawDt: number): void {
@@ -846,6 +865,92 @@ export class ThreeWorldRenderer {
         iso.pitch,
       );
     }
+
+    // Collect nearest street lights & update sky/IBL/lighting BEFORE vehicle beams so night factor is exact
+    const focus = tileToWorld3D(
+      snapshot.car.inCar ? snapshot.car.x : snapshot.player.x,
+      snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
+      0,
+    );
+    const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
+    const allBuildings: BuiltBuilding3D[] = [];
+    const allStreetscapes: BuiltChunkStreetscape[] = [];
+    for (const c of this.chunkCache.values()) {
+      for (const b of c.buildings) allBuildings.push(b);
+      allStreetscapes.push(c.streetscape);
+      for (const sl of c.streetscape.streetLights) {
+        const dSq = (sl.x - focus.x) ** 2 + (sl.z - focus.z) ** 2;
+        if (dSq < 1800) {
+          streetLightCandidates.push({ x: sl.x, y: sl.y, z: sl.z, dSq });
+        }
+      }
+    }
+    streetLightCandidates.sort((a, b) => a.dSq - b.dSq);
+
+    // Check proximity to park/forest tiles for night fireflies
+    const fTx = Math.floor((snapshot.car.inCar ? snapshot.car.x : snapshot.player.x) + 0.5);
+    const fTy = Math.floor((snapshot.car.inCar ? snapshot.car.y : snapshot.player.y) + 0.5);
+    const fCx = Math.floor(fTx / CHUNK_SIZE);
+    const fCy = Math.floor(fTy / CHUNK_SIZE);
+    const fChunk = this.loadedChunksByKey.get(chunkKey(fCx, fCy));
+    let isNearPark = false;
+    if (fChunk) {
+      const flx = fTx - fCx * CHUNK_SIZE;
+      const fly = fTy - fCy * CHUNK_SIZE;
+      const samples = [
+        [flx, fly],
+        [Math.max(0, flx - 3), fly],
+        [Math.min(CHUNK_SIZE - 1, flx + 3), fly],
+        [flx, Math.max(0, fly - 3)],
+        [flx, Math.min(CHUNK_SIZE - 1, fly + 3)],
+      ] as const;
+      for (const [sx, sy] of samples) {
+        const tk = fChunk.tiles[sy * CHUNK_SIZE + sx];
+        if (tk === 'park' || tk === 'forest') {
+          isNearPark = true;
+          break;
+        }
+      }
+    }
+
+    const lightsOnFactor = this.lighting.update({
+      scene: this.scene,
+      viewmodelScene: this.viewmodelScene,
+      renderer: this.renderer,
+      cameraPosition: this.camera.position,
+      matLib: this.matLib,
+      hour: snapshot.clock.hour,
+      minute: snapshot.clock.minute,
+      weatherKind: snapshot.weather.kind,
+      weatherIntensity: snapshot.weather.intensity,
+      focusX: focus.x,
+      focusZ: focus.z,
+      isIndoors: snapshot.player.currentBuildingId !== null,
+      isNearPark,
+      simTime: this.simTime,
+      dt,
+      paused,
+      carHeadlights: this.playerCarRig
+        ? {
+            x: snapshot.car.x * TILE_WORLD_SIZE,
+            y: 0.72,
+            z: snapshot.car.y * TILE_WORLD_SIZE,
+            heading: snapshot.car.heading,
+            on: snapshot.car.headlightsOn,
+          }
+        : undefined,
+      nearestStreetLights: streetLightCandidates.slice(0, 6),
+    });
+
+    const skyMood = this.lighting.getSkyMood();
+    this.postProcessing?.setMood(skyMood.bloomStrength);
+    this.vehicleAssets?.setNightGlow(lightsOnFactor);
+    const headlightNightFactor = Math.max(
+      skyMood.nightFactor,
+      skyMood.duskFactor * 0.9,
+      skyMood.dawnFactor * 0.65,
+      snapshot.weather.kind === 'storm' ? 0.95 : snapshot.weather.kind === 'rain' ? 0.58 : snapshot.weather.kind === 'overcast' ? 0.25 : 0,
+    );
 
     // Update player character mesh & 1P viewmodel
     const isFpFoot = !snapshot.car.inCar && effectiveMode === 'first_person';
@@ -934,29 +1039,95 @@ export class ThreeWorldRenderer {
         reverseLightsOn: snapshot.car.reverseLightsOn,
         hasDriver: snapshot.car.inCar,
         hideRoofForCockpit: isFpCar,
+        headlightNightFactor,
         carHealth: snapshot.carHealth,
         frontHealth: snapshot.car.damageZones?.front,
         damageZones: snapshot.car.damageZones,
       });
 
-      // Emit hood smoke when damaged (< 55% carHealth)
-      if (!paused && snapshot.carHealth < 55) {
+      // Soft billowing engine damage smoke (scales darkness/density/embers with health & engine zone!)
+      const engineSeverityHp = Math.min(
+        snapshot.carHealth,
+        snapshot.car.damageZones?.engine ?? snapshot.carHealth,
+      );
+      if (!paused && engineSeverityHp < 58) {
         this.smokeTimer -= dt;
-        const interval = snapshot.carHealth < 25 ? 0.08 : 0.22;
+        const interval = engineSeverityHp < 22 ? 0.065 : engineSeverityHp < 40 ? 0.095 : 0.18;
         if (this.smokeTimer <= 0) {
           this.smokeTimer = interval;
           const a = this.playerCarRig.hoodWorldAnchor;
+          const smokeColor =
+            engineSeverityHp < 22 ? 0x222730 : engineSeverityHp < 40 ? 0x5c6675 : 0xcbd5e1;
+          const smokeOpacity =
+            engineSeverityHp < 22 ? 0.66 : engineSeverityHp < 40 ? 0.58 : 0.36;
+          const smokeSize = engineSeverityHp < 22 ? 1.6 : engineSeverityHp < 40 ? 1.48 : 1.05;
           this.lighting.spawnParticle(
-            a.x + Math.sin(this.simTime * 11) * 0.2,
+            a.x + Math.sin(this.simTime * 11) * 0.18,
             a.y,
-            a.z + Math.cos(this.simTime * 13) * 0.2,
-            0,
-            1.4,
-            0,
-            snapshot.carHealth < 25 ? 1.8 : 1.15,
-            1.4,
+            a.z + Math.cos(this.simTime * 13) * 0.18,
+            Math.sin(this.simTime * 7) * 0.25,
+            1.15 + (1 - engineSeverityHp / 58) * 0.55,
+            Math.cos(this.simTime * 9) * 0.25,
+            smokeSize,
+            1.55,
             'smoke',
+            { colorHex: smokeColor, opacity: smokeOpacity },
           );
+          if (engineSeverityHp < 22 && Math.sin(this.simTime * 37) > 0.65) {
+            this.lighting.spawnParticle(
+              a.x,
+              a.y + 0.05,
+              a.z,
+              Math.sin(this.simTime * 43) * 1.4,
+              2.6,
+              Math.cos(this.simTime * 41) * 1.4,
+              0.7,
+              0.38,
+              'spark',
+            );
+          }
+        }
+      }
+
+      // Subtle tailpipe exhaust puffs & tire rain spray / off-road dust when moving
+      const carSpeedAbs = Math.abs(snapshot.car.speed);
+      if (!paused && snapshot.car.inCar && carSpeedAbs > 0.2) {
+        const cosH = Math.cos(snapshot.car.heading);
+        const sinH = Math.sin(snapshot.car.heading);
+        const rx = -sinH;
+        const rz = cosH;
+        const cPos = tileToWorld3D(snapshot.car.x, snapshot.car.y, 0.18);
+        if (Math.sin(this.simTime * 16) > 0.88) {
+          this.lighting.spawnParticle(
+            cPos.x - cosH * 2.15 + rx * 0.45,
+            0.28,
+            cPos.z - sinH * 2.15 + rz * 0.45,
+            -cosH * 0.5,
+            0.35,
+            -sinH * 0.5,
+            0.48,
+            0.75,
+            'exhaust',
+          );
+        }
+        if (carSpeedAbs > 1.8 && Math.sin(this.simTime * 28) > 0.72) {
+          const offRoad = snapshot.car.surface === 'grass' || snapshot.car.surface === 'park';
+          if (isRaining || offRoad) {
+            for (const side of [-0.72, 0.72]) {
+              this.lighting.spawnParticle(
+                cPos.x - cosH * 1.35 + rx * side,
+                0.22,
+                cPos.z - sinH * 1.35 + rz * side,
+                -cosH * 1.1 + rx * side * 0.4,
+                0.95,
+                -sinH * 1.1 + rz * side * 0.4,
+                isRaining ? 0.65 : 0.78,
+                isRaining ? 0.45 : 0.7,
+                isRaining ? 'spray' : 'dust',
+                isRaining ? { opacity: 0.28 } : { opacity: 0.34 },
+              );
+            }
+          }
         }
       }
     }
@@ -1083,6 +1254,7 @@ export class ThreeWorldRenderer {
         brakeLightsOn: tv.brakeLightsOn,
         reverseLightsOn: false,
         hasDriver: true,
+        headlightNightFactor,
       });
     }
     for (const [id, entry] of this.trafficRigs.entries()) {
@@ -1092,50 +1264,6 @@ export class ThreeWorldRenderer {
         this.trafficRigs.delete(id);
       }
     }
-
-    // Collect nearest street lights for pooled warm illumination
-    const focus = tileToWorld3D(
-      snapshot.car.inCar ? snapshot.car.x : snapshot.player.x,
-      snapshot.car.inCar ? snapshot.car.y : snapshot.player.y,
-      0,
-    );
-    const streetLightCandidates: Array<{ x: number; y: number; z: number; dSq: number }> = [];
-    const allBuildings: BuiltBuilding3D[] = [];
-    const allStreetscapes: BuiltChunkStreetscape[] = [];
-    for (const c of this.chunkCache.values()) {
-      for (const b of c.buildings) allBuildings.push(b);
-      allStreetscapes.push(c.streetscape);
-      for (const sl of c.streetscape.streetLights) {
-        const dSq = (sl.x - focus.x) ** 2 + (sl.z - focus.z) ** 2;
-        if (dSq < 1800) {
-          streetLightCandidates.push({ x: sl.x, y: sl.y, z: sl.z, dSq });
-        }
-      }
-    }
-    streetLightCandidates.sort((a, b) => a.dSq - b.dSq);
-
-    const lightsOnFactor = this.lighting.update({
-      scene: this.scene,
-      hour: snapshot.clock.hour,
-      minute: snapshot.clock.minute,
-      weatherKind: snapshot.weather.kind,
-      weatherIntensity: snapshot.weather.intensity,
-      focusX: focus.x,
-      focusZ: focus.z,
-      isIndoors: snapshot.player.currentBuildingId !== null,
-      dt,
-      paused,
-      carHeadlights: this.playerCarRig
-        ? {
-            x: snapshot.car.x * TILE_WORLD_SIZE,
-            y: 0.85,
-            z: snapshot.car.y * TILE_WORLD_SIZE,
-            heading: snapshot.car.heading,
-            on: snapshot.car.headlightsOn,
-          }
-        : undefined,
-      nearestStreetLights: streetLightCandidates.slice(0, 6),
-    });
 
     // Update buildings (cutaway strictly in isometric, real ceilings in 1P/3P)
     this.openDoorsSet.clear();
@@ -1223,12 +1351,13 @@ export class ThreeWorldRenderer {
       this.matLib.updateWaterScroll(this.simTime);
     }
 
-    // Main world pass + dedicated clearDepth() viewmodel pass for 1P hands (zero door/wall clipping!)
-    if (
+    // Sync viewmodel lighting + FOV and render via EffectComposer (selective bloom + ACES + 1P hands)
+    const hasFpHands = Boolean(
       this.viewmodelScene &&
       this.viewmodelCamera &&
-      this.playerFpHands?.root.visible
-    ) {
+      this.playerFpHands?.root.visible,
+    );
+    if (hasFpHands && this.viewmodelCamera) {
       if (Math.abs(this.viewmodelCamera.fov - this.camera.fov) > 0.05) {
         this.viewmodelCamera.fov = this.camera.fov;
         this.viewmodelCamera.updateProjectionMatrix();
@@ -1254,7 +1383,11 @@ export class ThreeWorldRenderer {
           this.vmSunDir.z * 2 + 1.2,
         );
       }
+    }
 
+    if (this.postProcessing) {
+      this.postProcessing.render(hasFpHands);
+    } else if (hasFpHands && this.viewmodelScene && this.viewmodelCamera) {
       this.renderer.autoClear = false;
       this.renderer.clear();
       this.renderer.render(this.scene, this.camera);
@@ -1326,12 +1459,15 @@ export class ThreeWorldRenderer {
       (this.skidMesh.material as THREE.Material).dispose();
       this.skidMesh = null;
     }
+    this.postProcessing?.dispose();
+    this.postProcessing = null;
+    this.lighting?.dispose(this.viewmodelScene);
+    this.lighting = null;
     if (this.renderer) {
       this.unbindEvents(this.renderer.domElement);
       this.renderer.dispose();
       this.renderer = null;
     }
-    this.lighting?.dispose();
     this.matLib?.dispose();
     this.charAssets?.dispose();
     this.charAssets = null;
