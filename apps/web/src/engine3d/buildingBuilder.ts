@@ -28,6 +28,12 @@ export interface BuiltWindowRef {
   basePosZ: number;
 }
 
+export interface WindowNightMeta {
+  mat: THREE.MeshStandardMaterial;
+  litAtNight: boolean;
+  nightIntensity: number;
+}
+
 export interface BuiltBuilding3D {
   id: string;
   footprint: BuildingFootprint;
@@ -38,6 +44,11 @@ export interface BuiltBuilding3D {
   interiorLight: THREE.PointLight | null;
   interiorBulbs: THREE.MeshStandardMaterial[];
   windowGlassMats: THREE.MeshStandardMaterial[];
+  windowNightMeta: WindowNightMeta[];
+  sconceMats: THREE.MeshStandardMaterial[];
+  sconceSpillMats: THREE.MeshBasicMaterial[];
+  shopSignMats: THREE.MeshStandardMaterial[];
+  canopyLedMats: THREE.MeshStandardMaterial[];
   doors: BuiltDoorRef[];
   windows: BuiltWindowRef[];
   centerWorldX: number;
@@ -48,6 +59,41 @@ export interface BuiltBuilding3D {
 
 const FLOOR_Y = 0.17;
 const WALL_THICK = 0.18;
+
+let sharedSpillGeo: THREE.PlaneGeometry | null = null;
+let sharedSpillTex: THREE.Texture | null = null;
+function getWarmSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture } {
+  if (!sharedSpillGeo) {
+    sharedSpillGeo = new THREE.PlaneGeometry(1, 1);
+    sharedSpillGeo.rotateX(-Math.PI / 2);
+    sharedSpillGeo.userData.shared = true;
+  }
+  if (!sharedSpillTex) {
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      g.addColorStop(0, 'rgba(255,214,138,0.95)');
+      g.addColorStop(0.4, 'rgba(255,190,96,0.48)');
+      g.addColorStop(0.75, 'rgba(255,165,70,0.14)');
+      g.addColorStop(1, 'rgba(255,165,70,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.userData.shared = true;
+      sharedSpillTex = t;
+    } else {
+      const dt = new THREE.DataTexture(new Uint8Array([255, 210, 130, 180]), 1, 1);
+      dt.needsUpdate = true;
+      dt.userData.shared = true;
+      sharedSpillTex = dt;
+    }
+  }
+  return { geo: sharedSpillGeo, tex: sharedSpillTex };
+}
 
 let cachedFurnitureIndex: Map<string, FurnitureProp[]> | null = null;
 function getFurnitureForBuilding(buildingId: string): FurnitureProp[] {
@@ -392,6 +438,11 @@ export function buildChunkBuildings3D(
     const fullWalls: THREE.Object3D[] = [];
     const interiorBulbs: THREE.MeshStandardMaterial[] = [];
     const windowGlassMats: THREE.MeshStandardMaterial[] = [];
+    const windowNightMeta: WindowNightMeta[] = [];
+    const sconceMats: THREE.MeshStandardMaterial[] = [];
+    const sconceSpillMats: THREE.MeshBasicMaterial[] = [];
+    const shopSignMats: THREE.MeshStandardMaterial[] = [];
+    const canopyLedMats: THREE.MeshStandardMaterial[] = [];
     const doors: BuiltDoorRef[] = [];
     const windows: BuiltWindowRef[] = [];
 
@@ -544,17 +595,24 @@ export function buildChunkBuildings3D(
           addWainscotExterior(TILE_WORLD_SIZE + 0.08, 0);
         }
 
-        // Recessed window glass + warm night glow
+        // Recessed window glass + deterministic warm night glow (keep ~20% neighbor windows dark!)
+        const wHash = (((tx * 73856093) ^ (ty * 19349663) ^ (isNorth ? 11 : 37)) >>> 0) / 4294967296;
+        const alwaysLit = fp.kind === 'player_home' || !isRes;
+        const litAtNight = alwaysLit || wHash > 0.22;
+        const warmthHex = wHash > 0.6 ? 0xffe2a8 : 0xffca6e;
+        const nightIntensity = isCommercialStorefront ? 1.18 + wHash * 0.24 : 1.2 + wHash * 0.22;
         const glassMat = new THREE.MeshStandardMaterial({
           color: isCommercialStorefront ? 0x223244 : 0x9ac6e6,
-          emissive: 0xffd07a,
-          emissiveIntensity: 0.06,
+          emissive: warmthHex,
+          emissiveIntensity: 0.04,
           roughness: 0.08,
           metalness: 0.32,
+          envMapIntensity: 1.35,
           transparent: true,
           opacity: isCommercialStorefront ? 0.46 : 0.62,
         });
         windowGlassMats.push(glassMat);
+        windowNightMeta.push({ mat: glassMat, litAtNight, nightIntensity });
 
         const winCenterY = FLOOR_Y + winBot + winH * 0.5;
         const glassGroup = new THREE.Group();
@@ -705,12 +763,39 @@ export function buildChunkBuildings3D(
           const cap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.16), lib.ironDark);
           cap.position.set(sx, 1.95, sz);
           casingGroup.add(cap);
+          const sconceMat = new THREE.MeshStandardMaterial({
+            color: 0xfef3c7,
+            emissive: 0xffc864,
+            emissiveIntensity: 0.1,
+          });
+          sconceMats.push(sconceMat);
           const lens = new THREE.Mesh(
             new THREE.BoxGeometry(0.1, 0.15, 0.1),
-            new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xffc864, emissiveIntensity: 1.05 }),
+            sconceMat,
           );
           lens.position.set(sx, 1.85, sz);
           casingGroup.add(lens);
+
+          // Small warm amber ground spill decal on porch/walkway below sconce
+          const spillAssets = getWarmSpillAssets();
+          const spillMat = new THREE.MeshBasicMaterial({
+            map: spillAssets.tex,
+            color: 0xffc868,
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -3,
+          });
+          sconceSpillMats.push(spillMat);
+          const spill = new THREE.Mesh(spillAssets.geo, spillMat);
+          spill.scale.set(2.6, 1, 2.6);
+          spill.position.set(sx, 0.06, sz + 0.55);
+          spill.visible = false;
+          spill.renderOrder = 2;
+          casingGroup.add(spill);
+          spillMat.userData.mesh = spill;
         }
 
         root.add(casingGroup);
@@ -1117,8 +1202,9 @@ export function buildChunkBuildings3D(
         const ledMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           emissive: 0xe0f2fe,
-          emissiveIntensity: 0.75,
+          emissiveIntensity: 0.18,
         });
+        canopyLedMats.push(ledMat);
         for (const sx of [-2.4, 0, 2.4]) {
           const led = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.06, 0.45), ledMat);
           led.position.set(centerWorldX + sx, canY - 0.26, canZ);
@@ -1190,9 +1276,10 @@ export function buildChunkBuildings3D(
         map: signTex,
         emissive: 0xffffff,
         emissiveMap: signTex,
-        emissiveIntensity: 0.22,
+        emissiveIntensity: 0.06,
         roughness: 0.38,
       });
+      shopSignMats.push(signFaceMat);
       const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW, 0.82), signFaceMat);
       signFace.position.set(centerWorldX, signY, maxZ + 0.275);
       root.add(signFace);
@@ -1220,6 +1307,11 @@ export function buildChunkBuildings3D(
       interiorLight,
       interiorBulbs,
       windowGlassMats,
+      windowNightMeta,
+      sconceMats,
+      sconceSpillMats,
+      shopSignMats,
+      canopyLedMats,
       doors,
       windows,
       centerWorldX,
@@ -1275,7 +1367,7 @@ export function updateBuildingsState(
     }
     const isPlayerInside = activeBuildingId === b.id;
     const targetLightIntensity =
-      anyRoomLit ? 14 : isPlayerInside ? 8.5 : lightsOnFactor > 0.5 ? 4.5 : 0;
+      anyRoomLit ? 14 : isPlayerInside ? 8.5 : lightsOnFactor > 0.25 ? 4.5 * lightsOnFactor : 0;
 
     if (b.interiorLight) {
       b.interiorLight.intensity +=
@@ -1284,8 +1376,28 @@ export function updateBuildingsState(
     for (const bm of b.interiorBulbs) {
       bm.emissiveIntensity = anyRoomLit ? 1.45 : isPlayerInside ? 0.72 : 0.14;
     }
-    for (const gm of b.windowGlassMats) {
-      gm.emissiveIntensity = lightsOnFactor > 0.5 || anyRoomLit ? 0.55 : 0.06;
+    for (const wm of b.windowNightMeta) {
+      if (anyRoomLit) {
+        wm.mat.emissiveIntensity = wm.nightIntensity;
+      } else if (lightsOnFactor > 0.05 && wm.litAtNight) {
+        wm.mat.emissiveIntensity = 0.04 + lightsOnFactor * (wm.nightIntensity - 0.04);
+      } else {
+        wm.mat.emissiveIntensity = 0.04;
+      }
+    }
+    for (const sm of b.sconceMats) {
+      sm.emissiveIntensity = 0.1 + lightsOnFactor * 1.65; // -> 1.75 HDR night
+    }
+    for (const ssm of b.sconceSpillMats) {
+      ssm.opacity = lightsOnFactor * 0.34;
+      const parentObj = ssm.userData.mesh as THREE.Mesh | undefined;
+      if (parentObj) parentObj.visible = lightsOnFactor > 0.02;
+    }
+    for (const sgn of b.shopSignMats) {
+      sgn.emissiveIntensity = 0.06 + lightsOnFactor * 1.08; // -> 1.14 HDR night
+    }
+    for (const cm of b.canopyLedMats) {
+      cm.emissiveIntensity = 0.18 + lightsOnFactor * 1.47; // -> 1.65 HDR night
     }
 
     for (const d of b.doors) {

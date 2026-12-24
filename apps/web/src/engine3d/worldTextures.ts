@@ -1512,6 +1512,34 @@ export function makeWindshieldRainTexture(): THREE.CanvasTexture {
   return configureTexture(canvas, true, 2, true);
 }
 
+export function generatePuddleMaskTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size, size);
+  ctx.clearRect(0, 0, size, size);
+
+  // Overlapping organic lobes create realistic irregular asphalt puddle silhouettes
+  const lobes: Array<[number, number, number, number]> = [
+    [128, 128, 74, 0.92],
+    [92, 118, 52, 0.8],
+    [164, 134, 56, 0.82],
+    [124, 90, 44, 0.72],
+    [138, 166, 46, 0.76],
+    [82, 152, 34, 0.56],
+    [176, 102, 36, 0.58],
+    [110, 148, 38, 0.65],
+  ];
+  for (const [cx, cy, rad, alpha] of lobes) {
+    const grad = ctx.createRadialGradient(cx, cy, rad * 0.16, cx, cy, rad);
+    grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    grad.addColorStop(0.58, `rgba(255,255,255,${alpha * 0.74})`);
+    grad.addColorStop(0.84, `rgba(255,255,255,${alpha * 0.25})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return configureTexture(canvas, false, 2, false);
+}
+
 export function disposePbrSet(set: PbrTextureSet): void {
   set.map.dispose();
   set.normalMap.dispose();
