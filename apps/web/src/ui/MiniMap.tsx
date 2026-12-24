@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { MinimapSnapshot, getFixedWorld, isResidentialBuildingKind } from '@precious/core';
 import { BUILDING_MAP_COLORS } from './buildingMapColors';
 import {
@@ -77,7 +78,44 @@ function projectToRadar(
   };
 }
 
-export function MiniMap({
+function areMinimapMarkersEqual(
+  a: MinimapSnapshot['markers'],
+  b: MinimapSnapshot['markers'],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ma = a[i]!;
+    const mb = b[i]!;
+    if (ma.kind !== mb.kind || ma.tx !== mb.tx || ma.ty !== mb.ty || ma.label !== mb.label) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areMiniMapPropsEqual(prev: MiniMapProps, next: MiniMapProps): boolean {
+  if (prev.visible !== next.visible) return false;
+  if (!next.visible) return true;
+  if (prev.inCar !== next.inCar || prev.disableWorldMap !== next.disableWorldMap) return false;
+  if (Math.abs((prev.cameraYaw ?? DEFAULT_YAW) - (next.cameraYaw ?? DEFAULT_YAW)) > 0.008) {
+    return false;
+  }
+  const pm = prev.minimap;
+  const nm = next.minimap;
+  if (pm === nm) return true;
+  if (
+    Math.abs(pm.playerX - nm.playerX) > 0.05 ||
+    Math.abs(pm.playerY - nm.playerY) > 0.05 ||
+    Math.abs(pm.facingX - nm.facingX) > 0.02 ||
+    Math.abs(pm.facingY - nm.facingY) > 0.02
+  ) {
+    return false;
+  }
+  return areMinimapMarkersEqual(pm.markers, nm.markers);
+}
+
+export const MiniMap = memo(function MiniMap({
   minimap,
   cameraYaw = DEFAULT_YAW,
   inCar = false,
@@ -272,4 +310,4 @@ export function MiniMap({
       </div>
     </div>
   );
-}
+}, areMiniMapPropsEqual);

@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   CHUNK_SIZE,
   CareerTrackId,
+  Chunk,
   DevNeedKey,
   DevTeleportTarget,
   FoodItemId,
@@ -18,7 +19,12 @@ import {
   deriveCarGearLabel,
 } from '@precious/core';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
-import type { PerfDebugInfo } from './engine3d/perfScheduler';
+import {
+  type PerfDebugInfo,
+  getFrameIntervalMs,
+  resolveTargetFps,
+  shouldSkipHiddenFrame,
+} from './engine3d/perfScheduler';
 import type { CameraMode } from './engine3d/types';
 import {
   ISO_DEFAULT_PITCH,
@@ -177,12 +183,24 @@ export function App() {
   }));
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const anyModalOpenRef = useRef(false);
+  const anyGameplayModalOpenRef = useRef(false);
   const menuOpenRef = useRef(true);
+  const isTouchLayoutRef = useRef(isTouchLayout);
+  isTouchLayoutRef.current = isTouchLayout;
   const activeEventRef = useRef(false);
   const uiDirtyRef = useRef(false);
   const lastPublishedSpeedRef = useRef<GameSpeed | null>(null);
   const lastPublishedCarKmhRef = useRef<number | null>(null);
   const lastPublishedCarGearRef = useRef<string | null>(null);
+  const cachedSnapshotRef = useRef<GameSnapshot | null>(null);
+  const cachedSnapEngineRef = useRef<GameEngine | null>(null);
+  const cachedVisibleChunksRef = useRef<Chunk[] | null>(null);
+  const cachedChunksKeyRef = useRef('');
+  const snapshotCacheDirtyRef = useRef(true);
+  const lastInteractionAtRef = useRef<number>(
+    typeof performance !== 'undefined' ? performance.now() : 0,
+  );
+  const targetFpsRef = useRef<number>(60);
 
   const [activityTransition, setActivityTransition] = useState<ActivityTransitionView | null>(null);
   const transitionInProgressRef = useRef(false);
@@ -204,6 +222,8 @@ export function App() {
   const [audioVolumes, setAudioVolumes] = useState<AudioVolumes>(() => loadAudioVolumes());
   const [devMode, setDevMode] = useState<boolean>(() => loadUiPref('devMode'));
   const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
 
@@ -213,7 +233,11 @@ export function App() {
     audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
     const readDebugMetrics = (): AudioEngineMetrics => audio.getAudioDebugMetrics();
-    const readPerfMetrics = (): PerfDebugInfo | null => rendererRef.current?.getPerfDebugInfo() ?? null;
+    const readPerfMetrics = (): PerfDebugInfo | null => {
+      const info = rendererRef.current?.getPerfDebugInfo();
+      if (!info) return null;
+      return { ...info, targetFps: targetFpsRef.current };
+    };
     Object.defineProperty(window, '__preciousAudioDebug', {
       value: readDebugMetrics,
       writable: false,
@@ -224,7 +248,23 @@ export function App() {
       writable: false,
       configurable: true,
     });
-    const onGesture = () => audio.unlock();
+    const markInputActive = () => {
+      lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+    };
+    const onGesture = () => {
+      markInputActive();
+      if (
+        !menuOpenRef.current &&
+        (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+      ) {
+        audio.unlock();
+      }
+    };
+    const onPointerMoveWake = (e: PointerEvent) => {
+      if (e.buttons !== 0) {
+        markInputActive();
+      }
+    };
     const finePointerMq =
       typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: fine)') : null;
     let lastHoveredBtn: Element | null = null;
@@ -242,10 +282,18 @@ export function App() {
       audio.playUiHover();
     };
     window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('pointermove', onPointerMoveWake, { passive: true });
+    window.addEventListener('touchstart', markInputActive, { passive: true });
+    window.addEventListener('touchmove', markInputActive, { passive: true });
+    window.addEventListener('wheel', markInputActive, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
     document.addEventListener('pointerover', onPointerOver, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('pointermove', onPointerMoveWake);
+      window.removeEventListener('touchstart', markInputActive);
+      window.removeEventListener('touchmove', markInputActive);
+      window.removeEventListener('wheel', markInputActive);
       window.removeEventListener('keydown', onGesture);
       document.removeEventListener('pointerover', onPointerOver);
       delete window.__preciousAudioDebug;
@@ -256,6 +304,10 @@ export function App() {
   }, []);
 
   const publishSnapshot = useCallback((next: GameSnapshot) => {
+    cachedSnapshotRef.current = next;
+    cachedSnapEngineRef.current = engineRef.current;
+    snapshotCacheDirtyRef.current = false;
+    lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
     lastPublishedSpeedRef.current = next.speed;
     lastPublishedCarKmhRef.current = next.car.inCar
       ? Math.round(Math.abs(next.car.speed) * 6.5)
@@ -561,8 +613,13 @@ export function App() {
       setConfirmNewLifeOpen(false);
       setMapNavMode(false);
       soundEngineRef.current?.unlock();
+      soundEngineRef.current?.resume();
       soundEngineRef.current?.playUiOpen();
       rendererRef.current?.setMapNavigationMode(false);
+      cachedChunksKeyRef.current = '';
+      cachedVisibleChunksRef.current = null;
+      snapshotCacheDirtyRef.current = true;
+      lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
       const snap = fresh.getSnapshot();
       publishSnapshot(snap);
       rendererRef.current?.resetLifeVisuals();
@@ -580,7 +637,10 @@ export function App() {
   const handleContinueFromMenu = useCallback(() => {
     menuOpenRef.current = false;
     setMenuOpen(false);
+    lastInteractionAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+    snapshotCacheDirtyRef.current = true;
     soundEngineRef.current?.unlock();
+    soundEngineRef.current?.resume();
     soundEngineRef.current?.playUiOpen();
   }, []);
 
@@ -592,6 +652,7 @@ export function App() {
     menuOpenRef.current = true;
     setMenuOpen(true);
     soundEngineRef.current?.playUiClose();
+    soundEngineRef.current?.suspend();
   }, [persistEngine]);
 
   const handleDismissOnboarding = useCallback(() => {
@@ -608,6 +669,9 @@ export function App() {
 
     let cancelled = false;
     let rafId = 0;
+    let loopStarted = false;
+    let loopFn: ((now: number) => void) | null = null;
+    let lastRenderAt = 0;
 
     const CAMERA_UI_THROTTLE_MS = 40;
     let lastCameraUiEmit = 0;
@@ -698,6 +762,7 @@ export function App() {
             return;
           }
           const now = performance.now();
+          lastInteractionAtRef.current = now;
           const elapsed = now - lastCameraUiEmit;
           if (elapsed >= CAMERA_UI_THROTTLE_MS) {
             if (cameraUiTimerId !== null) {
@@ -752,9 +817,9 @@ export function App() {
         return;
       }
 
-      let lastTime = performance.now();
       let uiAccumulator = 0;
       saveAccumulatorRef.current = 0;
+      lastRenderAt = 0;
 
       const KEYBOARD_YAW_SPEED = (95 * Math.PI) / 180;
       const KEYBOARD_PITCH_SPEED = (55 * Math.PI) / 180;
@@ -763,11 +828,47 @@ export function App() {
         if (cancelled) {
           return;
         }
-        const dt = Math.min((now - lastTime) / 1000, 0.25);
-        lastTime = now;
+        if (shouldSkipHiddenFrame(document.visibilityState)) {
+          rafId = 0;
+          targetFpsRef.current = 0;
+          renderer.setTargetFps(0);
+          soundEngineRef.current?.suspend();
+          return;
+        }
 
         const currentEngine = engineRef.current;
+        const prevSnap = cachedSnapshotRef.current;
+        const isPausedNow = Boolean(
+          !menuOpenRef.current &&
+            (transitionInProgressRef.current ||
+              !prevSnap ||
+              prevSnap.speed === 0 ||
+              prevSnap.status === 'dead' ||
+              prevSnap.activeDialogue !== null ||
+              prevSnap.activeEvent !== null),
+        );
+        const targetFps = resolveTargetFps({
+          hidden: false,
+          menuOpen: menuOpenRef.current,
+          isMobile: isTouchLayoutRef.current,
+          isPaused: isPausedNow,
+          modalOpen: anyGameplayModalOpenRef.current,
+          timeSinceLastInputMs: now - lastInteractionAtRef.current,
+        });
+        targetFpsRef.current = targetFps;
+        renderer.setTargetFps(targetFps);
+
+        const minIntervalMs = getFrameIntervalMs(targetFps);
+        if (lastRenderAt > 0 && now - lastRenderAt < minIntervalMs - 1.5) {
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+
+        const dt = lastRenderAt > 0 ? Math.min((now - lastRenderAt) / 1000, 0.25) : 0.016;
+        lastRenderAt = now;
+
         if (currentEngine) {
+          let didInputMove = false;
           if (!anyModalOpenRef.current) {
             const keys = pressedKeysRef.current;
             const yawLeft = keys.has('KeyZ') || keys.has('Comma');
@@ -777,6 +878,7 @@ export function App() {
             const yawDir = (yawRight ? 1 : 0) - (yawLeft ? 1 : 0);
             const pitchDir = (pitchDown ? 1 : 0) - (pitchUp ? 1 : 0);
             if (yawDir !== 0 || pitchDir !== 0) {
+              lastInteractionAtRef.current = now;
               renderer.rotateCameraBy(
                 yawDir * KEYBOARD_YAW_SPEED * dt,
                 pitchDir * KEYBOARD_PITCH_SPEED * dt,
@@ -791,39 +893,76 @@ export function App() {
             const sx = (right ? 1 : 0) - (left ? 1 : 0);
             const sy = (down ? 1 : 0) - (up ? 1 : 0);
             if (sx !== 0 || sy !== 0) {
+              lastInteractionAtRef.current = now;
               if (currentEngine.isAlive() && !currentEngine.isInCar()) {
                 const dir = renderer.screenVectorToWorld(sx, sy);
                 const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
                 currentEngine.setPlayerMoveVector(dir.dx, dir.dy, sprint);
                 uiDirtyRef.current = true;
+                didInputMove = true;
               }
             }
           }
 
-          if (!menuOpenRef.current && !transitionInProgressRef.current) {
+          const engineChanged = cachedSnapEngineRef.current !== currentEngine;
+          const canStepSim =
+            !menuOpenRef.current && !transitionInProgressRef.current;
+          const simActive =
+            canStepSim &&
+            (prevSnap === null ||
+              (prevSnap.status === 'alive' &&
+                prevSnap.speed !== 0 &&
+                prevSnap.activeDialogue === null &&
+                prevSnap.activeEvent === null));
+
+          if (canStepSim && (simActive || didInputMove)) {
             currentEngine.step(dt);
           }
-          const current = currentEngine.getSnapshot();
+
+          const needsFreshSnapshot =
+            !cachedSnapshotRef.current ||
+            engineChanged ||
+            snapshotCacheDirtyRef.current ||
+            simActive ||
+            didInputMove;
+          const current = needsFreshSnapshot
+            ? currentEngine.getSnapshot()
+            : cachedSnapshotRef.current!;
+          if (needsFreshSnapshot) {
+            cachedSnapshotRef.current = current;
+            cachedSnapEngineRef.current = currentEngine;
+            snapshotCacheDirtyRef.current = false;
+          }
+
           const chunkRadius = renderer.getRequiredChunkRadius();
           const camCenter = renderer.getCameraTileCenter();
-          const visibleChunks = currentEngine.getVisibleChunks(
-            chunkRadius,
-            camCenter.tx,
-            camCenter.ty,
-          );
+          const nextChunksKey = `${chunkRadius}:${camCenter.tx}:${camCenter.ty}:${current.seed}`;
+          let visibleChunks = cachedVisibleChunksRef.current;
+          if (!visibleChunks || engineChanged || cachedChunksKeyRef.current !== nextChunksKey) {
+            visibleChunks = currentEngine.getVisibleChunks(
+              chunkRadius,
+              camCenter.tx,
+              camCenter.ty,
+            );
+            cachedVisibleChunksRef.current = visibleChunks;
+            cachedChunksKeyRef.current = nextChunksKey;
+          }
+
           renderer.render(current, visibleChunks, dt);
           let surfaceTile: TileKind | null = null;
-          const ptx = current.player.tileX;
-          const pty = current.player.tileY;
-          const pcx = Math.floor(ptx / CHUNK_SIZE);
-          const pcy = Math.floor(pty / CHUNK_SIZE);
-          for (let i = 0; i < visibleChunks.length; i += 1) {
-            const c = visibleChunks[i]!;
-            if (c.cx === pcx && c.cy === pcy) {
-              const lx = ptx - pcx * CHUNK_SIZE;
-              const ly = pty - pcy * CHUNK_SIZE;
-              surfaceTile = c.tiles[ly * CHUNK_SIZE + lx] ?? null;
-              break;
+          if (!menuOpenRef.current && !isPausedNow) {
+            const ptx = current.player.tileX;
+            const pty = current.player.tileY;
+            const pcx = Math.floor(ptx / CHUNK_SIZE);
+            const pcy = Math.floor(pty / CHUNK_SIZE);
+            for (let i = 0; i < visibleChunks.length; i += 1) {
+              const c = visibleChunks[i]!;
+              if (c.cx === pcx && c.cy === pcy) {
+                const lx = ptx - pcx * CHUNK_SIZE;
+                const ly = pty - pcy * CHUNK_SIZE;
+                surfaceTile = c.tiles[ly * CHUNK_SIZE + lx] ?? null;
+                break;
+              }
             }
           }
           soundEngineRef.current?.sync(current, dt, surfaceTile, {
@@ -850,7 +989,7 @@ export function App() {
                 setMemorial(updated);
               }
             });
-          } else {
+          } else if (needsFreshSnapshot || uiDirtyRef.current) {
             const speedChanged = lastPublishedSpeedRef.current !== current.speed;
             const eventTriggered = current.activeEvent !== null && !activeEventRef.current;
             const carKmhNow = current.car.inCar
@@ -870,13 +1009,13 @@ export function App() {
                 publishSnapshot(current);
               }
             }
+          }
 
-            if (!menuOpenRef.current && current.status === 'alive') {
-              saveAccumulatorRef.current += dt;
-              if (saveAccumulatorRef.current >= 3.0) {
-                saveAccumulatorRef.current = 0;
-                enqueueSave(currentEngine);
-              }
+          if (!menuOpenRef.current && current.status === 'alive') {
+            saveAccumulatorRef.current += dt;
+            if (saveAccumulatorRef.current >= 3.0) {
+              saveAccumulatorRef.current = 0;
+              enqueueSave(currentEngine);
             }
           }
         }
@@ -884,14 +1023,38 @@ export function App() {
         rafId = requestAnimationFrame(loop);
       };
 
-      rafId = requestAnimationFrame(loop);
+      loopFn = loop;
+      loopStarted = true;
+      if (!shouldSkipHiddenFrame(document.visibilityState)) {
+        rafId = requestAnimationFrame(loop);
+      } else {
+        targetFpsRef.current = 0;
+        renderer.setTargetFps(0);
+        soundEngineRef.current?.suspend();
+      }
     };
 
     void init();
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'hidden') {
+      if (shouldSkipHiddenFrame(document.visibilityState)) {
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        targetFpsRef.current = 0;
+        renderer.setTargetFps(0);
+        soundEngineRef.current?.suspend();
         persistEngine();
+      } else {
+        lastInteractionAtRef.current = performance.now();
+        lastRenderAt = 0;
+        if (!menuOpenRef.current && soundEnabledRef.current) {
+          soundEngineRef.current?.resume();
+        }
+        if (loopStarted && loopFn && rafId === 0 && !cancelled) {
+          rafId = requestAnimationFrame(loopFn);
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -899,7 +1062,12 @@ export function App() {
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      loopStarted = false;
+      loopFn = null;
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       if (cameraUiTimerId !== null) {
         window.clearTimeout(cameraUiTimerId);
         cameraUiTimerId = null;
@@ -1515,10 +1683,14 @@ export function App() {
     snapshot.clock.day === 1;
 
   anyModalOpenRef.current = anyModalOpen;
+  anyGameplayModalOpenRef.current = anyGameplayModalOpen;
   menuOpenRef.current = menuOpen;
 
   useEffect(() => {
     rendererRef.current?.setMenuShowcaseMode(menuOpen);
+    if (menuOpen) {
+      soundEngineRef.current?.suspend();
+    }
   }, [menuOpen]);
 
   // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
@@ -1927,7 +2099,7 @@ export function App() {
               if (engine.attackNearestNpc()) {
                 soundEngineRef.current?.playMeleeSwing(snapshot.player.equippedWeaponId);
               }
-              setSnapshot(engine.getSnapshot());
+              publishSnapshot(engine.getSnapshot());
             }}
           >
             <IconSwords size={22} />
