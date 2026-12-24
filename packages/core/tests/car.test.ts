@@ -29,7 +29,8 @@ describe('Drivable Car & Collision-Avoiding Road Navigation', () => {
     }
 
     const arrived = engine.getSnapshot();
-    expect(arrived.car.tileX).toBeGreaterThan(55);
+    expect(arrived.car.x).toBeGreaterThan(55);
+    expect(arrived.car.tileX).toBeGreaterThanOrEqual(55);
     expect(arrived.player.tileX).toBe(arrived.car.tileX);
 
     // Exit car

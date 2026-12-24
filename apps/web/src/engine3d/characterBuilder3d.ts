@@ -617,23 +617,24 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   if (pose.posture === 'lying') {
     const surfaceY = pose.lyingSurfaceY ?? groundY;
     const breath = Math.sin(pose.simTime * 1.4 + rig.phaseSeed * 6.28) * 0.008;
+    const headSide = rig.phaseSeed >= 0.5 ? 1 : -1;
     rig.bodyPivot.rotation.set(0, 0, Math.PI * 0.5);
     rig.bodyPivot.position.set(0.04, surfaceY - groundY + 0.105 * hScale, 0);
     rig.pelvis.position.set(0, 0, 0);
     rig.pelvis.rotation.set(0, 0, 0);
     rig.torso.rotation.set(0, 0, breath);
-    rig.head.rotation.set(0, 0, 0.05);
-    rig.leftHip.rotation.set(0, 0, 0.04);
-    rig.rightHip.rotation.set(0, 0, -0.02);
-    rig.leftKnee.rotation.set(0, 0, -0.08);
-    rig.rightKnee.rotation.set(0, 0, -0.05);
-    rig.leftAnkle.rotation.set(0, 0, -0.25);
-    rig.rightAnkle.rotation.set(0, 0, -0.25);
-    rig.leftShoulder.rotation.set(-0.14, 0, 0.04);
-    rig.leftElbow.rotation.set(0, 0, 0.18);
+    rig.head.rotation.set(headSide * 0.06, headSide * 0.08, 0.05);
+    rig.leftHip.rotation.set(0, 0, 0.05);
+    rig.rightHip.rotation.set(0, 0, -0.03);
+    rig.leftKnee.rotation.set(0, 0, -0.11);
+    rig.rightKnee.rotation.set(0, 0, -0.04);
+    rig.leftAnkle.rotation.set(0, 0, -0.22);
+    rig.rightAnkle.rotation.set(0, 0, -0.29);
+    rig.leftShoulder.rotation.set(-0.16, 0, 0.06);
+    rig.leftElbow.rotation.set(0, 0, 0.24);
     rig.leftWrist.rotation.set(0, 0, 0);
-    rig.rightShoulder.rotation.set(0.14, 0, 0.04);
-    rig.rightElbow.rotation.set(0, 0, 0.18);
+    rig.rightShoulder.rotation.set(0.12, 0, 0.03);
+    rig.rightElbow.rotation.set(0, 0, 0.14);
     rig.rightWrist.rotation.set(0, 0, 0);
     rig.umbrella.visible = false;
     rig.weaponMesh.visible = false;
@@ -649,21 +650,22 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     const seatTopY = pose.seatTopY ?? 0.65;
     const pelvisLocalY = Math.max(0.45, (seatTopY - groundY + 0.072) / hScale);
     const breath = Math.sin(pose.simTime * 1.9 + rig.phaseSeed * 6.28) * 0.008;
+    const seatSway = Math.sin(pose.simTime * 0.55 + rig.phaseSeed * 6.28) * 0.015;
     rig.pelvis.position.set(0, pelvisLocalY, 0);
     rig.pelvis.rotation.set(0, 0, 0);
-    rig.torso.rotation.set(0, 0, 0.07 + breath);
-    rig.head.rotation.set(0, 0, -0.06);
-    rig.leftHip.rotation.set(0, 0, 1.48);
-    rig.rightHip.rotation.set(0, 0, 1.48);
-    rig.leftKnee.rotation.set(0, 0, -1.46);
-    rig.rightKnee.rotation.set(0, 0, -1.46);
-    rig.leftAnkle.rotation.set(0, 0, -0.02);
-    rig.rightAnkle.rotation.set(0, 0, -0.02);
-    rig.leftShoulder.rotation.set(0.08, 0, 0.44);
-    rig.leftElbow.rotation.set(0, 0, 0.85);
+    rig.torso.rotation.set(seatSway, seatSway * 0.6, 0.07 + breath);
+    rig.head.rotation.set(0, -seatSway * 0.8, -0.06);
+    rig.leftHip.rotation.set(0, 0, 1.46);
+    rig.rightHip.rotation.set(0, 0, 1.51);
+    rig.leftKnee.rotation.set(0, 0, -1.42);
+    rig.rightKnee.rotation.set(0, 0, -1.52);
+    rig.leftAnkle.rotation.set(0, 0, -0.04);
+    rig.rightAnkle.rotation.set(0, 0, 0.02);
+    rig.leftShoulder.rotation.set(0.09, 0, 0.41);
+    rig.leftElbow.rotation.set(0, 0, 0.8);
     rig.leftWrist.rotation.set(0, 0, 0);
-    rig.rightShoulder.rotation.set(-0.08, 0, 0.44);
-    rig.rightElbow.rotation.set(0, 0, 0.85);
+    rig.rightShoulder.rotation.set(-0.07, 0, 0.47);
+    rig.rightElbow.rotation.set(0, 0, 0.92);
     rig.rightWrist.rotation.set(0, 0, 0);
     rig.umbrella.visible = false;
     return;
@@ -676,11 +678,18 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   const legSwing = sinP * 0.6 * amp;
   const bob = Math.abs(sinP) * 0.04 * amp + breath * (1 - amp * 0.5);
 
-  rig.pelvis.position.set(0, RIG_DIMS.pelvisY + bob, 0);
+  const cue = pose.socialCue;
+  const idleFactor = amp < 0.05 ? Math.max(0, 1 - amp / 0.05) : 0;
+  const weightShift =
+    idleFactor > 0 && !cue
+      ? Math.sin(pose.simTime * 0.65 + rig.phaseSeed * Math.PI * 2) * idleFactor
+      : 0;
+
+  rig.pelvis.position.set(0, RIG_DIMS.pelvisY + bob, weightShift * 0.012);
   rig.pelvis.rotation.set(cosP * 0.032 * amp, -sinP * 0.095 * amp, 0);
 
-  rig.leftHip.rotation.set(0, 0, legSwing);
-  rig.rightHip.rotation.set(0, 0, -legSwing * (1 - limp * 0.42));
+  rig.leftHip.rotation.set(0, 0, legSwing + weightShift * 0.018);
+  rig.rightHip.rotation.set(0, 0, -legSwing * (1 - limp * 0.42) - weightShift * 0.018);
 
   // Double-harmonic knee bend (always <= 0 so knees never bend forward)
   const leftSwingUp = Math.max(0, -sinP * 0.85 + cosP * 0.32);
@@ -693,9 +702,8 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   rig.rightAnkle.rotation.set(0, 0, cosP * 0.2 * amp + rightSwingUp * 0.14 * amp);
 
   // Subtle counter-rotation of upper torso & posture leans
-  const cue = pose.socialCue;
   let torsoPitch = -pose.bodyLean * 0.17 - limp * 0.07 + breath * 1.4; // negative Z = forward lean
-  const torsoRoll = -pose.lateralLean * 0.11 - limp * 0.055; // negative X = lean right (+Z)
+  const torsoRoll = -pose.lateralLean * 0.11 - limp * 0.055 + weightShift * 0.038; // negative X = lean right (+Z)
   let torsoYaw = sinP * 0.135 * amp;
 
   // Head look clamped relative to body
@@ -703,7 +711,14 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   while (relLook > Math.PI) relLook -= Math.PI * 2;
   while (relLook < -Math.PI) relLook += Math.PI * 2;
   relLook = Math.max(-1.05, Math.min(1.05, relLook));
-  let headYaw = -relLook;
+  const idleScan =
+    idleFactor > 0 && !cue && Math.abs(relLook) < 0.08
+      ? Math.sin(pose.simTime * 0.38 + rig.phaseSeed * 11.3) *
+        Math.sin(pose.simTime * 0.17 + rig.phaseSeed * 5.7) *
+        0.14 *
+        idleFactor
+      : 0;
+  let headYaw = -relLook + idleScan;
   let headPitch = 0;
   let headRoll = 0;
 
@@ -863,8 +878,9 @@ export function buildDriverBust3D(
   const widthScale = build === 'slim' ? 0.89 : build === 'broad' ? 1.14 : 1.0;
   for (const side of [-1, 1] as const) {
     const hand = new THREE.Mesh(assets.getHandGeo(side, 2), skinMat);
-    hand.position.set(0.3, -0.088, side * 0.138 * widthScale);
-    hand.rotation.set(0, side * 0.18, Math.PI * 0.56);
+    hand.position.set(0.304, -0.086, side * 0.136 * widthScale);
+    hand.scale.set(0.92, 0.96, 0.94);
+    hand.rotation.set(side * 0.12, side * 0.22, Math.PI * 0.54);
     bust.add(hand);
   }
 

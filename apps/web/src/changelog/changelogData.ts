@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.29.0';
+export const APP_VERSION = '3.30.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.30.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 10, Moradores nas Calçadas, Escultura 3D e Joystick Livre',
+    highlights: [
+      'Moradores priorizando calçadas e faixas: o algoritmo de rota (A*) agora pondera custos de travessia (calçadas, parques, interiores e faixas de pedestres primeiro; grama intermediária; asfalto fora da faixa fortemente penalizado) e impede atalhos diagonais sobre pistas, mantendo rotas mais naturais e determinísticas.',
+      'Personagens 3D mais expressivos sem custo extra de shaders: texturas compartilhadas refinadas com fios anisotrópicos suaves no cabelo, vincos sutis de tecido e profundidade orbital nos olhos; cabelos curto e partido com sulcos e franja achatada, coque com elástico em torus, cachos mais coesos e profundos, pálpebras com crista ciliar, sobrancelhas afiladas e sombra de contato mais firme sob os pés.',
+      'Animação mais viva em repouso e direção: personagens parados ganham leve transferência de peso e varredura periódica do olhar (travada durante diálogos ou alertas), posturas sentada e deitada exibem assimetria natural nos joelhos e cotovelos, e as mãos do motorista através do para-brisa receberam silhueta mais suave.',
+      'Joystick mobile desobstruído e registro da Época 10: controle analógico reduzido para 88×88 px (opacidade suave em repouso e total ao tocar) e posicionado acima das mãos, do relógio e dos botões de ação no celular (zero desfoque blur); além do fechamento oficial da Época 10 (8,21/10,0 e 10/10 épocas concluídas) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.29.0',
     date: '24/12/2026',

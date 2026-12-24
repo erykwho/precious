@@ -1,6 +1,7 @@
 import type { CityPopulationSummary, GaitState, LocomotionState } from '../entities/types.js';
 import type { InjuryKind } from '../health/injuries.js';
 import { findPath, smoothPath } from '../pathfinding/astar.js';
+import { numericCoordKey } from '../pathfinding/minHeap.js';
 import { resolvePersonWorldCollision } from '../physics/collision.js';
 import {
   NPC_ACCEL,
@@ -26,6 +27,7 @@ import {
   StreetProp,
   StreetPropKind,
   TileCoord,
+  isInteriorFloorTile,
 } from '../world/types.js';
 import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
 import type { RelationshipTier } from './relationships.js';
@@ -46,6 +48,43 @@ export const NPC_DESPAWN_RADIUS_TILES = 36;
 export const MAX_PATHFINDS_PER_STEP = 2;
 export const NPC_SEP_CELL_SIZE = 1.0;
 export const NPC_SEP_RADIUS = 0.9;
+
+export const NPC_STEP_COST_PREFERRED = 1.0;
+export const NPC_STEP_COST_GRASS = 1.35;
+export const NPC_STEP_COST_ROAD = 6.5;
+
+/**
+ * Pure deterministic step cost favoring sidewalks, parks, interiors, and zebra crosswalks
+ * while strongly penalizing non-crosswalk asphalt lanes (keeping A* heuristic admissible >= 1.0).
+ */
+export function getNpcStepCost(
+  world: WorldMap,
+  _fromTx: number,
+  _fromTy: number,
+  toTx: number,
+  toTy: number,
+  crosswalkKeys?: ReadonlySet<number>,
+): number {
+  const tile = world.getTile(toTx, toTy);
+  if (
+    tile === 'sidewalk' ||
+    tile === 'park' ||
+    isInteriorFloorTile(tile) ||
+    world.isInteriorTile(toTx, toTy)
+  ) {
+    return NPC_STEP_COST_PREFERRED;
+  }
+  if (tile === 'road' || tile === 'bridge') {
+    const isCrosswalk = crosswalkKeys
+      ? crosswalkKeys.has(numericCoordKey(toTx, toTy))
+      : world.getDecalsAt(toTx, toTy).some((d) => d.kind === 'zebra_crosswalk');
+    return isCrosswalk ? NPC_STEP_COST_PREFERRED : NPC_STEP_COST_ROAD;
+  }
+  if (tile === 'grass' || tile === 'forest') {
+    return NPC_STEP_COST_GRASS;
+  }
+  return NPC_STEP_COST_PREFERRED;
+}
 
 const NPC_SEP_GRID_BIAS = 512;
 
@@ -465,6 +504,7 @@ interface CityPoiIndex {
   benchesByCity: Record<CityId, StreetProp[]>;
   shopsByCity: Record<CityId, BuildingFootprint[]>;
   plazaLandmarksByCity: Record<CityId, StreetProp[]>;
+  crosswalkKeys: Set<number>;
 }
 
 interface PathfindBudget {
@@ -527,7 +567,14 @@ export class NpcManager {
       }
     }
 
-    this.poiIndex = { benchesByCity, shopsByCity, plazaLandmarksByCity };
+    const crosswalkKeys = new Set<number>();
+    for (const decal of fixed.decals) {
+      if (decal.kind === 'zebra_crosswalk') {
+        crosswalkKeys.add(numericCoordKey(decal.tx, decal.ty));
+      }
+    }
+
+    this.poiIndex = { benchesByCity, shopsByCity, plazaLandmarksByCity, crosswalkKeys };
     return { census: this.census, poiIndex: this.poiIndex };
   }
 
@@ -1464,14 +1511,19 @@ export class NpcManager {
     dest: TileCoord,
     maxExpanded?: number,
   ): TileCoord[] {
+    const { poiIndex } = this.ensureWorldIndex(world);
     const canStep = (fx: number, fy: number, nx: number, ny: number) =>
       world.canStepBetween(fx, fy, nx, ny);
     const isWalkable = (tx: number, ty: number) => world.isWalkable(tx, ty);
-    const raw = findPath(canStep, { tx: npc.tileX, ty: npc.tileY }, dest, maxExpanded);
+    const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
+      getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys);
+    const isSmoothableTile = (tx: number, ty: number) =>
+      getNpcStepCost(world, tx, ty, tx, ty, poiIndex.crosswalkKeys) <= 1.5;
+    const raw = findPath(canStep, { tx: npc.tileX, ty: npc.tileY }, dest, maxExpanded, stepCost);
     if (raw.length === 0) {
       return [];
     }
-    return smoothPath(canStep, isWalkable, npc.x, npc.y, raw, dest);
+    return smoothPath(canStep, isWalkable, npc.x, npc.y, raw, dest, isSmoothableTile);
   }
 
   private computeLocalAvoidance(
@@ -1841,13 +1893,28 @@ export class NpcManager {
         if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
           pathBudget.used += 1;
           const finalGoal = npc.path[npc.path.length - 1]!;
+          const { poiIndex } = this.ensureWorldIndex(world);
           const canStep = (fx: number, fy: number, nx: number, ny: number) =>
             world.canStepBetween(fx, fy, nx, ny);
+          const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
+            getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys);
+          let startTile: TileCoord = { tx: npc.tileX, ty: npc.tileY };
+          if (!world.isWalkable(startTile.tx, startTile.ty)) {
+            const cands: TileCoord[] = [
+              { tx: Math.floor(npc.x), ty: Math.floor(npc.y) },
+              { tx: Math.ceil(npc.x), ty: Math.floor(npc.y) },
+              { tx: Math.floor(npc.x), ty: Math.ceil(npc.y) },
+              { tx: Math.ceil(npc.x), ty: Math.ceil(npc.y) },
+            ];
+            const valid = cands.find((c) => world.isWalkable(c.tx, c.ty));
+            if (valid) startTile = valid;
+          }
           const replanned = findPath(
             canStep,
-            { tx: npc.tileX, ty: npc.tileY },
+            startTile,
             finalGoal,
             npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
+            stepCost,
           );
           npc.path = replanned;
           npc.stuckTimerSec = 0;

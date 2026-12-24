@@ -9,6 +9,8 @@ const CARDINAL_DIRS: ReadonlyArray<TileCoord> = [
 ];
 
 export type CanStepFn = (fromTx: number, fromTy: number, toTx: number, toTy: number) => boolean;
+export type StepCostFn = (fromTx: number, fromTy: number, toTx: number, toTy: number) => number;
+export type IsSmoothableTileFn = (tx: number, ty: number) => boolean;
 
 function manhattan(a: TileCoord, b: TileCoord): number {
   return Math.abs(a.tx - b.tx) + Math.abs(a.ty - b.ty);
@@ -17,12 +19,14 @@ function manhattan(a: TileCoord, b: TileCoord): number {
 /**
  * Bounded 4-directional edge-aware A* pathfinder on the infinite tile grid.
  * Returns a path of tiles EXCLUDING start and INCLUDING goal, or [] if unreachable.
+ * Optional `stepCost` is clamped to `>= 1` so the Manhattan heuristic stays admissible.
  */
 export function findPath(
   canStep: CanStepFn,
   start: TileCoord,
   goal: TileCoord,
   maxExpanded = 500,
+  stepCost?: StepCostFn,
 ): TileCoord[] {
   if (start.tx === goal.tx && start.ty === goal.ty) {
     return [];
@@ -66,7 +70,9 @@ export function findPath(
         continue;
       }
 
-      const tentativeG = current.g + 1;
+      const rawCost = stepCost ? stepCost(current.coord.tx, current.coord.ty, nx, ny) : 1;
+      const moveCost = Number.isFinite(rawCost) ? Math.max(1, rawCost) : 1;
+      const tentativeG = current.g + moveCost;
       const prevG = gScore.get(nKey);
       if (prevG === undefined || tentativeG < prevG) {
         cameFrom.set(nKey, current.coord);
@@ -132,6 +138,7 @@ export function hasClearWalkableLine(
   startY: number,
   endX: number,
   endY: number,
+  isSmoothableTile?: IsSmoothableTileFn,
 ): boolean {
   const endTx = Math.round(endX);
   const endTy = Math.round(endY);
@@ -147,6 +154,9 @@ export function hasClearWalkableLine(
   const steps = Math.max(2, Math.ceil(dist / 0.15));
   let prevTx = Math.round(startX);
   let prevTy = Math.round(startY);
+  if (!isWalkable(prevTx, prevTy)) {
+    return false;
+  }
 
   for (let i = 1; i <= steps; i += 1) {
     const t = i / steps;
@@ -159,6 +169,10 @@ export function hasClearWalkableLine(
       continue;
     }
 
+    if (isSmoothableTile && !isSmoothableTile(currTx, currTy)) {
+      return false;
+    }
+
     const dx = currTx - prevTx;
     const dy = currTy - prevTy;
 
@@ -167,7 +181,13 @@ export function hasClearWalkableLine(
         return false;
       }
     } else if (Math.abs(dx) === 1 && Math.abs(dy) === 1) {
-      // Prevent diagonal corner-cutting through walls or unwalkable obstacles
+      // Prevent diagonal corner-cutting through walls, unwalkable obstacles, or penalized tiles
+      if (
+        isSmoothableTile &&
+        (!isSmoothableTile(currTx, prevTy) || !isSmoothableTile(prevTx, currTy))
+      ) {
+        return false;
+      }
       const viaX = canStep(prevTx, prevTy, currTx, prevTy) && canStep(currTx, prevTy, currTx, currTy);
       const viaY = canStep(prevTx, prevTy, prevTx, currTy) && canStep(prevTx, currTy, currTx, currTy);
       if (!viaX || !viaY) {
@@ -197,10 +217,19 @@ export function smoothPath(
   startY: number,
   rawPath: ReadonlyArray<TileCoord>,
   exactGoal?: TileCoord,
+  isSmoothableTile?: IsSmoothableTileFn,
 ): TileCoord[] {
   if (
     exactGoal &&
-    hasClearWalkableLine(canStep, isWalkable, startX, startY, exactGoal.tx, exactGoal.ty)
+    hasClearWalkableLine(
+      canStep,
+      isWalkable,
+      startX,
+      startY,
+      exactGoal.tx,
+      exactGoal.ty,
+      isSmoothableTile,
+    )
   ) {
     return [{ tx: exactGoal.tx, ty: exactGoal.ty }];
   }
@@ -223,7 +252,17 @@ export function smoothPath(
     let furthest = idx;
     for (let j = waypoints.length - 1; j > idx; j -= 1) {
       const cand = waypoints[j]!;
-      if (hasClearWalkableLine(canStep, isWalkable, anchorX, anchorY, cand.tx, cand.ty)) {
+      if (
+        hasClearWalkableLine(
+          canStep,
+          isWalkable,
+          anchorX,
+          anchorY,
+          cand.tx,
+          cand.ty,
+          isSmoothableTile,
+        )
+      ) {
         furthest = j;
         break;
       }
