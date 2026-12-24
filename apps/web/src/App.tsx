@@ -446,6 +446,7 @@ export function App() {
       rendererRef.current?.setMapNavigationMode(false);
       const snap = fresh.getSnapshot();
       publishSnapshot(snap);
+      rendererRef.current?.resetLifeVisuals();
       rendererRef.current?.recenterOnPlayer();
       rendererRef.current?.resetCameraView();
       void storage.saveCurrentLife(fresh.serialize());

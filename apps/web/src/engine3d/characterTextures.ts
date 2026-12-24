@@ -1,0 +1,549 @@
+import * as THREE from 'three';
+
+export interface CharacterTextures {
+  skinColorMul: THREE.CanvasTexture | null;
+  skinBump: THREE.CanvasTexture | null;
+  skinRough: THREE.CanvasTexture | null;
+  fabricColorMul: THREE.CanvasTexture | null;
+  fabricBump: THREE.CanvasTexture | null;
+  fabricRough: THREE.CanvasTexture | null;
+  denimColorMul: THREE.CanvasTexture | null;
+  denimBump: THREE.CanvasTexture | null;
+  denimRough: THREE.CanvasTexture | null;
+  leatherBump: THREE.CanvasTexture | null;
+  leatherRough: THREE.CanvasTexture | null;
+  hairColorMul: THREE.CanvasTexture | null;
+  hairBump: THREE.CanvasTexture | null;
+  stubbleAlpha: THREE.CanvasTexture | null;
+  buzzAlpha: THREE.CanvasTexture | null;
+  eyeTex: THREE.CanvasTexture | null;
+  umbrellaCanopyTex: THREE.CanvasTexture | null;
+  contactShadowTex: THREE.CanvasTexture | null;
+  watchDialTex: THREE.CanvasTexture | null;
+  dispose: () => void;
+}
+
+function makeRng(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  return { canvas, ctx };
+}
+
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  isColor: boolean,
+  repeatX = 1,
+  repeatY = 1,
+  wrap: THREE.Wrapping = THREE.RepeatWrapping,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = wrap;
+  tex.wrapT = wrap;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.userData.shared = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeNoiseBuffer(size: number, seed: number): Float32Array {
+  const rng = makeRng(seed);
+  const buf = new Float32Array(size * size);
+  for (let i = 0; i < buf.length; i += 1) buf[i] = rng();
+  return buf;
+}
+
+function sampleTileable(buf: Float32Array, size: number, x: number, y: number): number {
+  const x0 = ((Math.floor(x) % size) + size) % size;
+  const y0 = ((Math.floor(y) % size) + size) % size;
+  const x1 = (x0 + 1) % size;
+  const y1 = (y0 + 1) % size;
+  const fx = x - Math.floor(x);
+  const fy = y - Math.floor(y);
+  const v00 = buf[y0 * size + x0]!;
+  const v10 = buf[y0 * size + x1]!;
+  const v01 = buf[y1 * size + x0]!;
+  const v11 = buf[y1 * size + x1]!;
+  return (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+}
+
+/**
+ * Generates shared procedural PBR canvas maps for all 3D characters.
+ * Returns null texture slots cleanly in headless Node/Vitest environments.
+ */
+export function createCharacterTextures(): CharacterTextures {
+  const created: THREE.CanvasTexture[] = [];
+  const track = (t: THREE.CanvasTexture | null): THREE.CanvasTexture | null => {
+    if (t) created.push(t);
+    return t;
+  };
+
+  // --- Skin micro-pore color mul, bump & roughness ---
+  let skinColorMul: THREE.CanvasTexture | null = null;
+  let skinBump: THREE.CanvasTexture | null = null;
+  let skinRough: THREE.CanvasTexture | null = null;
+  const skinC = createCanvas(128, 128);
+  const skinB = createCanvas(128, 128);
+  const skinR = createCanvas(128, 128);
+  if (skinC && skinB && skinR) {
+    const nFine = makeNoiseBuffer(64, 1011);
+    const nMed = makeNoiseBuffer(16, 2027);
+    const imgC = skinC.ctx.createImageData(128, 128);
+    const imgB = skinB.ctx.createImageData(128, 128);
+    const imgR = skinR.ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        const fine = sampleTileable(nFine, 64, x * 0.5, y * 0.5);
+        const med = sampleTileable(nMed, 16, x * 0.125, y * 0.125);
+        const pores = fine * 0.6 + med * 0.4;
+        const idx = (y * 128 + x) * 4;
+
+        // Subtle warm variation (subsurface warmth in midtones, never washes out dark tones)
+        const baseMul = 232 + Math.round((pores - 0.5) * 24);
+        imgC.data[idx] = Math.min(255, baseMul + 5);
+        imgC.data[idx + 1] = Math.min(255, baseMul - 1);
+        imgC.data[idx + 2] = Math.max(0, baseMul - 5);
+        imgC.data[idx + 3] = 255;
+
+        const bVal = Math.max(0, Math.min(255, Math.round(118 + (fine - 0.5) * 58 + (med - 0.5) * 32)));
+        imgB.data[idx] = bVal;
+        imgB.data[idx + 1] = bVal;
+        imgB.data[idx + 2] = bVal;
+        imgB.data[idx + 3] = 255;
+
+        // Skin roughness 0.52..0.72 (grayscale 133..184)
+        const rVal = Math.max(130, Math.min(188, Math.round(156 + (pores - 0.5) * 44)));
+        imgR.data[idx] = rVal;
+        imgR.data[idx + 1] = rVal;
+        imgR.data[idx + 2] = rVal;
+        imgR.data[idx + 3] = 255;
+      }
+    }
+    skinC.ctx.putImageData(imgC, 0, 0);
+    skinB.ctx.putImageData(imgB, 0, 0);
+    skinR.ctx.putImageData(imgR, 0, 0);
+    skinColorMul = track(finalizeTexture(skinC.canvas, true, 2, 2));
+    skinBump = track(finalizeTexture(skinB.canvas, false, 2, 2));
+    skinRough = track(finalizeTexture(skinR.canvas, false, 2, 2));
+  }
+
+  // --- Woven Fabric (shirts & jackets) ---
+  let fabricColorMul: THREE.CanvasTexture | null = null;
+  let fabricBump: THREE.CanvasTexture | null = null;
+  let fabricRough: THREE.CanvasTexture | null = null;
+  const fabC = createCanvas(128, 128);
+  const fabB = createCanvas(128, 128);
+  const fabR = createCanvas(128, 128);
+  if (fabC && fabB && fabR) {
+    const nFab = makeNoiseBuffer(32, 3037);
+    const imgC = fabC.ctx.createImageData(128, 128);
+    const imgB = fabB.ctx.createImageData(128, 128);
+    const imgR = fabR.ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        const warp = Math.sin(x * Math.PI * 0.5) * 0.5 + 0.5;
+        const weft = Math.sin(y * Math.PI * 0.5) * 0.5 + 0.5;
+        const checker = ((x >> 1) + (y >> 1)) & 1;
+        const weave = checker ? warp * 0.72 + weft * 0.28 : weft * 0.72 + warp * 0.28;
+        const jitter = sampleTileable(nFab, 32, x * 0.25, y * 0.25);
+        const v = weave * 0.75 + jitter * 0.25;
+        const idx = (y * 128 + x) * 4;
+
+        const cVal = Math.max(216, Math.min(255, Math.round(226 + v * 28)));
+        imgC.data[idx] = cVal;
+        imgC.data[idx + 1] = cVal;
+        imgC.data[idx + 2] = cVal;
+        imgC.data[idx + 3] = 255;
+
+        const bVal = Math.round(80 + v * 140);
+        imgB.data[idx] = bVal;
+        imgB.data[idx + 1] = bVal;
+        imgB.data[idx + 2] = bVal;
+        imgB.data[idx + 3] = 255;
+
+        // Roughness 0.76..0.94 (194..240)
+        const rVal = Math.round(202 + (1 - v) * 36);
+        imgR.data[idx] = rVal;
+        imgR.data[idx + 1] = rVal;
+        imgR.data[idx + 2] = rVal;
+        imgR.data[idx + 3] = 255;
+      }
+    }
+    fabC.ctx.putImageData(imgC, 0, 0);
+    fabB.ctx.putImageData(imgB, 0, 0);
+    fabR.ctx.putImageData(imgR, 0, 0);
+    fabricColorMul = track(finalizeTexture(fabC.canvas, true, 3, 3));
+    fabricBump = track(finalizeTexture(fabB.canvas, false, 3, 3));
+    fabricRough = track(finalizeTexture(fabR.canvas, false, 3, 3));
+  }
+
+  // --- Diagonal Twill Denim (trousers) ---
+  let denimColorMul: THREE.CanvasTexture | null = null;
+  let denimBump: THREE.CanvasTexture | null = null;
+  let denimRough: THREE.CanvasTexture | null = null;
+  const denC = createCanvas(128, 128);
+  const denB = createCanvas(128, 128);
+  const denR = createCanvas(128, 128);
+  if (denC && denB && denR) {
+    const nDen = makeNoiseBuffer(32, 4049);
+    const imgC = denC.ctx.createImageData(128, 128);
+    const imgB = denB.ctx.createImageData(128, 128);
+    const imgR = denR.ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        const diag = Math.sin((x + y) * 0.785) * 0.5 + 0.5;
+        const grain = sampleTileable(nDen, 32, x * 0.25, y * 0.125);
+        const v = diag * 0.65 + grain * 0.35;
+        const idx = (y * 128 + x) * 4;
+
+        const cVal = Math.max(208, Math.min(255, Math.round(218 + v * 36)));
+        imgC.data[idx] = cVal;
+        imgC.data[idx + 1] = cVal;
+        imgC.data[idx + 2] = Math.min(255, cVal + 3);
+        imgC.data[idx + 3] = 255;
+
+        const bVal = Math.round(72 + v * 155);
+        imgB.data[idx] = bVal;
+        imgB.data[idx + 1] = bVal;
+        imgB.data[idx + 2] = bVal;
+        imgB.data[idx + 3] = 255;
+
+        // Roughness 0.82..0.96
+        const rVal = Math.round(212 + (1 - v) * 32);
+        imgR.data[idx] = rVal;
+        imgR.data[idx + 1] = rVal;
+        imgR.data[idx + 2] = rVal;
+        imgR.data[idx + 3] = 255;
+      }
+    }
+    denC.ctx.putImageData(imgC, 0, 0);
+    denB.ctx.putImageData(imgB, 0, 0);
+    denR.ctx.putImageData(imgR, 0, 0);
+    denimColorMul = track(finalizeTexture(denC.canvas, true, 3, 4));
+    denimBump = track(finalizeTexture(denB.canvas, false, 3, 4));
+    denimRough = track(finalizeTexture(denR.canvas, false, 3, 4));
+  }
+
+  // --- Leather pebble grain (shoes, belt, umbrella handle, watch strap) ---
+  let leatherBump: THREE.CanvasTexture | null = null;
+  let leatherRough: THREE.CanvasTexture | null = null;
+  const leaB = createCanvas(128, 128);
+  const leaR = createCanvas(128, 128);
+  if (leaB && leaR) {
+    const nL = makeNoiseBuffer(32, 5059);
+    const imgB = leaB.ctx.createImageData(128, 128);
+    const imgR = leaR.ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        const g1 = sampleTileable(nL, 32, x * 0.4, y * 0.4);
+        const g2 = sampleTileable(nL, 32, x * 0.8 + 7, y * 0.8 + 3);
+        const cell = Math.sin(x * 0.7 + g1 * 2.2) * Math.sin(y * 0.7 + g2 * 2.2) * 0.5 + 0.5;
+        const idx = (y * 128 + x) * 4;
+        const bVal = Math.round(90 + cell * 115);
+        imgB.data[idx] = bVal;
+        imgB.data[idx + 1] = bVal;
+        imgB.data[idx + 2] = bVal;
+        imgB.data[idx + 3] = 255;
+
+        const rVal = Math.round(102 + (1 - cell) * 52); // 0.40..0.60
+        imgR.data[idx] = rVal;
+        imgR.data[idx + 1] = rVal;
+        imgR.data[idx + 2] = rVal;
+        imgR.data[idx + 3] = 255;
+      }
+    }
+    leaB.ctx.putImageData(imgB, 0, 0);
+    leaR.ctx.putImageData(imgR, 0, 0);
+    leatherBump = track(finalizeTexture(leaB.canvas, false, 2, 2));
+    leatherRough = track(finalizeTexture(leaR.canvas, false, 2, 2));
+  }
+
+  // --- Hair directional strand streaks ---
+  let hairColorMul: THREE.CanvasTexture | null = null;
+  let hairBump: THREE.CanvasTexture | null = null;
+  const hC = createCanvas(128, 128);
+  const hB = createCanvas(128, 128);
+  if (hC && hB) {
+    const rng = makeRng(6067);
+    hC.ctx.fillStyle = '#dcdcdc';
+    hC.ctx.fillRect(0, 0, 128, 128);
+    hB.ctx.fillStyle = '#808080';
+    hB.ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 240; i += 1) {
+      const sx = rng() * 128;
+      const w = 0.8 + rng() * 2.2;
+      const light = Math.round(170 + rng() * 82);
+      hC.ctx.fillStyle = `rgb(${light},${light},${light})`;
+      hC.ctx.fillRect(sx, 0, w, 128);
+      const bVal = Math.round(70 + rng() * 150);
+      hB.ctx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      hB.ctx.fillRect(sx, 0, w, 128);
+    }
+    hairColorMul = track(finalizeTexture(hC.canvas, true, 2, 1));
+    hairBump = track(finalizeTexture(hB.canvas, false, 2, 1));
+  }
+
+  // --- Stubble follicle alpha mask ---
+  let stubbleAlpha: THREE.CanvasTexture | null = null;
+  const stC = createCanvas(128, 128);
+  if (stC) {
+    const rng = makeRng(7079);
+    stC.ctx.fillStyle = '#000000';
+    stC.ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 2200; i += 1) {
+      const x = rng() * 128;
+      const y = rng() * 128;
+      const v = Math.round(115 + rng() * 140);
+      stC.ctx.fillStyle = `rgb(${v},${v},${v})`;
+      stC.ctx.fillRect(x, y, 1.4, 1.8);
+    }
+    stubbleAlpha = track(finalizeTexture(stC.canvas, false, 2, 2));
+  }
+
+  // --- Buzz cut tight stipple alpha ---
+  let buzzAlpha: THREE.CanvasTexture | null = null;
+  const bzC = createCanvas(128, 128);
+  if (bzC) {
+    const rng = makeRng(8089);
+    bzC.ctx.fillStyle = '#c8c8c8';
+    bzC.ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 2600; i += 1) {
+      const x = rng() * 128;
+      const y = rng() * 128;
+      const v = Math.round(150 + rng() * 105);
+      bzC.ctx.fillStyle = `rgb(${v},${v},${v})`;
+      bzC.ctx.fillRect(x, y, 1.5, 1.5);
+    }
+    buzzAlpha = track(finalizeTexture(bzC.canvas, false, 3, 2));
+  }
+
+  // --- Expressive planar-mapped eyeball (sclera, limbal ring, fibrous iris, pupil, catchlight) ---
+  let eyeTex: THREE.CanvasTexture | null = null;
+  const eyC = createCanvas(128, 128);
+  if (eyC) {
+    const ctx = eyC.ctx;
+    ctx.fillStyle = '#f5f2ed';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Subtle sclera corner warmth & upper lid shadow
+    const scleraGrad = ctx.createRadialGradient(64, 64, 22, 64, 64, 66);
+    scleraGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    scleraGrad.addColorStop(0.76, 'rgba(218,195,188,0.22)');
+    scleraGrad.addColorStop(1, 'rgba(130,96,90,0.48)');
+    ctx.fillStyle = scleraGrad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    const lidGrad = ctx.createLinearGradient(0, 0, 0, 56);
+    lidGrad.addColorStop(0, 'rgba(40,28,24,0.34)');
+    lidGrad.addColorStop(1, 'rgba(40,28,24,0)');
+    ctx.fillStyle = lidGrad;
+    ctx.fillRect(0, 0, 128, 56);
+
+    // Iris dark limbal ring
+    const irisR = 28;
+    ctx.beginPath();
+    ctx.arc(64, 64, irisR, 0, Math.PI * 2);
+    ctx.fillStyle = '#1d1c1a';
+    ctx.fill();
+
+    // Rich warm neutral iris base (subtle radial fibers)
+    const irisGrad = ctx.createRadialGradient(64, 64, 8, 64, 64, irisR - 2);
+    irisGrad.addColorStop(0, '#78573b');
+    irisGrad.addColorStop(0.55, '#593d27');
+    irisGrad.addColorStop(0.9, '#332215');
+    irisGrad.addColorStop(1, '#1c1510');
+    ctx.beginPath();
+    ctx.arc(64, 64, irisR - 2, 0, Math.PI * 2);
+    ctx.fillStyle = irisGrad;
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(64, 64);
+    for (let i = 0; i < 36; i += 1) {
+      const a = (i / 36) * Math.PI * 2;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(205,165,120,0.28)' : 'rgba(25,15,8,0.28)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 11, Math.sin(a) * 11);
+      ctx.lineTo(Math.cos(a) * (irisR - 3), Math.sin(a) * (irisR - 3));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Deep pupil
+    ctx.beginPath();
+    ctx.arc(64, 64, 12.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#090b10';
+    ctx.fill();
+
+    // Crisp catchlight highlights
+    ctx.beginPath();
+    ctx.arc(54, 54, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(72, 72, 2.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fill();
+
+    eyeTex = track(finalizeTexture(eyC.canvas, true, 1, 1, THREE.ClampToEdgeWrapping));
+  }
+
+  // --- Umbrella 8-panel stitched ripstop canopy map ---
+  let umbrellaCanopyTex: THREE.CanvasTexture | null = null;
+  const umC = createCanvas(256, 128);
+  if (umC) {
+    const ctx = umC.ctx;
+    ctx.fillStyle = '#f2f2f2';
+    ctx.fillRect(0, 0, 256, 128);
+    // Subtle ripstop grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < 256; x += 8) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 128);
+      ctx.stroke();
+    }
+    for (let y = 0; y < 128; y += 8) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+    }
+    // 8 panel tonal modulation & stitched ribs
+    for (let p = 0; p < 8; p += 1) {
+      const px = p * 32;
+      ctx.fillStyle = p % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(px, 0, 32, 128);
+      ctx.fillStyle = 'rgba(0,0,0,0.34)';
+      ctx.fillRect(px, 0, 2, 128);
+    }
+    // Edge piping band near rim (bottom UV)
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(0, 118, 256, 10);
+    // Crown reinforcement cap shadow
+    const capGrad = ctx.createLinearGradient(0, 0, 0, 22);
+    capGrad.addColorStop(0, 'rgba(0,0,0,0.32)');
+    capGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = capGrad;
+    ctx.fillRect(0, 0, 256, 22);
+
+    umbrellaCanopyTex = track(finalizeTexture(umC.canvas, true, 1, 1));
+  }
+
+  // --- Soft Gaussian contact shadow decal ---
+  let contactShadowTex: THREE.CanvasTexture | null = null;
+  const shC = createCanvas(128, 128);
+  if (shC) {
+    const ctx = shC.ctx;
+    ctx.clearRect(0, 0, 128, 128);
+    const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    g.addColorStop(0, 'rgba(10,14,24,0.62)');
+    g.addColorStop(0.45, 'rgba(12,18,30,0.36)');
+    g.addColorStop(0.75, 'rgba(12,18,30,0.12)');
+    g.addColorStop(1, 'rgba(12,18,30,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    contactShadowTex = track(finalizeTexture(shC.canvas, true, 1, 1, THREE.ClampToEdgeWrapping));
+  }
+
+  // --- Analog wristwatch dial for 1P left wrist ---
+  let watchDialTex: THREE.CanvasTexture | null = null;
+  const wC = createCanvas(128, 128);
+  if (wC) {
+    const ctx = wC.ctx;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(64, 64, 62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Inner dial
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hour indices
+    ctx.save();
+    ctx.translate(64, 64);
+    for (let i = 0; i < 12; i += 1) {
+      ctx.rotate(Math.PI / 6);
+      ctx.fillStyle = i % 3 === 0 ? '#0f172a' : '#475569';
+      ctx.fillRect(-2, -48, i % 3 === 0 ? 4 : 2.5, i % 3 === 0 ? 11 : 7);
+    }
+    // Classic 10:10 hands
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-20, -14);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(24, -22);
+    ctx.stroke();
+    // Red seconds hand
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 10);
+    ctx.lineTo(6, -38);
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    watchDialTex = track(finalizeTexture(wC.canvas, true, 1, 1, THREE.ClampToEdgeWrapping));
+  }
+
+  return {
+    skinColorMul,
+    skinBump,
+    skinRough,
+    fabricColorMul,
+    fabricBump,
+    fabricRough,
+    denimColorMul,
+    denimBump,
+    denimRough,
+    leatherBump,
+    leatherRough,
+    hairColorMul,
+    hairBump,
+    stubbleAlpha,
+    buzzAlpha,
+    eyeTex,
+    umbrellaCanopyTex,
+    contactShadowTex,
+    watchDialTex,
+    dispose() {
+      for (const tex of created) {
+        tex.dispose();
+      }
+      created.length = 0;
+    },
+  };
+}

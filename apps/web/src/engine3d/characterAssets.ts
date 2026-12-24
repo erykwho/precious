@@ -1,0 +1,708 @@
+import * as THREE from 'three';
+import type {
+  BodyBuild,
+  FacialHairStyle,
+  FoodItemId,
+  GlassesStyle,
+  HairStyle,
+} from '@precious/core';
+import {
+  CharacterLod,
+  WeaponGeometryParts,
+  buildBareWristGeometry,
+  buildBeltGeometry,
+  buildDriverTorsoGeometry,
+  buildEyeballGeometry,
+  buildEyebrowsGeometry,
+  buildEyelidGeometry,
+  buildFacialHairGeometry,
+  buildFirstPersonForearmParts,
+  buildForearmGeometry,
+  buildGlassesGeometries,
+  buildHairGeometry,
+  buildHandGeometry,
+  buildJacketTorsoGeometry,
+  buildLipsGeometry,
+  buildNeckGeometry,
+  buildPelvisGeometry,
+  buildSculptedHeadGeometry,
+  buildShirtCuffPeekGeometry,
+  buildShirtTorsoGeometry,
+  buildShoeGeometries,
+  buildShortSleeveUpperArmParts,
+  buildThighGeometry,
+  buildTorsoAccentGeometry,
+  buildUmbrellaGeometries,
+  buildUpperArmGeometry,
+  buildWeaponGeometryParts,
+  buildShinGeometry,
+} from './characterGeometry';
+import { CharacterTextures, createCharacterTextures } from './characterTextures';
+
+export type WeaponItemId = Exclude<
+  FoodItemId,
+  'banana' | 'apple' | 'cereal_bar' | 'chips' | 'sandwich'
+>;
+
+export function isWeaponItemId(id: FoodItemId | null | undefined): id is WeaponItemId {
+  return (
+    id === 'pocket_knife' ||
+    id === 'kitchen_knife' ||
+    id === 'iron_pipe' ||
+    id === 'baseball_bat'
+  );
+}
+
+function tagSharedGeo<T extends THREE.BufferGeometry>(geo: T): T {
+  geo.userData.shared = true;
+  return geo;
+}
+
+function tagSharedMat<T extends THREE.Material>(mat: T): T {
+  mat.userData.shared = true;
+  return mat;
+}
+
+function quantizeHex(hex: number, step = 8): number {
+  const safe = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+  const r = Math.min(255, Math.round(((safe >> 16) & 0xff) / step) * step);
+  const g = Math.min(255, Math.round(((safe >> 8) & 0xff) / step) * step);
+  const b = Math.min(255, Math.round((safe & 0xff) / step) * step);
+  return (r << 16) | (g << 8) | b;
+}
+
+function darkenHex(hex: number, mul: number): number {
+  const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 0xff) * mul)));
+  const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 0xff) * mul)));
+  const b = Math.max(0, Math.min(255, Math.round((hex & 0xff) * mul)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function lerpHex(hexA: number, hexB: number, t: number): number {
+  const k = Math.max(0, Math.min(1, t));
+  const r1 = (hexA >> 16) & 0xff;
+  const g1 = (hexA >> 8) & 0xff;
+  const b1 = hexA & 0xff;
+  const r2 = (hexB >> 16) & 0xff;
+  const g2 = (hexB >> 8) & 0xff;
+  const b2 = hexB & 0xff;
+  const r = Math.round(r1 + (r2 - r1) * k);
+  const g = Math.round(g1 + (g2 - g1) * k);
+  const b = Math.round(b1 + (b2 - b1) * k);
+  return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * Shared geometry, texture, and PBR material pool for all 3D characters, NPCs,
+ * vehicle drivers, umbrellas, weapons, and 1P hands.
+ *
+ * Every cached geometry & material carries `userData.shared = true` so
+ * `disposeGroup()` never disposes shared assets prematurely on rig eviction.
+ */
+export class CharacterAssetLibrary3D {
+  public readonly textures: CharacterTextures;
+
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly geoCache = new Map<string, THREE.BufferGeometry>();
+  private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly umbrellaCanopyMats: THREE.MeshStandardMaterial[] = [];
+
+  private readonly pairCache = new Map<string, Record<string, THREE.BufferGeometry>>();
+  private readonly weaponCache = new Map<WeaponItemId, WeaponGeometryParts>();
+  private umbrellaWet = false;
+  private disposed = false;
+
+  // Shared static materials
+  public readonly eyeMat: THREE.MeshStandardMaterial;
+  public readonly beltLeatherMat: THREE.MeshStandardMaterial;
+  public readonly buckleMetalMat: THREE.MeshStandardMaterial;
+  public readonly shoeSoleMat: THREE.MeshStandardMaterial;
+  public readonly umbrellaMetalMat: THREE.MeshStandardMaterial;
+  public readonly umbrellaHandleMat: THREE.MeshStandardMaterial;
+  public readonly glassesFrameMat: THREE.MeshStandardMaterial;
+  public readonly glassesLensMat: THREE.MeshStandardMaterial;
+  public readonly weaponWoodMat: THREE.MeshStandardMaterial;
+  public readonly weaponSteelMat: THREE.MeshStandardMaterial;
+  public readonly weaponGripMat: THREE.MeshStandardMaterial;
+  public readonly watchCaseMat: THREE.MeshStandardMaterial;
+  public readonly watchDialMat: THREE.MeshStandardMaterial;
+  public readonly watchStrapMat: THREE.MeshStandardMaterial;
+  public readonly shadowDiscMat: THREE.MeshBasicMaterial;
+
+  constructor() {
+    this.textures = createCharacterTextures();
+
+    const stdMat = (params: THREE.MeshStandardMaterialParameters, maps?: {
+      map?: THREE.Texture | null;
+      bumpMap?: THREE.Texture | null;
+      roughnessMap?: THREE.Texture | null;
+      alphaMap?: THREE.Texture | null;
+    }) => {
+      const m = new THREE.MeshStandardMaterial(params);
+      if (maps?.map) m.map = maps.map;
+      if (maps?.bumpMap) m.bumpMap = maps.bumpMap;
+      if (maps?.roughnessMap) m.roughnessMap = maps.roughnessMap;
+      if (maps?.alphaMap) m.alphaMap = maps.alphaMap;
+      return this.trackMat(m);
+    };
+
+    this.eyeMat = stdMat(
+      { color: 0xffffff, roughness: 0.14, metalness: 0.04 },
+      { map: this.textures.eyeTex },
+    );
+    this.beltLeatherMat = stdMat(
+      { color: 0x261a14, bumpScale: 0.008, roughness: 0.52, metalness: 0.06 },
+      { bumpMap: this.textures.leatherBump, roughnessMap: this.textures.leatherRough },
+    );
+    this.buckleMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.28, metalness: 0.85 }),
+    );
+    this.shoeSoleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xdcdad5, roughness: 0.86, metalness: 0.02 }),
+    );
+    this.umbrellaMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x2d333d, roughness: 0.34, metalness: 0.82 }),
+    );
+    this.umbrellaHandleMat = stdMat(
+      { color: 0x5c3620, bumpScale: 0.006, roughness: 0.48, metalness: 0.04 },
+      { bumpMap: this.textures.leatherBump },
+    );
+    this.glassesFrameMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1c1c20, roughness: 0.24, metalness: 0.82 }),
+    );
+    this.glassesLensMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
+        roughness: 0.06,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.weaponWoodMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xa97643, roughness: 0.62, metalness: 0.04 }),
+    );
+    this.weaponSteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.88 }),
+    );
+    this.weaponGripMat = stdMat(
+      { color: 0x202226, bumpScale: 0.008, roughness: 0.72, metalness: 0.05 },
+      { bumpMap: this.textures.leatherBump },
+    );
+    this.watchCaseMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 }),
+    );
+    this.watchDialMat = stdMat(
+      { color: 0xffffff, roughness: 0.16, metalness: 0.1 },
+      { map: this.textures.watchDialTex },
+    );
+    this.watchStrapMat = stdMat(
+      { color: 0x2b1d15, bumpScale: 0.008, roughness: 0.56, metalness: 0.04 },
+      { bumpMap: this.textures.leatherBump },
+    );
+    const shadowParams: THREE.MeshBasicMaterialParameters = {
+      color: this.textures.contactShadowTex ? 0xffffff : 0x0b101b,
+      transparent: true,
+      opacity: this.textures.contactShadowTex ? 0.65 : 0.28,
+      depthWrite: false,
+    };
+    if (this.textures.contactShadowTex) {
+      shadowParams.map = this.textures.contactShadowTex;
+    }
+    this.shadowDiscMat = tagSharedMat(new THREE.MeshBasicMaterial(shadowParams));
+    this.materials.push(this.shadowDiscMat);
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
+    tagSharedGeo(geo);
+    this.geometries.push(geo);
+    return geo;
+  }
+
+  private trackMat<T extends THREE.MeshStandardMaterial>(mat: T): T {
+    tagSharedMat(mat);
+    this.materials.push(mat);
+    return mat;
+  }
+
+  private getOrBuildGeo(key: string, buildFn: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const g = this.trackGeo(buildFn());
+    this.geoCache.set(key, g);
+    return g;
+  }
+
+  // --- Shared PBR Material Accessors ---
+
+  public getSkinMat(hex: number): THREE.MeshStandardMaterial {
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `skin:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      bumpScale: 0.005,
+      roughness: 0.66,
+      metalness: 0.02,
+    });
+    if (this.textures.skinColorMul) m.map = this.textures.skinColorMul;
+    if (this.textures.skinBump) m.bumpMap = this.textures.skinBump;
+    if (this.textures.skinRough) m.roughnessMap = this.textures.skinRough;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getLipMat(skinHex: number): THREE.MeshStandardMaterial {
+    const tint = quantizeHex(lerpHex(skinHex, 0x8f4242, 0.44), 4);
+    const key = `lip:${tint}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: tint,
+        roughness: 0.48,
+        metalness: 0.03,
+      }),
+    );
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getHairMat(hex: number, isBuzz = false): THREE.MeshStandardMaterial {
+    const q = quantizeHex(hex, 8);
+    const key = `${isBuzz ? 'buzz' : 'hair'}:${q}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: q,
+      bumpScale: 0.008,
+      transparent: isBuzz && Boolean(this.textures.buzzAlpha),
+      opacity: isBuzz ? 0.88 : 1.0,
+      roughness: 0.68,
+      metalness: 0.05,
+      side: isBuzz ? THREE.FrontSide : THREE.DoubleSide,
+    });
+    if (this.textures.hairColorMul) m.map = this.textures.hairColorMul;
+    if (this.textures.hairBump) m.bumpMap = this.textures.hairBump;
+    if (isBuzz && this.textures.buzzAlpha) m.alphaMap = this.textures.buzzAlpha;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getBrowMat(hairHex: number): THREE.MeshStandardMaterial {
+    const q = quantizeHex(darkenHex(hairHex, 0.72), 8);
+    const key = `brow:${q}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: q,
+        roughness: 0.78,
+        metalness: 0.02,
+      }),
+    );
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getStubbleMat(hairHex: number): THREE.MeshStandardMaterial {
+    const q = quantizeHex(darkenHex(hairHex, 0.8), 8);
+    const key = `stubble:${q}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: q,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      roughness: 0.88,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    if (this.textures.stubbleAlpha) m.alphaMap = this.textures.stubbleAlpha;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getFabricMat(hex: number, kind: 'shirt' | 'jacket' | 'accent'): THREE.MeshStandardMaterial {
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `${kind}:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      bumpScale: kind === 'jacket' ? 0.01 : 0.006,
+      roughness: kind === 'jacket' ? 0.78 : 0.86,
+      metalness: kind === 'jacket' ? 0.04 : 0.01,
+    });
+    if (this.textures.fabricColorMul) m.map = this.textures.fabricColorMul;
+    if (this.textures.fabricBump) m.bumpMap = this.textures.fabricBump;
+    if (this.textures.fabricRough) m.roughnessMap = this.textures.fabricRough;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getPantsMat(hex: number): THREE.MeshStandardMaterial {
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `pants:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      bumpScale: 0.009,
+      roughness: 0.88,
+      metalness: 0.01,
+    });
+    if (this.textures.denimColorMul) m.map = this.textures.denimColorMul;
+    if (this.textures.denimBump) m.bumpMap = this.textures.denimBump;
+    if (this.textures.denimRough) m.roughnessMap = this.textures.denimRough;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getShoeMat(hex: number): THREE.MeshStandardMaterial {
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `shoe:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      bumpScale: 0.008,
+      roughness: 0.56,
+      metalness: 0.08,
+    });
+    if (this.textures.leatherBump) m.bumpMap = this.textures.leatherBump;
+    if (this.textures.leatherRough) m.roughnessMap = this.textures.leatherRough;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getUmbrellaCanopyMat(hex: number): THREE.MeshStandardMaterial {
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `umbCanopy:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      roughness: this.umbrellaWet ? 0.22 : 0.55,
+      metalness: this.umbrellaWet ? 0.16 : 0.04,
+      side: THREE.DoubleSide,
+    });
+    if (this.textures.umbrellaCanopyTex) m.map = this.textures.umbrellaCanopyTex;
+    this.trackMat(m);
+    this.umbrellaCanopyMats.push(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
+  public getWeaponMat(kind: 'wood' | 'steel' | 'grip'): THREE.MeshStandardMaterial {
+    if (kind === 'wood') return this.weaponWoodMat;
+    if (kind === 'steel') return this.weaponSteelMat;
+    return this.weaponGripMat;
+  }
+
+  /**
+   * Toggles rain wetness sheen on all shared umbrella canopy materials (zero allocations).
+   */
+  public setUmbrellaWetness(isWet: boolean): void {
+    if (this.umbrellaWet === isWet) return;
+    this.umbrellaWet = isWet;
+    for (const m of this.umbrellaCanopyMats) {
+      m.roughness = isWet ? 0.22 : 0.55;
+      m.metalness = isWet ? 0.16 : 0.04;
+    }
+  }
+
+  // --- Shared Prototype Geometry Accessors ---
+
+  public getHeadGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`head:${build}:${lod}`, () => buildSculptedHeadGeometry(build, lod));
+  }
+
+  public getEyeballGeo(lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`eyeball:${lod}`, () => buildEyeballGeometry(lod));
+  }
+
+  public getEyelidGeo(): THREE.BufferGeometry {
+    return this.getOrBuildGeo('eyelid', () => buildEyelidGeometry());
+  }
+
+  public getEyebrowsGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`brows:${build}`, () => buildEyebrowsGeometry(build));
+  }
+
+  public getLipsGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`lips:${build}`, () => buildLipsGeometry(build));
+  }
+
+  public getHairGeo(
+    style: HairStyle,
+    build: BodyBuild,
+    lod: CharacterLod,
+  ): THREE.BufferGeometry | null {
+    if (style === 'bald') return null;
+    const key = `hair:${style}:${build}:${lod}`;
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const built = buildHairGeometry(style, build, lod);
+    if (!built) return null;
+    this.trackGeo(built);
+    this.geoCache.set(key, built);
+    return built;
+  }
+
+  public getFacialHairGeo(
+    style: FacialHairStyle,
+    build: BodyBuild,
+    lod: CharacterLod,
+  ): THREE.BufferGeometry | null {
+    if (style === 'none') return null;
+    const key = `fhair:${style}:${build}:${lod}`;
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const built = buildFacialHairGeometry(style, build, lod);
+    if (!built) return null;
+    this.trackGeo(built);
+    this.geoCache.set(key, built);
+    return built;
+  }
+
+  public getGlassesGeos(
+    style: GlassesStyle,
+    build: BodyBuild,
+  ): { frame: THREE.BufferGeometry; lenses: THREE.BufferGeometry } | null {
+    if (style === 'none') return null;
+    const key = `glasses:${style}:${build}`;
+    const hit = this.pairCache.get(key);
+    if (hit) return { frame: hit.frame!, lenses: hit.lenses! };
+    const built = buildGlassesGeometries(style, build);
+    if (!built) return null;
+    this.trackGeo(built.frame);
+    this.trackGeo(built.lenses);
+    this.pairCache.set(key, { frame: built.frame, lenses: built.lenses });
+    return built;
+  }
+
+  public getShirtTorsoGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`shirtTorso:${build}:${lod}`, () =>
+      buildShirtTorsoGeometry(build, lod),
+    );
+  }
+
+  public getJacketTorsoGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`jacketTorso:${build}:${lod}`, () =>
+      buildJacketTorsoGeometry(build, lod),
+    );
+  }
+
+  public getTorsoAccentGeo(build: BodyBuild, hasJacket: boolean): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`torsoAccent:${build}:${hasJacket ? 'j' : 's'}`, () =>
+      buildTorsoAccentGeometry(build, hasJacket),
+    );
+  }
+
+  public getPelvisGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`pelvis:${build}:${lod}`, () => buildPelvisGeometry(build, lod));
+  }
+
+  public getBeltGeos(build: BodyBuild): {
+    strap: THREE.BufferGeometry;
+    buckle: THREE.BufferGeometry;
+  } {
+    const key = `belt:${build}`;
+    const hit = this.pairCache.get(key);
+    if (hit) return { strap: hit.strap!, buckle: hit.buckle! };
+    const built = buildBeltGeometry(build);
+    this.trackGeo(built.strap);
+    this.trackGeo(built.buckle);
+    this.pairCache.set(key, { strap: built.strap, buckle: built.buckle });
+    return built;
+  }
+
+  public getNeckGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`neck:${build}:${lod}`, () => buildNeckGeometry(build, lod));
+  }
+
+  public getUpperArmLongGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`upperArmLong:${build}:${lod}`, () =>
+      buildUpperArmGeometry(build, lod),
+    );
+  }
+
+  public getUpperArmShortGeos(
+    build: BodyBuild,
+    lod: CharacterLod,
+  ): { sleeve: THREE.BufferGeometry; skin: THREE.BufferGeometry } {
+    const key = `upperArmShort:${build}:${lod}`;
+    const hit = this.pairCache.get(key);
+    if (hit) return { sleeve: hit.sleeve!, skin: hit.skin! };
+    const built = buildShortSleeveUpperArmParts(build, lod);
+    this.trackGeo(built.sleeve);
+    this.trackGeo(built.skin);
+    this.pairCache.set(key, { sleeve: built.sleeve, skin: built.skin });
+    return built;
+  }
+
+  public getForearmGeo(
+    build: BodyBuild,
+    lod: CharacterLod,
+    sleeved: boolean,
+  ): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`forearm:${build}:${lod}:${sleeved ? 's' : 'b'}`, () =>
+      buildForearmGeometry(build, lod, sleeved),
+    );
+  }
+
+  public getBareWristGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`wrist:${build}`, () => buildBareWristGeometry(build));
+  }
+
+  public getShirtCuffPeekGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`cuffPeek:${build}`, () => buildShirtCuffPeekGeometry(build));
+  }
+
+  public getHandGeo(side: -1 | 1, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`hand:${side}:${lod}`, () => buildHandGeometry(side, lod));
+  }
+
+  public getThighGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`thigh:${build}:${lod}`, () => buildThighGeometry(build, lod));
+  }
+
+  public getShinGeo(build: BodyBuild, lod: CharacterLod): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`shin:${build}:${lod}`, () => buildShinGeometry(build, lod));
+  }
+
+  public getShoeGeos(lod: CharacterLod): {
+    upper: THREE.BufferGeometry;
+    sole: THREE.BufferGeometry;
+  } {
+    const key = `shoe:${lod}`;
+    const hit = this.pairCache.get(key);
+    if (hit) return { upper: hit.upper!, sole: hit.sole! };
+    const built = buildShoeGeometries(lod);
+    this.trackGeo(built.upper);
+    this.trackGeo(built.sole);
+    this.pairCache.set(key, { upper: built.upper, sole: built.sole });
+    return built;
+  }
+
+  public getUmbrellaGeos(): {
+    canopy: THREE.BufferGeometry;
+    metal: THREE.BufferGeometry;
+    handle: THREE.BufferGeometry;
+  } {
+    const key = 'umbrella';
+    const hit = this.pairCache.get(key);
+    if (hit) return { canopy: hit.canopy!, metal: hit.metal!, handle: hit.handle! };
+    const built = buildUmbrellaGeometries();
+    this.trackGeo(built.canopy);
+    this.trackGeo(built.metal);
+    this.trackGeo(built.handle);
+    this.pairCache.set(key, {
+      canopy: built.canopy,
+      metal: built.metal,
+      handle: built.handle,
+    });
+    return built;
+  }
+
+  public getWeaponParts(weaponId: WeaponItemId): WeaponGeometryParts {
+    const hit = this.weaponCache.get(weaponId);
+    if (hit) return hit;
+    const built = buildWeaponGeometryParts(weaponId);
+    this.trackGeo(built.primary);
+    if (built.secondary) this.trackGeo(built.secondary);
+    this.weaponCache.set(weaponId, built);
+    return built;
+  }
+
+  public getShadowDiscGeo(): THREE.BufferGeometry {
+    return this.getOrBuildGeo('shadowDisc', () => {
+      const g = new THREE.PlaneGeometry(0.96, 0.96);
+      g.rotateX(-Math.PI / 2);
+      return g;
+    });
+  }
+
+  public getFpForearmParts(side: -1 | 1): {
+    sleeve: THREE.BufferGeometry;
+    shirtCuff: THREE.BufferGeometry;
+    skin: THREE.BufferGeometry;
+  } {
+    const key = `fpForearm:${side}`;
+    const hit = this.pairCache.get(key);
+    if (hit) {
+      return { sleeve: hit.sleeve!, shirtCuff: hit.shirtCuff!, skin: hit.skin! };
+    }
+    const built = buildFirstPersonForearmParts(side);
+    this.trackGeo(built.sleeve);
+    this.trackGeo(built.shirtCuff);
+    this.trackGeo(built.skin);
+    this.pairCache.set(key, {
+      sleeve: built.sleeve,
+      shirtCuff: built.shirtCuff,
+      skin: built.skin,
+    });
+    return built;
+  }
+
+  public getWatchGeos(): {
+    caseGeo: THREE.BufferGeometry;
+    dialGeo: THREE.BufferGeometry;
+    strapGeo: THREE.BufferGeometry;
+  } {
+    const key = 'watch';
+    const hit = this.pairCache.get(key);
+    if (hit) return { caseGeo: hit.caseGeo!, dialGeo: hit.dialGeo!, strapGeo: hit.strapGeo! };
+    const strapGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 16);
+    strapGeo.scale(1.12, 0.84, 1.0);
+    const caseGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.011, 16);
+    const dialGeo = new THREE.CircleGeometry(0.0185, 16);
+    dialGeo.rotateX(-Math.PI / 2);
+    dialGeo.translate(0, 0.0062, 0);
+    this.trackGeo(strapGeo);
+    this.trackGeo(caseGeo);
+    this.trackGeo(dialGeo);
+    this.pairCache.set(key, { caseGeo, dialGeo, strapGeo });
+    return { caseGeo, dialGeo, strapGeo };
+  }
+
+  public getDriverTorsoGeo(build: BodyBuild): THREE.BufferGeometry {
+    return this.getOrBuildGeo(`driverTorso:${build}`, () => buildDriverTorsoGeometry(build));
+  }
+
+  public isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+    this.geometries.length = 0;
+    this.materials.length = 0;
+    this.geoCache.clear();
+    this.matCache.clear();
+    this.pairCache.clear();
+    this.weaponCache.clear();
+    this.umbrellaCanopyMats.length = 0;
+    this.textures.dispose();
+  }
+}
+
+export function createCharacterAssetLibrary3D(): CharacterAssetLibrary3D {
+  return new CharacterAssetLibrary3D();
+}
