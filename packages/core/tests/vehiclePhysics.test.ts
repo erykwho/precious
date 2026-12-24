@@ -6,6 +6,7 @@ import {
   WorldMap,
   computeAutopilotInput,
   createDefaultCarState,
+  deriveCarGearLabel,
   findCarPath,
   getVehicleTraction,
   isVehicleBlockedTile,
@@ -641,5 +642,56 @@ describe('Multi-DOF Vehicle Physics (INV-BIZ-12)', () => {
       expect(stopped.brakeLightsOn).toBe(false);
       expect(stopped.reverseLightsOn).toBe(false);
     }
+  });
+
+  it('derives unified gear labels (P/R/N/D) and tracks handbrakeActive cleanly in stepVehiclePhysics', () => {
+    const world = new WorldMap('veh-gear-helper');
+    const car = createDefaultCarState(10, 12, 0, false, 'road');
+
+    expect(car.handbrakeActive).toBe(false);
+    expect(deriveCarGearLabel(car)).toBe('P'); // Out of car -> Parked
+
+    car.inCar = true;
+    expect(deriveCarGearLabel(car)).toBe('N'); // In car, stationary, no handbrake -> Neutral
+    expect(deriveCarGearLabel(car, true)).toBe('P'); // Touch handbrake held -> P
+
+    // Zero dt preserves handbrakeActive (INV-SIM-01 pause freeze)
+    stepVehiclePhysics(car, 0, {
+      world,
+      weather: DRY_CLEAR,
+      hasFuel: true,
+      input: { throttle: 0, brake: 0, steer: 0, handbrake: true },
+    });
+    expect(car.handbrakeActive).toBe(false);
+    expect(deriveCarGearLabel(car)).toBe('N');
+
+    // Keyboard Space / handbrake engaged during step updates handbrakeActive -> 'P'
+    stepVehiclePhysics(car, 1 / 60, {
+      world,
+      weather: DRY_CLEAR,
+      hasFuel: true,
+      input: { throttle: 0, brake: 0, steer: 0, handbrake: true },
+    });
+    expect(car.handbrakeActive).toBe(true);
+    expect(deriveCarGearLabel(car)).toBe('P');
+
+    // Releasing handbrake returns to 'N'
+    stepVehiclePhysics(car, 1 / 60, {
+      world,
+      weather: DRY_CLEAR,
+      hasFuel: true,
+      input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+    });
+    expect(car.handbrakeActive).toBe(false);
+    expect(deriveCarGearLabel(car)).toBe('N');
+
+    // Moving forward -> 'D', reversing or reverseLightsOn -> 'R'
+    car.speed = 1.5;
+    expect(deriveCarGearLabel(car)).toBe('D');
+    car.speed = -0.8;
+    expect(deriveCarGearLabel(car)).toBe('R');
+    car.speed = 0;
+    car.reverseLightsOn = true;
+    expect(deriveCarGearLabel(car)).toBe('R');
   });
 });

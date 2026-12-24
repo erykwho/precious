@@ -799,6 +799,7 @@ export interface FirstPersonHandsRig {
     strideAmp: number,
     swingTimer: number,
     visible: boolean,
+    aspect?: number,
   ) => void;
   dispose: () => void;
 }
@@ -865,9 +866,9 @@ export function createFirstPersonHandsRig(
   const rightSkin = new THREE.Mesh(rightParts.skin, assets.getSkinMat(initialAppearance.skinHex));
   rightHand.add(rightSleeve, rightCuff, rightSkin);
 
-  leftHand.position.set(-0.29, -0.275, -0.5);
+  leftHand.position.set(-0.28, -0.24, -0.48);
   leftHand.rotation.set(0.12, 0.2, -0.12);
-  rightHand.position.set(0.29, -0.275, -0.5);
+  rightHand.position.set(0.28, -0.24, -0.48);
   rightHand.rotation.set(0.12, -0.2, 0.12);
   root.add(leftHand, rightHand);
 
@@ -879,7 +880,7 @@ export function createFirstPersonHandsRig(
     getMaterialKey() {
       return cachedMatKey;
     },
-    update(appearance, weaponId, stridePhase, strideAmp, swingTimer, visible) {
+    update(appearance, weaponId, stridePhase, strideAmp, swingTimer, visible, aspect = 16 / 9) {
       root.visible = visible;
       if (!visible) return;
 
@@ -909,20 +910,26 @@ export function createFirstPersonHandsRig(
         }
       }
 
+      const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 16 / 9;
+      const narrowT = Math.max(0, Math.min(1, (1.0 - safeAspect) / 0.55));
+      const handX = 0.28 * (1 - narrowT) + 0.165 * narrowT;
+      const handY = -0.24 * (1 - narrowT) + -0.255 * narrowT;
+      const handZ = -0.48;
+
       const amp = Math.max(0, Math.min(1, strideAmp));
       const bobY = Math.sin(stridePhase * 2) * 0.014 * amp;
       const bobX = Math.cos(stridePhase) * 0.01 * amp;
       const swayRoll = Math.sin(stridePhase) * 0.025 * amp;
 
-      leftHand.position.set(-0.29 + bobX, -0.275 + bobY, -0.5);
+      leftHand.position.set(-handX + bobX, handY + bobY, handZ);
       leftHand.rotation.set(0.12 + bobY * 1.4, 0.2, -0.12 + swayRoll);
 
       const swingFrac = swingTimer > 0 ? Math.min(1, swingTimer * 3.2) : 0;
       const swingAmt = swingFrac > 0 ? Math.sin(swingFrac * Math.PI) : 0;
       rightHand.position.set(
-        0.29 + bobX - swingAmt * 0.16,
-        -0.275 + bobY + swingAmt * 0.09,
-        -0.5 - swingAmt * 0.11,
+        handX + bobX - swingAmt * 0.16,
+        handY + bobY + swingAmt * 0.09,
+        handZ - swingAmt * 0.11,
       );
       rightHand.rotation.set(0.12 - swingAmt * 0.95, -0.2 - swingAmt * 0.3, 0.12 + swayRoll);
     },

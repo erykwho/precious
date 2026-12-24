@@ -1622,14 +1622,14 @@ export function buildFirstPersonForearmParts(side: -1 | 1): {
   ];
   const sleeve = new THREE.LatheGeometry(sleevePts, 16);
   sleeve.scale(1.06, 1.0, 0.88);
-  sleeve.rotateX(Math.PI * 0.45);
-  sleeve.translate(0, -0.025, 0.22);
+  sleeve.rotateX(Math.PI * 0.47);
+  sleeve.translate(0, 0.018, 0.226);
 
-  // Peeking shirt cuff rim
-  const cuff = new THREE.CylinderGeometry(0.043, 0.045, 0.028, 16);
+  // Slim peeking shirt cuff rim cleanly behind wristwatch
+  const cuff = new THREE.CylinderGeometry(0.043, 0.0445, 0.02, 16);
   cuff.scale(1.06, 1.0, 0.88);
-  cuff.rotateX(Math.PI * 0.45);
-  cuff.translate(0, -0.004, 0.088);
+  cuff.rotateX(Math.PI * 0.47);
+  cuff.translate(0, 0.005, 0.079);
 
   // Exposed wrist + sculpted beveled palm + thumb + 4 curled fingers
   const skinParts: THREE.BufferGeometry[] = [];

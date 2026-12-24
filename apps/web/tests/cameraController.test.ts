@@ -1,15 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createDefaultCarState,
+  generatePlayerAppearance,
+  getFixedWorld,
+  type PlayerState,
+} from '@precious/core';
+import { computeBuildingRoofBounds } from '../src/engine3d/buildingBuilder';
+import {
+  CAMERA_CEILING_CLEARANCE_M,
+  CAMERA_MIN_WALL_MARGIN_M,
   CameraController,
   ISO_DEFAULT_PITCH as CTRL_DEFAULT_PITCH,
   ISO_DEFAULT_YAW as CTRL_DEFAULT_YAW,
   ISO_MAX_PITCH as CTRL_MAX_PITCH,
   ISO_MIN_PITCH as CTRL_MIN_PITCH,
+  avoidVehicleRoofOcclusionForFoot3P,
   cameraForwardRightToTileVector,
   clampCameraDistanceAgainstWalls,
+  computeResponsiveVerticalFov,
   cycleCameraMode,
+  isEdgeBlockingCamera,
   resolveEffectiveCameraMode,
+  resolveModeVerticalFov,
   setCameraMode,
+  traceCameraRayFractionDDA,
 } from '../src/engine3d/cameraController';
 import {
   ISO_DEFAULT_PITCH,
@@ -24,6 +38,50 @@ import {
   world3DToTile,
 } from '../src/engine3d/worldCoords';
 import type { CameraPreferences } from '../src/engine3d/types';
+
+function makeTestPlayer(overrides: Partial<PlayerState> = {}): PlayerState {
+  return {
+    x: 6,
+    y: 7,
+    tileX: 6,
+    tileY: 7,
+    facingX: 0,
+    facingY: -1,
+    facingDir: 'NE',
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    facingAngle: -Math.PI / 2,
+    angularVelocity: 0,
+    lookAngle: 0,
+    gait: 'idle',
+    stridePhase: 0,
+    strideAmplitude: 0,
+    bodyLean: 0,
+    lateralLean: 0,
+    posture: 'standing',
+    consciousness: 'awake',
+    appearance: generatePlayerAppearance('cam-test-player'),
+    equippedWeaponId: null,
+    injuries: [],
+    limpFactor: 0,
+    attackCooldown: 0,
+    attackSwingTimer: 0,
+    wetness: 0,
+    hasCold: false,
+    currentBuildingId: null,
+    insidePoiId: null,
+    path: [],
+    pendingPoiId: null,
+    pendingFurnitureId: null,
+    pendingNpcId: null,
+    pendingBoardCar: false,
+    activeAction: null,
+    needs: { health: 100, energy: 100, hunger: 100, money: 50 },
+    stepsTaken: 0,
+    ...overrides,
+  };
+}
 
 describe('engine3d — cameraController & strict in-car lock', () => {
   it('round-trips tile <-> 3D world coordinates accurately', () => {
@@ -176,5 +234,198 @@ describe('engine3d — cameraController & strict in-car lock', () => {
 
     expect(screenVectorToTileDirection(0, 0)).toEqual({ dx: 0, dy: 0 });
     expect(screenVectorToTileDirection(Number.NaN, 1)).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it('catches diagonal corner crossings in 2D Amanatides & Woo DDA without blind spots', () => {
+    // Diagonal ray from (6,9) to (7,8) passes straight through corner (6.5, 8.5)
+    // player_home south door edge (6,9):north sits directly on that corner!
+    const origin = tileToWorld3D(6, 9, 1.6);
+    const target = tileToWorld3D(7, 8, 1.6);
+    const hitClosed = traceCameraRayFractionDDA(origin, target, undefined, {
+      openDoors: new Set(),
+      lockedDoors: new Set(),
+      activeBuildingId: null,
+    });
+    expect(hitClosed).not.toBeNull();
+    expect(hitClosed!).toBeCloseTo(0.5, 3);
+
+    // Custom callback diagonal corner check where an orthogonal wall guards the corner
+    const customHit = traceCameraRayFractionDDA(
+      tileToWorld3D(10, 10, 1.5),
+      tileToWorld3D(11, 9, 1.5),
+      (nx, ny, px, py) => nx === 10 && ny === 9 && px === 10 && py === 10,
+    );
+    expect(customHit).toBeCloseTo(0.5, 3);
+  });
+
+  it('d10b regression: closed door blocks interior 3P camera inside player_home unless in openDoors', () => {
+    const playerHome = getFixedWorld().buildings.find((b) => b.kind === 'player_home')!;
+    expect(playerHome).toBeDefined();
+
+    // Closed door blocks camera strictly inside z < 17.0 - 0.09 (16.91m)
+    expect(isEdgeBlockingCamera('door_closed', '6,9:north', new Set(), new Set())).toBe(true);
+    expect(isEdgeBlockingCamera('door_closed', '6,9:north', new Set(['6,9:north']), new Set())).toBe(
+      false,
+    );
+    expect(
+      isEdgeBlockingCamera(
+        'door_closed',
+        '6,9:north',
+        new Set(['6,9:north']),
+        new Set(['6,9:north']),
+      ),
+    ).toBe(true);
+
+    const player = makeTestPlayer({
+      x: 6,
+      y: 7,
+      tileX: 6,
+      tileY: 7,
+      facingAngle: -Math.PI / 2,
+      currentBuildingId: playerHome.id,
+    });
+    const car = createDefaultCarState(6, 12, 0, false, 'road');
+    const ctrl = new CameraController({ footMode: 'third_person', vehicleMode: 'third_person' });
+
+    const closedPose = ctrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      activeBuildingId: playerHome.id,
+      openDoors: new Set(),
+      lockedDoors: new Set(),
+    });
+    expect(closedPose.position.z).toBeLessThan(16.91);
+    const maxIndoorY = computeBuildingRoofBounds(playerHome).ceilingY - CAMERA_CEILING_CLEARANCE_M;
+    expect(closedPose.position.y).toBeLessThanOrEqual(maxIndoorY + 1e-4);
+
+    // Opening front door allows 3P ray to extend cleanly outside
+    const openCtrl = new CameraController({ footMode: 'third_person', vehicleMode: 'third_person' });
+    const openPose = openCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      activeBuildingId: playerHome.id,
+      openDoors: new Set(['6,9:north']),
+      lockedDoors: new Set(),
+    });
+    expect(openPose.position.z).toBeGreaterThan(17.1);
+  });
+
+  it('does NOT over-push camera past walls closer than 0.90m (no 0.55m floor bug)', () => {
+    // Player standing at z = 16.4m (ty = 8.2), closed door at z = 17.0m (0.60m behind!)
+    const origin = { x: 12.0, y: 1.6, z: 16.4 };
+    const desired = { x: 12.0, y: 2.2, z: 20.0 };
+    const clamped = clampCameraDistanceAgainstWalls(origin, desired, 0.3, undefined, {
+      openDoors: new Set(),
+      lockedDoors: new Set(),
+      activeBuildingId: 'player_home',
+    });
+    // Must stay strictly inside the interior wall face (17.0 - 0.09 = 16.91m)
+    expect(clamped.z).toBeLessThan(17.0 - CAMERA_MIN_WALL_MARGIN_M + 0.01);
+    expect(clamped.z).toBeGreaterThan(16.4);
+  });
+
+  it('pulls 1P eye back from closed doors within 0.42m (m05 regression)', () => {
+    const player = makeTestPlayer({
+      x: 6,
+      y: 8.38, // 0.12 tiles (0.24m) north of closed door edge at ty = 8.5 (z = 17.0m)
+      tileX: 6,
+      tileY: 8,
+      facingAngle: Math.PI / 2, // Facing south directly into closed front door
+      currentBuildingId: 'player_home',
+    });
+    const car = createDefaultCarState(6, 12, 0, false, 'road');
+    const ctrl = new CameraController({ footMode: 'first_person', vehicleMode: 'first_person' });
+    const pose = ctrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      activeBuildingId: 'player_home',
+      openDoors: new Set(),
+      lockedDoors: new Set(),
+    });
+    // Must pull back toward -0.08m offset (z < player.z * 2 = 16.76m), never push into 17.0m door
+    expect(pose.position.z).toBeLessThan(16.76);
+  });
+
+  it('avoids parked player car roof occlusion in on-foot 3P (d03/d06/d07/d08/m07)', () => {
+    const car = createDefaultCarState(6, 12, 0, false, 'road'); // centered at (12, 24), width 1.84m -> Z [23.08, 24.92]
+    const eyeOrigin = { x: 12.0, y: 1.65, z: 20.0 }; // player on ty = 10 facing north
+    const rawDesired = { x: 12.38, y: 2.64, z: 24.55 }; // directly behind/over sedan roof!
+
+    const adjusted = avoidVehicleRoofOcclusionForFoot3P(eyeOrigin, rawDesired, car, 'compact_sedan');
+    // Must pull forward right over the curb (z < 23.0m) cleanly in front of the sedan
+    expect(adjusted.z).toBeLessThan(23.0);
+    expect(adjusted.z).toBeGreaterThan(21.5);
+
+    // When standing right next to the car (pull < 1.6m), lifts smoothly above roof
+    const closeOrigin = { x: 12.0, y: 1.65, z: 22.3 };
+    const closeDesired = { x: 12.38, y: 2.1, z: 25.4 };
+    const lifted = avoidVehicleRoofOcclusionForFoot3P(closeOrigin, closeDesired, car, 'compact_sedan');
+    expect(lifted.y).toBeGreaterThan(2.9);
+  });
+
+  it('computes responsive portrait FOV for desktop 1280x720 and mobile 390x844', () => {
+    const desktopAspect = 1280 / 720;
+    const mobileAspect = 390 / 844;
+
+    expect(computeResponsiveVerticalFov(66, 62, desktopAspect, 96)).toBeCloseTo(66, 3);
+    expect(computeResponsiveVerticalFov(70, 62, desktopAspect, 96)).toBeCloseTo(70, 3);
+    expect(computeResponsiveVerticalFov(58, 52, desktopAspect, 88)).toBeCloseTo(58, 3);
+
+    const mobCockpitV = resolveModeVerticalFov('first_person', true, mobileAspect, 0);
+    const mobFoot1pV = resolveModeVerticalFov('first_person', false, mobileAspect, 0);
+    const mobFoot3pV = resolveModeVerticalFov('third_person', false, mobileAspect, 0);
+    expect(mobCockpitV).toBeCloseTo(96, 3);
+    expect(mobFoot1pV).toBeCloseTo(96, 3);
+    expect(mobFoot3pV).toBeCloseTo(88, 3);
+
+    // Verify horizontal FOV >= 54° on mobile cockpit & foot 1P (up from ~36°)
+    const mobCockpitH =
+      (2 * Math.atan(Math.tan(((mobCockpitV * Math.PI) / 180) / 2) * mobileAspect) * 180) / Math.PI;
+    expect(mobCockpitH).toBeGreaterThan(54);
+  });
+
+  it('shifts cockpit camera eye vertically to match vehicle tier seat height', () => {
+    const player = makeTestPlayer({ x: 10, y: 12 });
+    const car = createDefaultCarState(10, 12, 0, true, 'road');
+    const sedanCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+    const pickupCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+    const coupeCtrl = new CameraController({ footMode: 'isometric', vehicleMode: 'first_person' });
+
+    const sedanPose = sedanCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      vehicleTierId: 'compact_sedan',
+    });
+    const pickupPose = pickupCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      vehicleTierId: 'utility_pickup',
+    });
+    const coupePose = coupeCtrl.update({
+      player,
+      car,
+      dt: 0.016,
+      simTime: 1,
+      isSpeedPaused: false,
+      vehicleTierId: 'sport_coupe',
+    });
+
+    expect(pickupPose.position.y - sedanPose.position.y).toBeCloseTo(0.28, 3);
+    expect(coupePose.position.y - sedanPose.position.y).toBeCloseTo(-0.1, 3);
   });
 });
