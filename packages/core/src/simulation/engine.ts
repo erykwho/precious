@@ -145,6 +145,7 @@ import {
   createDefaultCarDamageZones,
   distributeWearAcrossZones,
   getCarConditionModifiers,
+  getCarDamageZoneLabel,
   getCarQualityLabel,
   getCarQualityTier,
   sanitizeCarDamageZones,
@@ -4284,16 +4285,17 @@ export class GameEngine {
           });
         }
 
+        const zoneLabel = getCarDamageZoneLabel(zone);
         this.emitWorldFeedback(
           'info',
           '💥',
-          `-${Math.round(dmg)}% (${zone})`,
+          `-${Math.round(dmg)}% (${zoneLabel})`,
           this.car.x,
           this.car.y,
           1.6,
         );
         this.pushLog(
-          `Batida (${zone}) — dano ${Math.round(dmg)}%, condição: ${getCarQualityLabel(getCarQualityTier(this.carHealth))}.`,
+          `Batida (${zoneLabel}) — dano ${Math.round(dmg)}%, condição: ${getCarQualityLabel(getCarQualityTier(this.carHealth))}.`,
         );
 
         // Occupant physical crash trauma on rigid/vehicle impacts, mitigated by seatbelt

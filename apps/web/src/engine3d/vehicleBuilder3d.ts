@@ -6,6 +6,7 @@ import type {
 import type { CharacterAssetLibrary3D } from './characterAssets';
 import { buildDriverBust3D, getAppearanceKey } from './characterBuilder3d';
 import {
+  MercosulCityPrefix,
   VEHICLE_SPECS,
   VehicleAssetLibrary3D,
   VehicleModelId,
@@ -78,6 +79,9 @@ export interface VehicleRig3D {
 
 export interface CreateVehicleRigOptions {
   plateSeed?: number;
+  plateKey?: string | number;
+  isPlayer?: boolean;
+  cityPrefix?: MercosulCityPrefix;
 }
 
 /**
@@ -223,9 +227,14 @@ export function createVehicleRig3D(
   body.add(new THREE.Mesh(proto.chrome, assets.chromeMat));
 
   // Front & rear bumpers on separate pivots for collision crumple, asymmetric sag, drag & detach (<12% HP)
-  const plateMat = assets.getPlateMat(
-    options?.plateSeed ?? ((colorHex & 0xff) + Math.round(spec.len * 13)),
-  );
+  const plateMat = options?.isPlayer || options?.plateKey !== undefined
+    ? assets.getPlateMatForVehicle(options.plateKey ?? 'player', {
+        isPlayer: options.isPlayer,
+        cityPrefix: options.cityPrefix,
+      })
+    : assets.getPlateMat(
+        options?.plateSeed ?? ((colorHex & 0xff) + Math.round(spec.len * 13)),
+      );
   const frontBumperPivot = new THREE.Group();
   frontBumperPivot.position.set(spec.len * 0.5, spec.rideHeight + 0.14, 0);
   const fBumperMesh = new THREE.Mesh(proto.frontBumper, frontBumperMat);

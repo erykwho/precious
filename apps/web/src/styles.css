@@ -806,6 +806,17 @@ body,
   bottom: max(92px, calc(env(safe-area-inset-bottom) + 88px));
 }
 
+.hud-bottom-center.desktop-driving.desktop-cockpit {
+  top: max(14px, env(safe-area-inset-top, 0px));
+  bottom: auto;
+  left: 260px;
+  right: 300px;
+}
+
+.hud-bottom-center.desktop-driving.desktop-cockpit .log-whisper {
+  max-width: min(460px, 100%);
+}
+
 .hud-bottom-center.mobile-driving {
   top: max(76px, calc(env(safe-area-inset-top, 0px) + 68px));
   bottom: auto;
@@ -814,10 +825,13 @@ body,
 }
 
 .hud-bottom-center.mobile-driving .log-whisper {
-  padding: 4px 10px;
-  font-size: 0.68rem;
-  line-height: 1.24;
-  max-height: 42px;
+  padding: 5px 10px;
+  font-size: 0.67rem;
+  line-height: 1.28;
+  max-height: none;
+}
+
+.hud-bottom-center.mobile-driving .log-whisper-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -941,6 +955,10 @@ body,
   text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.log-whisper-text {
+  display: block;
 }
 
 .map-mode-pill {
@@ -3010,11 +3028,11 @@ body,
 
 .main-menu-tagline {
   margin: 0;
-  max-width: 34ch;
+  max-width: 30ch;
   font-size: 0.88rem;
   line-height: 1.5;
-  color: rgba(244, 239, 230, 0.88);
-  text-shadow: 0 2px 14px rgba(8, 9, 12, 0.78);
+  color: rgba(244, 239, 230, 0.92);
+  text-shadow: 0 2px 16px rgba(8, 9, 12, 0.94);
 }
 
 .main-menu-actions {
@@ -3225,6 +3243,42 @@ body,
   opacity: 0.45;
 }
 
+.main-menu-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.main-menu-footer-item {
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .main-menu-footer {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 4px 12px 4px 4px;
+    border-radius: 18px;
+    font-size: 0.65rem;
+  }
+
+  .main-menu-footer-sep-desktop {
+    display: none;
+  }
+
+  .main-menu-footer-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    line-height: 1.25;
+  }
+
+  .main-menu-footer-meta .main-menu-footer-sep {
+    display: none;
+  }
+}
+
 @media (min-width: 768px) {
   .main-menu-overlay {
     justify-content: center;
@@ -3236,9 +3290,9 @@ body,
   .main-menu-scrim {
     background: linear-gradient(
       90deg,
-      rgba(13, 15, 18, 0.88) 0%,
-      rgba(13, 15, 18, 0.48) 38%,
-      rgba(13, 15, 18, 0.0) 68%
+      rgba(13, 15, 18, 0.92) 0%,
+      rgba(13, 15, 18, 0.62) 40%,
+      rgba(13, 15, 18, 0.0) 70%
     );
   }
 
@@ -4177,7 +4231,8 @@ body,
 
 /* CareerHubModal */
 .career-hub-card {
-  width: min(560px, calc(100vw - 24px));
+  width: min(580px, calc(100vw - 24px));
+  max-width: min(580px, calc(100vw - 24px));
   max-height: min(82vh, 720px);
   display: flex;
   flex-direction: column;
@@ -4317,8 +4372,14 @@ body,
 
 .career-track-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .career-track-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .career-track-btn {

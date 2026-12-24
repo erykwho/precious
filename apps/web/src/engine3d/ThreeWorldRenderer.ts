@@ -10,6 +10,7 @@ import {
   VehicleTierId,
   chunkKey,
   deriveNpcCharacterAppearance,
+  getCityAtTile,
   getVehicleTierDef,
 } from '@precious/core';
 import { type AudioSceneContext } from '../audio/types';
@@ -75,6 +76,7 @@ import {
 import {
   VEHICLE_SPECS,
   VehicleAssetLibrary3D,
+  cityIdToPlatePrefix,
   createVehicleAssetLibrary3D,
 } from './vehicleAssets3d';
 import {
@@ -312,7 +314,8 @@ export class ThreeWorldRenderer {
 
     const starterTier = getVehicleTierDef('compact_sedan');
     const playerCarRig = createVehicleRig3D(starterTier.id, starterTier.colorHex, vehicleAssets, {
-      plateSeed: 0,
+      isPlayer: true,
+      plateKey: 'player',
     });
     scene.add(playerCarRig.root);
 
@@ -937,11 +940,12 @@ export class ThreeWorldRenderer {
 
       const parkedCars: VehicleRig3D[] = [];
       for (const pv of chunk.parkedVehicles) {
+        const pvCityPrefix = cityIdToPlatePrefix(getCityAtTile(pv.tx, pv.ty).id);
         const rig = createVehicleRig3D(
           pv.kind,
           pv.color,
           this.vehicleAssets ?? undefined,
-          { plateSeed: pv.tx * 73 + pv.ty * 31 },
+          { plateKey: `parked:${pv.tx},${pv.ty}`, cityPrefix: pvCityPrefix },
         );
         const lx = pv.tx - chunk.cx * CHUNK_SIZE;
         const ly = pv.ty - chunk.cy * CHUNK_SIZE;
@@ -1078,6 +1082,7 @@ export class ThreeWorldRenderer {
           lockedDoors: this.lockedDoorsSet,
           activeBuildingId: snapshot.player.currentBuildingId,
           vehicleTierId: snapshot.vehicleTierId ?? this.currentVehicleTierId,
+          trafficVehicles: snapshot.trafficVehicles,
         });
     this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     this.camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
@@ -1254,7 +1259,8 @@ export class ThreeWorldRenderer {
       this.scene.remove(this.playerCarRig.root);
       disposeVehicleRig3D(this.playerCarRig);
       const nextRig = createVehicleRig3D(tier.id, tier.colorHex, this.vehicleAssets ?? undefined, {
-        plateSeed: 0,
+        isPlayer: true,
+        plateKey: 'player',
       });
       if (this.carCockpitRig) {
         this.carCockpitRig.setVehicleTier(tier.id, tier.colorHex);
@@ -1543,12 +1549,10 @@ export class ThreeWorldRenderer {
           this.scene.remove(entry.rig.root);
           disposeVehicleRig3D(entry.rig);
         }
-        let seed = 0;
-        for (let i = 0; i < tv.id.length; i += 1) {
-          seed = (seed * 31 + tv.id.charCodeAt(i)) | 0;
-        }
+        const tvCityPrefix = cityIdToPlatePrefix(getCityAtTile(Math.round(tv.x), Math.round(tv.y)).id);
         const rig = createVehicleRig3D(tv.kind, tv.color, this.vehicleAssets ?? undefined, {
-          plateSeed: seed,
+          plateKey: `traffic:${tv.id}`,
+          cityPrefix: tvCityPrefix,
         });
         entry = { kind: tv.kind, rig };
         this.trafficRigs.set(tv.id, entry);

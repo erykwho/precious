@@ -253,25 +253,54 @@ export function generateDeliveryContracts(seed: string, day: number): DeliveryCo
   const rng = createPrng(hashCoords(hashSeed(seed), safeDay, 1217));
   const contracts: DeliveryContract[] = [];
   const usedPairs = new Set<string>();
+  const usedDestIds = new Set<string>();
+  const usedPayouts = new Set<number>();
+
+  // Shuffle cargo pool without replacement so the 3 daily contracts always carry distinct cargoes
+  const shuffledCargos = [...CARGO_LABELS];
+  for (let idx = shuffledCargos.length - 1; idx > 0; idx -= 1) {
+    const j = Math.floor(rng() * (idx + 1));
+    const tmp = shuffledCargos[idx]!;
+    shuffledCargos[idx] = shuffledCargos[j]!;
+    shuffledCargos[j] = tmp;
+  }
 
   for (let i = 0; i < 3; i += 1) {
     let from = commercials[Math.floor(rng() * commercials.length)]!;
     let to = commercials[Math.floor(rng() * commercials.length)]!;
 
-    // Prefer inter-city pairs for highway gameplay
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    // Prefer inter-city pairs with distinct destinations for variety across the 3 cities
+    let found = false;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
       const a = commercials[Math.floor(rng() * commercials.length)]!;
       const b = commercials[Math.floor(rng() * commercials.length)]!;
       const key = `${a.id}->${b.id}`;
-      if (a.id !== b.id && a.cityId !== b.cityId && !usedPairs.has(key)) {
+      if (a.id !== b.id && a.cityId !== b.cityId && !usedPairs.has(key) && !usedDestIds.has(b.id)) {
         from = a;
         to = b;
         usedPairs.add(key);
+        usedDestIds.add(b.id);
+        found = true;
         break;
       }
     }
+    if (!found) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const a = commercials[Math.floor(rng() * commercials.length)]!;
+        const b = commercials[Math.floor(rng() * commercials.length)]!;
+        const key = `${a.id}->${b.id}`;
+        if (a.id !== b.id && a.cityId !== b.cityId && !usedPairs.has(key)) {
+          from = a;
+          to = b;
+          usedPairs.add(key);
+          usedDestIds.add(b.id);
+          found = true;
+          break;
+        }
+      }
+    }
     if (from.id === to.id) {
-      to = commercials[(commercials.indexOf(from) + 1) % commercials.length]!;
+      to = commercials[(commercials.indexOf(from) + 1 + i) % commercials.length]!;
     }
 
     const fromCityId: CityId = from.cityId ?? 'vila_aurora';
@@ -279,9 +308,20 @@ export function generateDeliveryContracts(seed: string, day: number): DeliveryCo
     const dist = Math.round(
       Math.hypot(to.doorTile.tx - from.doorTile.tx, to.doorTile.ty - from.doorTile.ty),
     );
-    const fragile = rng() < 0.45;
-    const payout = Math.max(40, Math.min(90, Math.round(35 + dist * 0.34)));
-    const cargoLabel = CARGO_LABELS[Math.floor(rng() * CARGO_LABELS.length)]!;
+    const fragile = i === 1 ? true : i === 2 ? false : rng() < 0.5;
+    // Calibrated across the real 288x288 inter-city band (~140..280 tiles) inside [40, 90]
+    let payout = Math.max(
+      40,
+      Math.min(90, Math.round(40 + Math.max(0, dist - 100) * 0.16 + i * 8 + (fragile ? 5 : 0))),
+    );
+    while (usedPayouts.has(payout) && payout > 40) {
+      payout -= 2;
+    }
+    while (usedPayouts.has(payout) && payout < 90) {
+      payout += 2;
+    }
+    usedPayouts.add(payout);
+    const cargoLabel = shuffledCargos[i % shuffledCargos.length]!;
 
     contracts.push({
       id: `delivery:${safeDay}:${i}:${to.id}`,

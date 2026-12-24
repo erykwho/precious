@@ -2,10 +2,13 @@ import type {
   BuildingFootprint,
   CarState,
   EdgeKind,
+  ParkedVehicle,
+  ParkedVehicleKind,
   PlayerState,
   VehicleTierId,
 } from '@precious/core';
 import {
+  cardinalFacingToHeading,
   edgeKey,
   getFixedWorld,
   isEdgeBlockingMovement,
@@ -589,6 +592,182 @@ export function avoidVehicleRoofOcclusionForFoot3P(
   };
 }
 
+export interface CameraObstacleVehicle {
+  x: number;
+  y: number;
+  heading: number;
+  kind?: ParkedVehicleKind | VehicleTierId;
+}
+
+export const CHASE_CAM_WALL_MARGIN_M = 0.52;
+export const CHASE_CAM_PROBE_RADIUS_M = 0.40;
+export const CHASE_CAM_MIN_DIST_M = 2.15;
+
+function intersectSegmentWithVehicleObb2D(
+  origin: Vec3,
+  desired: Vec3,
+  obs: CameraObstacleVehicle,
+  marginM = 0.34,
+): { hitT: number; roofY: number } | null {
+  const spec = VEHICLE_SPECS[obs.kind ?? 'sedan'] ?? VEHICLE_SPECS.sedan;
+  const halfL = spec.len * 0.5 + marginM;
+  const halfW = spec.width * 0.5 + marginM;
+  const roofY = spec.roofY + 0.14;
+
+  const cWorld = tileToWorld3D(obs.x, obs.y, 0);
+  const cosH = Math.cos(obs.heading);
+  const sinH = Math.sin(obs.heading);
+
+  const toLocal = (wx: number, wz: number): { lx: number; lz: number } => {
+    const rx = wx - cWorld.x;
+    const rz = wz - cWorld.z;
+    return {
+      lx: rx * cosH + rz * sinH,
+      lz: -rx * sinH + rz * cosH,
+    };
+  };
+
+  const p0 = toLocal(origin.x, origin.z);
+  const p1 = toLocal(desired.x, desired.z);
+  const vx = p1.lx - p0.lx;
+  const vz = p1.lz - p0.lz;
+
+  let tMin = 0;
+  let tMax = 1;
+  const slabs: Array<[number, number, number]> = [
+    [p0.lx, vx, halfL],
+    [p0.lz, vz, halfW],
+  ];
+  for (const [orig, dir, half] of slabs) {
+    if (Math.abs(dir) < 1e-6) {
+      if (orig < -half || orig > half) return null;
+    } else {
+      let t1 = (-half - orig) / dir;
+      let t2 = (half - orig) / dir;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return null;
+    }
+  }
+  const hitT = Math.max(0, Math.min(1, tMin));
+  const rayYAtHit = origin.y + (desired.y - origin.y) * hitT;
+  if (rayYAtHit > roofY + 0.55) return null;
+  return { hitT, roofY };
+}
+
+/**
+ * Multi-ray (7-ray) building wall clamp + parked/traffic vehicle OBB collision probe
+ * specifically tuned for the 3P vehicle Chase Cam so backing/turning next to MERCADO or a
+ * box truck never clips the camera inside a wall or cargo box.
+ */
+export function clampVehicleChaseCameraAgainstObstacles(
+  carOrigin: Vec3,
+  desired: Vec3,
+  obstacles: {
+    parkedVehicles?: ReadonlyArray<ParkedVehicle>;
+    trafficVehicles?: ReadonlyArray<CameraObstacleVehicle>;
+    isBlocked?: CameraWallCheckFn;
+    opts?: CameraWallQueryOptions;
+  } = {},
+): Vec3 {
+  const dx = desired.x - carOrigin.x;
+  const dy = desired.y - carOrigin.y;
+  const dz = desired.z - carOrigin.z;
+  const totalDist = Math.hypot(dx, dy, dz);
+  if (totalDist < 0.08) return { ...desired };
+
+  // 1. 7-ray DDA against solid walls/building tiles
+  const xzLen = Math.hypot(dx, dz);
+  const rightX = xzLen > 1e-4 ? -dz / xzLen : 1;
+  const rightZ = xzLen > 1e-4 ? dx / xzLen : 0;
+  const r = CHASE_CAM_PROBE_RADIUS_M;
+  const rv = 0.30;
+  const probeTargets: Vec3[] = [
+    desired,
+    { x: desired.x + rightX * r, y: desired.y, z: desired.z + rightZ * r },
+    { x: desired.x - rightX * r, y: desired.y, z: desired.z - rightZ * r },
+    { x: desired.x + rightX * (r * 0.65), y: desired.y + rv, z: desired.z + rightZ * (r * 0.65) },
+    { x: desired.x - rightX * (r * 0.65), y: desired.y + rv, z: desired.z - rightZ * (r * 0.65) },
+    { x: desired.x, y: desired.y + rv, z: desired.z },
+    { x: desired.x, y: desired.y - rv * 0.6, z: desired.z },
+  ];
+
+  let minWallT: number | null = null;
+  for (const pt of probeTargets) {
+    const hitT = traceCameraRayFractionDDA(carOrigin, pt, obstacles.isBlocked, obstacles.opts);
+    if (hitT !== null && (minWallT === null || hitT < minWallT)) {
+      minWallT = hitT;
+    }
+  }
+
+  let out: Vec3 = { ...desired };
+  if (minWallT !== null) {
+    const hitDist = totalDist * minWallT;
+    const safeDist = Math.max(CAMERA_MIN_SAFE_DIST_M, hitDist - CHASE_CAM_WALL_MARGIN_M);
+    const scale = safeDist / totalDist;
+    out = {
+      x: carOrigin.x + dx * scale,
+      y: carOrigin.y + dy * scale,
+      z: carOrigin.z + dz * scale,
+    };
+  }
+
+  // 2. Ray-vs-OBB check against nearby parked & live traffic vehicles
+  const parkedList = obstacles.parkedVehicles ?? getFixedWorld().parkedVehicles;
+  const carTileX = carOrigin.x / TILE_WORLD_SIZE;
+  const carTileY = carOrigin.z / TILE_WORLD_SIZE;
+  let bestVehHit: { hitT: number; roofY: number } | null = null;
+
+  const checkVeh = (obs: CameraObstacleVehicle) => {
+    if (Math.abs(obs.x - carTileX) > 10 || Math.abs(obs.y - carTileY) > 10) return;
+    const hit = intersectSegmentWithVehicleObb2D(carOrigin, out, obs, 0.34);
+    if (hit && (!bestVehHit || hit.hitT < bestVehHit.hitT)) {
+      bestVehHit = hit;
+    }
+  };
+
+  for (let i = 0; i < parkedList.length; i += 1) {
+    const pv = parkedList[i]!;
+    checkVeh({ x: pv.tx, y: pv.ty, heading: cardinalFacingToHeading(pv.facing), kind: pv.kind });
+  }
+  if (obstacles.trafficVehicles) {
+    for (let i = 0; i < obstacles.trafficVehicles.length; i += 1) {
+      checkVeh(obstacles.trafficVehicles[i]!);
+    }
+  }
+
+  if (bestVehHit) {
+    const vehHit = bestVehHit as { hitT: number; roofY: number };
+    const curDx = out.x - carOrigin.x;
+    const curDy = out.y - carOrigin.y;
+    const curDz = out.z - carOrigin.z;
+    const curDist = Math.hypot(curDx, curDy, curDz);
+    const pullDist = vehHit.hitT * curDist - 0.38;
+    if (pullDist >= CHASE_CAM_MIN_DIST_M && curDist > 0.1) {
+      const scale = pullDist / curDist;
+      out = {
+        x: carOrigin.x + curDx * scale,
+        y: carOrigin.y + curDy * scale,
+        z: carOrigin.z + curDz * scale,
+      };
+    } else {
+      // Too close to pull in front of truck/van: lift cleanly above its roof line!
+      out = {
+        x: out.x,
+        y: Math.max(out.y, vehHit.roofY + 0.85),
+        z: out.z,
+      };
+    }
+  }
+
+  return out;
+}
+
 export interface ComputedCameraPose {
   position: Vec3;
   target: Vec3;
@@ -610,6 +789,8 @@ export interface CameraUpdateInput {
   lockedDoors?: ReadonlySet<string>;
   activeBuildingId?: string | null;
   vehicleTierId?: VehicleTierId;
+  parkedVehicles?: ReadonlyArray<ParkedVehicle>;
+  trafficVehicles?: ReadonlyArray<CameraObstacleVehicle>;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -632,6 +813,8 @@ export class CameraController {
   private chaseYaw = 0;
   private foot3pDist = THIRD_PERSON_FOOT_DIST;
   private foot3pNeedsReset = true;
+  private vehicleChaseDist = VEHICLE_CHASE_BASE_DIST;
+  private vehicleChaseNeedsReset = true;
 
   private initialized = false;
   private lastInCar = false;
@@ -803,6 +986,7 @@ export class CameraController {
     this.startFov = this.currentFov;
     this.transitionTimer = this.transitionDuration;
     this.foot3pNeedsReset = true;
+    this.vehicleChaseNeedsReset = true;
   }
 
   /**
@@ -1028,13 +1212,44 @@ export class CameraController {
         y: VEHICLE_CHASE_HEIGHT + speedRatio * 0.25,
         z: cWorld.z - fwd.z * dist,
       };
-      desiredPos = clampCameraDistanceAgainstWalls(
-        carOrigin,
-        rawDesired,
-        0.42,
-        input.isWallBlocked,
-        { ...wallOpts, activeBuildingId: null },
-      );
+      const clampedChase = clampVehicleChaseCameraAgainstObstacles(carOrigin, rawDesired, {
+        parkedVehicles: input.parkedVehicles,
+        trafficVehicles: input.trafficVehicles,
+        isBlocked: input.isWallBlocked,
+        opts: { ...wallOpts, activeBuildingId: null },
+      });
+
+      // Instant collision pull-in / smooth damped pull-out so turning past walls/trucks never clips!
+      const cdx = clampedChase.x - carOrigin.x;
+      const cdy = clampedChase.y - carOrigin.y;
+      const cdz = clampedChase.z - carOrigin.z;
+      const chaseTargetDist = Math.hypot(cdx, cdy, cdz);
+      let snappedChasePullIn = false;
+      if (this.vehicleChaseNeedsReset || chaseTargetDist < this.vehicleChaseDist) {
+        this.vehicleChaseDist = chaseTargetDist;
+        this.vehicleChaseNeedsReset = false;
+        snappedChasePullIn = true;
+      } else if (chaseTargetDist > this.vehicleChaseDist) {
+        const pullOutAlpha = 1 - Math.exp(-7.5 * safeDt);
+        this.vehicleChaseDist += (chaseTargetDist - this.vehicleChaseDist) * pullOutAlpha;
+        if (Math.abs(chaseTargetDist - this.vehicleChaseDist) < 0.004) {
+          this.vehicleChaseDist = chaseTargetDist;
+        }
+      }
+      if (chaseTargetDist > 0.01 && Math.abs(this.vehicleChaseDist - chaseTargetDist) > 1e-4) {
+        const scale = this.vehicleChaseDist / chaseTargetDist;
+        desiredPos = {
+          x: carOrigin.x + cdx * scale,
+          y: carOrigin.y + cdy * scale,
+          z: carOrigin.z + cdz * scale,
+        };
+      } else {
+        desiredPos = clampedChase;
+      }
+      if (snappedChasePullIn && this.transitionTimer <= 0) {
+        this.currentPos = { ...desiredPos };
+      }
+
       desiredTarget = {
         x: cWorld.x + fwd.x * (2.6 + speedRatio * 2.0),
         y: 1.12,

@@ -120,6 +120,23 @@ export interface CarDamageZones {
   windshield: number;
 }
 
+export function getCarDamageZoneLabel(zone: CarDamageZone): string {
+  switch (zone) {
+    case 'front':
+      return 'frente';
+    case 'rear':
+      return 'traseira';
+    case 'left':
+      return 'lateral esquerda';
+    case 'right':
+      return 'lateral direita';
+    case 'engine':
+      return 'motor';
+    case 'windshield':
+      return 'para-brisa';
+  }
+}
+
 export function createDefaultCarDamageZones(initialHealth = MAX_CAR_HEALTH): CarDamageZones {
   const h = clampCarHealth(initialHealth);
   return {

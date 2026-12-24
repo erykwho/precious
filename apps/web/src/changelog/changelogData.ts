@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.15.0';
+export const APP_VERSION = '3.16.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.16.0',
+    date: '24/12/2026',
+    title: 'Trânsito sem Sobreposição, Câmera 3P Segura, Placas Únicas, Hidrante Orgânico e Polimento de Cockpit e UI',
+    highlights: [
+      'Tráfego e câmera 3ª pessoa: caminhões e carros NPC agora respeitam veículos estacionados com folga real por largura/comprimento (desviando ou freando sem atravessar para-choques), e a câmera de perseguição em 3ª pessoa utiliza sondagem ampliada de paredes e veículos para nunca cortar fachadas nem furgões.',
+      'Placas Mercosul únicas e cenário costeiro: cada veículo estacionado ou em movimento recebe placa determinística própria (AUR/PSL/SVR), preservando a placa icônica AUR-1042 exclusivamente no carro do jogador; o hidrante quebrado ganhou jatos arqueados de espuma, gotículas parabólicas e ondas concêntricas (congelados na pausa), e os tufos de duna da praia viraram moitas orgânicas de folhas.',
+      'Cockpit 3D e desempenho: capuz do painel esculpido com bordas arredondadas e friso grafite, fim do estouro branco nas mãos/polegares (luz de teto suave e pele fosca), mangas reposicionadas fora da área dos pedais no mobile, notificações sem cortes no celular nem encostando no volante no desktop e retrovisor ao vivo ajustado para atualizar a cada 3 quadros (Alta) ou 5 (Média).',
+      'Textos, Carreira e Menu Principal: zonas de colisão traduzidas para português (frente, traseira, lateral esquerda/direita, motor e para-brisa), contratos de entrega com cargas, destinos e valores distintos exibindo origem e cidade de destino, grade equilibrada de 3 colunas nas trilhas de carreira no desktop e rodapé do Menu Principal alinhado sem quebras estranhas no mobile.',
+    ],
+  },
   {
     version: '3.15.0',
     date: '24/12/2026',

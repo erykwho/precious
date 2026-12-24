@@ -583,7 +583,13 @@ export function Hud({
 
       <div
         className={`hud-bottom-center ${
-          car.inCar ? (hideCarTelemetry ? 'desktop-driving' : 'mobile-driving') : ''
+          car.inCar
+            ? hideCarTelemetry
+              ? cameraMode === 'first_person'
+                ? 'desktop-driving desktop-cockpit'
+                : 'desktop-driving'
+              : 'mobile-driving'
+            : ''
         }`}
       >
         {storageWarning && (
@@ -669,7 +675,7 @@ export function Hud({
 
         {showLogs && latestLog && !mapNavMode && (
           <div className="log-whisper" aria-live="polite">
-            {latestLog.message}
+            <span className="log-whisper-text">{latestLog.message}</span>
           </div>
         )}
       </div>

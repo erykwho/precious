@@ -140,14 +140,16 @@ export function MainMenu({
                 <IconScroll size={13} />
                 <span>v{APP_VERSION}</span>
               </button>
-              <span className="main-menu-footer-sep" aria-hidden="true">
+              <span className="main-menu-footer-sep main-menu-footer-sep-desktop" aria-hidden="true">
                 ·
               </span>
-              <span>Toque / Mouse / WASD</span>
-              <span className="main-menu-footer-sep" aria-hidden="true">
-                ·
+              <span className="main-menu-footer-meta">
+                <span className="main-menu-footer-item">Toque / Mouse / WASD</span>
+                <span className="main-menu-footer-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="main-menu-footer-item">Offline-first</span>
               </span>
-              <span>Offline-first</span>
             </footer>
           </div>
         ) : (

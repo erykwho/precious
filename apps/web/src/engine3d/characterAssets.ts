@@ -246,8 +246,9 @@ export class CharacterAssetLibrary3D {
     const m = new THREE.MeshStandardMaterial({
       color: exact,
       bumpScale: 0.005,
-      roughness: 0.66,
-      metalness: 0.02,
+      roughness: 0.8,
+      metalness: 0.0,
+      envMapIntensity: 0.32,
     });
     if (this.textures.skinColorMul) m.map = this.textures.skinColorMul;
     if (this.textures.skinBump) m.bumpMap = this.textures.skinBump;

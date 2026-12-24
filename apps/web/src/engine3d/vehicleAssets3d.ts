@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { ParkedVehicleKind, VehicleTierId } from '@precious/core';
+import type { CityId, ParkedVehicleKind, VehicleTierId } from '@precious/core';
 import { heightToNormalCanvas, makeWindshieldCrackTexture } from './worldTextures';
 import { makeBrokenLensTexture, makeScuffScratchTexture } from './vehicleDamage3d';
 
@@ -342,6 +342,52 @@ export const LICENSE_PLATE_POOL = [
   'BRS-4820',
 ] as const;
 
+export const PLAYER_LICENSE_PLATE = 'AUR-1042';
+export type MercosulCityPrefix = 'AUR' | 'PSL' | 'SVR';
+const MERCOSUL_PREFIXES: ReadonlyArray<MercosulCityPrefix> = ['AUR', 'PSL', 'SVR'];
+const MERCOSUL_LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+
+export function cityIdToPlatePrefix(cityId: CityId): MercosulCityPrefix {
+  if (cityId === 'porto_sol') return 'PSL';
+  if (cityId === 'serra_verde') return 'SVR';
+  return 'AUR';
+}
+
+function hashPlateKey(key: string | number): number {
+  const s = String(key);
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  // Avalanche mix for clean distribution across sequential IDs like traffic_1..traffic_20
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/**
+ * Generates deterministic Brazilian Mercosul license plates (`AAA0A00`) for NPC/parked vehicles
+ * while keeping the player's iconic `'AUR-1042'` strictly unique.
+ */
+export function formatMercosulPlate(
+  vehicleKey: string | number,
+  options?: { isPlayer?: boolean; cityPrefix?: MercosulCityPrefix },
+): string {
+  if (options?.isPlayer) {
+    return PLAYER_LICENSE_PLATE;
+  }
+  const h = hashPlateKey(vehicleKey);
+  const prefix = options?.cityPrefix ?? MERCOSUL_PREFIXES[h % MERCOSUL_PREFIXES.length]!;
+  const digit1 = (h >>> 4) % 10;
+  const letter = MERCOSUL_LETTERS[(h >>> 8) % MERCOSUL_LETTERS.length]!;
+  const num2 = String((h >>> 14) % 100).padStart(2, '0');
+  return `${prefix}${digit1}${letter}${num2}`;
+}
+
 function tagShared<T extends { userData: Record<string, unknown> }>(obj: T): T {
   obj.userData.shared = true;
   return obj;
@@ -631,13 +677,13 @@ function makeLicensePlateTexture(plateText: string): THREE.CanvasTexture | null 
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, 160, 56);
   // Mercosul-inspired blue header strip
-  ctx.fillStyle = '#2563eb';
+  ctx.fillStyle = '#1d4ed8';
   ctx.fillRect(0, 0, 160, 16);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 10px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('AURORA', 80, 9);
+  ctx.fillText(plateText.includes('-') ? 'AURORA' : 'BRASIL', 80, 9);
 
   ctx.strokeStyle = '#1e293b';
   ctx.lineWidth = 4;
@@ -2347,9 +2393,39 @@ export class VehicleAssetLibrary3D {
     return mat;
   }
 
+  private readonly plateMatByText = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly maxDynamicPlates = 96;
+
   public getPlateMat(seed = 0): THREE.MeshStandardMaterial {
-    const idx = Math.abs(Math.floor(seed)) % this.plateMats.length;
-    return this.plateMats[idx]!;
+    if (seed === 0) {
+      return this.getPlateMatForVehicle('player', { isPlayer: true });
+    }
+    return this.getPlateMatForVehicle(seed);
+  }
+
+  public getPlateMatForVehicle(
+    vehicleKey: string | number,
+    options?: { isPlayer?: boolean; cityPrefix?: MercosulCityPrefix },
+  ): THREE.MeshStandardMaterial {
+    const plate = formatMercosulPlate(vehicleKey, options);
+    const cached = this.plateMatByText.get(plate);
+    if (cached) return cached;
+    if (this.plateMatByText.size >= this.maxDynamicPlates) {
+      const idx = hashPlateKey(plate) % this.plateMats.length;
+      return this.plateMats[idx]!;
+    }
+    const tex = makeLicensePlateTexture(plate);
+    if (tex) this.sharedTexs.push(tex);
+    const mat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: tex ? 0xffffff : 0xe2e8f0,
+        map: tex ?? null,
+        roughness: 0.38,
+        metalness: 0.18,
+      }),
+    );
+    this.plateMatByText.set(plate, mat);
+    return mat;
   }
 
   public isDisposed(): boolean {
@@ -2368,6 +2444,7 @@ export class VehicleAssetLibrary3D {
     this.protos.clear();
     this.rimMats.clear();
     this.caliperMats.clear();
+    this.plateMatByText.clear();
   }
 }
 
