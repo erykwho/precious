@@ -988,4 +988,46 @@ describe('Epoch 7 layered procedural Web Audio engine', () => {
 
     audio.destroy();
   });
+
+  it('silences dry skid screech completely when parked at 0 km/h P even with skidIntensity > 0', () => {
+    installFakeAudioWindow();
+    const audio = new ProceduralSoundEngine();
+    audio.unlock();
+
+    const s = baseSnapshot('parked-skid-silence');
+    s.speed = 1;
+    s.car.inCar = true;
+    s.car.speed = 0;
+    s.car.lateralVelocity = 0;
+    s.car.handbrakeActive = true;
+    s.car.skidIntensity = 0.245; // Reproduces E7 QA stuck screech metric
+    s.weather = { kind: 'clear', intensity: 0, nextChangeMinute: 9999 };
+    audio.sync(s, 0.05, 'road');
+
+    const m = audio.getAudioDebugMetrics();
+    expect(m.skids.maxSkidIntensity).toBe(0);
+    expect(m.skids.dryGainTarget).toBe(0);
+
+    audio.destroy();
+  });
+
+  it('tracks uiOpens, uiCloses, and pageTurns live in AudioDebugCounters', () => {
+    installFakeAudioWindow();
+    const audio = new ProceduralSoundEngine();
+    audio.unlock();
+
+    audio.playUiOpen();
+    audio.playUiOpen();
+    audio.playUiClose();
+    audio.playPageTurn();
+    audio.playPageTurn();
+    audio.playPageTurn();
+
+    const events = audio.getAudioDebugMetrics().events;
+    expect(events.uiOpens).toBe(2);
+    expect(events.uiCloses).toBe(1);
+    expect(events.pageTurns).toBe(3);
+
+    audio.destroy();
+  });
 });

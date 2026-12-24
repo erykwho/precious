@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.10.0';
+export const APP_VERSION = '3.11.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.11.0',
+    date: '24/12/2026',
+    title: 'Entregas com Coleta e Prazo, Trilhas de Carreira, Multas Ativas, Livros Reutilizáveis e Correções de Tráfego/Áudio',
+    highlights: [
+      'Contratos de entrega reformulados: agora é obrigatório retirar a carga na origem antes da entrega no destino, contratos concluídos não reaparecem nem mesmo ao recarregar, a integridade da carga reage às colisões com bônus progressivo e há penalidade de atraso (70%) e bônus de chuva/tempestade (+$12).',
+      'Economia e carreira aprofundadas: 3 trilhas selecionáveis (Escritório, Logística e Hospitalidade), livros reutilizáveis com leitura diária (Guia da Cidade revela marcos no mapa e Romance de Bolso reduz o estresse de resfriado) e consequências reais para multas em atraso (juros semanais, blitz na estrada, bloqueio de crédito e retenção de 20% do turno).',
+      'Mundo e rotina mais vivos: NPCs com locais de trabalho determinísticos, eventos aleatórios específicos ao dirigir, cura completa de resfriado no resgate hospitalar, abrigo contra chuva sob varandas/toldos, remoção de muros soltos de 1 tile e desvio inteligente de tráfego contra veículos parados ou acidentados.',
+      'Persistência e sincronização aprimoradas: fila serializada de salvamento evitando sobrescritas antigas, limpeza correta de modais e estado hospitalar no save/permadeath, pausa visual completa durante eventos e diálogos, fim do chiado de pneu parado em P, contadores de áudio de interface e seletor de veículos no Modo Dev.',
+    ],
+  },
   {
     version: '3.10.0',
     date: '24/12/2026',

@@ -72,17 +72,64 @@ export interface NpcRoutineWeights {
   stroll: number;
   preferredShopKinds?: ReadonlySet<BuildingKind>;
   eveningHomewardBias: boolean;
+  workShift?: boolean;
+  lunchWindow?: boolean;
+}
+
+const OCCUPATION_BUILDING_RULES: ReadonlyArray<{
+  keywords: ReadonlyArray<string>;
+  kinds: ReadonlyArray<BuildingKind>;
+}> = [
+  { keywords: ['médic', 'enferm', 'farmac', 'dentist', 'psicól', 'fisiot', 'saúde'], kinds: ['clinic'] },
+  { keywords: ['padeir', 'confeit', 'pão', 'boleir'], kinds: ['bakery'] },
+  { keywords: ['barist', 'garç', 'café', 'chef', 'cozinh', 'restaur'], kinds: ['cafe', 'bakery'] },
+  { keywords: ['livrei', 'bibliot', 'editor', 'escritor', 'prof', 'histori'], kinds: ['bookstore'] },
+  { keywords: ['comerc', 'vend', 'caix', 'estoq', 'mercad', 'atendent'], kinds: ['market_building'] },
+  {
+    keywords: ['advog', 'contab', 'analist', 'engen', 'gerent', 'dev', 'adm', 'arquit', 'financ', 'corre', 'design'],
+    kinds: ['work_building', 'office_plaza', 'civic_hall'],
+  },
+];
+
+/**
+ * Deterministically assigns a resident's workplace building inside their home city
+ * based on occupation keywords with seeded fallback to local commercial buildings.
+ */
+export function assignWorkplaceBuildingId(
+  occupation: string,
+  cityShops: ReadonlyArray<BuildingFootprint>,
+  seedHash: number,
+  residentId: string,
+): string | undefined {
+  if (cityShops.length === 0) {
+    return undefined;
+  }
+  const occLower = occupation.toLowerCase();
+  for (const rule of OCCUPATION_BUILDING_RULES) {
+    if (rule.keywords.some((kw) => occLower.includes(kw))) {
+      const matched = cityShops.filter((b) => rule.kinds.includes(b.kind));
+      if (matched.length > 0) {
+        const pickIdx = hashSeed(`${seedHash}:work:${residentId}`) % matched.length;
+        return matched[pickIdx]!.id;
+      }
+    }
+  }
+  const fallbackIdx = hashSeed(`${seedHash}:work:${residentId}`) % cityShops.length;
+  return cityShops[fallbackIdx]!.id;
 }
 
 /**
- * Deterministic time-of-day routine weights (M5):
- * - Morning (07:00–10:00): café & bakery rush
- * - Midday (11:30–14:30): lunch, parks & shops
- * - Evening (18:00–21:30): calm benches & drifting homeward
- * - Default daytime: balanced baseline weights
+ * Deterministic time-of-day routine weights (M5 + Epoch 8 workplace schedules):
+ * - Morning (07:00–10:00): café & bakery rush (workShift from 08:00)
+ * - Lunch / Midday (11:30–14:30): lunch, parks & shops (lunchWindow 12:00–13:30)
+ * - Afternoon (13:30–17:00): balanced daytime weights with workShift commute bias
+ * - Evening (18:00–21:30): calm benches, park strolls & drifting homeward
+ * - Night (21:30–06:30): sheltered at_home
  */
 export function getRoutineWeights(hour: number): NpcRoutineWeights {
   const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 10;
+  const lunchWindow = h >= 12 && h < 13.5;
+  const workShift = h >= 8 && h < 17 && !lunchWindow;
   if (h >= 7 && h < 10) {
     return {
       bench: 0.14,
@@ -91,6 +138,8 @@ export function getRoutineWeights(hour: number): NpcRoutineWeights {
       stroll: 0.22,
       preferredShopKinds: MORNING_SHOP_KINDS,
       eveningHomewardBias: false,
+      workShift,
+      lunchWindow: false,
     };
   }
   if (h >= 11.5 && h < 14.5) {
@@ -101,6 +150,8 @@ export function getRoutineWeights(hour: number): NpcRoutineWeights {
       stroll: 0.16,
       preferredShopKinds: MIDDAY_SHOP_KINDS,
       eveningHomewardBias: false,
+      workShift,
+      lunchWindow,
     };
   }
   if (h >= 18 && h < 21.5) {
@@ -110,6 +161,8 @@ export function getRoutineWeights(hour: number): NpcRoutineWeights {
       plaza: 0.18,
       stroll: 0.46,
       eveningHomewardBias: true,
+      workShift: false,
+      lunchWindow: false,
     };
   }
   return {
@@ -118,6 +171,8 @@ export function getRoutineWeights(hour: number): NpcRoutineWeights {
     plaza: 0.2,
     stroll: 0.32,
     eveningHomewardBias: false,
+    workShift,
+    lunchWindow: false,
   };
 }
 
@@ -195,6 +250,7 @@ export interface NpcSnapshot {
   appearance: NpcAppearance;
   homeBuildingId: string;
   homeDoorTile: TileCoord;
+  workplaceBuildingId?: string;
   x: number;
   y: number;
   tileX: number;
@@ -247,6 +303,7 @@ interface InternalNpc {
   homeBuildingId: string;
   homeDoorTile: TileCoord;
   homeCityId: CityId;
+  workplaceBuildingId?: string;
   x: number;
   y: number;
   tileX: number;
@@ -473,7 +530,7 @@ export class NpcManager {
    *   Never despawns an NPC currently in dialogue (`activity === 'talking'`).
    */
   public syncNearbyResidents(world: WorldMap, playerTx: number, playerTy: number, hour: number): void {
-    const { census } = this.ensureWorldIndex(world);
+    const { census, poiIndex } = this.ensureWorldIndex(world);
 
     // 1. Hysteresis despawn: only drop active NPCs beyond DESPAWN_RADIUS_TILES (unless talking)
     const despawnSq = NPC_DESPAWN_RADIUS_TILES * NPC_DESPAWN_RADIUS_TILES;
@@ -535,7 +592,7 @@ export class NpcManager {
       occupiedTiles.add(`${npc.tileX},${npc.tileY}`);
     }
 
-    const isNight = hour >= 22 || hour < 6.5;
+    const isNight = hour >= 21.5 || hour < 6.5;
     const slotsToFill = MAX_ACTIVE_NPCS - this.npcs.size;
 
     for (let i = 0; i < candidates.length && i < slotsToFill; i += 1) {
@@ -546,6 +603,12 @@ export class NpcManager {
       const wakeTile = isNight
         ? { tx: record.homeDoorTile.tx, ty: record.homeDoorTile.ty }
         : this.pickWakeTile(world, record, hour, playerTx, playerTy, occupiedTiles);
+      const workplaceBuildingId = assignWorkplaceBuildingId(
+        record.persona.occupation,
+        poiIndex.shopsByCity[record.cityId],
+        this.seedHash,
+        record.residentId,
+      );
 
       this.npcs.set(record.residentId, {
         id: record.residentId,
@@ -555,6 +618,7 @@ export class NpcManager {
         homeBuildingId: record.homeBuildingId,
         homeDoorTile: { ...record.homeDoorTile },
         homeCityId: record.cityId,
+        workplaceBuildingId,
         x: wakeTile.tx,
         y: wakeTile.ty,
         tileX: wakeTile.tx,
@@ -856,7 +920,7 @@ export class NpcManager {
     this.ensureWorldIndex(world);
     this.pendingCombatHits = [];
 
-    const isNight = hour >= 22 || hour < 6.5;
+    const isNight = hour >= 21.5 || hour < 6.5;
     const weatherKind = weather?.kind ?? 'clear';
     const isRain = weatherKind === 'rain';
     const isStorm = weatherKind === 'storm';
@@ -1210,7 +1274,13 @@ export class NpcManager {
       if (roll < weights.bench) {
         pick = this.pickBenchDestination(world, npc, rng);
       } else if (roll < weights.bench + weights.shop) {
-        pick = this.pickShopDestination(world, npc, rng, weights.preferredShopKinds);
+        pick = this.pickShopDestination(
+          world,
+          npc,
+          rng,
+          weights.preferredShopKinds,
+          Boolean(weights.workShift),
+        );
       } else if (roll < weights.bench + weights.shop + weights.plaza) {
         pick = this.pickPlazaDestination(world, npc, rng);
       }
@@ -1629,9 +1699,11 @@ export class NpcManager {
         if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
           pathBudget.used += 1;
           const finalGoal = npc.path[npc.path.length - 1]!;
-          const replanned = this.computeSmoothNpcPath(
-            world,
-            npc,
+          const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+            world.canStepBetween(fx, fy, nx, ny);
+          const replanned = findPath(
+            canStep,
+            { tx: npc.tileX, ty: npc.tileY },
             finalGoal,
             npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
           );
@@ -1742,6 +1814,7 @@ export class NpcManager {
     npc: InternalNpc,
     rng: () => number,
     preferredKinds?: ReadonlySet<BuildingKind>,
+    preferWorkplace = false,
   ): DestinationPick | null {
     const { poiIndex } = this.ensureWorldIndex(world);
     const cityShops = poiIndex.shopsByCity[npc.homeCityId];
@@ -1772,7 +1845,12 @@ export class NpcManager {
     }
 
     let pool = candidates;
-    if (preferredKinds && preferredKinds.size > 0) {
+    if (preferWorkplace && npc.workplaceBuildingId && rng() < 0.72) {
+      const workplace = candidates.find((b) => b.id === npc.workplaceBuildingId);
+      if (workplace) {
+        pool = [workplace];
+      }
+    } else if (preferredKinds && preferredKinds.size > 0) {
       const preferred = candidates.filter((b) => preferredKinds.has(b.kind));
       if (preferred.length > 0 && rng() < 0.75) {
         pool = preferred;
@@ -1987,6 +2065,7 @@ export class NpcManager {
       appearance: { ...npc.persona.appearance },
       homeBuildingId: npc.homeBuildingId,
       homeDoorTile: { ...npc.homeDoorTile },
+      ...(npc.workplaceBuildingId ? { workplaceBuildingId: npc.workplaceBuildingId } : {}),
       x: npc.x,
       y: npc.y,
       tileX: npc.tileX,

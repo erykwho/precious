@@ -15,6 +15,76 @@ export type CareerRankId =
   | 'gerente'
   | 'diretor';
 
+export type CareerTrackId = 'escritorio' | 'logistica' | 'hospitalidade';
+
+export interface CareerTrackDef {
+  id: CareerTrackId;
+  label: string;
+  description: string;
+  shiftMultiplier: number;
+  deliveryMultiplier: number;
+  shopExtraDiscount: number;
+}
+
+export const CAREER_TRACKS: ReadonlyArray<CareerTrackDef> = [
+  {
+    id: 'escritorio',
+    label: 'Escritório',
+    description: 'Foco em turnos corporativos em Porto Sol (+12% no salário de turno).',
+    shiftMultiplier: 1.12,
+    deliveryMultiplier: 1.0,
+    shopExtraDiscount: 0,
+  },
+  {
+    id: 'logistica',
+    label: 'Logística',
+    description: 'Foco em entregas intermunicipais (+18% no valor de contratos).',
+    shiftMultiplier: 1.0,
+    deliveryMultiplier: 1.18,
+    shopExtraDiscount: 0,
+  },
+  {
+    id: 'hospitalidade',
+    label: 'Hospitalidade',
+    description: 'Foco em relações e comércio local (+4% turno, +5% desconto em lojas e vínculos).',
+    shiftMultiplier: 1.04,
+    deliveryMultiplier: 1.0,
+    shopExtraDiscount: 0.05,
+  },
+];
+
+export function sanitizeCareerTrackId(raw: unknown): CareerTrackId {
+  if (raw === 'logistica' || raw === 'hospitalidade' || raw === 'escritorio') {
+    return raw;
+  }
+  return 'escritorio';
+}
+
+export function getCareerTrackDef(track: CareerTrackId): CareerTrackDef {
+  return CAREER_TRACKS.find((t) => t.id === track) ?? CAREER_TRACKS[0]!;
+}
+
+/** Shift pay multiplier from career track: strictly 1.0 at work Level 1, active at Level 2+. */
+export function getCareerTrackShiftMultiplier(track: CareerTrackId, workLevel: number): number {
+  const lvl = Number.isFinite(workLevel) ? Math.max(1, Math.trunc(workLevel)) : 1;
+  if (lvl <= 1) return 1.0;
+  return getCareerTrackDef(track).shiftMultiplier;
+}
+
+/** Delivery pay multiplier from career track: strictly 1.0 at driving Level 1, active at Level 2+. */
+export function getCareerTrackDeliveryMultiplier(track: CareerTrackId, drivingLevel: number): number {
+  const lvl = Number.isFinite(drivingLevel) ? Math.max(1, Math.trunc(drivingLevel)) : 1;
+  if (lvl <= 1) return 1.0;
+  return getCareerTrackDef(track).deliveryMultiplier;
+}
+
+/** Extra shop discount from career track: strictly 0 at social Level 1, active at Level 2+. */
+export function getCareerTrackShopExtraDiscount(track: CareerTrackId, socialLevel: number): number {
+  const lvl = Number.isFinite(socialLevel) ? Math.max(1, Math.trunc(socialLevel)) : 1;
+  if (lvl <= 1) return 0;
+  return getCareerTrackDef(track).shopExtraDiscount;
+}
+
 export interface CareerRankDef {
   id: CareerRankId;
   label: string;
@@ -213,4 +283,28 @@ export function getFitnessEnergyDrainMultiplier(level: number): number {
 export function getSurvivalRecoveryMultiplier(level: number): number {
   const lvl = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.trunc(level || 1)));
   return Math.min(1.4, 1 + (lvl - 1) * 0.04);
+}
+
+/** Delivery tip multiplier from Driving skill: strictly 1.0 at level 1, up to 1.18 at level 10. */
+export function getDrivingDeliveryTipMultiplier(level: number): number {
+  const lvl = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.trunc(level || 1)));
+  return Math.round((1 + (lvl - 1) * 0.02) * 100) / 100;
+}
+
+/** Extra speeding-fine cooldown minutes from Driving Lv.4+: 0 at Lv.1..3, up to +105 min at Lv.10. */
+export function getDrivingFineCooldownBonusMinutes(level: number): number {
+  const lvl = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.trunc(level || 1)));
+  return lvl >= 4 ? (lvl - 3) * 15 : 0;
+}
+
+/** Starting NPC affinity bonus from Social Lv.3+: 0 at Lv.1..2, up to +16 at Lv.10. */
+export function getSocialStartingAffinityBonus(level: number): number {
+  const lvl = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.trunc(level || 1)));
+  return lvl >= 3 ? (lvl - 2) * 2 : 0;
+}
+
+/** Fine-enforcement negotiation bonus probability: 0.0 at level 1, up to 0.36 at level 10. */
+export function getSocialNegotiationBonus(level: number): number {
+  const lvl = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.trunc(level || 1)));
+  return Math.round((lvl - 1) * 0.04 * 100) / 100;
 }

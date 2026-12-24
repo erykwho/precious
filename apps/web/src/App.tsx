@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CHUNK_SIZE,
+  CareerTrackId,
   DevNeedKey,
   DevTeleportTarget,
   FoodItemId,
@@ -63,7 +64,7 @@ import {
   shouldPlayPointerHover,
 } from './audio/interactionAudio';
 import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
-import { decidePersistAction } from './storage/saveGuard';
+import { MonotonicSaveQueue, decidePersistAction } from './storage/saveGuard';
 import { InventoryModal } from './ui/InventoryModal';
 import { MainMenu } from './ui/MainMenu';
 import { NoticeBoardModal } from './ui/NoticeBoardModal';
@@ -160,6 +161,8 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(true);
   const [hasPersistedSave, setHasPersistedSave] = useState(false);
   const hasPersistedSaveRef = useRef(false);
+  const saveQueueRef = useRef<MonotonicSaveQueue>(new MonotonicSaveQueue());
+  const saveAccumulatorRef = useRef(0);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     loadOnboardingDismissed(),
   );
@@ -337,6 +340,19 @@ export function App() {
     });
   }, []);
 
+  const enqueueSave = useCallback(
+    (engine: GameEngine, gen = saveQueueRef.current.getGeneration()) => {
+      const serialized = engine.serialize();
+      void saveQueueRef.current.enqueue(gen, () => storage.saveCurrentLife(serialized));
+    },
+    [storage],
+  );
+
+  const enqueueClear = useCallback(() => {
+    const gen = saveQueueRef.current.advanceGeneration();
+    void saveQueueRef.current.enqueue(gen, () => storage.clearCurrentLife());
+  }, [storage]);
+
   const persistEngine = useCallback(() => {
     const engine = engineRef.current;
     const decision = decidePersistAction({
@@ -351,11 +367,11 @@ export function App() {
     if (decision === 'clear') {
       hasPersistedSaveRef.current = false;
       setHasPersistedSave(false);
-      void storage.clearCurrentLife();
+      enqueueClear();
       return;
     }
-    void storage.saveCurrentLife(engine.serialize());
-  }, [storage]);
+    enqueueSave(engine);
+  }, [enqueueClear, enqueueSave]);
 
   const handleDevAddMoney = useCallback(
     (amount: number) => {
@@ -392,6 +408,21 @@ export function App() {
         return;
       }
       if (engine.devSetCarHealth(value)) {
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
+
+  const handleDevSetVehicleTier = useCallback(
+    (tierId: VehicleTierId) => {
+      const engine = engineRef.current;
+      if (!engine || activeEventRef.current) {
+        return;
+      }
+      if (engine.devSetVehicleTier(tierId)) {
+        soundEngineRef.current?.playUiClick();
         publishSnapshot(engine.getSnapshot());
         persistEngine();
       }
@@ -530,9 +561,11 @@ export function App() {
       rendererRef.current?.resetCameraView();
       hasPersistedSaveRef.current = true;
       setHasPersistedSave(true);
-      void storage.saveCurrentLife(fresh.serialize());
+      saveAccumulatorRef.current = 0;
+      const nextGen = saveQueueRef.current.advanceGeneration();
+      enqueueSave(fresh, nextGen);
     },
-    [clearTransitionTimers, publishSnapshot, storage],
+    [clearTransitionTimers, enqueueSave, publishSnapshot],
   );
 
   const handleContinueFromMenu = useCallback(() => {
@@ -712,7 +745,7 @@ export function App() {
 
       let lastTime = performance.now();
       let uiAccumulator = 0;
-      let saveAccumulator = 0;
+      saveAccumulatorRef.current = 0;
 
       const KEYBOARD_YAW_SPEED = (95 * Math.PI) / 180;
       const KEYBOARD_PITCH_SPEED = (55 * Math.PI) / 180;
@@ -801,7 +834,7 @@ export function App() {
             hasPersistedSaveRef.current = false;
             setHasPersistedSave(false);
             publishSnapshot(current);
-            void storage.clearCurrentLife();
+            enqueueClear();
             void storage.appendMemorial(current.summary).then(async () => {
               const updated = await storage.loadMemorial();
               if (!cancelled) {
@@ -830,10 +863,10 @@ export function App() {
             }
 
             if (!menuOpenRef.current && current.status === 'alive') {
-              saveAccumulator += dt;
-              if (saveAccumulator >= 3.0) {
-                saveAccumulator = 0;
-                void storage.saveCurrentLife(currentEngine.serialize());
+              saveAccumulatorRef.current += dt;
+              if (saveAccumulatorRef.current >= 3.0) {
+                saveAccumulatorRef.current = 0;
+                enqueueSave(currentEngine);
               }
             }
           }
@@ -869,7 +902,7 @@ export function App() {
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [initialCamPrefs, persistEngine, publishSnapshot, storage]);
+  }, [enqueueClear, enqueueSave, initialCamPrefs, persistEngine, publishSnapshot, storage]);
 
   const handleSetSpeed = useCallback(
     (speed: GameSpeed) => {
@@ -906,11 +939,11 @@ export function App() {
       publishSnapshot(updated);
 
       if (updated.status === 'alive') {
-        void storage.saveCurrentLife(engine.serialize());
+        enqueueSave(engine);
       } else {
         hasPersistedSaveRef.current = false;
         setHasPersistedSave(false);
-        void storage.clearCurrentLife();
+        enqueueClear();
       }
 
       if (
@@ -925,7 +958,7 @@ export function App() {
         });
       }
     },
-    [publishSnapshot, storage],
+    [enqueueClear, enqueueSave, publishSnapshot, storage],
   );
 
   const handleForceUpdate = useCallback(() => {
@@ -1300,11 +1333,11 @@ export function App() {
       const updated = engine.getSnapshot();
       publishSnapshot(updated);
       if (updated.status === 'alive') {
-        void storage.saveCurrentLife(engine.serialize());
+        enqueueSave(engine);
       } else {
         hasPersistedSaveRef.current = false;
         setHasPersistedSave(false);
-        void storage.clearCurrentLife();
+        enqueueClear();
       }
 
       if (
@@ -1346,6 +1379,8 @@ export function App() {
     activeStatus,
     clearTransitionTimers,
     dismissActivityTransition,
+    enqueueClear,
+    enqueueSave,
     publishSnapshot,
     storage,
   ]);
@@ -1368,6 +1403,19 @@ export function App() {
     setCareerHubTab(tab);
     setCareerHubOpen(true);
   }, []);
+
+  const handleSelectCareerTrack = useCallback(
+    (trackId: CareerTrackId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (engine.setCareerTrack(trackId)) {
+        soundEngineRef.current?.playUiClick();
+        publishSnapshot(engine.getSnapshot());
+        persistEngine();
+      }
+    },
+    [persistEngine, publishSnapshot],
+  );
 
   const handleAcceptDelivery = useCallback(
     (contractId: string) => {
@@ -1736,6 +1784,7 @@ export function App() {
               soundEngineRef.current?.playUiClose();
               setCareerHubOpen(false);
             }}
+            onSelectCareerTrack={handleSelectCareerTrack}
             onAcceptDelivery={handleAcceptDelivery}
             onCancelDelivery={handleCancelDelivery}
             onBuyVehicleTier={handleBuyVehicleTier}
@@ -1758,6 +1807,7 @@ export function App() {
             devMode={devMode}
             devInfiniteFuel={snapshot?.devInfiniteFuel ?? false}
             carHealth={snapshot?.carHealth ?? 100}
+            vehicleTierId={snapshot?.vehicleTierId ?? 'compact_sedan'}
             clock={snapshot?.clock ?? null}
             weather={snapshot?.weather ?? null}
             needs={snapshot?.player.needs ?? null}
@@ -1779,6 +1829,7 @@ export function App() {
             onDevSetNeed={handleDevSetNeed}
             onDevSetInfiniteFuel={handleDevSetInfiniteFuel}
             onDevSetCarHealth={handleDevSetCarHealth}
+            onDevSetVehicleTier={handleDevSetVehicleTier}
             onDevSetTimeOfDay={handleDevSetTimeOfDay}
             onDevAdvanceHour={handleDevAdvanceHour}
             onDevSetWeather={handleDevSetWeather}

@@ -283,6 +283,12 @@ class TileBitMask {
     }
     return this.bits[ty * WORLD_SIZE_TILES + tx] === 1;
   }
+
+  public delete(tx: number, ty: number): void {
+    if (tx >= 0 && tx < WORLD_SIZE_TILES && ty >= 0 && ty < WORLD_SIZE_TILES) {
+      this.bits[ty * WORLD_SIZE_TILES + tx] = 0;
+    }
+  }
 }
 
 function inBounds(tx: number, ty: number): boolean {
@@ -1422,6 +1428,42 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         !buildingOccupied.has(b.maxTx + 2, ty)
       ) {
         tryAddProp(fenceKind, b.maxTx + 1, ty, 'E', fenceLabel);
+      }
+    }
+  }
+
+  // Post-pass: prune isolated 1-tile brick_wall / wood_fence / iron_fence stubs
+  // (0 cardinal neighbors of the same perimeter category) so no lonely wall stubs remain.
+  {
+    const PRUNABLE_STUB_KINDS = new Set<StreetPropKind>(['brick_wall', 'wood_fence', 'iron_fence']);
+    const fenceCoords = new Map<string, StreetPropKind>();
+    for (const p of streetProps) {
+      if (PRUNABLE_STUB_KINDS.has(p.kind)) {
+        fenceCoords.set(`${p.tx},${p.ty}`, p.kind);
+      }
+    }
+    if (fenceCoords.size > 0) {
+      const removed = new Set<StreetProp>();
+      for (const p of streetProps) {
+        if (!PRUNABLE_STUB_KINDS.has(p.kind)) {
+          continue;
+        }
+        const hasNeighbor = CARDINALS.some((d) =>
+          fenceCoords.has(`${p.tx + d.dx},${p.ty + d.dy}`),
+        );
+        if (!hasNeighbor) {
+          removed.add(p);
+        }
+      }
+      if (removed.size > 0) {
+        const kept = streetProps.filter((p) => !removed.has(p));
+        streetProps.length = 0;
+        for (const p of kept) {
+          streetProps.push(p);
+        }
+        for (const p of removed) {
+          occupiedPropTiles.delete(p.tx, p.ty);
+        }
       }
     }
   }

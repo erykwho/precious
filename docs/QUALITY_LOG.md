@@ -42,7 +42,8 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 4 — Pós-Correção** | `main` @ `539314a` (PR #93, #94) | 6.1 | 6.2 | 7.1 | 6.1 | 5.1 | 6.1 | 3.6 | 3.6 | 4.5 | 7.6 | **5.6** | **EPOCH_4_PASS** *(VETO geral)* |
 | **Época 5 — Pós-Correção** | `main` @ `5b89d1b` (PR #95, #96) | 6.1 | 6.1 | 7.3 | 6.5 | 5.1 | 6.3 | 7.4 | 3.8 | 5.4 | 7.8 | **6.2** | **EPOCH_5_PASS** *(VETO geral)* |
 | **Época 6 — Pós-Correção** | `main` @ `30619b1` (PR #97, #98) | 6.4 | 5.8 | 7.6 | 7.1 | 6.6 | 6.5 | 7.5 | 4.0 | 5.1 | 8.0 | **6.5** | **EPOCH_6_PASS** *(VETO geral)* |
-| **Época 7 — Em andamento** | PR 7A+ (`main` pós-`30619b1`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
+| **Época 7 — Pós-Correção** | `main` @ `03bfbb2` (PR #99, #100, `v3.10.0`) | 6.4 | 5.8 | 7.7 | 7.3 | 7.2 | 6.8 | 7.8 | 7.2 | 5.1 | 8.3 | **7.0** | **EPOCH_7_PASS** *(VETO geral)* |
+| **Época 8 — Em andamento** | PR 8A+ (`main` pós-`03bfbb2`, `v3.11.0+`) | — | — | — | — | — | — | — | — | — | — | — | *Em andamento* |
 
 ---
 
@@ -537,9 +538,74 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 ---
 
-## 10. Época 7 — Em andamento (Áudio em Camadas & Game Feel)
+## 10. Época 7 — Pós-Correção (`main` @ `03bfbb2`, PR #99 + PR #100, `v3.10.0`)
 
-- **Foco principal da Época 7:** atacar a dimensão de menor nota atual (**Áudio e Game Feel `4.0 / 10`**) e desmembrar o monolito `soundEngine.ts` (`855` LOC) em arquitetura modular profissional, 100% em `apps/web` (`packages/core` e `SAVE_SCHEMA_VERSION = 1` intactos).
-- **PR 7A (`refactor/epoch7-layered-audio-engine`, `v3.9.0`):** refatoração modular de `apps/web/src/audio/` em 7 arquivos (`types.ts`, `dspUtils.ts`, `surfaceResolver.ts`, `vehicleSynth.ts`, `ambienceEngine.ts`, `impactAndFoley.ts`, `soundEngine.ts`), 3 bandas de ruído (branco/rosa/marrom), limitador mestre `DynamicsCompressorNode`, `worldPauseGateGain` (`τ = 0.03s`), oclusão acústica + reverb `ConvolverNode` (`0.85s`), sintetizador veicular de 4 osciladores/5 tiers + 3 loops de derrapagem + buzina dupla + relé de seta, trovões em 3 estágios sincronizados ao `lightningFlash` de `ThreeWorldRenderer.getAudioSceneContext()`, ambiência espacial por bioma/água/hidrante/Doppler, deduplicação monotônica de colisão + reset por `seed`, `getAudioDebugMetrics()` + `window.__preciousAudioDebug` somente-leitura e suíte de testes `FakeAudioContext`.
-- **PR 7B (planejado):** ligar handlers silenciosos de UI/mundo em `App.tsx`, `playPageTurn()` nos modais editoriais e atualizar `docs/INVARIANTS.md` com a garantia de `worldPauseGateGain`.
-- *Ressalva honesta de audição:* métricas matemáticas do grafo Web Audio (`window.__preciousAudioDebug()`) são auditáveis em Chromium headless (`--mute-audio`), mas a agradabilidade subjetiva de timbre e mixagem ainda se beneficia de uma escuta humana posterior.
+- **Veredito da Época 7:** **`EPOCH_7_PASS`** *(PR #99 `5b00a3f` e PR #100 `03bfbb2` entregaram um salto expressivo no pior gargalo da Época 6: **Áudio e Game Feel saltou `4.0 → 7.2` (`+3.2`, honestamente limitado por `--mute-audio`)**, **Física/Veículos subiu `6.6 → 7.2` (`+0.6`)**, **UI/UX subiu `7.5 → 7.8` (`+0.3`)**, **Gameplay subiu `6.5 → 6.8` (`+0.3`)**, **Cockpit/Câmeras subiu `7.1 → 7.3` (`+0.2`)** e **Arquitetura subiu `8.0 → 8.3` (`+0.3`)**. Verificado ao vivo: marcas contínuas de pneu por superfície (`concreto → lama/grama`, borracha preta no asfalto + hidrante derrubado e estilhaços), **save fantasma 100% corrigido** (`lsLen: 0`, sem `"Continuar Vida"` em Desktop e Mobile após `visibilitychange` + `pagehide` + reload), selo **`v3.10.0`** com **`0` emojis OS** em todo o `ChangelogModal`, limpadores varrendo ao vivo (`wiperSwishes: 0 → 8`), matriz completa **`window.__preciousAudioDebug()`**, bloqueio estrito da isométrica no carro **`PASS`**, pausa pura `speed === 0` **`0.0%` exato** e **`0` erros/warnings/pageerrors/falhas de rede** nas 4 suítes.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética: `69.6 / 10 = 6.96` → **`7.0 / 10.0`**, **`+0.50`** vs Época 6 Pós-Correção `6.46` [`6.5`] e **`+3.30`** vs Época 1 Baseline `3.66` [`3.7`] — ainda **`2.0` pontos abaixo** do gate `>= 9.0 / 10.0`, `0/10` dimensões `>= 9.0`, novos bugs P1 expostos ao vivo [derrapagem presa em `0 km/h` `P`, vazamento visual de `8.29%` durante `activeEvent` em `ThreeWorldRenderer.ts:947`, hidrante sem jorro visível], olhos-dores de geometria urbana, detalhes de cockpit/3P, deadlock noturno de 3 carros, stutter SwiftShader, ausência de escuta humana e 60 FPS em GPU real não comprovado.)*
+- **Data da auditoria:** `2026-12-24`
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch7_after/` (**16 PNGs** inspecionados via `view_file`: `12` desktop + `4` mobile; JSONs `metrics_suite1_menu_audio_foot.json`, `metrics_suite2_car_skids_audio.json`, `metrics_suite3_storm_pause_reload.json`, `metrics_suite4_mobile.json`).
+- **PRs entregues na Época 7:**
+  - **PR #99 (`5b00a3f`, `refactor/epoch7-layered-audio-engine`, `v3.9.0`):** refatoração modular de `apps/web/src/audio/` (3 bandas de ruído, limitador mestre `DynamicsCompressorNode`, `worldPauseGateGain`, oclusão acústica + reverb, sintetizador veicular, 3 loops de derrapagem, trovões sincronizados, Doppler, `window.__preciousAudioDebug()` e testes `FakeAudioContext`).
+  - **PR #100 (`03bfbb2`, `feat(audio): wire UI/world foley, fix visible tire skids, guard persistEngine & v3.10.0 changelog`):** foley completo na UI e no mundo (`interactionAudio.ts`), hover discreto apenas em mouse, marcas contínuas de pneu visíveis sob baixas taxas de quadros (`skidMarks3d.ts`), guarda `decidePersistAction` (`saveGuard.ts`) eliminando save fantasma e remoção dos últimos emojis legados do changelog (`v3.10.0`).
+
+### 10.1 Resposta Obrigatória — Página da Steam
+
+> *"Se isso estivesse na página da Steam hoje, pareceria um jogo indie comercial ou um projeto amador?"*
+>
+> **A Época 7 entregou marcas contínuas de pneu por superfície e um motor Web Audio procedural em camadas que mudam a sensação de jogo real (`e7a_d19_car_3p_drive.png`, `e7a_d21c_skid_close_3p.png`, `e7a_d20_night_storm_cockpit.png`), além do Menu Principal vazio e do `ChangelogModal` limpo (`0` emojis). Ainda assim, eu vetaria o selo Steam-Ready hoje por 6 motivos concretos:** geometria urbana serrilhada na rua diagonal (`d21b`) e fins de rua brancos ofuscantes (`d15`/`d20`), derrapagem presa em `0.02686` a `0 km/h` `P`, vazamento visual de `8.29%` durante `activeEvent` (`ThreeWorldRenderer.ts:947`), hidrante derrubado com `hydrantGain: 0.205` sem spray visível, detalhes inacabados de cockpit/3P (motorista invisível em 3P, retrovisor preto/falso, sem gotas no para-brisa, infotainment cortado no mobile), deadlock noturno de 3 carros (`d15`/`d16a`), stutter rítmico SwiftShader e ausência de escuta humana (`--mute-audio`).
+
+### 10.2 Tabela Comparativa E1 Base → E1 → E2 → E3 → E4 → E5 → E6 → E7 After
+
+| # | Dimensão | E1 Base | E1 | E2 | E3 | E4 | E5 | E6 | **E7 After** | Delta (E6→E7) | Evidência ao Vivo (`03bfbb2` / `v3.10.0`) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 1.8 | 5.6 | 5.9 | 5.9 | 6.1 | 6.1 | 6.4 | **6.4** | `0.0` | Mangas contínuas (`d20`, `m09`), retratos feridos expressivos, motoristas NPC visíveis. Pendentes: motorista invisível em 3P (`d21c`), anéis de pulso (`m09`), guarda-chuva (`d15`, `d16a`). |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 2.5 | 2.5 | 5.1 | 6.1 | 6.2 | 6.1 | 5.8 | **5.8** | `0.0` | `MERCADO`/interiores/cozinha xadrez nítidos. Persistem dentes-de-serra da calçada na diagonal (`d21b`), fins de rua brancos (`d02`, `d10`, `d15`, `d20`), arbustos bolinha e cano solto (`d21c`), neblina oliva no menu (`d01`, `m01`). |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 2.8 | 3.1 | 3.5 | 6.4 | 7.1 | 7.3 | 7.6 | **7.7** | **`+0.1`** | Chuva/ondulações/janelas quentes/reflexos molhados (`d15`, `d16a`, `d20`, `d22`), blur isolado em `.canvas-host` (`d19`). Deduções: neblina oliva (`d01`, `m01`), meios-fios brancos estourados à noite (`d15`, `d20`). |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 3.0 | 3.1 | 3.4 | 3.5 | 6.1 | 6.5 | 7.1 | **7.3** | **`+0.2`** | Limpadores varrendo ao vivo (`d20`), bloqueio estrito da Iso no carro **`PASS`** (D/M), painel `N 0 KM/H` / `RPM` / `F 99%` / `HP 45%`. Pendentes: retrovisor preto/falso (`d20`, `m09`), sem gotas no vidro, infotainment cortado (`m09`). |
+| 5 | **Física, Direção e Colisão de Veículos** | 4.2 | 4.2 | 4.9 | 5.0 | 5.1 | 5.1 | 6.6 | **7.2** | **`+0.6`** | Trilhas contínuas de pneu por superfície (`d19`, `d21c`), hidrante derrubado + estilhaços, capô fumegando (`AUR-1042`), `collisions: 7`, `glassShatters: 3`, `curbBumps: 8`. Pendentes: fade rápido (`28s`), hidrante sem spray visível, deadlock noturno de 3 carros (`d15`, `d16a`). |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 5.5 | 5.9 | 6.0 | 6.0 | 6.1 | 6.3 | 6.5 | **6.8** | **`+0.3`** | Save fantasma **100% corrigido** (`lsLen: 0` D/M), `Carteira Perdida`, multas (`$30`/`$75`), `Condução Nv.2` (`d19`), save/reload `8000B` (`d22`). |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 3.8 | 3.9 | 4.0 | 3.8 | 3.6 | 7.4 | 7.5 | **7.8** | **`+0.3`** | `v3.10.0` em todos os selos, **`0` emojis OS** no `ChangelogModal`, `overlaps: []`, `offscreen: []`, `19/19` Settings e `5/5` pedais `>= 44–48px`. Pequenas deduções: toasts próximos à barra de direção, gap `Novidades/v3.10.0`, contraste do rodapé e `Acender Luz (Sala)`. |
+| 8 | **Áudio e Game Feel** | 3.0 | 3.0 | 3.0 | 3.4 | 3.6 | 3.8 | 4.0 | **7.2** | **`+3.2`** | Matriz DSP ao vivo via `window.__preciousAudioDebug()` (seção 10.3) comprovando oclusão, reverb, RPM/marchas, misfire, limpadores, buzina, Doppler, hidrante e pause-gate. **Ressalva honesta:** `--mute-audio` impede escuta humana subjetiva; P1 `dryGainTarget: 0.0269` preso em `0 km/h` `P` e `uiOpen`/`uiClose`/`pageTurn` sem contadores. |
+| 9 | **Performance e Estabilidade** | 4.5 | 5.0 | 5.6 | 4.7 | 4.5 | 5.4 | 5.1 | **5.1** | `0.0` | `0` erros/warnings/pageerrors/falhas de rede, `contextLost: false`, `speed === 0` `0.0%` exato. Deduções: vazamento visual `8.29%` durante `activeEvent` (`ThreeWorldRenderer.ts:947`), stutter rítmico SwiftShader (`max 1.93s–2.62s`), 60 FPS em GPU real não comprovado. |
+| 10 | **Saúde Arquitetural e Cobertura** | 5.5 | 5.9 | 7.2 | 7.4 | 7.6 | 7.8 | 8.0 | **8.3** | **`+0.3`** | Pilha de áudio modular limpa (`ambienceEngine`, `dspUtils`, `impactAndFoley`, `surfaceResolver`, `vehicleSynth`, `interactionAudio`, `types`, `soundEngine`), `saveGuard.ts` puro, `skidMarks3d.ts`. Dívida: monolitos (`ThreeWorldRenderer.ts`, `App.tsx`, `engine.ts`, `styles.css`). |
+
+**Média aritmética:** `69.6 / 10 = 6.96` → **`7.0 / 10.0`** *(Delta E6→E7: **`+0.50`**; Delta Base→E7: **`+3.30`**).*
+
+### 10.3 Matriz de Telemetria DSP ao Vivo (`window.__preciousAudioDebug()`, `--mute-audio`)
+
+> **Ressalva honesta:** Chromium headless executou com **`--mute-audio`**. Os parâmetros matemáticos do grafo Web Audio abaixo foram auditados ao vivo (`state=running`), mas **a escuta subjetiva humana (mix, timbre, clipping e estéreo Doppler) ainda não foi realizada**.
+
+| Estado | `init` / `state` | `paused` / `gate` | `space` | `occHz` / `vehOccHz` | `reverbWet` | `rpm` / `f0` / `g` | Camadas & Contadores |
+| :--- | :--- | :--- | :--- | ---: | ---: | :--- | :--- |
+| `menu_open` (D) | `True` / `running` | `True` / **`0`** | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | Todos `events = 0`, `breeze=0` |
+| `outdoor_iso_idle` (D) | `True` / `running` | `False` / `1` | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | `footsteps: 1`, `doorEvents: 1`, `uiClicks: 1` |
+| `outdoor_after_walk` (D) | `True` / `running` | `False` / `1` | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | **`footsteps: 15`** (`+14`) |
+| `indoor_casa` (D) | `True` / `running` | `False` / `1` | **`indoor`** | **`1350`** / `900` | **`0.32`** | `820` / `31.4` / `0` | `breeze: 0.019`, `uiClicks: 2` |
+| `car_entered_idle` (D) | `True` / `running` | `False` / `1` | **`cabin_3p`** | **`7500`** / `9500` | `0.11` | `820` / `31.4` / `0` | `doorEvents: 2`, `uiClicks: 2` |
+| `after_foley` (D) | `True` / `running` | `False` / `1` | `cabin_3p` | `7500` / `9500` | `0.11` | `820` / `31.4` / `0` | **`horns: 1`**, **`passingTraffic: 2`**, `uiClicks: 6` |
+| `DRIVE:0..6` peak (D) | `True` / `running` | `False` / `1` | `cabin_3p` | `7500` / `9500` | `0.11` | **`5413` / `120.9` / `4`** | `gearIdx` `0→4→1→3→4→2→3`, `collisions: 5` |
+| `SKID:0..4` (`0 km/h` `P`!) | `True` / `running` | `False` / `1` | `cabin_3p` | `7500` / `9500` | `0.11` | `820` / — / `P` | **BUG:** `maxSkid: 0.245`, **`drySkid: 0.0269`!** |
+| `after_skid_stop` (D) | `True` / `running` | `False` / `1` | `cabin_3p` | `7500` / `9500` | `0.11` | `820` / `31.4` / `0` | `misfire: True`, **`hydrantGain: 0.205`**, `collisions: 7`, `glassShatters: 3`, `curbBumps: 8`, `passingTraffic: 4`, `purchases: 1` |
+| `cabin_1p_storm` (D) | `True` / `running` | `False` / `1` | **`cabin_1p`** | **`1050`** / `1180` | **`0.20`** | `820` / `31.4` / `0` | **`rainCab: 0.333`, `rainOut: 0`**, **`wiperSwishes: 5`**, `collisions: 2`, `glassShatters: 1` |
+| `outdoor_storm_iso` (D) | `True` / `running` | `False` / `1` | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | **`rainOut: 0.266`, `rainCab: 0`**, `breeze: 0.141`, **`wiperSwishes: 8`**, `doorEvents: 3` |
+| `paused_t0` / `t1` (D) | `True` / `running` | **`True` / `0`** | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | `rainOut: 0`, `rainCab: 0`, `breeze: 0`, `uiClicks: 4` |
+| `after_reload` (D) | `True` / `running` | **`True` / `0`** | `outdoor` | `20000` / `16000` | `0.07` | `820` / `31.4` / `0` | Contadores zerados, pausa preservada |
+| `m_menu_open` (M) | `False` / `uninit` | `True` / **`0`** | `outdoor` | `20000` / `16000` | `0.07` | `800` / `30.0` / `0` | Pré-gesto seguro |
+| `m_car_cockpit` (M) | `True` / `running` | `False` / `1` | **`cabin_1p`** | **`1050`** / `1180` | **`0.20`** | `820` / `31.4` / `0` | `passingTraffic: 3`, `doorEvents: 2`, `uiClicks: 7` |
+
+### 10.4 Top 8 Defeitos Remanescentes (Direcionando a Época 8)
+
+1. **`[P1]` Dentes-de-serra da calçada na diagonal, fins de rua brancos e geometria urbana (`d21b`, `d21c`, `d02`, `d10`, `d15`, `d20`).**
+2. **`[P1]` Derrapagem presa em `0 km/h` `P` (`dryGainTarget: 0.02686`) e vazamento visual de `8.29%` durante `activeEvent` (`ThreeWorldRenderer.ts:947`).** *(Ambos corrigidos no PR 8A!)*
+3. **`[P1]` Realismo do cockpit, retrovisor preto/falso, limpadores/gotas, infotainment cortado no mobile e motorista invisível em 3P (`d20`, `d21c`, `m09`).**
+4. **`[P1]` Hidrante quebrado sem spray visível apesar de `hydrantGain: 0.205` e fade rápido das marcas de pneu (`28s`).**
+5. **`[P1]` Stutter rítmico no SwiftShader (`max 1.93s–2.62s`) e 60 FPS em GPU real não comprovado.**
+6. **`[P1]` Deadlock noturno de 3 carros (`d15`, `d16a`) *(corrigido no PR 8A!)* e reauditoria de `m05` no mobile.**
+7. **`[P2]` Contraste menor de UI, folga dos toasts e contadores ausentes de áudio (`uiOpens`/`uiCloses`/`pageTurns` — *adicionados no PR 8A!*).**
+8. **`[P2]` Neblina oliva no menu, árvores facetadas, escuta humana pendente e monolitos (`ThreeWorldRenderer.ts`, `App.tsx`).**
+
+---
+
+## 11. Época 8 — Aberta (Profundidade de Gameplay, Economia, Save & Identidade Urbana)
+
+- **Prioridade da Época 8:** corrigir os bugs P0/P1 de gameplay, economia, persistência, deadlock de tráfego e sincronização de pausa/áudio (`PR 8A`, `v3.11.0`), seguindo com o litoral de *Porto Sol*, geometria/costuras urbanas e polimento visual/3D nas próximas PRs da Época 8.

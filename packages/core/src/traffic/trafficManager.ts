@@ -462,6 +462,68 @@ export class TrafficManager {
     return false;
   }
 
+  private computeStandoffGap(kindA: ParkedVehicleKind, kindB: ParkedVehicleKind): number {
+    const dimsA = getVehicleDimensions(kindA);
+    const dimsB = getVehicleDimensions(kindB);
+    return Math.max(
+      TRAFFIC_MIN_GAP_CAR,
+      dimsA.axleOffset + dimsA.radius + dimsB.axleOffset + dimsB.radius + 1.15,
+    );
+  }
+
+  private findClearBypassOffset(
+    selfIndex: number,
+    v: InternalTrafficVehicle,
+    obsX: number,
+    obsY: number,
+    obsLatSigned: number,
+    forward: number,
+    fx: number,
+    fy: number,
+    rx: number,
+    ry: number,
+    world: WorldMap,
+  ): number | null {
+    // Prefer shifting AWAY from the obstacle's lateral side relative to our lane center.
+    // Remember v already sits at +TRAFFIC_LANE_OFFSET on the right side of the road centerline.
+    const candidates: ReadonlyArray<number> =
+      obsLatSigned < -0.15 ? [0.95, -1.65] : [-1.65, 0.95];
+
+    for (const candidate of candidates) {
+      if (Math.abs(candidate - obsLatSigned) < 1.15) {
+        continue;
+      }
+      // Verify drivable road tile beside the obstacle and midway along the approach
+      const besideX = obsX + rx * (candidate - obsLatSigned);
+      const besideY = obsY + ry * (candidate - obsLatSigned);
+      const midX = v.x + fx * Math.max(0.5, forward * 0.5) + rx * candidate;
+      const midY = v.y + fy * Math.max(0.5, forward * 0.5) + ry * candidate;
+      if (
+        !isDrivableRoadTile(world.getTile(Math.round(besideX), Math.round(besideY))) ||
+        !isDrivableRoadTile(world.getTile(Math.round(midX), Math.round(midY)))
+      ) {
+        continue;
+      }
+      let blocked = false;
+      for (let j = 0; j < this.vehicles.length; j += 1) {
+        if (j === selfIndex) continue;
+        const other = this.vehicles[j]!;
+        const odx = other.x - v.x;
+        const ody = other.y - v.y;
+        const oFwd = odx * fx + ody * fy;
+        const oLat = odx * rx + ody * ry;
+        if (oFwd > -4.0 && oFwd < Math.max(0, forward) + 8.5 && Math.abs(oLat - candidate) < 1.45) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   private shouldCommitJunctionTurn(
     numericId: number,
     link: SplineJunctionLink,
@@ -776,8 +838,8 @@ export class TrafficManager {
       let yieldToAheadSpeed = targetSpeed;
       let desiredBypassOffset = 0;
 
-      // 3a. Other traffic cars ahead (NO opposing ghost bypass!)
-      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR;
+      // 3a. Other traffic cars ahead (size-aware standoff + safe bypass around wrecks/stalled cars)
+      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR + 2.5;
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === i) {
           continue;
@@ -789,13 +851,46 @@ export class TrafficManager {
         if (forward <= 0.1 || forward > carScanLimit) {
           continue;
         }
-        const lateral = Math.abs(dx * rx + dy * ry);
-        if (lateral > 1.2) {
+        const lateralSigned = dx * rx + dy * ry;
+        if (Math.abs(lateralSigned) > 1.35) {
           continue;
         }
-        const gap = forward - TRAFFIC_MIN_GAP_CAR;
+        const standoff = this.computeStandoffGap(v.kind, other.kind);
+        const otherStationary =
+          other.isCrashed || (Math.abs(other.speed) < 0.15 && other.stoppedTimer > 2.0);
+        if (otherStationary && forward <= scanDist + standoff + 4.0) {
+          const bypass = this.findClearBypassOffset(
+            i,
+            v,
+            other.x,
+            other.y,
+            lateralSigned,
+            forward,
+            fx,
+            fy,
+            rx,
+            ry,
+            world,
+          );
+          if (bypass !== null) {
+            desiredBypassOffset = bypass;
+            targetSpeed = Math.min(targetSpeed, 3.6);
+            if (Math.abs(v.bypassOffset - bypass) > 0.55 && forward < standoff + 0.85) {
+              const gap = forward - standoff;
+              if (gap <= 0) {
+                mustStopDist = 0;
+              } else if (gap < mustStopDist) {
+                mustStopDist = gap;
+                yieldToAheadSpeed = Math.min(yieldToAheadSpeed, 0.8);
+              }
+            }
+            continue;
+          }
+        }
+        const gap = forward - standoff;
         if (gap <= 0) {
           mustStopDist = 0;
+          emergencyBrake = other.isCrashed || emergencyBrake;
         } else {
           if (gap < mustStopDist) mustStopDist = gap;
           const otherFwdSpeed = Math.max(0, other.vx * fx + other.vy * fy);
@@ -805,43 +900,48 @@ export class TrafficManager {
         }
       }
 
-      // 3b. Player car (smooth curbside bypass if player car is parked/stationary blocking our lane!)
+      // 3b. Player car (bi-directional safe bypass if player car is parked/crashed blocking our lane)
       {
         const dx = ctx.carX - v.x;
         const dy = ctx.carY - v.y;
         const forward = dx * fx + dy * fy;
         const lateralSigned = dx * rx + dy * ry;
         const absLateral = Math.abs(lateralSigned);
-        const playerParked = Math.abs(ctx.carSpeed) < 0.25;
+        const playerParked = Math.abs(ctx.carSpeed) < 0.35;
+        const playerStandoff = Math.max(
+          TRAFFIC_MIN_GAP_PLAYER_CAR,
+          this.computeStandoffGap(v.kind, 'sedan'),
+        );
 
-        if (playerParked && forward > -1.8 && forward <= scanDist + 6.5 && absLateral <= 1.35) {
-          // Candidate left-side bypass offset moving inward past the curb-parked sedan
-          const targetBypass = -1.65;
-          // Check if opposite lane is clear of other traffic before moving around
-          let bypassBlocked = false;
-          for (let j = 0; j < this.vehicles.length; j += 1) {
-            if (j === i) continue;
-            const other = this.vehicles[j]!;
-            const odx = other.x - v.x;
-            const ody = other.y - v.y;
-            const oFwd = odx * fx + ody * fy;
-            const oLat = odx * rx + ody * ry;
-            if (oFwd > -4.5 && oFwd < forward + 9.0 && Math.abs(oLat - targetBypass) < 1.5) {
-              bypassBlocked = true;
-              break;
-            }
-          }
-          // Check drivable road tile at lateral bypass spot beside the parked car
-          const bypassWorldX = ctx.carX + rx * targetBypass;
-          const bypassWorldY = ctx.carY + ry * targetBypass;
-          const bypassTileOk = isDrivableRoadTile(
-            world.getTile(Math.round(bypassWorldX), Math.round(bypassWorldY)),
+        if (playerParked && forward > -1.8 && forward <= scanDist + playerStandoff + 5.5 && absLateral <= 1.55) {
+          const bypass = this.findClearBypassOffset(
+            i,
+            v,
+            ctx.carX,
+            ctx.carY,
+            lateralSigned,
+            forward,
+            fx,
+            fy,
+            rx,
+            ry,
+            world,
           );
-          if (!bypassBlocked && bypassTileOk) {
-            desiredBypassOffset = targetBypass;
+          if (bypass !== null) {
+            desiredBypassOffset = bypass;
             targetSpeed = Math.min(targetSpeed, 3.8);
-          } else if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR) {
-            const gap = forward - TRAFFIC_MIN_GAP_PLAYER_CAR;
+            // Hold safely before nosing into the stopped sedan while shifting laterally
+            if (Math.abs(v.bypassOffset - bypass) > 0.55 && forward > 0.1 && forward < playerStandoff + 0.85) {
+              const gap = forward - playerStandoff;
+              if (gap <= 0) {
+                mustStopDist = 0;
+              } else if (gap < mustStopDist) {
+                mustStopDist = gap;
+                yieldToAheadSpeed = Math.min(yieldToAheadSpeed, 0.8);
+              }
+            }
+          } else if (forward > 0.1 && forward <= scanDist + playerStandoff) {
+            const gap = forward - playerStandoff;
             if (gap <= 0) {
               mustStopDist = 0;
               emergencyBrake = true;
@@ -850,8 +950,8 @@ export class TrafficManager {
               yieldToAheadSpeed = 0;
             }
           }
-        } else if (forward > 0.1 && forward <= scanDist + TRAFFIC_MIN_GAP_PLAYER_CAR && absLateral <= 1.25) {
-          const gap = forward - TRAFFIC_MIN_GAP_PLAYER_CAR;
+        } else if (forward > 0.1 && forward <= scanDist + playerStandoff && absLateral <= 1.35) {
+          const gap = forward - playerStandoff;
           if (gap <= 0) {
             mustStopDist = 0;
             emergencyBrake = true;

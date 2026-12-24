@@ -24,12 +24,14 @@ import {
   ActiveNotice,
   CarState,
   DeathCause,
+  FineStatusTier,
   GameSnapshot,
   LifeStatus,
   LifeSummary,
   LogEntry,
   MinimapMarker,
   Needs,
+  PlayerPosture,
   PlayerState,
   VehicleControlInput,
   WorldFeedbackEvent,
@@ -42,12 +44,16 @@ import {
   EVERYDAY_EVENT_CHANCE,
   EVENT_CHECK_INTERVAL_MINUTES,
   EVENT_COOLDOWN_MINUTES,
+  FINE_CREDIT_BLOCK_THRESHOLD,
+  FINE_ENFORCEMENT_THRESHOLD,
   HOSTILE_STRANGER_CHANCE,
   createEverydayEvent,
+  createFineEnforcementEvent,
   createHostileStrangerEvent,
   deterministicEventRoll,
   findNpcSpawnTile,
-  pickEverydayEventId,
+  pickDrivingEventId,
+  pickOnFootEventId,
   resolveRandomEventChoice,
 } from '../events/randomEvents.js';
 import { ActiveRandomEvent } from '../events/types.js';
@@ -177,16 +183,27 @@ import {
   wrapVehicleAngle,
 } from '../physics/vehiclePhysics.js';
 import {
+  CAREER_TRACKS,
+  CareerTrackId,
   PlayerSkills,
   SkillId,
   addSkillXp,
   cloneSkills,
   createInitialSkills,
   getCareerRank,
+  getCareerTrackDef,
+  getCareerTrackDeliveryMultiplier,
+  getCareerTrackShiftMultiplier,
+  getCareerTrackShopExtraDiscount,
+  getDrivingDeliveryTipMultiplier,
+  getDrivingFineCooldownBonusMinutes,
   getDrivingFuelMultiplier,
   getFitnessEnergyDrainMultiplier,
+  getSocialNegotiationBonus,
   getSocialShopDiscount,
+  getSocialStartingAffinityBonus,
   getSurvivalRecoveryMultiplier,
+  sanitizeCareerTrackId,
   sanitizeSkills,
 } from '../progression/skills.js';
 import {
@@ -194,9 +211,15 @@ import {
   DailyObjective,
   DailyObjectiveKind,
   DeliveryContract,
+  LATE_DELIVERY_PAYOUT_FACTOR,
+  WEATHER_HAZARD_DELIVERY_BONUS,
+  computeDeliveryDeadlineMinute,
+  computeDeliveryFragileBonus,
+  computeDeliveryIntegrityFactor,
   generateDailyObjectives,
   generateDeliveryContracts,
   sanitizeActiveDelivery,
+  sanitizeCompletedDeliveryIds,
   sanitizeDailyObjectives,
 } from '../progression/contracts.js';
 import {
@@ -403,11 +426,17 @@ export class GameEngine {
   private nextCollisionEventId: number;
   private crashDazeTimer: number;
   private unpaidFines: number;
+  private fineOverdueDays: number;
+  private lastFineInterestDay: number;
+  private lastFineEnforcementMinute: number;
   private skills: PlayerSkills;
+  private careerTrack: CareerTrackId;
   private dailyObjectivesDay: number;
   private dailyObjectives: DailyObjective[];
   private availableDeliveries: DeliveryContract[];
   private activeDelivery: ActiveDelivery | null;
+  private completedDeliveryIds: Set<string>;
+  private lastReadBookDay: Partial<Record<FoodItemId, number>>;
   private vehicleTierId: VehicleTierId;
   private ownedVehicleTiers: VehicleTierId[];
   private homeUpgrades: HomeUpgradeId[];
@@ -542,11 +571,17 @@ export class GameEngine {
     this.nextCollisionEventId = 1;
     this.crashDazeTimer = 0;
     this.unpaidFines = 0;
+    this.fineOverdueDays = 0;
+    this.lastFineInterestDay = 0;
+    this.lastFineEnforcementMinute = -999;
     this.skills = createInitialSkills();
+    this.careerTrack = 'escritorio';
     this.dailyObjectivesDay = 1;
     this.dailyObjectives = generateDailyObjectives(this.world.seed, 1);
     this.availableDeliveries = generateDeliveryContracts(this.world.seed, 1);
     this.activeDelivery = null;
+    this.completedDeliveryIds = new Set<string>();
+    this.lastReadBookDay = {};
     this.vehicleTierId = 'compact_sedan';
     this.ownedVehicleTiers = ['compact_sedan'];
     this.homeUpgrades = [];
@@ -615,12 +650,17 @@ export class GameEngine {
 
   public static deserialize(
     saved: SavedLifeState,
-    options?: { enableRandomEvents?: boolean; randomEventChance?: number },
+    options?: {
+      enableRandomEvents?: boolean;
+      randomEventChance?: number;
+      everydayEventChance?: number;
+    },
   ): GameEngine {
     const engine = new GameEngine({
       seed: saved.seed,
       enableRandomEvents: options?.enableRandomEvents ?? true,
       randomEventChance: options?.randomEventChance,
+      everydayEventChance: options?.everydayEventChance,
     });
     engine.status = saved.status === 'dead' ? 'dead' : 'alive';
     engine.speed = isValidGameSpeed(saved.speed) ? saved.speed : 1;
@@ -788,6 +828,19 @@ export class GameEngine {
         ? (saved.equippedWeaponId as FoodItemId)
         : null;
 
+    const restoredConsciousness: 'awake' | 'hospital_recovery' =
+      saved.consciousness === 'hospital_recovery' && !inCar ? 'hospital_recovery' : 'awake';
+    const restoredPosture: PlayerPosture =
+      saved.posture === 'lying' || saved.posture === 'seated' || saved.posture === 'standing'
+        ? inCar
+          ? 'seated'
+          : saved.posture
+        : inCar
+          ? 'seated'
+          : restoredConsciousness === 'hospital_recovery'
+            ? 'lying'
+            : 'standing';
+
     engine.basePlayerAppearance = sanitizePlayerAppearance(saved.playerAppearance, saved.seed);
     engine.player = {
       x: playerX,
@@ -801,8 +854,8 @@ export class GameEngine {
         inCar ? Math.sin(carHeading) : normFy,
       ),
       ...restoredLoc,
-      posture: inCar ? 'seated' : 'standing',
-      consciousness: 'awake',
+      posture: restoredPosture,
+      consciousness: restoredConsciousness,
       appearance: computeAgedAppearance(engine.basePlayerAppearance, engine.clock.ageYears),
       equippedWeaponId: restoredEquippedWeapon,
       injuries: restoredInjuries,
@@ -860,15 +913,44 @@ export class GameEngine {
       typeof saved.unpaidFines === 'number' && Number.isFinite(saved.unpaidFines)
         ? Math.max(0, Math.round(saved.unpaidFines))
         : 0;
+    engine.fineOverdueDays =
+      engine.unpaidFines > 0 &&
+      typeof saved.fineOverdueDays === 'number' &&
+      Number.isFinite(saved.fineOverdueDays)
+        ? Math.max(0, Math.trunc(saved.fineOverdueDays))
+        : 0;
+    engine.lastFineInterestDay =
+      engine.unpaidFines > 0 &&
+      typeof saved.lastFineInterestDay === 'number' &&
+      Number.isFinite(saved.lastFineInterestDay)
+        ? Math.max(0, Math.trunc(saved.lastFineInterestDay))
+        : 0;
+    engine.lastFineEnforcementMinute = -999;
     engine.skills = sanitizeSkills(saved.skills);
+    engine.careerTrack = sanitizeCareerTrackId(saved.careerTrack);
+    engine.completedDeliveryIds = new Set(sanitizeCompletedDeliveryIds(saved.completedDeliveryIds));
+    engine.lastReadBookDay = {};
+    if (saved.lastReadBookDay && typeof saved.lastReadBookDay === 'object') {
+      for (const [k, v] of Object.entries(saved.lastReadBookDay)) {
+        if ((k === 'city_guide' || k === 'novel_book') && typeof v === 'number' && Number.isFinite(v) && v >= 1) {
+          engine.lastReadBookDay[k] = Math.trunc(v);
+        }
+      }
+    }
     engine.dailyObjectivesDay = engine.clock.day;
     engine.dailyObjectives = sanitizeDailyObjectives(
       saved.dailyObjectives,
       saved.seed,
       engine.clock.day,
     );
-    engine.availableDeliveries = generateDeliveryContracts(saved.seed, engine.clock.day);
-    engine.activeDelivery = sanitizeActiveDelivery(saved.activeDelivery);
+    engine.availableDeliveries = generateDeliveryContracts(saved.seed, engine.clock.day).filter(
+      (c) => !engine.completedDeliveryIds.has(c.id),
+    );
+    const restoredDelivery = sanitizeActiveDelivery(saved.activeDelivery);
+    engine.activeDelivery =
+      restoredDelivery && !engine.completedDeliveryIds.has(restoredDelivery.id)
+        ? restoredDelivery
+        : null;
     engine.vehicleTierId = sanitizeVehicleTierId(saved.vehicleTierId);
     engine.ownedVehicleTiers = sanitizeOwnedVehicleTiers(
       saved.ownedVehicleTiers,
@@ -923,6 +1005,29 @@ export class GameEngine {
 
     if (rescuedPosition) {
       engine.pushLog('Posição ajustada para um ponto seguro.');
+    }
+
+    if (engine.player.consciousness === 'hospital_recovery') {
+      const clinic = engine.world.getFixedWorldData().buildings.find((b) => b.kind === 'clinic');
+      if (clinic) {
+        const bed = engine.world.getFixedWorldData().furniture.find(
+          (f) => f.buildingId === clinic.id && f.kind === 'medical_bed',
+        );
+        const bedTx = bed ? bed.tx : clinic.minTx;
+        const bedTy = bed ? bed.ty : clinic.minTy;
+        const bedsideTx = Math.min(clinic.maxTx, bedTx + 1);
+        const doctorTx = bedsideTx;
+        const doctorTy = Math.min(clinic.maxTy, bedTy + 1);
+        engine.hospitalBedsideTile = { tx: bedsideTx, ty: bedTy };
+        engine.hospitalDoctor = {
+          id: HOSPITAL_DOCTOR_NPC_ID,
+          name: pickDoctorName(saved.seed, engine.clock.day),
+          x: doctorTx,
+          y: doctorTy,
+          facingAngle: Math.atan2(bedTy - doctorTy, bedTx - doctorTx),
+          appearance: { ...DOCTOR_APPEARANCE },
+        };
+      }
     }
 
     engine.recomputeVisibility();
@@ -982,9 +1087,17 @@ export class GameEngine {
       carSeatbeltFastened: this.car.seatbeltFastened,
       brokenProps: Array.from(this.brokenProps.values()).map((b) => ({ ...b })),
       unpaidFines: this.unpaidFines,
+      fineOverdueDays: this.fineOverdueDays,
+      lastFineInterestDay: this.lastFineInterestDay,
+      consciousness:
+        this.player.consciousness === 'hospital_recovery' ? 'hospital_recovery' : 'awake',
+      posture: this.player.posture,
+      lastReadBookDay: { ...this.lastReadBookDay },
       skills: cloneSkills(this.skills),
+      careerTrack: this.careerTrack,
       dailyObjectives: this.dailyObjectives.map((d) => ({ ...d })),
       activeDelivery: this.activeDelivery ? { ...this.activeDelivery } : null,
+      completedDeliveryIds: Array.from(this.completedDeliveryIds),
       vehicleTierId: this.vehicleTierId,
       ownedVehicleTiers: [...this.ownedVehicleTiers],
       homeUpgrades: [...this.homeUpgrades],
@@ -1203,12 +1316,20 @@ export class GameEngine {
       collisionEvents: this.collisionEvents.map((e) => ({ ...e })),
       crashDazeTimer: Math.max(0, Math.round(this.crashDazeTimer * 100) / 100),
       unpaidFines: this.unpaidFines,
+      fineOverdueDays: this.fineOverdueDays,
+      fineStatusTier: this.computeFineStatusTier(),
       skills: cloneSkills(this.skills),
+      careerTrack: this.careerTrack,
       careerRank: getCareerRank(this.skills.work.level),
-      careerSalary: getCareerRank(this.skills.work.level).salary,
+      careerSalary: Math.round(
+        getCareerRank(this.skills.work.level).salary *
+          getCareerTrackShiftMultiplier(this.careerTrack, this.skills.work.level),
+      ),
       dailyObjectives: this.dailyObjectives.map((d) => ({ ...d })),
       availableDeliveries: this.availableDeliveries.map((c) => ({ ...c })),
       activeDelivery: this.activeDelivery ? { ...this.activeDelivery } : null,
+      completedDeliveryIds: Array.from(this.completedDeliveryIds),
+      lastReadBookDay: { ...this.lastReadBookDay },
       vehicleTierId: this.vehicleTierId,
       ownedVehicleTiers: [...this.ownedVehicleTiers],
       homeUpgrades: [...this.homeUpgrades],
@@ -1556,6 +1677,32 @@ export class GameEngine {
     return true;
   }
 
+  private computeFineStatusTier(): FineStatusTier {
+    if (this.unpaidFines <= 0) {
+      return 'regular';
+    }
+    if (this.unpaidFines >= FINE_CREDIT_BLOCK_THRESHOLD) {
+      return 'bloqueio';
+    }
+    if (this.fineOverdueDays >= 3 || this.unpaidFines >= FINE_ENFORCEMENT_THRESHOLD) {
+      return 'atrasada';
+    }
+    return 'pendente';
+  }
+
+  public setCareerTrack(trackId: CareerTrackId): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    if (!CAREER_TRACKS.some((t) => t.id === trackId)) {
+      return false;
+    }
+    this.careerTrack = trackId;
+    const def = getCareerTrackDef(trackId);
+    this.pushLog(`Trilha de carreira alterada para ${def.label}.`);
+    return true;
+  }
+
   /**
    * Pays accumulated unpaid traffic fines using available cash.
    */
@@ -1570,6 +1717,10 @@ export class GameEngine {
     const paid = Math.min(this.unpaidFines, Math.round(this.player.needs.money));
     this.player.needs.money = Math.max(0, Math.round((this.player.needs.money - paid) * 100) / 100);
     this.unpaidFines = Math.max(0, this.unpaidFines - paid);
+    if (this.unpaidFines === 0) {
+      this.fineOverdueDays = 0;
+      this.lastFineInterestDay = 0;
+    }
     this.emitWorldFeedback('money', '🧾', `-$${paid} multas`, this.player.x, this.player.y, 1.5);
     this.pushLog(
       this.unpaidFines === 0
@@ -1623,20 +1774,68 @@ export class GameEngine {
     if (!d || this.status === 'dead') {
       return;
     }
-    const dist = Math.hypot(this.player.x - (d.toDoorTx + 0.5), this.player.y - (d.toDoorTy + 0.5));
     const currentBuilding = this.world.getBuildingAt(this.player.tileX, this.player.tileY);
+
+    // Phase 1: Require pickup at origin building before completion is allowed
+    if (!d.pickedUp) {
+      const origin = this.world
+        .getFixedWorldData()
+        .buildings.find((b) => b.id === d.fromBuildingId);
+      const fromTx = d.fromDoorTx ?? origin?.doorTile.tx;
+      const fromTy = d.fromDoorTy ?? origin?.doorTile.ty;
+      const nearOrigin =
+        currentBuilding?.id === d.fromBuildingId ||
+        (fromTx !== undefined &&
+          fromTy !== undefined &&
+          Math.hypot(this.player.x - (fromTx + 0.5), this.player.y - (fromTy + 0.5)) <= 4.5);
+      if (nearOrigin) {
+        d.pickedUp = true;
+        this.emitWorldFeedback('info', '📦', 'Carga coletada', this.player.x, this.player.y, 1.8);
+        this.pushLog(`Carga coletada em ${d.fromName}! Agora siga para ${d.toName} (${d.toCityName}).`);
+      }
+      return;
+    }
+
+    // Phase 2: Complete delivery at destination building
+    const dist = Math.hypot(this.player.x - (d.toDoorTx + 0.5), this.player.y - (d.toDoorTy + 0.5));
     if (dist <= 4.5 || currentBuilding?.id === d.toBuildingId) {
-      const bonus = d.fragile && !d.damagedDuringTrip ? d.fragileBonus : 0;
-      const total = d.payout + bonus;
+      const integrity = d.cargoIntegrity ?? (d.damagedDuringTrip ? 60 : 100);
+      const integrityFactor = computeDeliveryIntegrityFactor(integrity);
+      const isLate =
+        d.deadlineMinute !== undefined && this.clock.elapsedMinutes > d.deadlineMinute;
+      const lateFactor = isLate ? LATE_DELIVERY_PAYOUT_FACTOR : 1.0;
+      const trackMult = getCareerTrackDeliveryMultiplier(
+        this.careerTrack,
+        this.skills.driving.level,
+      );
+      const tipMult = getDrivingDeliveryTipMultiplier(this.skills.driving.level);
+      const basePayout = Math.round(d.payout * integrityFactor * lateFactor * trackMult * tipMult);
+      const bonus = computeDeliveryFragileBonus(
+        d.fragile,
+        d.fragileBonus,
+        integrity,
+        d.damagedDuringTrip,
+      );
+      const weatherBonus =
+        this.weather.kind === 'rain' || this.weather.kind === 'storm'
+          ? WEATHER_HAZARD_DELIVERY_BONUS
+          : 0;
+      const total = Math.max(1, basePayout + bonus + weatherBonus);
       this.player.needs.money += total;
+      this.completedDeliveryIds.add(d.id);
+      this.availableDeliveries = this.availableDeliveries.filter((c) => c.id !== d.id);
       this.activeDelivery = null;
       this.gainSkillXp('driving', 30);
       this.advanceDailyObjective('complete_delivery', 1);
       this.emitWorldFeedback('money', '📦', `+$${total}`, this.player.x, this.player.y, 2.0);
+      const tags: string[] = [];
+      if (bonus > 0) tags.push(`+$${bonus} frágil`);
+      if (weatherBonus > 0) tags.push(`+$${weatherBonus} chuva`);
+      if (isLate) tags.push('atraso 70%');
       this.pushLog(
-        bonus > 0
-          ? `Entrega concluída em ${d.toName}! +$${d.payout} + $${bonus} bônus intacto.`
-          : `Entrega concluída em ${d.toName}! +$${total}.`,
+        tags.length > 0
+          ? `Entrega concluída em ${d.toName}! +$${total} (${tags.join(', ')}, integridade ${Math.round(integrity)}%).`
+          : `Entrega concluída em ${d.toName}! +$${total} (integridade ${Math.round(integrity)}%).`,
       );
       this.evaluateMilestones(true);
     }
@@ -1650,6 +1849,10 @@ export class GameEngine {
       this.pushLog('Conclua ou cancele a entrega atual antes de aceitar outra.');
       return false;
     }
+    if (this.completedDeliveryIds.has(contractId)) {
+      this.pushLog('Este contrato já foi concluído.');
+      return false;
+    }
     const contract = this.availableDeliveries.find((c) => c.id === contractId);
     if (!contract) {
       return false;
@@ -1658,9 +1861,12 @@ export class GameEngine {
       ...contract,
       acceptedAtCarHealth: this.carHealth,
       damagedDuringTrip: false,
+      pickedUp: false,
+      deadlineMinute: computeDeliveryDeadlineMinute(this.clock.elapsedMinutes, contract.distanceTiles),
+      cargoIntegrity: 100,
     };
     this.pushLog(
-      `Entrega aceita: ${contract.cargoLabel} até ${contract.toName} (${contract.toCityName}) por $${contract.payout}.`,
+      `Entrega aceita: ${contract.cargoLabel}. Retire em ${contract.fromName} (${contract.fromCityName}) e leve até ${contract.toName} (${contract.toCityName}) por $${contract.payout}.`,
     );
     return true;
   }
@@ -1688,6 +1894,12 @@ export class GameEngine {
       this.pushLog(`Veículo selecionado: ${tier.name}.`);
       return true;
     }
+    if (this.unpaidFines >= FINE_CREDIT_BLOCK_THRESHOLD) {
+      this.pushLog(
+        `Crédito bloqueado: quite suas multas ($${this.unpaidFines}) antes de comprar novos veículos.`,
+      );
+      return false;
+    }
     if (this.player.needs.money < tier.price) {
       this.pushLog(`Você precisa de $${tier.price} para adquirir ${tier.name}.`);
       return false;
@@ -1706,6 +1918,12 @@ export class GameEngine {
     }
     const up = HOME_UPGRADES.find((u) => u.id === upgradeId);
     if (!up || this.homeUpgrades.includes(upgradeId)) {
+      return false;
+    }
+    if (this.unpaidFines >= FINE_CREDIT_BLOCK_THRESHOLD) {
+      this.pushLog(
+        `Crédito bloqueado: quite suas multas ($${this.unpaidFines}) antes de instalar melhorias.`,
+      );
       return false;
     }
     if (this.player.needs.money < up.price) {
@@ -2416,6 +2634,12 @@ export class GameEngine {
         this.clock.elapsedMinutes,
         city.name,
       );
+      const socialAffBonus =
+        getSocialStartingAffinityBonus(this.skills.social.level) +
+        (this.careerTrack === 'hospitalidade' ? 2 : 0);
+      if (socialAffBonus > 0) {
+        applyAffinityDelta(rel, socialAffBonus);
+      }
       this.npcMemories.set(entry.persona.id, rel);
     } else {
       applyAbsenceDecay(rel, this.clock.day);
@@ -2642,6 +2866,47 @@ export class GameEngine {
     const roll = deterministicEventRoll(this.world.seed, this.eventRollCounter, 919);
     this.eventRollCounter += 1;
 
+    if (current.id === 'fine_enforcement') {
+      if (choiceId === 'pay_fines') {
+        const paid = Math.min(this.unpaidFines, Math.max(0, Math.round(this.player.needs.money)));
+        this.player.needs.money = Math.max(0, Math.round((this.player.needs.money - paid) * 100) / 100);
+        this.unpaidFines = Math.max(0, this.unpaidFines - paid);
+        if (this.unpaidFines === 0) {
+          this.fineOverdueDays = 0;
+          this.lastFineInterestDay = 0;
+        }
+        this.pushLog(
+          this.unpaidFines === 0
+            ? `Blitz: você quitou $${paid} e regularizou seu veículo.`
+            : paid > 0
+              ? `Blitz: você pagou $${paid}. Restante em aberto: $${this.unpaidFines}.`
+              : 'Blitz: você recebeu advertência por falta de saldo no momento.',
+        );
+      } else if (choiceId === 'negotiate_fines') {
+        const chance = Math.min(0.85, 0.35 + getSocialNegotiationBonus(this.skills.social.level));
+        if (roll < chance) {
+          const reduced = Math.max(1, Math.round(this.unpaidFines * 0.25));
+          this.unpaidFines = Math.max(0, this.unpaidFines - reduced);
+          this.gainSkillXp('social', 15);
+          this.pushLog(
+            `Você negociou na blitz e conseguiu desconto de -$${reduced} (restante: $${this.unpaidFines}).`,
+          );
+        } else {
+          this.pushLog('O agente manteve o valor integral das multas.');
+        }
+      } else if (choiceId === 'take_warning') {
+        this.pushLog('Blitz: você seguiu viagem com advertência formal.');
+      } else {
+        return false;
+      }
+      this.lifeProgressStats.eventsResolved += 1;
+      this.activeEvent = null;
+      this.lastFineEnforcementMinute = this.clock.elapsedMinutes;
+      this.nextEventCheckMinute = this.clock.elapsedMinutes + EVENT_COOLDOWN_MINUTES;
+      this.evaluateMilestones(true);
+      return true;
+    }
+
     const outcome = resolveRandomEventChoice(current.id, choiceId, this.player.needs, roll);
     if (!outcome) {
       return false;
@@ -2823,10 +3088,12 @@ export class GameEngine {
         this.player.limpFactor = computeLimpFactor(this.player.injuries);
       }
 
+      const underPorch = this.isUnderExteriorPorch(this.player.x, this.player.y);
       const isSheltered =
         this.car.inCar ||
         this.player.currentBuildingId !== null ||
-        this.player.insidePoiId !== null;
+        this.player.insidePoiId !== null ||
+        underPorch;
       const isRestingNow =
         this.player.activeAction?.kind === 'bed' || this.player.posture === 'lying';
       const expRes = stepWeatherExposure(
@@ -2858,7 +3125,26 @@ export class GameEngine {
       if (this.clock.day !== this.dailyObjectivesDay) {
         this.dailyObjectivesDay = this.clock.day;
         this.dailyObjectives = generateDailyObjectives(this.world.seed, this.clock.day);
-        this.availableDeliveries = generateDeliveryContracts(this.world.seed, this.clock.day);
+        this.availableDeliveries = generateDeliveryContracts(this.world.seed, this.clock.day).filter(
+          (c) => !this.completedDeliveryIds.has(c.id),
+        );
+        if (this.unpaidFines > 0) {
+          this.fineOverdueDays += 1;
+          if (
+            this.fineOverdueDays >= 3 &&
+            (this.lastFineInterestDay === 0 || this.clock.day - this.lastFineInterestDay >= 7)
+          ) {
+            const interest = Math.min(50, Math.max(1, Math.round(this.unpaidFines * 0.1)));
+            this.unpaidFines += interest;
+            this.lastFineInterestDay = this.clock.day;
+            this.pushLog(
+              `Juros de atraso sobre multas (+$${interest}). Total em aberto: $${this.unpaidFines}.`,
+            );
+          }
+        } else {
+          this.fineOverdueDays = 0;
+          this.lastFineInterestDay = 0;
+        }
       }
 
       const bill = evaluateWeeklyLivingCost(
@@ -3026,16 +3312,57 @@ export class GameEngine {
       return;
     }
 
-    if (this.everydayEventChance > 0 && !this.car.inCar) {
+    if (this.everydayEventChance > 0) {
+      if (
+        this.car.inCar &&
+        this.unpaidFines >= FINE_ENFORCEMENT_THRESHOLD &&
+        this.clock.elapsedMinutes - this.lastFineEnforcementMinute >= 360
+      ) {
+        const stopRoll = deterministicEventRoll(this.world.seed, currentRollCounter, 811);
+        if (stopRoll < 0.35) {
+          this.haltPlayerAndCarForEvent();
+          this.lastFineEnforcementMinute = this.clock.elapsedMinutes;
+          this.activeEvent = createFineEnforcementEvent(
+            this.unpaidFines,
+            this.player.needs.money,
+            this.skills.social.level,
+          );
+          this.pushLog('Blitz de trânsito: regularização de multas solicitada.');
+          return;
+        }
+      }
+
       const everydayRoll = deterministicEventRoll(this.world.seed, currentRollCounter, 709);
       if (everydayRoll < this.everydayEventChance) {
-        const everydayId = pickEverydayEventId(this.world.seed, currentRollCounter);
+        const everydayId = this.car.inCar
+          ? pickDrivingEventId(
+              this.world.seed,
+              currentRollCounter,
+              getCityContainingTile(this.car.tileX, this.car.tileY) === null || this.carHealth < 85,
+            )
+          : pickOnFootEventId(this.world.seed, currentRollCounter);
         const ev = createEverydayEvent(everydayId, this.player.needs);
         this.haltPlayerAndCarForEvent();
         this.activeEvent = ev;
         this.pushLog(`Momento inesperado: ${ev.title}.`);
       }
     }
+  }
+
+  /**
+   * Pure core check for exterior front porch/awning shelter so standing under a roof
+   * overhang prevents rain wetness accumulation (matching 3D umbrella canopy suppression).
+   */
+  public isUnderExteriorPorch(x: number, y: number): boolean {
+    const fixed = this.world.getFixedWorldData();
+    for (const b of fixed.buildings) {
+      const doorX = b.doorTile.tx;
+      const maxY = b.maxTy;
+      if (Math.abs(x - doorX) <= 1.25 && y >= maxY - 0.1 && y <= maxY + 1.35) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public closeFoodMenu(): void {
@@ -3099,7 +3426,11 @@ export class GameEngine {
     if (!item) {
       return false;
     }
-    const discount = getSocialShopDiscount(this.skills.social.level);
+    const discount = Math.min(
+      0.3,
+      getSocialShopDiscount(this.skills.social.level) +
+        getCareerTrackShopExtraDiscount(this.careerTrack, this.skills.social.level),
+    );
     const effectivePrice =
       discount > 0 ? Math.max(1, Math.round(item.price * (1 - discount))) : item.price;
     if (this.player.needs.money < effectivePrice) {
@@ -3224,6 +3555,48 @@ export class GameEngine {
       return false;
     }
 
+    const isReusableBook = itemId === 'city_guide' || itemId === 'novel_book';
+    if (isReusableBook) {
+      if (this.lastReadBookDay[itemId] === this.clock.day) {
+        this.pushLog(`Você já leu ${item.name} hoje. Volte amanhã para aproveitar novamente.`);
+        return false;
+      }
+      this.lastReadBookDay[itemId] = this.clock.day;
+      const energyGain = item.energyRestore;
+      const healthGain = item.healthRestore;
+      if (energyGain > 0) {
+        this.player.needs.energy = clampNeed(this.player.needs.energy + energyGain);
+      }
+      if (healthGain > 0) {
+        this.player.needs.health = clampNeed(this.player.needs.health + healthGain);
+      }
+      if (itemId === 'city_guide') {
+        this.gainSkillXp('survival', 12);
+        this.gainSkillXp('driving', 10);
+        const city = getCityAtTile(this.player.tileX, this.player.tileY);
+        const revealed = this.revealCityLandmarkTiles(city.id);
+        this.pushLog(
+          `Leu ${item.icon} ${item.name} (+${energyGain} energia, +${healthGain} saúde, +12 Sobrevivência, +10 Condução${revealed > 0 ? `, ${revealed} locais revelados no mapa` : ''}).`,
+        );
+      } else {
+        this.gainSkillXp('social', 22);
+        let coldMsg = '';
+        if (this.player.hasCold && this.coldMinutesRemaining > 0) {
+          this.coldMinutesRemaining = Math.max(0, this.coldMinutesRemaining - 120);
+          if (this.coldMinutesRemaining <= 0) {
+            this.player.hasCold = false;
+            coldMsg = ', resfriado aliviado';
+          } else {
+            coldMsg = ', menos estresse do resfriado';
+          }
+        }
+        this.pushLog(
+          `Leu ${item.icon} ${item.name} (+${energyGain} energia, +${healthGain} saúde, +22 Comunicação${coldMsg}).`,
+        );
+      }
+      return true;
+    }
+
     this.removeItemFromSlots(this.inventoryItems, itemId, 1);
     const nutritious = isNutritiousFood(itemId);
     const junk = isJunkFood(itemId);
@@ -3286,6 +3659,28 @@ export class GameEngine {
     const suffix = parts.length > 0 || treatedMsg ? ` (${parts.join(', ')}${treatedMsg})` : '';
     this.pushLog(`${verb} ${item.icon} ${item.name}${suffix}.`);
     return true;
+  }
+
+  private revealCityLandmarkTiles(cityId: CityId): number {
+    let newlyRevealed = 0;
+    const fixed = this.world.getFixedWorldData();
+    for (const b of fixed.buildings) {
+      if (b.cityId !== cityId) continue;
+      if (b.kind === 'neighbor_house') continue;
+      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          const key = `${tx},${ty}`;
+          if (!this.exploredTiles.has(key)) {
+            this.exploredTiles.add(key);
+            newlyRevealed += 1;
+          }
+        }
+      }
+    }
+    if (newlyRevealed > 0) {
+      this.exploredTilesDirty = true;
+    }
+    return newlyRevealed;
   }
 
   public equipWeapon(itemId: FoodItemId | null): boolean {
@@ -3583,13 +3978,29 @@ export class GameEngine {
 
     if (action.remainingMinutes <= 0.001) {
       if (action.kind === 'work') {
-        const pay = getCareerRank(this.skills.work.level).salary;
-        needs.money += pay;
+        const trackMult = getCareerTrackShiftMultiplier(this.careerTrack, this.skills.work.level);
+        const grossPay = Math.round(getCareerRank(this.skills.work.level).salary * trackMult);
+        let garnished = 0;
+        if (this.unpaidFines >= FINE_CREDIT_BLOCK_THRESHOLD) {
+          garnished = Math.min(this.unpaidFines, Math.max(0, Math.floor(grossPay * 0.2)));
+          garnished = Math.min(garnished, Math.max(0, grossPay - 1));
+          this.unpaidFines = Math.max(0, this.unpaidFines - garnished);
+          if (this.unpaidFines === 0) {
+            this.fineOverdueDays = 0;
+            this.lastFineInterestDay = 0;
+          }
+        }
+        const netPay = Math.max(1, grossPay - garnished);
+        needs.money += netPay;
         this.lifeProgressStats.shiftsCompleted += 1;
         this.gainSkillXp('work', 35);
         this.advanceDailyObjective('work_shift', 1);
-        this.emitWorldFeedback('money', '💵', `+$${pay}`);
-        this.pushLog(`Turno concluído em ${action.poiName} (+$${pay}).`);
+        this.emitWorldFeedback('money', '💵', `+$${netPay}`);
+        this.pushLog(
+          garnished > 0
+            ? `Turno concluído em ${action.poiName} (+$${netPay}, -$${garnished} retidos para multas).`
+            : `Turno concluído em ${action.poiName} (+$${netPay}).`,
+        );
         this.evaluateMilestones(true);
       } else if (action.kind === 'home' || action.kind === 'bed') {
         this.emitWorldFeedback('energy', '⚡', 'Descansado');
@@ -3792,10 +4203,11 @@ export class GameEngine {
       }
     }
 
-    // Urban speeding fine (> 9.8 tiles/s inside city streets, 180-min cooldown)
+    // Urban speeding fine (> 9.8 tiles/s inside city streets, cooldown scales with Driving Lv.4+)
+    const speedingCooldown = 180 + getDrivingFineCooldownBonusMinutes(this.skills.driving.level);
     if (
       Math.abs(this.car.speed) > 9.8 &&
-      this.clock.elapsedMinutes - this.lastSpeedingFineMinute >= 180
+      this.clock.elapsedMinutes - this.lastSpeedingFineMinute >= speedingCooldown
     ) {
       const cityNow = getCityContainingTile(this.car.tileX, this.car.tileY);
       if (cityNow !== null) {
@@ -3825,8 +4237,14 @@ export class GameEngine {
         applyDirectionalZoneDamage(this.car.damageZones, zone, dmg);
         this.carHealth = computeZoneWeightedHealth(this.car.damageZones);
         this.carCollisionCooldown = CAR_COLLISION_COOLDOWN_SECONDS;
-        if (this.activeDelivery) {
-          this.activeDelivery.damagedDuringTrip = true;
+        if (this.activeDelivery && this.activeDelivery.pickedUp) {
+          const curIntegrity = this.activeDelivery.cargoIntegrity ?? 100;
+          const loss = dmg * (this.activeDelivery.fragile ? 2.5 : 1.0);
+          const nextIntegrity = Math.max(0, Math.round((curIntegrity - loss) * 10) / 10);
+          this.activeDelivery.cargoIntegrity = nextIntegrity;
+          if (nextIntegrity < 85) {
+            this.activeDelivery.damagedDuringTrip = true;
+          }
         }
 
         const significantEvs = evList.filter((ev) => ev === primaryEv || ev.impactSpeed >= 1.0);
@@ -4395,10 +4813,12 @@ export class GameEngine {
     this.playerMoveInput = { dx: 0, dy: 0, sprint: false };
     this.vehicleInput = createNeutralVehicleInput();
 
-    // Stabilize vitals and treat all injuries
+    // Stabilize vitals, treat all injuries, and cure cold (INV-BIZ-11)
     const hadInjuries = this.player.injuries.length > 0;
     this.player.injuries = [];
     this.player.limpFactor = 0;
+    this.player.hasCold = false;
+    this.coldMinutesRemaining = 0;
     this.player.needs.health = 42;
     this.player.needs.energy = Math.max(this.player.needs.energy, 35);
     this.player.needs.hunger = Math.max(this.player.needs.hunger, 30);
@@ -4498,6 +4918,10 @@ export class GameEngine {
     }
     this.status = 'dead';
     this.activeEvent = null;
+    this.activeDialogue = null;
+    this.activeMenu = null;
+    this.activeShopKind = null;
+    this.activeNotice = null;
     this.player.path = [];
     this.player.pendingPoiId = null;
     this.player.pendingFurnitureId = null;
@@ -4779,6 +5203,8 @@ export class GameEngine {
         const rKey = roomKey(this.player.currentBuildingId, currentRoom);
         const isLit = this.litRooms.has(rKey);
         const roomLabel = ROOM_DISPLAY_NAMES[currentRoom] ?? 'Cômodo';
+        const brightDayOff =
+          !isLit && this.clock.hour >= 7 && this.clock.hour <= 17 && this.weather.kind === 'clear';
         options.push({
           id: `light:toggle:${rKey}`,
           kind: 'light_toggle',
@@ -4786,7 +5212,7 @@ export class GameEngine {
           icon: '💡',
           targetTx: px,
           targetTy: py,
-          priority: 64,
+          priority: brightDayOff ? 42 : 64,
         });
       }
     }
@@ -6003,6 +6429,25 @@ export class GameEngine {
     }
     this.carHealth = clampCarHealth(value);
     this.car.damageZones = createDefaultCarDamageZones(this.carHealth);
+    return true;
+  }
+
+  /**
+   * Developer mode helper: switches active vehicle tier (and unlocks ownership) while alive (INV-BIZ-04).
+   */
+  public devSetVehicleTier(tierId: VehicleTierId): boolean {
+    if (this.status === 'dead') {
+      return false;
+    }
+    const tier = VEHICLE_TIERS.find((t) => t.id === tierId);
+    if (!tier) {
+      return false;
+    }
+    if (!this.ownedVehicleTiers.includes(tierId)) {
+      this.ownedVehicleTiers.push(tierId);
+    }
+    this.vehicleTierId = tierId;
+    this.pushLog(`[DEV] Veículo ajustado para ${tier.name}.`);
     return true;
   }
 

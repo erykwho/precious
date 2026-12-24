@@ -5,6 +5,8 @@ import {
   DevTeleportTarget,
   GameClock,
   Needs,
+  VEHICLE_TIERS,
+  VehicleTierId,
   WEATHER_KINDS,
   WEATHER_LABELS,
   WeatherKind,
@@ -60,6 +62,7 @@ interface SettingsModalProps {
   devMode: boolean;
   devInfiniteFuel: boolean;
   carHealth: number;
+  vehicleTierId?: VehicleTierId;
   clock?: GameClock | null;
   weather?: WeatherState | null;
   needs: Needs | null;
@@ -81,6 +84,7 @@ interface SettingsModalProps {
   onDevSetNeed: (need: DevNeedKey, value: number) => void;
   onDevSetInfiniteFuel: (enabled: boolean) => void;
   onDevSetCarHealth: (value: number) => void;
+  onDevSetVehicleTier?: (tierId: VehicleTierId) => void;
   onDevSetTimeOfDay?: (hour: number, minute?: number) => void;
   onDevAdvanceHour?: (hours?: number) => void;
   onDevSetWeather?: (kind: WeatherKind, intensity?: number) => void;
@@ -144,6 +148,7 @@ export function SettingsModal({
   devMode,
   devInfiniteFuel,
   carHealth,
+  vehicleTierId,
   clock,
   weather,
   needs,
@@ -165,6 +170,7 @@ export function SettingsModal({
   onDevSetNeed,
   onDevSetInfiniteFuel,
   onDevSetCarHealth,
+  onDevSetVehicleTier,
   onDevSetTimeOfDay,
   onDevAdvanceHour,
   onDevSetWeather,
@@ -510,6 +516,29 @@ export function SettingsModal({
                     ))}
                   </div>
                 </div>
+                {onDevSetVehicleTier && (
+                  <div className="dev-need-card" style={{ marginTop: 8 }}>
+                    <div className="dev-need-top">
+                      <span className="settings-row-label">
+                        <IconCar size={14} />
+                        <span>Categoria do Veículo (QA)</span>
+                      </span>
+                    </div>
+                    <div className="dev-chip-grid-2">
+                      {VEHICLE_TIERS.map((tier) => (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          className={`dev-chip-btn ${vehicleTierId === tier.id ? 'active' : ''}`}
+                          disabled={!isAlive}
+                          onClick={() => onDevSetVehicleTier(tier.id)}
+                        >
+                          {tier.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="dev-subsection">
