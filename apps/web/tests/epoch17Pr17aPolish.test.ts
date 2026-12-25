@@ -234,7 +234,7 @@ describe('Epoch 17 PR 17A — perimeter yaw, mask-fitted L/U/T roofs, downspout 
     }
   });
 
-  it('updates SettingsModal label to "Estados Vitais", prevents .dev-restore-btn wrap, and preserves v3.39.0 while advancing to v3.40.0', async () => {
+  it('updates SettingsModal label to "Estados Vitais", prevents .dev-restore-btn wrap, and preserves v3.39.0 while advancing to v3.41.0', async () => {
     const settingsSrc = await readWebFile('src/ui/SettingsModal.tsx');
     expect(settingsSrc).toContain('Estados Vitais');
     expect(settingsSrc).not.toContain('Estados do Personagem');
@@ -243,8 +243,8 @@ describe('Epoch 17 PR 17A — perimeter yaw, mask-fitted L/U/T roofs, downspout 
     expect(socialCss).toMatch(/\.dev-restore-btn\s*\{[^}]*white-space:\s*nowrap;/);
     expect(socialCss).toMatch(/\.dev-restore-btn\s*\{[^}]*min-height:\s*44px;/);
 
-    expect(APP_VERSION).toBe('3.40.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.40.0');
+    expect(APP_VERSION).toBe('3.41.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
     const v339 = CHANGELOG_ENTRIES.find((e) => e.version === '3.39.0');
     expect(v339).toBeDefined();
     expect(v339?.date).toBe('24/12/2026');

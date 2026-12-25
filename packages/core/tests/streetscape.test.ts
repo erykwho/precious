@@ -13,6 +13,8 @@ import {
   generateChunk,
   getFixedWorld,
   getRoadIntersectionPoints,
+  getStreetPropCollider,
+  getVehicleDimensions,
   isNearRoadIntersection,
   tileKey,
 } from '../src/index.js';
@@ -448,4 +450,111 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
       );
     }
   });
+
+  it('guarantees zero ParkedVehicle×ParkedVehicle and zero ParkedVehicle×StreetProp overlaps across the fixed world', () => {
+    const fixed = getFixedWorld();
+    const vehicles = fixed.parkedVehicles;
+
+    // All 5 vehicle kinds remain present
+    const kinds = new Set<ParkedVehicleKind>(vehicles.map((v) => v.kind));
+    for (const k of ['sedan', 'van', 'pickup', 'taxi', 'delivery_truck'] as const) {
+      expect(kinds.has(k), `Expected vehicle kind "${k}" to remain present`).toBe(true);
+    }
+
+    // All 6 re-spaced commercial lot vehicles are placed cleanly (all 5 kinds present; lot_work clears east hedge@(241,28..31))
+    const expectedCommercial: ReadonlyArray<[ParkedVehicleKind, number, number]> = [
+      ['delivery_truck', 21, 6],
+      ['sedan', 238, 28],
+      ['delivery_truck', 228, 45],
+      ['taxi', 230, 45],
+      ['pickup', 163, 242],
+      ['van', 165, 242],
+    ];
+    for (const [kind, tx, ty] of expectedCommercial) {
+      const found = vehicles.find((v) => v.kind === kind && v.tx === tx && v.ty === ty);
+      expect(found, `Expected ${kind} at (${tx},${ty}) to be placed`).toBeDefined();
+    }
+
+    // Specifically verify bike_rack@(162, 244) in Serra Verde is clear of any parked vehicle
+    const svBikeRack = fixed.streetProps.find(
+      (p) => p.kind === 'bike_rack' && p.tx === 162 && p.ty === 244,
+    );
+    expect(svBikeRack, 'Expected Serra Verde bike_rack at (162,244)').toBeDefined();
+
+    const getAabb = (v: (typeof vehicles)[number]) => {
+      const d = getVehicleDimensions(v.kind);
+      const halfL = d.axleOffset + d.radius;
+      const halfW = d.radius;
+      const isHoriz = v.facing === 'E' || v.facing === 'W';
+      const rx = isHoriz ? halfL : halfW;
+      const ry = isHoriz ? halfW : halfL;
+      return {
+        rx,
+        ry,
+        minX: v.tx - rx,
+        maxX: v.tx + rx,
+        minY: v.ty - ry,
+        maxY: v.ty + ry,
+      };
+    };
+
+    // 0 ParkedVehicle × ParkedVehicle overlaps (d > 1.0 AND padded AABB via getVehicleDimensions)
+    for (let i = 0; i < vehicles.length; i += 1) {
+      const a = vehicles[i]!;
+      const boxA = getAabb(a);
+      for (let j = i + 1; j < vehicles.length; j += 1) {
+        const b = vehicles[j]!;
+        const boxB = getAabb(b);
+        const dist = Math.hypot(a.tx - b.tx, a.ty - b.ty);
+        expect(
+          dist,
+          `Parked vehicles ${a.id}@(${a.tx},${a.ty}) and ${b.id}@(${b.tx},${b.ty}) too close (d=${dist.toFixed(2)})`,
+        ).toBeGreaterThan(1.0);
+        const overlapsPadded =
+          Math.abs(a.tx - b.tx) < boxA.rx + boxB.rx + 0.25 &&
+          Math.abs(a.ty - b.ty) < boxA.ry + boxB.ry + 0.25;
+        expect(
+          overlapsPadded,
+          `Parked vehicles ${a.id}@(${a.tx},${a.ty}) and ${b.id}@(${b.tx},${b.ty}) violate padded AABB clearance`,
+        ).toBe(false);
+      }
+    }
+
+    // 0 ParkedVehicle × StreetProp overlaps (d > 1.0 AND vehicle AABB vs getStreetPropCollider for non-bush_cluster props)
+    for (const v of vehicles) {
+      const box = getAabb(v);
+      for (const p of fixed.streetProps) {
+        if (p.kind === 'bush_cluster') continue;
+        const dist = Math.hypot(v.tx - p.tx, v.ty - p.ty);
+        expect(
+          dist,
+          `Parked vehicle ${v.id}@(${v.tx},${v.ty}) overlaps prop ${p.id}@(${p.tx},${p.ty}) (d=${dist.toFixed(2)})`,
+        ).toBeGreaterThan(1.0);
+
+        const col = getStreetPropCollider(p);
+        if (!col) continue;
+        if (col.shape === 'circle') {
+          const nearX = Math.max(box.minX, Math.min(col.cx, box.maxX));
+          const nearY = Math.max(box.minY, Math.min(col.cy, box.maxY));
+          const dx = col.cx - nearX;
+          const dy = col.cy - nearY;
+          expect(
+            dx * dx + dy * dy < col.radius * col.radius,
+            `Parked vehicle ${v.id}@(${v.tx},${v.ty}) AABB overlaps circle prop ${p.id}@(${p.tx},${p.ty})`,
+          ).toBe(false);
+        } else if (col.shape === 'aabb') {
+          const overlapsProp =
+            box.maxX > col.minX &&
+            box.minX < col.maxX &&
+            box.maxY > col.minY &&
+            box.minY < col.maxY;
+          expect(
+            overlapsProp,
+            `Parked vehicle ${v.id}@(${v.tx},${v.ty}) AABB overlaps aabb prop ${p.id}@(${p.tx},${p.ty})`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
 });
+

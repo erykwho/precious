@@ -53,6 +53,7 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 15 — Remoção da Regressão de Shaders & Polimento Final** | `main` @ `43b3fa6` (PR #127, `v3.37.0`) | 8.8 | 9.3 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.8 | 9.3 | **9.09** | **EPOCH_15_PASS** *(VETO geral)* |
 | **Época 16 — Pré-Aquecimento Cirúrgico, Calhas, Logs Limpos & Close-Ups** | `main` @ `81211de` (PR #128, `v3.38.0`) | 8.9 | 8.9 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.07** | **EPOCH_16_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
 | **Época 17 — Cercas/Muros 90°, Telhados L/U/T, Desobstrução & Polimento** | `main` @ `f9fc2c6` (PR #129, `v3.39.0`) | 8.9 | 8.6 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.04** | **EPOCH_17_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
+| **Época 18 — Empenas SV, Arcos, Telhados de Pátio, NPCs & Balizadores** | `main` @ `49ed14e` (PR #130, `v3.40.0`) | 8.9 | 8.9 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.07** | **EPOCH_18_PR18A_PASS_WITH_NEW_POLISH_FINDS** *(VETO geral)* |
 
 ---
 
@@ -1249,3 +1250,48 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 - **Crops e Comparativos (`8` PNGs):** `crop_e17_fences_compare.png`, `crop_e17_roofs_l_u_t_compare.png`, `crop_e17_downspouts_compare.png`, `crop_e17_m06_estados_compare.png`, `crop_e17_vending_clear_compare.png`, `crop_e17_new_p1_finds.png`, `crop_e17_sv_gable_bug.png`, `crop_e17_sv_arch_funnel.png`.
 - **Capturas Principais (`78` PNGs):** `e17_va_*`, `e17_ps_*`, `e17_sv_*`, `e17_gift_*` e suíte completa de regressão `e17_{d01..d24,m01..m09,s2,s5,s10}_*.png`.
+
+---
+
+## 21. Época 18 — Empenas SV, Arcos de Janela, Telhados de Pátio, NPCs & Balizadores (`main` @ `49ed14e`, PR #130, `v3.40.0`)
+
+- **Veredito da Época 18:** **`EPOCH_18_PR18A_PASS_WITH_NEW_POLISH_FINDS`** *(O PR `#130` [`49ed14e`, `v3.40.0`] **resolveu integralmente todos os 5 alvos da PR 18A**: **`46` edificações fixas verificadas** [`14` empenas/águas de *Serra Verde* sólidas com chaminés assentadas, `24` prédios `windowStyle === 'arched'` em todas as `4` direções `N/S/E/W` sem discos girados e `8/8` telhados de pátio `layout_12`/`layout_13` em *Vila Aurora*, *Porto Sol* junto ao píer e *Serra Verde* sem crateras!], separação determinística de NPCs (`resolveNpcOverlaps`, `0` cabeças sobrepostas), **`6/6` balizadores comerciais estritamente em `'sidewalk'`** (`18` em grama removidos, `vending_machine` livre e `+Z`), **`33/33` cenas casadas com `prog Δ = 0`**, **`2/2` congelamentos de pausa `0.0%`**, e **`17/17` suítes JSON limpas** [`0` erros, `0` warnings, `0` pageerrors, `0` falhas de rede, `273` `.woff2` OK, `v3.40.0` em `MainMenu`/`SettingsModal`/`ChangelogModal` sem emojis]. **Contudo**, a exploração adversarial no pátio leste do `MERCADO` de *Serra Verde* encontrou **3 itens concretos de polimento** atacados na PR 19A.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética exata: `90.7 / 10 =` **`9.07 / 10.0`**, **`+0.03`** vs E17 `9.04`, **`0.00`** vs E16 `9.07`, **`-0.02`** vs E15 `9.09`, **`+0.05`** vs E14 `9.02`, **`+0.18`** vs E13 `8.89`, **`+0.35`** vs E12 `8.72`, **`+0.54`** vs E11 `8.53`, **`+0.86`** vs E10r `8.21`, **`+1.26`** vs E9i `7.81` e **`+5.37`** vs Baseline `3.7`; **`6/10`** dimensões `>= 9.0` [`UI/UX = 9.5`, `Iluminação = 9.4`, `Câmeras/Cockpit = 9.3`, `Gameplay = 9.3`, `Arquitetura = 9.3`, `Física = 9.0`]. Permanece `VETO` estrito devido às `4/10` dimensões `< 9.0` [`Personagens = 8.9`, `Mundo 3D = 8.9`, `Perf = 8.9`, `Áudio = 8.2*`], aos 3 achados de SV `MERCADO`/overlap/fresta atacados na PR 19A e às validações externas de GPU real, termometria mobile e audição humana.)*
+- **Data da auditoria:** `2026-12-24`
+- **Cobertura automatizada:** **`577 / 577` testes verdes** em `packages/core` e `apps/web`.
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch18_after/` (**`85` PNGs** = `79` capturas completas + `6` crops comparativos + `17` JSONs, `273` `.woff2` OK).
+
+### 21.1 PR Entregue na Época 18 (`#130`, `v3.40.0`)
+
+| PR | Merge SHA | Versão | Resumo Técnico |
+| :--- | :--- | :--- | :--- |
+| **PR #130** | `49ed14e` | `v3.40.0` | **PR 18A:** `makeOpenGableRoofGeometries` (`rakeSoffitAndFascia` + empenas pentagonais), `computeArchedWindowLocalTransform` (`N/S/E/W`), `fillEnclosedFootprintHoles` + `computeRectangularHipRoofHeightAt`, `resolveNpcOverlaps(world, 0.56)` + `pickWakeTile` raio `1..2`, balizadores apenas em `'sidewalk'` e registro da Época 17 no `QUALITY_LOG.md`. |
+
+### 21.2 Evolução da Rubrica na Época 18 (`E17 → E18`)
+
+| # | Dimensão | E17 (`v3.39`) | **E18 (`v3.40`)** | Δ | Evidência Principal (`49ed14e`) |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 8.9 | **8.9** | `0.0` | `resolveNpcOverlaps` eliminou cabeças sobrepostas em `L09`, `PS 212,10`, `PS L13` e `SV L12`. Teto mantido: close-up `3.6x` e ângulo do antebraço `m09`. |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 8.6 | **8.9** | **`+0.3`** | **`46` prédios corrigidos** (`14` empenas SV, `24` arcos `N/S/E/W`, `8/8` pátios `L12`/`L13`) + `18` balizadores em grama removidos. Teto honesto em `8.9`: `SV MERCADO` `pickup` × `bike_rack`, rodapé alpino sobre vitrine, `5` veh×prop / `3` veh×veh `d=1.0` e fresta de beiral SV. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 9.4 | **9.4** | `0.0` | `d10b` bounce (`pl 4→5`), sedã branco suave (`max_luma 220.8`, `>=230: 0`), píer noturno (`25.46`), cones `32` segs, lua `Noite limpa`. *(Meta `>= 9.0`!)* |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 9.3 | **9.3** | `0.0` | `d20` sem faísca + retrovisor (`mir=59/65`) + EQ 7 barras (`0.0%` congelado), `m05` porta madeira + `278px`, `m09` `0.92`, bloqueio estrito da Iso no carro (D/M). *(Meta `>= 9.0`!)* |
+| 5 | **Física, Direção e Colisão de Veículos** | 9.0 | **9.0** | `0.0` | `+2 rAF` fumaça limpa + lanternas vermelhas (`prog Δ=0`), `24% HP` lanternas fumê, gêiser de hidrante e pílula `d21d` opaca. *(Meta `>= 9.0`!)* |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 9.3 | **9.3** | `0.0` | `27/27` frentes livres + compra ao vivo `(15,8)` (`50→46`, `0` emojis), dedup de coleta limpo, `Relações (1)` `GESTO`, `FM 98.7` D/M. *(Meta `>= 9.0`!)* |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 9.5 | **9.5** | `0.0` | `v3.40.0` consistente, `m06` `"Estados Vitais"` 1 linha (`16px`, `63px` gap, `nowrap`), `0` emojis, `bf=0` (`6/6`), `60/60 >= 44px`, `273` `.woff2` OK. *(Meta `>= 9.0`!)* |
+| 8 | **Áudio e Game Feel** | 8.2* | **8.2\*** | `0.0` | `FM 98.7` D/M + mute na pausa (`0.14→0`), `wiperSwishes:8→8`, `thunderStrikes:1`, `passingTraffic:2`, `doorEvents:1`, `surfGain:0.1378→0`, oclusão e `hidden→suspended→running`. *(\*Ressalva honesta: `--mute-audio`.)* |
+| 9 | **Performance e Estabilidade** | 8.9 | **8.9** | `0.0` | **`33/33` cenas `prog Δ = 0`**, **`17/17` suítes limpas**, `2/2` `0.0%` pausa byte-exata, `Menu M -50.5% med`, `Mob Cockpit -28.5% avg`. Teto: `Stress 2` rota colidiu poste (`137→139`), `ps_iron/sv_l12=142`, `pier_iso=143` e GPU real pendente. |
+| 10 | **Saúde Arquitetural e Cobertura** | 9.3 | **9.3** | `0.0` | `fillEnclosedFootprintHoles`, `computeRectangularHipRoofHeightAt`, `computeArchedWindowLocalTransform`, `resolveNpcOverlaps`, balizadores em calçada (`6/6`), `SAVE_SCHEMA_VERSION = 1`. *(Meta `>= 9.0`!)* |
+| — | **Média Aritmética** | **9.04** | **9.07** | **`+0.03`** | *Veredito da Época 18: **`EPOCH_18_PR18A_PASS_WITH_NEW_POLISH_FINDS`** (`18 / 18` Épocas completas; `6/10 >= 9.0`; `VETO` geral Steam-Ready).* |
+
+### 21.3 Achados P1/P2 Atacados na Época 19 PR 19A (`v3.41.0`)
+
+- **P1/Alto-P2 — Sobreposições `ParkedVehicle×Prop` e `ParkedVehicle×ParkedVehicle` (`streetscape.ts`):** `tryAddVehicle` passa a usar `getVehicleDimensions` para validar centro, balanço longitudinal (`±1`), vizinhos laterais contra `occupiedPropTiles` (impedindo `pickup×bike_rack` e postes/luminárias mesmo com `blocksMovement: false`) e AABB entre veículos com folga `+0.25`, além de reespaçar `commercialLotVehicles` (`lot_work`, `lot_mercado_porto`, `lot_emporio_serra`).
+- **P1/Alto-P2 — Rodapé Alpino de *Serra Verde* Invadindo Vitrines Comerciais (`buildingExteriorExtras.ts` + `buildingBuilder.ts`):** `resolveCityMaterials` reduz `wainscotH` comercial em *Serra Verde* para `0.44` (mantendo `0.94` residencial) e `addWainscotExterior` ganha teto opcional `maxH` clamped em `winBot - 0.065` (corrigindo vitrines comerciais e o clipe residencial `0.875 < 0.94`).
+- **P2 — Fresta Triangular de Céu no Canto do Beiral/Empena em *Serra Verde* (`buildingExteriorExtras.ts`):** `makeOpenGableRoofGeometries` emite `4` triângulos de fechamento nos cantos externos `±hw` (estritamente abaixo da testeira inclinada) e `2` frisos laterais `±gd` (`+8` tris/casa, zero shaders/calls extras).
+- **Ressalvas externas pendentes:** GPU dedicada 60 FPS / termometria mobile real, audição humana sem `--mute-audio` e captura ao vivo do pulso `1.4s` `.delivery-jolt-badge` em `60 FPS`.
+
+### 21.4 Evidências Capturadas (`epoch18_after/`)
+
+- **Crops e Comparativos (`6` PNGs):** `crop_e18_sv_gables_compare.png`, `crop_e18_arched_compare.png`, `crop_e18_courtyards_compare.png`, `crop_e18_npc_bollards_compare.png`, `crop_e18_extra_roofs.png`, `crop_e18_sv_mercado_pickup_bikerack.png`.
+- **Capturas Principais (`79` PNGs):** `e18_sv_*`, `e18_va_*`, `e18_ps_*`, `e18_explore_*` e suíte completa de regressão `e18_{d01..d24,m01..m09,s2,s5,s10}_*.png`.
+

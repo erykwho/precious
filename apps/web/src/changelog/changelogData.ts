@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.40.0';
+export const APP_VERSION = '3.41.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.41.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 18, Folga Real de Veículos, Rodapé Comercial e Canto de Beiral',
+    highlights: [
+      'Folga real para veículos estacionados nas 3 cidades: verificação completa da pegada longitudinal e lateral contra mobiliário urbano (incluindo bicicletários, postes e luminárias mesmo sem bloqueio total de tile) e distância mínima entre veículos com AABB expandido pelas dimensões reais de cada carroceria, eliminando a sobreposição no Empório da Serra e nos estacionamentos de Porto Sol e do Trabalho.',
+      'Rodapé de pedra alpina ajustado em Serra Verde: edifícios comerciais passam a usar rodapé de 0,44 m (abaixo do peitoril de vitrine) e o rodapé sob janelas externas é limitado automaticamente abaixo do peitoril em todas as cidades, encerrando a invasão da pedra sobre o vidro e corrigindo também o encaixe nas janelas residenciais.',
+      'Fechamento do canto de beiral nas empenas de Serra Verde: quatro triângulos de acabamento nos cantos externos e dois frisos laterais fecham a pequena fresta triangular de céu entre a testeira inclinada e o beiral horizontal, sem novos shaders ou chamadas extras de desenho.',
+      'Registro oficial da Época 18 no QUALITY_LOG.md: documentação completa da auditoria (9,07/10,0 e 18/18 épocas, com 6 dimensões acima de 9,0, 46 edificações verificadas, 33/33 cenas com programCount estável e 17/17 suítes limpas).',
+    ],
+  },
   {
     version: '3.40.0',
     date: '24/12/2026',

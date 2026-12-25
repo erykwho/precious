@@ -812,7 +812,8 @@ export function makeMaskHipRoofGeometry(
  * - `slopes`: 4 upward top roof triangles (ny > 0)
  * - `gables`: closed flush pentagon gable-end walls (3 tris per end, outward ±X)
  * - `rakeSoffitAndFascia`: 4 downward underside rake soffit tris (ny < 0) +
- *   4 outward sloped rake fascia quads closing x = ±hw between y and y - 0.12 (|nx| > 0.99)
+ *   4 outward sloped rake fascia quads closing x = ±hw between y and y - 0.12 (|nx| > 0.99) +
+ *   4 outer eave/rake corner filler tris at x = ±hw and 2 frieze quads at z = ±gd
  */
 export function makeOpenGableRoofGeometries(
   widthM: number,
@@ -861,6 +862,12 @@ export function makeOpenGableRoofGeometries(
   slopes.setAttribute('uv1', sUvAttr.clone());
   slopes.computeVertexNormals();
 
+  // Flush closed pentagon gable-end dimensions (shared by corner filler/frieze and gable walls)
+  const gw = widthM * 0.5 + WALL_THICK * 0.5 - 0.01;
+  const gd = depthM * 0.5 + WALL_THICK * 0.5 - 0.01;
+  const shoulderH = Math.max(0, heightM * (1 - gd / hd) - 0.01);
+  const peakY = Math.max(shoulderH, heightM - 0.02);
+
   // Rake soffit (downward ny < 0) + sloped rake fascia closing x = ±hw (|nx| > 0.99)
   const nwB: [number, number, number] = [-hw, -rakeThick, -hd];
   const neB: [number, number, number] = [hw, -rakeThick, -hd];
@@ -891,6 +898,16 @@ export function makeOpenGableRoofGeometries(
       rUv.push(p[2] * 0.42, p[1] * 0.42);
     }
   };
+  const pushFriezeTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ) => {
+    rPos.push(...a, ...b, ...c);
+    for (const p of [a, b, c]) {
+      rUv.push(p[0] * 0.42, p[1] * 0.42);
+    }
+  };
 
   // 4 downward underside rake soffit triangles (reversed winding of top slopes)
   pushRakeSoffitTri(swB, rrB, seB);
@@ -912,6 +929,37 @@ export function makeOpenGableRoofGeometries(
   pushRakeFasciaTri(rlB, rl, nw);
   pushRakeFasciaTri(rlB, nw, nwB);
 
+  // 4 outer corner filler triangles at x = ±hw (strictly below rakeFascia) + 2 frieze quads at z = ±gd
+  const ySoffitBot = -0.04;
+  const t2y = Math.max(ySoffitBot, heightM * (1 - gd / hd) - rakeThick);
+  const zCross = Math.min(hd, Math.max(gd, hd * (1 - (ySoffitBot + rakeThick) / heightM)));
+  if (zCross > gd && t2y > ySoffitBot) {
+    // East-South (+X)
+    pushRakeFasciaTri([hw, ySoffitBot, gd], [hw, t2y, gd], [hw, ySoffitBot, zCross]);
+    // East-North (+X)
+    pushRakeFasciaTri([hw, ySoffitBot, -gd], [hw, ySoffitBot, -zCross], [hw, t2y, -gd]);
+    // West-South (-X)
+    pushRakeFasciaTri([-hw, ySoffitBot, gd], [-hw, ySoffitBot, zCross], [-hw, t2y, gd]);
+    // West-North (-X)
+    pushRakeFasciaTri([-hw, ySoffitBot, -gd], [-hw, t2y, -gd], [-hw, ySoffitBot, -zCross]);
+  }
+  if (t2y > ySoffitBot) {
+    // South (+Z) frieze quad
+    const sBL: [number, number, number] = [-hw, ySoffitBot, gd];
+    const sBR: [number, number, number] = [hw, ySoffitBot, gd];
+    const sTR: [number, number, number] = [hw, t2y, gd];
+    const sTL: [number, number, number] = [-hw, t2y, gd];
+    pushFriezeTri(sBL, sBR, sTR);
+    pushFriezeTri(sBL, sTR, sTL);
+    // North (-Z) frieze quad
+    const nBL: [number, number, number] = [-hw, ySoffitBot, -gd];
+    const nBR: [number, number, number] = [hw, ySoffitBot, -gd];
+    const nTR: [number, number, number] = [hw, t2y, -gd];
+    const nTL: [number, number, number] = [-hw, t2y, -gd];
+    pushFriezeTri(nBR, nBL, nTL);
+    pushFriezeTri(nBR, nTL, nTR);
+  }
+
   const rakeSoffitAndFascia = new THREE.BufferGeometry();
   rakeSoffitAndFascia.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
   const rUvAttr = new THREE.Float32BufferAttribute(rUv, 2);
@@ -920,11 +968,6 @@ export function makeOpenGableRoofGeometries(
   rakeSoffitAndFascia.computeVertexNormals();
 
   // Flush closed pentagon gable-end walls (3 tris per end: bottom quad 0..shoulderH + top tri shoulderH..peakY)
-  const gw = widthM * 0.5 + WALL_THICK * 0.5 - 0.01;
-  const gd = depthM * 0.5 + WALL_THICK * 0.5 - 0.01;
-  const shoulderH = Math.max(0, heightM * (1 - gd / hd) - 0.01);
-  const peakY = Math.max(shoulderH, heightM - 0.02);
-
   const eSW: [number, number, number] = [gw, 0, gd];
   const eNW: [number, number, number] = [gw, 0, -gd];
   const eNSh: [number, number, number] = [gw, shoulderH, -gd];
@@ -990,7 +1033,7 @@ export function resolveCityMaterials(fp: BuildingFootprint): ResolvedCityMateria
       roofKind: 'cedar',
       roofHex: fp.style?.roofColor ?? (isRes ? 0x5c4632 : 0x455346),
       wainscotKind: 'alpine_stone',
-      wainscotH: 0.94,
+      wainscotH: isRes ? 0.94 : 0.44,
       trimHex: 0x4b2f1c,
     };
   }
