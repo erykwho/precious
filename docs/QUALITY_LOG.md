@@ -54,6 +54,7 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 16 — Pré-Aquecimento Cirúrgico, Calhas, Logs Limpos & Close-Ups** | `main` @ `81211de` (PR #128, `v3.38.0`) | 8.9 | 8.9 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.07** | **EPOCH_16_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
 | **Época 17 — Cercas/Muros 90°, Telhados L/U/T, Desobstrução & Polimento** | `main` @ `f9fc2c6` (PR #129, `v3.39.0`) | 8.9 | 8.6 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.04** | **EPOCH_17_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
 | **Época 18 — Empenas SV, Arcos, Telhados de Pátio, NPCs & Balizadores** | `main` @ `49ed14e` (PR #130, `v3.40.0`) | 8.9 | 8.9 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.07** | **EPOCH_18_PR18A_PASS_WITH_NEW_POLISH_FINDS** *(VETO geral)* |
+| **Época 19 — Limpeza Final de Colisões, Rodapés & Cantos SV** | `main` @ `9edb3bd` (PR #131, `v3.41.0`) | 8.9 | 9.1 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.09** | **EPOCH_19_PR19A_PASS** *(0 P0 / 0 P1; VETO geral)* |
 
 ---
 
@@ -1295,3 +1296,87 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 - **Crops e Comparativos (`6` PNGs):** `crop_e18_sv_gables_compare.png`, `crop_e18_arched_compare.png`, `crop_e18_courtyards_compare.png`, `crop_e18_npc_bollards_compare.png`, `crop_e18_extra_roofs.png`, `crop_e18_sv_mercado_pickup_bikerack.png`.
 - **Capturas Principais (`79` PNGs):** `e18_sv_*`, `e18_va_*`, `e18_ps_*`, `e18_explore_*` e suíte completa de regressão `e18_{d01..d24,m01..m09,s2,s5,s10}_*.png`.
 
+---
+
+## 22. Época 19 — Limpeza Final de Colisões, Rodapés & Cantos SV (`main` @ `9edb3bd`, PR #131, `v3.41.0`)
+
+- **Veredito da Época 19:** **`EPOCH_19_PR19A_PASS`** *(O PR `#131` [`9edb3bd`, `v3.41.0`] **resolveu integralmente os 3 alvos da PR 19A**, zerando **todos** os defeitos críticos e maiores ao vivo: **`0` defeitos P0 e `0` defeitos P1** remanescentes! Todos os `20` veículos estacionados nas 3 cidades estão livres de sobreposições `V×V`, `V×Prop` e `V×Building` [`bike_rack@(162,244)` livre, `4/4` lotes comerciais bem espaçados], o rodapé alpino comercial de *Serra Verde* [`0.44m`] repousa limpo abaixo dos peitoris/vitrines [com clamp residencial em `0.875m`], e a fresta triangular de céu no canto leste [`+X`] das empenas de *Serra Verde* foi **100% fechada**. **`33/33` cenas casadas mantiveram `programCount Δ = 0` vs E18**, **`14/14` suítes JSON spotless** [`0` erros, `0` warnings, `0` pageerrors, `0` falhas de rede, **`237` `.woff2` OK**], **`2/2` congelamentos de pausa `0.0%`**, e **`v3.41.0`** ativo em todas as telas com **zero emojis**!)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética exata: `90.9 / 10 =` **`9.09 / 10.0`**, **`+0.02`** vs E18 `9.07`, **`+0.05`** vs E17 `9.04`, **`+0.02`** vs E16 `9.07`, **`0.00`** vs E15 `9.09`, **`+0.07`** vs E14 `9.02`, **`+0.20`** vs E13 `8.89`, **`+0.37`** vs E12 `8.72`, **`+0.56`** vs E11 `8.53`, **`+0.88`** vs E10r `8.21`, **`+1.28`** vs E9i `7.81` e **`+5.39`** vs Baseline E1 `3.70`; **`7/10`** dimensões `>= 9.0` [`UI/UX = 9.5`, `Luz/Clima = 9.4`, `Câmeras/Cockpit = 9.3`, `Gameplay = 9.3`, `Arq. = 9.3`, `Mundo = 9.1`, `Física = 9.0`]. Permanece `VETO` estrito porque **`3/10`** dimensões seguem `< 9.0` [`Pers. = 8.9`, `Perf. = 8.9`, `Áudio = 8.2*`] — com `Perf.` e `Áudio` honestamente limitados pela ausência de GPU física/termometria mobile e audição humana sem `--mute-audio` — além de itens menores de polimento P2.)*
+- **Data da auditoria:** `2026-12-25`
+- **Cobertura automatizada:** **`581 / 581` testes verdes** em `packages/core` e `apps/web`.
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch19_after/` (**`81` PNGs** = `78` capturas completas + `3` crops comparativos + **`14` JSONs**, `237` `.woff2` OK).
+
+### 22.1 PR Entregue na Época 19 (`#131`, `v3.41.0`)
+
+| PR | Merge SHA | Versão | Resumo Técnico |
+| :--- | :--- | :--- | :--- |
+| **PR #131** | `9edb3bd` | `v3.41.0` | **PR 19A:** validação geométrica `getVehicleDimensions`/`getStreetPropCollider` em `streetscape.ts` + reespaçamento de `commercialLotVehicles`, rodapé alpino comercial `wainscotH = 0.44m` em *Serra Verde* + clamp `maxH = winBot - 0.065` (`0.875m` residencial) em `buildingExteriorExtras.ts`/`buildingBuilder.ts`, fechamento de cantos de empena/beiral SV (`+8` tris/casa, friso sólido de cedro escuro, zero shaders/draw calls extras) e registro da Época 18 no `QUALITY_LOG.md`. |
+
+### 22.2 Verificação dos 3 Alvos da PR 19A (`v3.41.0`)
+
+1. **Zero Sobreposições `ParkedVehicle×Prop`, `V×V` e `V×Building` nas 3 Cidades (`crop_e19_sv_mercado_compare.png`):** varredura completa (`probe_e19.mjs`) em todos os **`20` veículos estacionados**: **`VEH×VEH overlaps=0, close(<0.25)=0`** (`delivery_truck:3@(228,45)` × `taxi:4@(230,45)` `gapX=0.990`; `pickup:5@(163,242)` × `van:6@(165,242)` `gapX=0.990`), **`VEH×PROP sameTile=0, long±1=0, lat±1=0, rawColliderOverlap=0, pad005Hit=0`** (folgas diagonais mais justas: `taxi:13@(214,22,W)` × `fire_hydrant@(213,23)` `0.065` tiles / `13cm`, visualmente limpo em `e19_taxi13_hydrant_3p.png`, e `taxi:19@(139,260,E)` × `streetlamp@(140,259)` `0.065` tiles), e **`VEH×BUILDING overlaps=0`**. Todos os `4` lotes comerciais inspecionados (`lot_mercado_esquina`, `lot_work`, `lot_mercado_porto`, `lot_emporio_serra`), **`bike_rack@(162,244)` 100% livre** e `van:6@(165,242,N)` rente ao concreto (`2cm` da borda de grama em `e19_sv_mercado_van_edge_3p.png`). Regressões intactas: **`6/6` balizadores** em `'sidewalk'` (`0` em grama) e **`27/27` props de folga frontal** livres (`0` bloqueados, incl. bancos e compra ao vivo em máquina de vendas VA `$50→$46`).
+2. **Rodapé Alpino Comercial de *Serra Verde* (`0.44m`) & Clamp Residencial (`0.875m`) (`crop_e19_sv_mercado_compare.png`, `crop_e19_sv_res_plinth_step.png`):** em `MERCADO`, `CAFÉ`, `CENTRO CÍVICO` e `LIVRARIA`, o rodapé de pedra (`wainscotH = 0.44m`) assenta limpo abaixo dos peitoris de madeira e vitrines (zero vidro ocluído, zero costura). No residencial (`0.875m`), peitoris e vidros ficam 100% desenterrados (`e19_sv_res_window_closeup_1p.png`, `e19_sv_gable_east_end_3p.png`, `e19_sv_gable_west_end_3p.png`, `e19_sv_layout08_cutout_3p.png`), expondo apenas um degrau P2 menor de `6.5cm` entre vãos com janela (`0.875m`) e vãos sólidos (`0.94m`).
+3. **Fresta de Céu no Canto Leste (`+X`) das Empenas de *Serra Verde* 100% Fechada (`crop_e19_sv_gable_corners_compare.png`):** zoom `3x` lado a lado vs E18 confirma que a fresta triangular azul-claro no encontro beiral/testeira leste (`+X`) está **100% vedada** com friso sólido de cedro escuro (`+8` tris/casa, zero z-fighting, zero shaders/draw calls extras; `sv_gable_east=138` e `sv_gable_west=138`, `Δ=0` vs E18).
+
+### 22.3 Evolução da Rubrica na Época 19 (`E18 → E19`)
+
+| # | Dimensão | E18 (`v3.40`) | **E19 (`v3.41`)** | Δ | Evidência Principal (`9edb3bd`) |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 8.9 | **8.9** | `0.0` | Separação de NPCs limpa, guarda-chuva vertical, mãos em 1P com relógio, silhueta do motorista visível. Teto mantido: close-up estilizado `3.6x` e ângulo do antebraço `m09`. |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 8.9 | **9.1** | **`+0.2`** | **Os 3 itens da PR 19A zerados:** `0` sobreposições `V×V`/`V×Prop`/`V×B` nos `20` carros (`bike_rack@(162,244)` livre, `4/4` lotes limpos), rodapé comercial SV `0.44m` limpo e fresta leste SV 100% fechada! Retida em `9.1` por P2s menores (degrau `6.5cm` residencial SV, 3 bordas de grama, pátios comerciais/toldos, cantos diagonais de cerca e `LOD1` em caixa). *(Meta `>= 9.0`!)* |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 9.4 | **9.4** | `0.0` | `d10b` bounce aconchegante (`pl 4→5`), píer noturno + farol giratório, lua `Noite limpa`, poças/ondulações na tempestade e brilho noturno `POSTO SOL`. *(Meta `>= 9.0`!)* |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 9.3 | **9.3** | `0.0` | `d20` sem faísca + retrovisor ao vivo (`mir=63`, `pass=4`) + EQ 7 barras (`0.0%` congelado), `m05` porta madeira + `278px`, `m09` opaco `0.92`, bloqueio estrito da Iso no carro (D/M). *(Meta `>= 9.0`!)* |
+| 5 | **Física, Direção e Colisão de Veículos** | 9.0 | **9.0** | `0.0` | `+2 rAF` fumaça limpa + lanternas vermelhas (`prog 139→139`), `24% HP` lanternas fumê + placa torta, estilhaços/fumaça `d21b`/`d21c` e pílula `d21d` opaca (`opacity: 1`). *(Meta `>= 9.0`!)* |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 9.3 | **9.3** | `0.0` | `27/27` frentes livres + compra ao vivo VA (`$50→$46`, `0` emojis), dedup de coleta limpo, `Relações (1)` `GESTO`, `FM 98.7` D/M. *(Meta `>= 9.0`!)* |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 9.5 | **9.5** | `0.0` | `v3.41.0` ao vivo em `MainMenu`/`Settings`/`Changelog`, `m06` `"Estados Vitais"` 1 linha (`16px`, `63px`, `nowrap`), `0` emojis, `bf=0` (`6/6`), `60/60 >= 44px`, `237` `.woff2` OK, fade `28px` + `v0.1.0` nítido. *(Meta `>= 9.0`!)* |
+| 8 | **Áudio e Game Feel** | 8.2* | **8.2\*** | `0.0` | `FM 98.7` D/M + mute na pausa (`0.14→0`), `wiperSwishes:7→7`, `thunderStrikes:1`, `passingTraffic:2`, `doorEvents:1`, `surfGain:0.1396→0`, oclusão (`20000/1350/1050`), `hidden→suspended→running`. *(\*Ressalva honesta: `--mute-audio`.)* |
+| 9 | **Performance e Estabilidade** | 8.9 | **8.9** | `0.0` | **`33/33` cenas casadas `prog Δ = 0` vs E18**, **`14/14` suítes spotless (`0/0/0/0`)**, `2/2` `0.0%` pausa byte-exata, `Stress 2` `137→138 (Δ=+1)` (`zero_shdw=[]`, `max_calls=657`), `Menu D -15.8%`, `Desk Cockpit -25.0%`, `Menu M -30.6%`. *(\*Teto honesto: SwiftShader CPU ≠ GPU física / termometria mobile.)* |
+| 10 | **Saúde Arquitetural e Cobertura** | 9.3 | **9.3** | `0.0` | `getVehicleDimensions`/`getStreetPropCollider` puros em `streetscape.ts`, `wainscotH` + clamp `maxH`, fechamento de canto empena `+8` tris/casa e `SAVE_SCHEMA_VERSION = 1`. *(Meta `>= 9.0`!)* |
+| — | **Média Aritmética** | **9.07** | **9.09** | **`+0.02`** | *Veredito da Época 19: **`EPOCH_19_PR19A_PASS`** (`19 / 19` Épocas completas; `7/10 >= 9.0`; **`+5.39`** vs E1 Base `3.70`; `0` P0 / `0` P1; `VETO` geral Steam-Ready).* |
+
+### 22.4 Performance, Estresse, Higiene de Runtime e Invariantes
+
+- **Estabilidade de shaders (`programCount`):** **`33/33` cenas casadas com `prog Δ = 0`** vs E18 (`49ed14e`). Cenas novas/extras E19: `pd_sv_mercado_3p=135`, `pd_sv_gable_east=138`, `pd_sv_gable_west=138`, `pd_pickup8=138`, `lot_mercado_esquina=137`, `lot_work=138`, `lot_mercado_porto=136`, `lot_emporio_serra=135`, `in_session_town_to_porto_night=137`, `smoke_before/after=139→139`. `shadowCalls > 0` confirmado em todo quadro com `scopeNeedsUpdate: True` (`invocations: 15`, `lightsLen: 1`, `scopeAutoUpdate: False`).
+- **SwiftShader `measure_fps` (`E18 → E19`):** `Menu D` `619.98ms` avg / `16.75ms` med (**`-15.8% / -98.5%`**), `Desk. Iso` `1,452.02 / 1,483.30ms` (`-4.3% / -3.8%`), `Desk. Cockpit` `3,083.21 / 2,891.50ms` (**`-25.0% / -33.7%`**), `Menu M` `351.65 / 25.00ms` (**`-30.6% / -93.8%`**), `Mob. Iso` `1,089.95 / 1,016.70ms` (`+0.3% / +0.8%`), `Mob. Cockpit` `1,081.62 / 1,008.30ms` (`-7.2% / -11.7%`).
+- **Testes de estresse:**
+  - **Stress 1 — Clique precoce `"Nova Vida"`:** **PASS** (`novaAtMs=7,750`, `startAtMs=10,735`, `menuOpen: false`, `08:00 → 08:01`, `cachedChunks: 9`, `prog=135` plano).
+  - **Stress 2 — Travessia real de chunk em `x=24`:** **PASS (`Δ=+1`)** — `(18,12) [0,0] → (44.58, 14.11) [1,0]`, **`prog: 137 → 138`**, `zero_shdw_when_updated: []`, `pmrem: 2→2`, `contextLost: false`, **`max_calls=657`**, `maxFrameMs=31,048.9ms` (pico de chunk+impacto em SwiftShader); poste livre, terminando contra a parede frontal da casa em `(45, 14)` (`58% HP`, `1 ferimento`).
+  - **Stress 3 — `5×` + `2×` `+1h` PMREM:** **PASS** (`09:00 → 09:06` `pmrem=2`, `+1h #1` `pmrem=2`, `+1h #2` `pmrem=3`, `prog=135` plano).
+  - **Lanternas quebradas + reparo estacionado:** **PASS** (`24% HP` lanternas fumê imediatas; reparo `+2 rAF` zera fumaça e restaura lanternas vermelhas, `prog 139→139 Δ=0`).
+- **Higiene de runtime, UI e invariantes:**
+  - **`14/14` suítes JSON limpas:** `0` `console.error`, `0` `console.warn`, `0` `pageerror`, `0` requisições falhas, **`237` `.woff2` OK** (`57` HTTP `200`, `180` HTTP `304`, `0` falhas `>= 400`). *(Nota de harness: `s19b_lots_and_edges.py` atingiu o teto de 600s no shot 7 com `6/7` salvos; o shot 7 + `sedan:9` + `LIVRARIA` rodaram limpos em `s19c_edges_bookstore.py`, `exit 0`, `0/0/0/0`.)*
+  - **`bf=0` (`backdrop-filter: none`) em `6/6` superfícies** (`MainMenu D`, `m_main_menu`, `m_foot_iso`, `m_foot_near_door`, `m_settings_modal`, `m_cockpit`).
+  - **`60/60 >= 44px`** alvos de toque em `m06` (`smallCount: 0`, `"Estados Vitais"` em 1 linha, `16px`, `63px`, `nowrap`).
+  - **Congelamento de pausa `INV-SIM-01` byte-exato (`2/2`):** Ocean Night e Storm Cockpit com rádio ligado — **`0.0%` (`0 / 921,600` pixels, `exact_file_match: true`, `calls=0`, `tFps=15`)**, `surfGain: 0.1396 → 0`, rádio `gainTarget: 0.14 → 0`, `wiperSwishes: 7 → 7`.
+  - **`visibilityState === 'hidden'`:** `suspended`, `targetFps=0`, `restoredAudioState: 'running'`.
+  - **Bloqueio estrito da Isométrica no carro (D/M):** `iso_ever: false`, `compass: 0` (apenas `3ª P.` ↔ `Cockpit`).
+  - **Versionamento & copy:** `v3.41.0` ao vivo em `MainMenu` D/M, `SettingsModal` D/M e `ChangelogModal` (`86` entradas `3.41.0 → 0.1.0`, `date: '24/12/2026'`, `missingVersions: []`, `0` emojis).
+
+### 22.5 Defeitos Remanescentes (`0` P0 / `0` P1), Itens P2 de Polimento e Validações Externas Pendentes
+
+- **P0 (Críticos):** **NENHUM.**
+- **P1 (Maiores / Aspecto Amador):** **NENHUM.** *(Todos os 3 itens da PR 19A foram verificados corrigidos ao vivo.)*
+- **P2 (Polimento Menor — claramente separados de P0/P1):**
+  1. **Degrau de `6.5cm` no rodapé de pedra residencial em *Serra Verde*** (`crop_e19_sv_res_plinth_step.png`, `e19_sv_res_window_closeup_1p.png`, `e19_sv_layout08_cutout_3p.png`): vãos com janela em `0.875m` vs vãos sólidos em `0.94m`; uniformizar `wainscotH` residencial SV em `0.875m`.
+  2. **3 veículos estacionados tocando levemente a grama** (`probe_e19.mjs`): `pickup:8@(212,53,S)` (`41cm` sobre `212,54:grass`), `sedan:9@(233,71,S)` (`17cm` sobre `233,72:grass`) e `van:6@(165,242,N)` (`2cm` rente à borda — limpo em `e19_sv_mercado_van_edge_3p.png`).
+  3. **Pátios comerciais sobre grama e toldos compartilhados:** `CAFÉ`, `CENTRO CÍVICO`, `LIVRARIA` e pequenos trechos `1×1` fora de `MERCADO`/`PADARIA`; `ESCRITÓRIO` e `CENTRO CÍVICO` reutilizam o toldo listrado verde/branco de `MERCADO`.
+  4. **Sedãs de garagem sobre rampas de calçada** (`e19_sv_gable_east_end_3p.png`), **folgas diagonais de ~1m** nos cantos perpendiculares de cercas (`e19_ps_brick_wall_iso.png`, `e19_ps_iron_fence_iso.png`), **pequena cunha cinza-azulada pré-existente sob o beiral oeste (`-X`) SV** (`crop_e19_sv_gable_corners_compare.png`, idêntica em E18 e E19) e **carros estacionados `LOD1` mais quadrados** (`van:6`, `pickup:5`).
+  5. **Sobras menores inalteradas:** close-up estilizado `3.6x` de olhos/ombros e ângulo do antebraço `m09`; `ps_iron/sv_l12=142`, `pier_iso=143` (`+4..+5` acima do teto brando `138`); strings legadas com emoji em `emitWorldFeedback` (`packages/core/src/simulation/*.ts`, enquanto `pushLog()` ao vivo é 100% livre de emojis); rota do `Stress 2` terminando contra a parede frontal em `(44.58, 14.11)`.
+- **Validações Externas Pendentes (Fora Desta VM Linux Headless / SwiftShader):**
+  1. **GPU física desktop & termometria/bateria mobile real** a `60 FPS` (rasterização em software SwiftShader CPU não certifica FPS real nem drenagem térmica).
+  2. **Audição humana sem `--mute-audio`** (`FM 98.7`, curva de RPM, meio-fio, carga, ondas, tempestade/trovões e gate de pausa `<= 60ms`).
+  3. **Captura visual ao vivo do pulso `1.4s` de `.delivery-jolt-badge` em `60 FPS` reais.**
+
+### 22.6 Status do Gate Estrito de Conclusão
+
+| Critério | Status | Evidência |
+| :--- | :--- | :--- |
+| **1. `>= 10` Épocas completas em `docs/QUALITY_LOG.md`** | **PASS** | **`19` Épocas** registradas (`v3.0.0` → `v3.41.0`). |
+| **2. Todas as 10 dimensões `>= 9.0 / 10.0` ao vivo** | **FAIL (`7/10`)** | Média **`9.09 / 10.0`**. `>= 9.0`: **UI/UX (`9.5`), Luz/Clima (`9.4`), Câmeras (`9.3`), Gameplay (`9.3`), Arq. (`9.3`), Mundo (`9.1`), Física (`9.0`)**. `< 9.0`: **Pers. (`8.9`), Perf. (`8.9`), Áudio (`8.2*`)**. |
+| **3. Auditoria final + polimento com `0` P0/P1** | **PASS (`0` P0 / `0` P1!)** | Todos os 3 itens da PR 19A verificados; restam apenas polimentos menores P2 (seção 22.5). |
+| **4. Validação externa de hardware & áudio humano** | **PENDENTE** | GPU desktop / termometria mobile, audição sem `--mute-audio` e captura `60 FPS` de `.delivery-jolt-badge`. |
+
+### 22.7 Evidências Capturadas (`epoch19_after/`)
+
+- **Crops e Comparativos (`3` PNGs):** `crop_e19_sv_mercado_compare.png`, `crop_e19_sv_gable_corners_compare.png`, `crop_e19_sv_res_plinth_step.png`.
+- **Capturas Principais (`78` PNGs):** `e19_sv_{mercado_yard_3p,mercado_front_vehicles_3p,mercado_van_edge_3p,cafe_front_3p,civic_front_3p,bookstore_front_3p,res_window_closeup_1p,gable_east_end_3p,gable_west_end_3p,wood_fence_iso,layout08_iso,layout08_cutout_3p,layout12_courtyard_iso,vending_south_tile}.png`, `e19_lot_{mercado_esquina,work,mercado_porto,emporio_serra}_iso.png`, `e19_taxi13_hydrant_3p.png`, `e19_ps_{pickup8,sedan9}_grass_3p.png`, `e19_ps_{brick_wall_iso,brick_wall_3p,iron_fence_iso,iron_fence_3p,vending_south_tile}.png`, `e19_va_{vending_south_tile,vending_bought}.png` e suíte completa de regressão `e19_{d01..d24,m01..m09,s2,s5,s10}_*.png`.
