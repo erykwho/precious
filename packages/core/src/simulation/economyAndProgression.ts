@@ -325,7 +325,7 @@ export function buyHomeUpgrade(s: EngineMutableState, upgradeId: HomeUpgradeId):
   s.player.needs.money = Math.max(0, Math.round((s.player.needs.money - up.price) * 100) / 100);
   s.homeUpgrades.push(upgradeId);
   emitWorldFeedback(s, 'info', up.icon, up.name, s.player.x, s.player.y, 1.9);
-  pushLog(s, `Melhoria instalada na casa: ${up.icon} ${up.name} (-$${up.price})!`);
+  pushLog(s, `Melhoria instalada na casa: ${up.name} (-$${up.price})!`);
   return true;
 }
 

@@ -3,6 +3,7 @@ import { createSeededRng as makeRng } from './mathUtils';
 
 export interface CharacterTextures {
   skinColorMul: THREE.CanvasTexture | null;
+  faceColorMul: THREE.CanvasTexture | null;
   skinBump: THREE.CanvasTexture | null;
   skinRough: THREE.CanvasTexture | null;
   fabricColorMul: THREE.CanvasTexture | null;
@@ -133,6 +134,57 @@ export function createCharacterTextures(): CharacterTextures {
     skinColorMul = track(finalizeTexture(skinC.canvas, true, 2, 2));
     skinBump = track(finalizeTexture(skinB.canvas, false, 2, 2));
     skinRough = track(finalizeTexture(skinR.canvas, false, 2, 2));
+  }
+
+  // --- Dedicated cranial/facial shading multiplier (u=0.5 front face, ClampToEdge, zero shader fork) ---
+  let faceColorMul: THREE.CanvasTexture | null = null;
+  const faceC = createCanvas(128, 128);
+  if (faceC && skinC) {
+    const fCtx = faceC.ctx;
+    fCtx.drawImage(skinC.canvas, 0, 0);
+
+    // Subtle orbital socket & brow warmth (u ~ 0.438 / 0.562, v ~ 0.448)
+    for (const uEye of [56, 72]) {
+      const sock = fCtx.createRadialGradient(uEye, 57, 2, uEye, 57, 13);
+      sock.addColorStop(0, 'rgba(98,64,56,0.16)');
+      sock.addColorStop(0.6, 'rgba(116,78,66,0.08)');
+      sock.addColorStop(1, 'rgba(116,78,66,0)');
+      fCtx.fillStyle = sock;
+      fCtx.fillRect(uEye - 14, 43, 28, 28);
+    }
+
+    // Gentle rosy cheekbone warmth (u ~ 0.406 / 0.594, v ~ 0.56)
+    for (const uCheek of [51, 77]) {
+      const blush = fCtx.createRadialGradient(uCheek, 72, 1, uCheek, 72, 13);
+      blush.addColorStop(0, 'rgba(218,126,110,0.16)');
+      blush.addColorStop(0.55, 'rgba(210,122,108,0.07)');
+      blush.addColorStop(1, 'rgba(210,122,108,0)');
+      fCtx.fillStyle = blush;
+      fCtx.fillRect(uCheek - 14, 58, 28, 28);
+    }
+
+    // Soft forehead & nose-bridge highlight planes
+    const foreHi = fCtx.createRadialGradient(64, 42, 2, 64, 42, 18);
+    foreHi.addColorStop(0, 'rgba(255,248,236,0.13)');
+    foreHi.addColorStop(1, 'rgba(255,248,236,0)');
+    fCtx.fillStyle = foreHi;
+    fCtx.fillRect(46, 24, 36, 36);
+
+    const noseHi = fCtx.createRadialGradient(64, 65, 1, 64, 65, 10);
+    noseHi.addColorStop(0, 'rgba(255,248,236,0.12)');
+    noseHi.addColorStop(1, 'rgba(255,248,236,0)');
+    fCtx.fillStyle = noseHi;
+    fCtx.fillRect(54, 55, 20, 20);
+
+    // Subtle jaw / under-chin occlusion shadow for crisp head-to-neck separation
+    const chinGrad = fCtx.createLinearGradient(0, 92, 0, 128);
+    chinGrad.addColorStop(0, 'rgba(74,48,38,0)');
+    chinGrad.addColorStop(0.55, 'rgba(68,44,34,0.14)');
+    chinGrad.addColorStop(1, 'rgba(54,34,26,0.26)');
+    fCtx.fillStyle = chinGrad;
+    fCtx.fillRect(0, 92, 128, 36);
+
+    faceColorMul = track(finalizeTexture(faceC.canvas, true, 1, 1, THREE.ClampToEdgeWrapping));
   }
 
   // --- Woven Fabric (shirts & jackets) ---
@@ -399,30 +451,39 @@ export function createCharacterTextures(): CharacterTextures {
     ctx.fillStyle = lidGrad;
     ctx.fillRect(0, 0, 128, 74);
 
-    // Iris dark limbal ring
+    // Iris dark limbal ring with crisper edge contrast
     const irisR = 36;
     ctx.beginPath();
     ctx.arc(64, 64, irisR, 0, Math.PI * 2);
-    ctx.fillStyle = '#1d1c1a';
+    ctx.fillStyle = '#171618';
     ctx.fill();
 
-    // Rich warm neutral iris base (subtle radial fibers)
+    // Rich warm amber-hazel iris base (subtle radial fibers + lower bounce arc)
     const irisGrad = ctx.createRadialGradient(64, 64, 8, 64, 64, irisR - 2);
-    irisGrad.addColorStop(0, '#78573b');
-    irisGrad.addColorStop(0.55, '#593d27');
-    irisGrad.addColorStop(0.9, '#332215');
-    irisGrad.addColorStop(1, '#1c1510');
+    irisGrad.addColorStop(0, '#8c6642');
+    irisGrad.addColorStop(0.5, '#5e4028');
+    irisGrad.addColorStop(0.86, '#301f14');
+    irisGrad.addColorStop(1, '#19130f');
     ctx.beginPath();
     ctx.arc(64, 64, irisR - 2, 0, Math.PI * 2);
     ctx.fillStyle = irisGrad;
     ctx.fill();
 
+    // Soft lower cornea bounce glow for living eye depth
+    const lowerGlow = ctx.createRadialGradient(64, 82, 2, 64, 82, 20);
+    lowerGlow.addColorStop(0, 'rgba(246,214,170,0.34)');
+    lowerGlow.addColorStop(1, 'rgba(246,214,170,0)');
+    ctx.fillStyle = lowerGlow;
+    ctx.beginPath();
+    ctx.arc(64, 82, 20, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.save();
     ctx.translate(64, 64);
-    for (let i = 0; i < 36; i += 1) {
-      const a = (i / 36) * Math.PI * 2;
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(205,165,120,0.28)' : 'rgba(25,15,8,0.28)';
-      ctx.lineWidth = 1.1;
+    for (let i = 0; i < 40; i += 1) {
+      const a = (i / 40) * Math.PI * 2;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(218,176,128,0.3)' : 'rgba(22,13,7,0.3)';
+      ctx.lineWidth = 1.05;
       ctx.beginPath();
       ctx.moveTo(Math.cos(a) * 11, Math.sin(a) * 11);
       ctx.lineTo(Math.cos(a) * (irisR - 3), Math.sin(a) * (irisR - 3));
@@ -436,14 +497,23 @@ export function createCharacterTextures(): CharacterTextures {
     ctx.fillStyle = '#090b10';
     ctx.fill();
 
-    // Crisp catchlight highlights
+    // Soft feathered primary specular catchlight + crisp core + secondary bounce dot
+    const catchGlow = ctx.createRadialGradient(53, 52, 1.5, 53, 52, 11);
+    catchGlow.addColorStop(0, 'rgba(255,255,255,0.95)');
+    catchGlow.addColorStop(0.45, 'rgba(255,252,245,0.52)');
+    catchGlow.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = catchGlow;
     ctx.beginPath();
-    ctx.arc(54, 54, 5.2, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.arc(53, 52, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(53, 52, 4.6, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(72, 72, 2.3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.arc(73, 72, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,250,242,0.58)';
     ctx.fill();
 
     eyeTex = track(finalizeTexture(eyC.canvas, true, 1, 1, THREE.ClampToEdgeWrapping));
@@ -566,6 +636,7 @@ export function createCharacterTextures(): CharacterTextures {
 
   return {
     skinColorMul,
+    faceColorMul,
     skinBump,
     skinRough,
     fabricColorMul,

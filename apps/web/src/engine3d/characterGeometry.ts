@@ -293,16 +293,27 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
 
   const [sx, sy, sz] = BUILD_HEAD_SCALE[build];
 
-  // Sculpted nose bridge + tip + nostril wings
+  const pinUv = (geo: THREE.BufferGeometry, u: number, v: number) => {
+    const uv = geo.getAttribute('uv');
+    if (!uv) return;
+    for (let i = 0; i < uv.count; i += 1) {
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  };
+
+  // Sculpted nose bridge + tip + nostril wings (pinned to warm highlight center u=0.5, v=0.49)
   const bridge = new THREE.CylinderGeometry(0.011 * sz, 0.016 * sz, 0.058 * sy, lod === 1 ? 6 : 5);
   bridge.scale(1.15, 1, 0.85);
   bridge.rotateZ(0.32); // Tilted outward toward +X at bottom
   bridge.translate(0.104 * sx, -0.008 * sy, 0);
+  pinUv(bridge, 0.5, 0.49);
   parts.push(bridge);
 
   const noseTip = new THREE.SphereGeometry(0.0155 * sz, lod === 1 ? 7 : 5, lod === 1 ? 5 : 4);
   noseTip.scale(1.12, 0.88, 0.96);
   noseTip.translate(0.118 * sx, -0.028 * sy, 0);
+  pinUv(noseTip, 0.5, 0.49);
   parts.push(noseTip);
 
   if (lod === 1) {
@@ -310,11 +321,12 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
       const nostril = new THREE.SphereGeometry(0.0095 * sz, 5, 4);
       nostril.scale(0.95, 0.72, 0.9);
       nostril.translate(0.108 * sx, -0.032 * sy, side * 0.0125 * sz);
+      pinUv(nostril, 0.08, 0.5);
       parts.push(nostril);
     }
   }
 
-  // Sculpted outer ears L/R with curved helix rim recessed flush against skull
+  // Sculpted outer ears L/R with curved helix rim recessed flush against skull (clean neutral skin UV)
   for (const side of [-1, 1]) {
     const earZ = side * (HEAD_RADIUS_Z * sz - 0.003);
     const ear = new THREE.SphereGeometry(0.02, lod === 1 ? 6 : 5, lod === 1 ? 5 : 4);
@@ -322,6 +334,7 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
     ear.rotateY(side * -0.18);
     ear.rotateX(side * 0.1);
     ear.translate(-0.008 * sx, -0.002 * sy, earZ);
+    pinUv(ear, 0.08, 0.5);
     parts.push(ear);
 
     const helix = new THREE.TorusGeometry(0.0155, 0.0042, 4, lod === 1 ? 7 : 5, Math.PI * 1.18);
@@ -329,6 +342,7 @@ export function buildSculptedHeadGeometry(build: BodyBuild, lod: CharacterLod): 
     helix.scale(0.76, 1.18, 0.65);
     helix.rotateY(side * -0.16);
     helix.translate(-0.01 * sx, 0.001 * sy, earZ + side * 0.002);
+    pinUv(helix, 0.08, 0.5);
     parts.push(helix);
   }
 
@@ -439,8 +453,12 @@ export function buildEyebrowsGeometry(build: BodyBuild): THREE.BufferGeometry {
       pts.push(skullSurfacePoint(phi, theta, 0.0045, build));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    // Thicker medial head tapering gracefully toward temple tail
-    parts.push(buildTaperedCurveTube(curve, 6, 4, (t) => 0.0056 - t * 0.0028));
+    // Feathered medial head curving cleanly into a fine tapered temple tail
+    parts.push(
+      buildTaperedCurveTube(curve, 8, 4, (t) =>
+        Math.max(0.002, 0.0056 * (1 - 0.56 * t * t) + Math.sin(t * Math.PI) * 0.0007),
+      ),
+    );
   }
   return mergeNormalizedGeometries(parts);
 }
@@ -1141,9 +1159,10 @@ export function buildTorsoAccentGeometry(
     trim.translate(0.012, 0.452, 0);
     parts.push(trim);
   } else {
-    // Clean polo/shirt front placket + 3 tiny buttons + collar trim
-    const collar = new THREE.TorusGeometry(0.072 * (0.94 + ws * 0.06), 0.012, 6, 16);
+    // Clean polo/shirt front placket + 3 tiny buttons + crisp sculpted collar trim
+    const collar = new THREE.TorusGeometry(0.072 * (0.94 + ws * 0.06), 0.012, 6, 20);
     collar.rotateX(Math.PI / 2);
+    collar.rotateZ(-0.04);
     collar.translate(0.004, 0.455, 0);
     parts.push(collar);
 
@@ -1201,11 +1220,11 @@ export function buildNeckGeometry(build: BodyBuild, lod: CharacterLod): THREE.Bu
   const ws = BUILD_WIDTH_SCALE[build];
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.062 * (0.92 + ws * 0.08), -0.04),
-    new THREE.Vector2(0.052 * (0.92 + ws * 0.08), 0.02),
-    new THREE.Vector2(0.049 * (0.92 + ws * 0.08), 0.085),
-    new THREE.Vector2(0.056 * (0.92 + ws * 0.08), 0.13),
+    new THREE.Vector2(0.050 * (0.92 + ws * 0.08), 0.022),
+    new THREE.Vector2(0.047 * (0.92 + ws * 0.08), 0.085),
+    new THREE.Vector2(0.055 * (0.92 + ws * 0.08), 0.13),
   ];
-  const g = new THREE.LatheGeometry(pts, lod === 1 ? 8 : 6);
+  const g = new THREE.LatheGeometry(pts, lod === 1 ? 10 : 6);
   g.rotateZ(-0.08); // Subtle natural forward cervical posture
   g.translate(0.006, 0.455, 0);
   return g;

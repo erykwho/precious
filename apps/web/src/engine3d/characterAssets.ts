@@ -299,6 +299,31 @@ export class CharacterAssetLibrary3D {
     return m;
   }
 
+  /**
+   * Dedicated cranial skin material sharing the exact same shader program flags as `getSkinMat`
+   * while adding subtle cheek blush, nose/forehead highlights, and under-chin shading via `faceColorMul`.
+   */
+  public getHeadSkinMat(hex: number): THREE.MeshStandardMaterial {
+    if (!this.textures.faceColorMul) return this.getSkinMat(hex);
+    const exact = Math.max(0, Math.min(0xffffff, Math.floor(hex)));
+    const key = `headSkin:${exact}`;
+    const hit = this.matCache.get(key);
+    if (hit) return hit;
+    const m = new THREE.MeshStandardMaterial({
+      color: exact,
+      bumpScale: 0.005,
+      roughness: 0.8,
+      metalness: 0.0,
+      envMapIntensity: 0.32,
+    });
+    m.map = this.textures.faceColorMul;
+    if (this.textures.skinBump) m.bumpMap = this.textures.skinBump;
+    if (this.textures.skinRough) m.roughnessMap = this.textures.skinRough;
+    this.trackMat(m);
+    this.matCache.set(key, m);
+    return m;
+  }
+
   public getLipMat(skinHex: number): THREE.MeshStandardMaterial {
     const tint = quantizeHex(lerpHex(skinHex, 0x8f4242, 0.44), 4);
     const key = `lip:${tint}`;

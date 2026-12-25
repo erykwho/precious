@@ -109,8 +109,8 @@ export function executeShopPurchase(s: EngineMutableState, shopKind: ShopKind, i
   addItemToSlots(s.inventoryItems, itemId, 1);
   pushLog(s, 
     discount > 0
-      ? `Comprou ${item.icon} ${item.name} (-$${effectivePrice}, desconto social!).`
-      : `Comprou ${item.icon} ${item.name} (-$${effectivePrice}).`,
+      ? `Comprou ${item.name} (-$${effectivePrice}, desconto social!).`
+      : `Comprou ${item.name} (-$${effectivePrice}).`,
   );
   return true;
 }
@@ -141,7 +141,7 @@ export function takeFromFridge(s: EngineMutableState, itemId: FoodItemId): boole
 
   removeItemFromSlots(s.fridgeStock, itemId, 1);
   addItemToSlots(s.inventoryItems, itemId, 1);
-  pushLog(s, `Pegou ${item.icon} ${item.name} da geladeira.`);
+  pushLog(s, `Pegou ${item.name} da geladeira.`);
   return true;
 }
 
@@ -169,7 +169,7 @@ export function storeInCarTrunk(s: EngineMutableState, itemId: FoodItemId): bool
 
   removeItemFromSlots(s.inventoryItems, itemId, 1);
   addItemToSlots(s.carTrunkStock, itemId, 1);
-  pushLog(s, `Guardou ${item.icon} ${item.name} no porta-malas.`);
+  pushLog(s, `Guardou ${item.name} no porta-malas.`);
   return true;
 }
 
@@ -198,7 +198,7 @@ export function takeFromCarTrunk(s: EngineMutableState, itemId: FoodItemId): boo
 
   removeItemFromSlots(s.carTrunkStock, itemId, 1);
   addItemToSlots(s.inventoryItems, itemId, 1);
-  pushLog(s, `Retirou ${item.icon} ${item.name} do porta-malas.`);
+  pushLog(s, `Retirou ${item.name} do porta-malas.`);
   return true;
 }
 
@@ -239,7 +239,7 @@ export function consumeInventoryItem(s: EngineMutableState, itemId: FoodItemId):
       const city = getCityAtTile(s.player.tileX, s.player.tileY);
       const revealed = revealCityLandmarkTiles(s, city.id);
       pushLog(s, 
-        `Leu ${item.icon} ${item.name} (+${energyGain} energia, +${healthGain} saúde, +12 Sobrevivência, +10 Condução${revealed > 0 ? `, ${revealed} locais revelados no mapa` : ''}).`,
+        `Leu ${item.name} (+${energyGain} energia, +${healthGain} saúde, +12 Sobrevivência, +10 Condução${revealed > 0 ? `, ${revealed} locais revelados no mapa` : ''}).`,
       );
     } else {
       gainSkillXp(s, 'social', 22);
@@ -254,7 +254,7 @@ export function consumeInventoryItem(s: EngineMutableState, itemId: FoodItemId):
         }
       }
       pushLog(s, 
-        `Leu ${item.icon} ${item.name} (+${energyGain} energia, +${healthGain} saúde, +22 Comunicação${coldMsg}).`,
+        `Leu ${item.name} (+${energyGain} energia, +${healthGain} saúde, +22 Comunicação${coldMsg}).`,
       );
     }
     return true;
@@ -321,7 +321,7 @@ export function consumeInventoryItem(s: EngineMutableState, itemId: FoodItemId):
   if (junk) parts.push('-2 energia');
   if (healthGain > 0) parts.push(`+${healthGain} saúde`);
   const suffix = parts.length > 0 || treatedMsg ? ` (${parts.join(', ')}${treatedMsg})` : '';
-  pushLog(s, `${verb} ${item.icon} ${item.name}${suffix}.`);
+  pushLog(s, `${verb} ${item.name}${suffix}.`);
   return true;
 }
 
@@ -355,7 +355,7 @@ export function equipWeapon(s: EngineMutableState, itemId: FoodItemId | null): b
     if (s.player.equippedWeaponId !== null) {
       const prev = FOOD_CATALOG[s.player.equippedWeaponId];
       s.player.equippedWeaponId = null;
-      pushLog(s, `Guardou ${prev?.icon ?? ''} ${prev?.name ?? 'arma'}.`);
+      pushLog(s, `Guardou ${prev?.name ?? 'arma'}.`);
     }
     return true;
   }
@@ -368,7 +368,7 @@ export function equipWeapon(s: EngineMutableState, itemId: FoodItemId | null): b
   }
   s.player.equippedWeaponId = itemId;
   const item = FOOD_CATALOG[itemId];
-  pushLog(s, `Equipou ${item.icon} ${item.name}.`);
+  pushLog(s, `Equipou ${item.name}.`);
   return true;
 }
 

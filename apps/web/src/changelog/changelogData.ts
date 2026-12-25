@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.37.0';
+export const APP_VERSION = '3.38.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.38.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 15, Pré-Aquecimento Cirúrgico, Calhas Externas, Logs Limpos e Expressão 3D',
+    highlights: [
+      'Pré-aquecimento cirúrgico sem compilação redundante de sombras: restauração seletiva de getSharedFountainJetMaterial, cabelo buzz com alphaMap, pastryGlass e posScreen em sceneBreakdown3d (sem reintroduzir o passe fictício de shadowMap da versão 3.36.0), além de alinhar o anel luminoso de entrega em FrontSide para compartilhar o mesmo shader das fontes e eliminar travamentos tardios em deslocamento entre quarteirões.',
+      'Calhas residenciais alinhadas à fachada externa: reposicionamento de cada condutor vertical, abraçadeiras, joelho superior e bica inferior para a face norte externa fora da cantoneira de 0,24 m, com verificação por interiorGrid para impedir joelhos flutuantes em cantos recortados de casas em L, U e T (zero chamadas de desenho extras).',
+      'Registros de atividade livres de emojis brutos: remoção dos símbolos gráficos dos itens, melhorias e presentes nas mensagens de log exibidas no HUD em packages/core (compras, geladeira, porta-malas, consumo, leitura, armas, máquinas de vendas, melhorias residenciais e presentes), preservando os ícones do catálogo e a compatibilidade com SAVE_SCHEMA_VERSION = 1.',
+      'Close-up de personagens 3D, cockpit em retrato e registro oficial da Época 15: nova textura facial faceColorMul sem shaders extras (calor suave nas maçãs do rosto, destaque nasal e frontal e sombra sutil sob o queixo), olhos com reflexo especular mais natural, sobrancelhas afiladas, pescoço e gola mais suaves em LOD1, recuo adicional do antebraço direito em telas retrato no cockpit e registro completo da Época 15 (9,09/10,0 e 7 dimensões acima de 9,0) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.37.0',
     date: '24/12/2026',
@@ -15,7 +26,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     highlights: [
       'Eliminação da regressão de shaders e pré-aquecimento alinhado ao render real: remoção de compilações de profundidade duplicadas e materiais temporários redundantes em sceneBreakdown3d, correspondência exata das opções instanced, receiveShadow e instanceColor no pré-aquecimento e unificação de receiveShadow em toldos, placas de boas-vindas e murais comunitários sem perda visual.',
       'Limpeza imediata de fumaça após reparo do motor: novo método clearSmokeNear desativa instantaneamente partículas de fumaça e vapor em um raio de 3,0 m do capô na transição de motor danificado para reparado, mantendo poeira, spray de chuva e efeitos distantes intactos.',
-      'Acabamento de pintura clara, cockpit em retrato e registro de entrega: suavização do reflexo especular diurno em carros brancos ou muito claros via resolveExteriorPaintFinish (sem novas variantes de shader), recuo adicional do braço direito em telas retrato no cockpit para livrar o espaço entre os pedais P e v, e deduplicação automática do nome da cidade no registro de coleta de entregas via formatContractStop.',
+      'Acabamento de pintura clara, cockpit em retrato e registro de entrega: suavização do reflexo especular diurno em carros brancos ou muito claros via resolveExteriorPaintFinish (sem novas variantes de shader), recuo adicional do braço direito em telas retrato no cockpit para livrar o espaço entre os comandos P e v, e deduplicação automática do nome da cidade no registro de coleta de entregas via formatContractStop.',
       'Registro oficial da Época 14 no QUALITY_LOG.md: documentação completa da auditoria final e da entrega manual ponta a ponta Porto Sol para Serra Verde (9,02/10,0 e 14/14 épocas, com 6 dimensões acima de 9,0).',
     ],
   },
@@ -25,7 +36,7 @@ export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
     title: 'Fechamento da Época 13, Lanternas Sincronizadas, Lua Noturna, Paredes Externas L/U/T e Polimento Final',
     highlights: [
       'Sincronização imediata de faróis e lanternas danificados: novo auxiliar puro syncCarLightDamageFlags aplicado ao carregar saves, concluir reparos (normal e de emergência) e ajustar a saúde do carro no Modo Dev, garantindo faróis e lanternas fumê coerentes mesmo com o veículo parado em SAVE_SCHEMA_VERSION = 1.',
-      'Estabilidade de shaders, feixes luminosos e promontórios costeiros: pré-aquecimento ampliado para toldos, placas de loja, tetos internos, jatos compartilhados das fontes e permutações de profundidade de sombra (uv, instancing e instancing_color); cones de faróis automotivos e do farol costeiro suavizados para 32 segmentos com roll-off Fresnel contínuo; e promontórios da baía de Porto Sol esculpidos com estratificação natural e rocha mais escura.',
+      'Estabilidade de shaders, feixes luminosos e promontórios costeiros: pré-aquecimento ampliado para toldos, placas de loja, tetos internos e permutações de profundidade de sombra (posteriormente revisado na 3.37.0 e restaurado de forma seletiva para fontes na 3.38.0); cones de faróis automotivos e do farol costeiro suavizados para 32 segmentos com roll-off Fresnel contínuo; e promontórios da baía de Porto Sol esculpidos com estratificação natural e rocha mais escura.',
       'Arquitetura L/U/T, calçadas diagonais e floreiras orgânicas: correção de isInBuilding em buildingBuilder e buildingExteriorExtras com interiorGrid para que paredes recuadas de casas em L, U e T exibam fachada externa, rodapé, janelas e cantoneiras com sombra (em vez de reboco cinza liso); chanfros grama-calçada alinhados em 1,0 m sem serrilhado; e arbustos de floreiras com variação orgânica, tom verde botânico fosco e botões menores e achatados.',
       'Interface editorial, cockpit em retrato e registro oficial da Época 13: relógio do HUD exibe ícone lunar azulado (Noite limpa) entre 18:00 e 05:59 em tempo limpo; manga direita no cockpit em retrato recuada junto ao tronco com fundo opaco nos botões de farol, buzina e rádio; texto de Relações alinhado à esquerda (mantendo estados vazios centralizados); máscara suave de rolagem na base do Changelog; e registro completo da Época 13 (8,89/10,0 e 13/13 épocas) no QUALITY_LOG.md.',
     ],

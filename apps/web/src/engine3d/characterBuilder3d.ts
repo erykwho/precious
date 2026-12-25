@@ -170,7 +170,7 @@ function populateHeadGroup(
   const browMat = assets.getBrowMat(appearance.hairHex);
   const lipMat = assets.getLipMat(appearance.skinHex);
 
-  const skull = new THREE.Mesh(assets.getHeadGeo(build, lod), skinMat);
+  const skull = new THREE.Mesh(assets.getHeadGeo(build, lod), assets.getHeadSkinMat(appearance.skinHex));
   skull.castShadow = true;
   skull.receiveShadow = true;
   head.add(skull);

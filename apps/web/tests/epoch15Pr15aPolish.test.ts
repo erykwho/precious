@@ -166,7 +166,7 @@ describe('Epoch 15 PR 15A — shader regression fix, smoke clear, light paint gl
 
   it('matches prewarm flags to runtime receiveShadow/instanceColor and unifies map-only signs/awnings', async () => {
     const prewarmSrc = await readWebFile('src/engine3d/sceneBreakdown3d.ts');
-    expect(prewarmSrc).not.toContain('getSharedFountainJetMaterial');
+    expect(prewarmSrc).toContain('getSharedFountainJetMaterial()');
     expect(prewarmSrc).not.toContain('tempAwningMat');
     expect(prewarmSrc).not.toContain('tempSignFaceMat');
     expect(prewarmSrc).not.toContain('tempCeilMat');
@@ -189,12 +189,14 @@ describe('Epoch 15 PR 15A — shader regression fix, smoke clear, light paint gl
     expect(streetSrc).toContain('back.receiveShadow = true;');
   });
 
-  it('bumps APP_VERSION to 3.37.0 with emoji-free accented Pt-BR changelog entry', () => {
-    expect(APP_VERSION).toBe('3.37.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.37.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const text = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('keeps v3.37.0 changelog entry intact while APP_VERSION advances to 3.38.0', () => {
+    expect(APP_VERSION).toBe('3.38.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.38.0');
+    const e15Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.37.0');
+    expect(e15Entry?.date).toBe('24/12/2026');
+    const text = `${e15Entry?.title ?? ''} ${(e15Entry?.highlights ?? []).join(' ')}`;
     expect(text).toContain('Época 14');
+    expect(text).toContain('entre os comandos P e v');
     expect(/\p{Extended_Pictographic}/u.test(text)).toBe(false);
   });
 });

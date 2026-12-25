@@ -1258,7 +1258,7 @@ export class ThreeWorldRenderer {
             transparent: true,
             opacity: 0.65,
             depthWrite: false,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             polygonOffset: true,
             polygonOffsetFactor: -4,
           });

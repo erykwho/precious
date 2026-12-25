@@ -419,6 +419,88 @@ export type AddBatchedBoxFn = (
   },
 ) => void;
 
+export interface ResidentialDownspoutSpec {
+  sx: -1 | 1;
+  cornerTx: number;
+  cornerTy: number;
+  cornerX: number;
+  cornerZ: number;
+  pipeX: number;
+  pipeZ: number;
+  pipeRadius: number;
+  pipeHeight: number;
+  pipeCenterY: number;
+  strapW: number;
+  strapD: number;
+  strapZ: number;
+  upperElbowZ: number;
+  upperElbowD: number;
+  upperElbowY: number;
+  kickOutZ: number;
+  cutaway: boolean;
+}
+
+/**
+ * Pure geometry resolver placing residential north-corner rainwater downspouts flush on the
+ * exterior facade adjacent to (and strictly clear of) each ±0.12m corner trim post.
+ * Skips unoccupied cutout corners on L/U/T footprints so elbows never float in mid-air.
+ */
+export function resolveResidentialDownspouts(params: {
+  fp: Pick<BuildingFootprint, 'minTx' | 'maxTx' | 'minTy'>;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  wallH: number;
+  overhang: number;
+  isInBuilding: (tx: number, ty: number) => boolean;
+}): ResidentialDownspoutSpec[] {
+  const { fp, minX, maxX, minZ, wallH, overhang, isInBuilding } = params;
+  const pipeRadius = 0.036;
+  const strapW = 0.095;
+  const strapD = 0.095;
+  const wallOuterZ = minZ - WALL_THICK * 0.5;
+  const pipeOffsetFromCornerX = 0.22; // 0.22 - 0.0475 strap half-width = 0.1725m > 0.12m trim edge
+  const pipeZ = wallOuterZ - pipeRadius - 0.008; // snug 8mm standoff gripped by wall straps
+  const strapZ = (wallOuterZ + pipeZ) * 0.5 - 0.004;
+  const pipeHeight = Math.max(0.4, wallH - 0.18);
+  const pipeCenterY = FLOOR_Y + pipeHeight * 0.5 + 0.1;
+  const upperReach = Math.min(overhang * 0.72, 0.36);
+  const upperElbowD = Math.max(0.18, upperReach);
+  const upperElbowZ = pipeZ - upperElbowD * 0.38;
+  const upperElbowY = FLOOR_Y + wallH - 0.03;
+  const kickOutZ = pipeZ - 0.085;
+
+  const specs: ResidentialDownspoutSpec[] = [];
+  for (const sx of [-1, 1] as const) {
+    const cornerTx = sx < 0 ? fp.minTx : fp.maxTx;
+    const cornerTy = fp.minTy;
+    if (!isInBuilding(cornerTx, cornerTy)) continue;
+    const cornerX = sx < 0 ? minX : maxX;
+    const pipeX = cornerX - sx * pipeOffsetFromCornerX;
+    specs.push({
+      sx,
+      cornerTx,
+      cornerTy,
+      cornerX,
+      cornerZ: minZ,
+      pipeX,
+      pipeZ,
+      pipeRadius,
+      pipeHeight,
+      pipeCenterY,
+      strapW,
+      strapD,
+      strapZ,
+      upperElbowZ,
+      upperElbowD,
+      upperElbowY,
+      kickOutZ,
+      cutaway: sx > 0,
+    });
+  }
+  return specs;
+}
+
 export function buildBuildingRoofAndExtras(params: {
   fp: BuildingFootprint;
   isRes: boolean;
@@ -579,32 +661,68 @@ export function buildBuildingRoofAndExtras(params: {
       city === 'serra_verde' ? lib.cedarTimber : trimMat,
     );
 
+    const fixedWorld = getFixedWorld();
+    const isInBuilding = (tx: number, ty: number): boolean => {
+      if (tx < 0 || ty < 0 || tx >= fixedWorld.width || ty >= fixedWorld.height) return false;
+      const idx = ty * fixedWorld.width + tx;
+      return fixedWorld.interiorGrid[idx] === 1 && fixedWorld.buildingGrid[idx]?.id === fp.id;
+    };
     const pipeMat = lib.getColorMaterial(0x9aa3ad, 0.42, 0.30);
-    for (const sx of [-1, 1]) {
-      const px = centerWorldX + sx * (widthM * 0.5 + 0.035);
-      const pz = minZ - 0.035;
-      composeBoxMatrix(matLocal, px, FLOOR_Y + (wallH - 0.12) * 0.5 + 0.08, pz);
+    const downspouts = resolveResidentialDownspouts({
+      fp,
+      minX,
+      maxX,
+      minZ,
+      wallH,
+      overhang,
+      isInBuilding,
+    });
+    for (const ds of downspouts) {
+      composeBoxMatrix(matLocal, ds.pipeX, ds.pipeCenterY, ds.pipeZ);
       rootBatcher.appendGeometry({
-        geometry: new THREE.CylinderGeometry(0.036, 0.036, wallH - 0.12, 8),
+        geometry: new THREE.CylinderGeometry(ds.pipeRadius, ds.pipeRadius, ds.pipeHeight, 8),
         material: pipeMat,
         matrix: matLocal,
-        cutaway: sx > 0,
+        cutaway: ds.cutaway,
         castShadow: false,
         receiveShadow: false,
         disposeSource: true,
       });
-      for (const sy of [0.85, 2.35]) {
-        addBatchedBox(rootBatcher, 0.11, 0.045, 0.11, px - sx * 0.015, FLOOR_Y + sy, pz + 0.015, pipeMat, {
-          cutaway: sx > 0,
-        });
+      for (const sy of [0.85, 2.25]) {
+        addBatchedBox(
+          rootBatcher,
+          ds.strapW,
+          0.045,
+          ds.strapD,
+          ds.pipeX,
+          FLOOR_Y + sy,
+          ds.strapZ,
+          pipeMat,
+          { cutaway: ds.cutaway },
+        );
       }
-      addBatchedBox(rootBatcher, 0.08, 0.08, 0.22, px, FLOOR_Y + wallH - 0.04, pz - 0.08, pipeMat, {
-        cutaway: sx > 0,
-      });
-      addBatchedBox(rootBatcher, 0.08, 0.08, 0.18, px, FLOOR_Y + 0.08, pz - 0.06, pipeMat, {
-        rx: 0.25,
-        cutaway: sx > 0,
-      });
+      addBatchedBox(
+        rootBatcher,
+        0.08,
+        0.08,
+        ds.upperElbowD,
+        ds.pipeX,
+        ds.upperElbowY,
+        ds.upperElbowZ,
+        pipeMat,
+        { rx: -0.22, cutaway: ds.cutaway },
+      );
+      addBatchedBox(
+        rootBatcher,
+        0.08,
+        0.08,
+        0.19,
+        ds.pipeX,
+        FLOOR_Y + 0.08,
+        ds.kickOutZ,
+        pipeMat,
+        { rx: 0.28, cutaway: ds.cutaway },
+      );
     }
 
     if (fp.exterior?.rooftopFeatures?.includes('chimney') || fp.kind === 'player_home' || city === 'serra_verde') {
