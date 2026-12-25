@@ -452,15 +452,16 @@ export function buildChunkBuildings3D(
       const cornerSegLen = TILE_WORLD_SIZE + extLeft + extRight;
       const cornerShift = (extRight - extLeft) * 0.5;
 
-      const addWainscotExterior = (len: number, xShift = 0) => {
+      const addWainscotExterior = (len: number, xShift = 0, maxH?: number) => {
         if (isInterior || cityMats.wainscotKind === 'none') return;
+        const wh = maxH !== undefined ? Math.min(cityMats.wainscotH, maxH) : cityMats.wainscotH;
+        if (wh <= 0.02) return;
         const wMat =
           cityMats.wainscotKind === 'alpine_stone'
             ? lib.alpineStoneBase
             : cityMats.wainscotKind === 'brick'
               ? lib.brickBase
               : lib.stoneTrim;
-        const wh = cityMats.wainscotH;
         const uOff = ((isNorth ? ex : ez) + xShift - len * 0.5) * 0.45;
         const lz = outSign * (WALL_THICK * 0.5 + 0.015);
         addBatchedBox(
@@ -545,8 +546,9 @@ export function buildChunkBuildings3D(
         addWallBay(pierW, winH, winBot, -pierShift, false);
         addWallBay(pierW, winH, winBot, pierShift, false);
 
-        if (!isInterior && cityMats.wainscotKind !== 'none' && winBot > 0.35) {
-          addWainscotExterior(cornerSegLen, cornerShift);
+        const sillBottom = winBot - 0.065;
+        if (!isInterior && cityMats.wainscotKind !== 'none' && sillBottom > 0.08) {
+          addWainscotExterior(cornerSegLen, cornerShift, sillBottom);
         }
 
         const wHash = (((tx * 73856093) ^ (ty * 19349663) ^ (isNorth ? 11 : 37)) >>> 0) / 4294967296;

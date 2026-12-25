@@ -171,9 +171,9 @@ describe('Epoch 16 PR 16A — surgical prewarm, external downspouts, character p
     }
   });
 
-  it('keeps v3.38.0 changelog entry intact while APP_VERSION advances to 3.40.0', () => {
-    expect(APP_VERSION).toBe('3.40.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.40.0');
+  it('keeps v3.38.0 changelog entry intact while APP_VERSION advances to 3.41.0', () => {
+    expect(APP_VERSION).toBe('3.41.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
     const e16Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.38.0');
     expect(e16Entry?.date).toBe('24/12/2026');
     const topText = `${e16Entry?.title ?? ''} ${(e16Entry?.highlights ?? []).join(' ')}`;

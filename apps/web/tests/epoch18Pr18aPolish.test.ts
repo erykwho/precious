@@ -56,11 +56,12 @@ describe('Epoch 18 PR 18A — SV gables, arched window headers, courtyard hip ro
 
       // Rake soffit (first 4 tris = 12 verts): strictly ny < 0
       // Sloped rake fascia (next 8 tris = 24 verts): strictly |nx| > 0.99 at x = ±hw
+      // Corner filler (next 4 tris = 12 verts) + frieze quads (last 4 tris = 12 verts) = 60 verts total
       const rPos = rakeSoffitAndFascia.getAttribute('position');
       const rNorm = rakeSoffitAndFascia.getAttribute('normal');
       const rUv = rakeSoffitAndFascia.getAttribute('uv');
       const rUv1 = rakeSoffitAndFascia.getAttribute('uv1');
-      expect(rPos.count).toBe(36);
+      expect(rPos.count).toBe(60);
       expect(rUv1.count).toBe(rUv.count);
       for (let i = 0; i < 12; i += 1) {
         expect(rNorm.getY(i), `rake soffit vert ${i} ny < 0`).toBeLessThan(0);
@@ -278,11 +279,12 @@ describe('Epoch 18 PR 18A — SV gables, arched window headers, courtyard hip ro
     expect(layoutsWithHoles).toEqual(['layout_12', 'layout_13']);
   });
 
-  it('bumps APP_VERSION to 3.40.0 with concise accented emoji-free Epoch 17 changelog entry', () => {
-    expect(APP_VERSION).toBe('3.40.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.40.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const topText = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('keeps v3.40.0 changelog entry intact while APP_VERSION advances to 3.41.0', () => {
+    expect(APP_VERSION).toBe('3.41.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
+    const v340 = CHANGELOG_ENTRIES.find((e) => e.version === '3.40.0');
+    expect(v340?.date).toBe('24/12/2026');
+    const topText = `${v340?.title ?? ''} ${(v340?.highlights ?? []).join(' ')}`;
     expect(topText).toContain('Época 17');
     expect(/\p{Extended_Pictographic}|[\u2600-\u27BF]|\uFE0F|\u200D/u.test(topText)).toBe(false);
   });

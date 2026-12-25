@@ -1,3 +1,4 @@
+import { getStreetPropCollider, getVehicleDimensions } from '../physics/colliders.js';
 import { hashCoords } from '../rng/prng.js';
 import {
   BuildingFootprint,
@@ -414,6 +415,26 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   const occupiedSolidPropTiles = new TileBitMask();
   const interactiveFrontTiles = new TileBitMask();
   const occupiedVehicleTiles = new TileBitMask();
+  const placedVehicles: Array<{ tx: number; ty: number; rx: number; ry: number }> = [];
+  let propColliderMap: Map<number, StreetProp[]> | null = null;
+  const ensurePropColliderMap = (): Map<number, StreetProp[]> => {
+    if (propColliderMap) {
+      return propColliderMap;
+    }
+    propColliderMap = new Map<number, StreetProp[]>();
+    for (let i = 0; i < streetProps.length; i += 1) {
+      const p = streetProps[i]!;
+      if (p.kind === 'bush_cluster') continue;
+      const k = p.ty * WORLD_SIZE_TILES + p.tx;
+      const list = propColliderMap.get(k);
+      if (list) {
+        list.push(p);
+      } else {
+        propColliderMap.set(k, [p]);
+      }
+    }
+    return propColliderMap;
+  };
   const crosswalkTiles = new Set<string>();
   const roadMarkedTiles = new TileBitMask();
   const sidewalkMarkedTiles = new TileBitMask();
@@ -506,6 +527,17 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     facing: CardinalFacing,
     color: number,
   ): boolean => {
+    const dims = getVehicleDimensions(kind);
+    const halfL = dims.axleOffset + dims.radius;
+    const halfW = dims.radius;
+    const isHoriz = facing === 'E' || facing === 'W';
+    const rx = isHoriz ? halfL : halfW;
+    const ry = isHoriz ? halfW : halfL;
+    const fx = isHoriz ? 1 : 0;
+    const fy = isHoriz ? 0 : 1;
+    const lx = fy;
+    const ly = fx;
+
     if (!inBounds(tx, ty)) {
       return false;
     }
@@ -518,7 +550,68 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     ) {
       return false;
     }
+    // Check longitudinal overhang tiles so bumpers never clip buildings, props, doors, or interactive fronts
+    for (const sign of [-1, 1] as const) {
+      const ox = tx + sign * fx;
+      const oy = ty + sign * fy;
+      if (
+        !inBounds(ox, oy) ||
+        buildingOccupied.has(ox, oy) ||
+        occupiedPropTiles.has(ox, oy) ||
+        occupiedVehicleTiles.has(ox, oy) ||
+        interactiveFrontTiles.has(ox, oy) ||
+        protectedTiles.has(ox, oy)
+      ) {
+        return false;
+      }
+    }
+    // Reject adjacent lateral props (catches bike_rack, streetlamp, power_pole even when blocksMovement === false)
+    for (const sign of [-1, 1] as const) {
+      const nx = tx + sign * lx;
+      const ny = ty + sign * ly;
+      if (inBounds(nx, ny) && occupiedPropTiles.has(nx, ny)) {
+        return false;
+      }
+    }
+    // Check diagonal / nearby prop colliders against padded vehicle AABB (catches curb poles/lamps kissing corners)
+    const propMap = ensurePropColliderMap();
+    const minVx = tx - rx - 0.05;
+    const maxVx = tx + rx + 0.05;
+    const minVy = ty - ry - 0.05;
+    const maxVy = ty + ry + 0.05;
+    for (let py = ty - 2; py <= ty + 2; py += 1) {
+      for (let px = tx - 2; px <= tx + 2; px += 1) {
+        if (!inBounds(px, py)) continue;
+        const list = propMap.get(py * WORLD_SIZE_TILES + px);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const col = getStreetPropCollider(list[i]!);
+          if (!col) continue;
+          if (col.shape === 'circle') {
+            const nearX = Math.max(minVx, Math.min(col.cx, maxVx));
+            const nearY = Math.max(minVy, Math.min(col.cy, maxVy));
+            const dx = col.cx - nearX;
+            const dy = col.cy - nearY;
+            if (dx * dx + dy * dy < col.radius * col.radius) {
+              return false;
+            }
+          } else if (col.shape === 'aabb') {
+            if (maxVx > col.minX && minVx < col.maxX && maxVy > col.minY && minVy < col.maxY) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    // Vehicle-vs-vehicle padded AABB clearance using real capsule dimensions
+    for (let i = 0; i < placedVehicles.length; i += 1) {
+      const pv = placedVehicles[i]!;
+      if (Math.abs(tx - pv.tx) < rx + pv.rx + 0.25 && Math.abs(ty - pv.ty) < ry + pv.ry + 0.25) {
+        return false;
+      }
+    }
     occupiedVehicleTiles.add(tx, ty);
+    placedVehicles.push({ tx, ty, rx, ry });
     vehicleSeq += 1;
     parkedVehicles.push({
       id: `parked:${kind}:${vehicleSeq}`,
@@ -1531,18 +1624,14 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   }> = [
     // Mercado da Esquina (lot_mercado_esquina: 20..22, 5..8 — spacious single-truck loading bay)
     { kind: 'delivery_truck', tx: 21, ty: 6, facing: 'S', color: 0xe6eaee },
-    // Seu Trabalho (lot_work: 237..240, 27..30)
-    { kind: 'sedan', tx: 238, ty: 27, facing: 'S', color: 0x8c2d38 },
-    { kind: 'taxi', tx: 239, ty: 27, facing: 'S', color: 0xe2b72f },
-    { kind: 'pickup', tx: 240, ty: 27, facing: 'S', color: 0x2f6b48 },
-    // Mercado do Porto (lot_mercado_porto: 228..231, 43..46)
-    { kind: 'van', tx: 228, ty: 44, facing: 'N', color: 0xb8c0c8 },
-    { kind: 'sedan', tx: 230, ty: 43, facing: 'N', color: 0x3a404a },
-    { kind: 'delivery_truck', tx: 229, ty: 46, facing: 'N', color: 0xd8cfb8 },
-    // Empório da Serra (lot_emporio_serra: 162..165, 240..243)
-    { kind: 'pickup', tx: 162, ty: 243, facing: 'N', color: 0x8c2d38 },
-    { kind: 'van', tx: 164, ty: 243, facing: 'N', color: 0x2f527a },
-    { kind: 'taxi', tx: 165, ty: 243, facing: 'N', color: 0xe2b72f },
+    // Seu Trabalho (lot_work: 237..240, 27..30 — centered clear of work_building & east neighbor hedge@(241,28..31))
+    { kind: 'sedan', tx: 238, ty: 28, facing: 'S', color: 0x8c2d38 },
+    // Mercado do Porto (lot_mercado_porto: 228..231, 43..46 — 2-tile lateral spacing, surrounded by sidewalk)
+    { kind: 'delivery_truck', tx: 228, ty: 45, facing: 'N', color: 0xd8cfb8 },
+    { kind: 'taxi', tx: 230, ty: 45, facing: 'N', color: 0xe2b72f },
+    // Empório da Serra (lot_emporio_serra: 162..165, 240..243 — clears bike_rack@(162,244))
+    { kind: 'pickup', tx: 163, ty: 242, facing: 'N', color: 0x8c2d38 },
+    { kind: 'van', tx: 165, ty: 242, facing: 'N', color: 0x2f527a },
   ];
 
   for (const v of commercialLotVehicles) {
