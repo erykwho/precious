@@ -7,7 +7,7 @@ import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import type { SceneBreakdownEntry, ShadowMapDiagInfo } from './perfScheduler';
 import type { PostProcessing3D } from './postProcessing3d';
 import type { RearMirrorPassState } from './rearMirrorPass3d';
-import { getSharedFountainJetMaterial, type BuiltChunkStreetscape } from './streetscapeBuilder3d';
+import type { BuiltChunkStreetscape } from './streetscapeBuilder3d';
 import type { VehicleAssetLibrary3D } from './vehicleAssets3d';
 import type { VehicleRig3D } from './vehicleBuilder3d';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
@@ -242,18 +242,29 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   dummyTriGeo.setAttribute('uv1', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
   dummyTriGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
   const addedMats = new Set<string>();
-  const addPrewarmMat = (mat: THREE.Material | null | undefined, instanced = false) => {
+  const addPrewarmMat = (
+    mat: THREE.Material | null | undefined,
+    opts?: { instanced?: boolean; receiveShadow?: boolean; instanceColor?: boolean },
+  ) => {
     if (!mat) return;
-    const key = `${mat.uuid}:${instanced ? 1 : 0}`;
+    const instanced = opts?.instanced ?? false;
+    const receiveShadow = opts?.receiveShadow ?? false;
+    const instanceColor = instanced && (opts?.instanceColor ?? false);
+    const key = `${mat.uuid}:${instanced ? 1 : 0}:${receiveShadow ? 1 : 0}:${instanceColor ? 1 : 0}`;
     if (addedMats.has(key)) return;
     addedMats.add(key);
     if (instanced) {
       const im = new THREE.InstancedMesh(dummyTriGeo, mat, 1);
       im.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
+      if (instanceColor) {
+        im.setColorAt(0, new THREE.Color(0xffffff));
+      }
+      im.receiveShadow = receiveShadow;
       im.frustumCulled = false;
       prewarmGroup.add(im);
     } else {
       const m = new THREE.Mesh(dummyTriGeo, mat);
+      m.receiveShadow = receiveShadow;
       m.frustumCulled = false;
       prewarmGroup.add(m);
     }
@@ -262,106 +273,78 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   const prevRT = renderer.getRenderTarget();
   let restoreDayNight: (() => void) | null = null;
   let tempStreetSignMat: THREE.MeshStandardMaterial | null = null;
-  let tempAwningMat: THREE.MeshStandardMaterial | null = null;
-  let tempSignFaceMat: THREE.MeshStandardMaterial | null = null;
-  let tempCeilMat: THREE.MeshStandardMaterial | null = null;
   try {
     if (matLib) {
-      addPrewarmMat(matLib.untexturedVertexColor);
-      addPrewarmMat(matLib.grass);
-      addPrewarmMat(matLib.grassVerge);
-      addPrewarmMat(matLib.park);
-      addPrewarmMat(matLib.forest);
-      addPrewarmMat(matLib.gravel);
-      addPrewarmMat(matLib.gravelShoulder);
-      addPrewarmMat(matLib.road);
-      addPrewarmMat(matLib.roadRibbon);
-      addPrewarmMat(matLib.bridge);
-      addPrewarmMat(matLib.bridgeDeck);
-      addPrewarmMat(matLib.sidewalk);
-      addPrewarmMat(matLib.curb);
-      addPrewarmMat(matLib.water);
-      addPrewarmMat(matLib.waterFoam);
-      addPrewarmMat(matLib.roadLineYellow, true);
-      addPrewarmMat(matLib.roadLineWhite, true);
-      addPrewarmMat(matLib.floorWood);
-      addPrewarmMat(matLib.floorParquet);
-      addPrewarmMat(matLib.floorTile);
-      addPrewarmMat(matLib.floorCheckered);
-      addPrewarmMat(matLib.floorCarpet);
-      addPrewarmMat(matLib.floorConcrete);
-      addPrewarmMat(matLib.foliageOpaque, true);
-      addPrewarmMat(matLib.foliageBlossom, true);
-      addPrewarmMat(matLib.barkOak, true);
-      addPrewarmMat(matLib.barkBirch, true);
+      addPrewarmMat(matLib.untexturedVertexColor, { receiveShadow: true });
+      addPrewarmMat(matLib.grass, { receiveShadow: true });
+      addPrewarmMat(matLib.grassVerge, { receiveShadow: true });
+      addPrewarmMat(matLib.park, { receiveShadow: true });
+      addPrewarmMat(matLib.forest, { receiveShadow: true });
+      addPrewarmMat(matLib.gravel, { receiveShadow: true });
+      addPrewarmMat(matLib.gravelShoulder, { receiveShadow: true });
+      addPrewarmMat(matLib.road, { receiveShadow: true });
+      addPrewarmMat(matLib.roadRibbon, { receiveShadow: true });
+      addPrewarmMat(matLib.bridge, { receiveShadow: true });
+      addPrewarmMat(matLib.bridgeDeck, { receiveShadow: true });
+      addPrewarmMat(matLib.sidewalk, { receiveShadow: true });
+      addPrewarmMat(matLib.curb, { receiveShadow: true });
+      addPrewarmMat(matLib.water, { receiveShadow: true });
+      addPrewarmMat(matLib.waterFoam, { receiveShadow: true });
+      addPrewarmMat(matLib.roadLineYellow, { instanced: true, receiveShadow: true });
+      addPrewarmMat(matLib.roadLineWhite, { instanced: true, receiveShadow: true });
+      addPrewarmMat(matLib.floorWood, { receiveShadow: true });
+      addPrewarmMat(matLib.floorParquet, { receiveShadow: true });
+      addPrewarmMat(matLib.floorTile, { receiveShadow: true });
+      addPrewarmMat(matLib.floorCheckered, { receiveShadow: true });
+      addPrewarmMat(matLib.floorCarpet, { receiveShadow: true });
+      addPrewarmMat(matLib.floorConcrete, { receiveShadow: true });
+      addPrewarmMat(matLib.foliageOpaque, { instanced: true, receiveShadow: true, instanceColor: true });
+      addPrewarmMat(matLib.foliageBlossom, { instanced: true, receiveShadow: true, instanceColor: true });
+      addPrewarmMat(matLib.barkOak, { instanced: true, receiveShadow: true });
+      addPrewarmMat(matLib.barkBirch, { instanced: true, receiveShadow: true });
       addPrewarmMat(matLib.streetLightBulb);
-      addPrewarmMat(matLib.streetLightSpill, true);
+      addPrewarmMat(matLib.streetLightSpill, { instanced: true });
       addPrewarmMat(matLib.busStopGlass);
       addPrewarmMat(matLib.glassArchitectural);
-      addPrewarmMat(matLib.brushedMetal);
-      addPrewarmMat(matLib.ironDark);
-      addPrewarmMat(matLib.darkTrim);
-      addPrewarmMat(matLib.whiteTrim);
-      addPrewarmMat(matLib.stoneTrim);
-      addPrewarmMat(matLib.woodTrim);
-      addPrewarmMat(matLib.cedarTimber);
-      addPrewarmMat(matLib.terracottaPot);
-      addPrewarmMat(matLib.roofFlat);
-      addPrewarmMat(matLib.concreteDark);
-      addPrewarmMat(matLib.alpineStoneBase);
-      addPrewarmMat(matLib.brickBase);
-      addPrewarmMat(matLib.drywall);
-      addPrewarmMat(matLib.getFacadeMaterial('stucco', 0xe6dccb));
-      addPrewarmMat(matLib.getFacadeMaterial('brick', 0xb66e56));
-      addPrewarmMat(matLib.getFacadeMaterial('clapboard', 0xc9d3dc));
-      addPrewarmMat(matLib.getFacadeMaterial('coastal_slate', 0x64748b));
-      addPrewarmMat(matLib.getFacadeMaterial('alpine_stone', 0x9ca3af));
-      addPrewarmMat(matLib.getRoofMaterial('terracotta', 0xb55d42));
-      addPrewarmMat(matLib.getRoofMaterial('shingle', 0x4b5563));
-      addPrewarmMat(matLib.getRoofMaterial('cedar', 0x6b4f3a));
+      addPrewarmMat(matLib.brushedMetal, { receiveShadow: true });
+      addPrewarmMat(matLib.ironDark, { receiveShadow: true });
+      addPrewarmMat(matLib.darkTrim, { receiveShadow: true });
+      addPrewarmMat(matLib.whiteTrim, { receiveShadow: true });
+      addPrewarmMat(matLib.stoneTrim, { receiveShadow: true });
+      addPrewarmMat(matLib.woodTrim, { receiveShadow: true });
+      addPrewarmMat(matLib.cedarTimber, { receiveShadow: true });
+      addPrewarmMat(matLib.terracottaPot, { receiveShadow: true });
+      addPrewarmMat(matLib.roofFlat, { receiveShadow: true });
+      addPrewarmMat(matLib.concreteDark, { receiveShadow: true });
+      addPrewarmMat(matLib.alpineStoneBase, { receiveShadow: true });
+      addPrewarmMat(matLib.brickBase, { receiveShadow: true });
+      addPrewarmMat(matLib.drywall, { receiveShadow: true });
+      addPrewarmMat(matLib.getFacadeMaterial('stucco', 0xe6dccb), { receiveShadow: true });
+      addPrewarmMat(matLib.getFacadeMaterial('brick', 0xb66e56), { receiveShadow: true });
+      addPrewarmMat(matLib.getFacadeMaterial('clapboard', 0xc9d3dc), { receiveShadow: true });
+      addPrewarmMat(matLib.getFacadeMaterial('coastal_slate', 0x64748b), { receiveShadow: true });
+      addPrewarmMat(matLib.getFacadeMaterial('alpine_stone', 0x9ca3af), { receiveShadow: true });
+      addPrewarmMat(matLib.getRoofMaterial('terracotta', 0xb55d42), { receiveShadow: true });
+      addPrewarmMat(matLib.getRoofMaterial('shingle', 0x4b5563), { receiveShadow: true });
+      addPrewarmMat(matLib.getRoofMaterial('cedar', 0x6b4f3a), { receiveShadow: true });
       addPrewarmMat(matLib.getWindowGlassMaterial(false, true, 0));
       addPrewarmMat(matLib.getWindowGlassMaterial(false, false, 0));
       addPrewarmMat(matLib.getWindowGlassMaterial(true, true, 1));
-      addPrewarmMat(matLib.getColorMaterial(0xffffff, 0.72, 0.04));
-      addPrewarmMat(matLib.getTrafficSignMaterial(true), true);
-      addPrewarmMat(matLib.getTrafficSignMaterial(false), true);
-      addPrewarmMat(matLib.getTrafficSignMaterial(true), false);
+      addPrewarmMat(matLib.getColorMaterial(0xffffff, 0.72, 0.04), { receiveShadow: true });
+      addPrewarmMat(matLib.getTrafficSignMaterial(true), { instanced: true });
+      addPrewarmMat(matLib.getTrafficSignMaterial(false), { instanced: true });
+      addPrewarmMat(matLib.getTrafficSignMaterial(true));
       const tlEw = matLib.getTrafficLightMaterials('ew');
       addPrewarmMat(tlEw.redMat);
       addPrewarmMat(tlEw.yellowMat);
       addPrewarmMat(tlEw.greenMat);
+      // Covers street_sign, lighthouse towerMat, awningMat, welcome_sign & notice_board (all map-only receiveShadow: true)
       tempStreetSignMat = new THREE.MeshStandardMaterial({
         map: matLib.getStreetSignTexture('Rua'),
         roughness: 0.36,
         metalness: 0.15,
       });
-      addPrewarmMat(tempStreetSignMat);
-      tempAwningMat = new THREE.MeshStandardMaterial({
-        map: matLib.getAwningTexture(0x059669, 0xf8fafc),
-        roughness: 0.78,
-      });
-      addPrewarmMat(tempAwningMat);
-      const dummyShopSignTex = matLib.getShopSignTexture('Prewarm', 0x1e3a5f);
-      tempSignFaceMat = new THREE.MeshStandardMaterial({
-        map: dummyShopSignTex,
-        emissive: 0xffffff,
-        emissiveMap: dummyShopSignTex,
-        emissiveIntensity: 0.06,
-        roughness: 0.38,
-      });
-      addPrewarmMat(tempSignFaceMat);
-      tempCeilMat = new THREE.MeshStandardMaterial({
-        color: 0xf6f2ea,
-        map: matLib.drywall.map,
-        normalMap: matLib.drywall.normalMap,
-        emissive: 0xf1eae0,
-        emissiveIntensity: 0.22,
-        roughness: 0.94,
-        metalness: 0.0,
-      });
-      addPrewarmMat(tempCeilMat);
-      // Shared material — NEVER dispose here
-      addPrewarmMat(getSharedFountainJetMaterial());
+      addPrewarmMat(tempStreetSignMat, { receiveShadow: true });
       addPrewarmMat(matLib.getBusStopSignMaterial());
       addPrewarmMat(matLib.getAtmScreenMaterial());
       addPrewarmMat(matLib.getVendingFrontMaterial());
@@ -372,27 +355,27 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(vehicleAssets.glassMat);
       addPrewarmMat(vehicleAssets.lod1GlassMat);
       addPrewarmMat(vehicleAssets.chromeMat);
-      addPrewarmMat(vehicleAssets.trimMat);
+      addPrewarmMat(vehicleAssets.trimMat, { receiveShadow: true });
       addPrewarmMat(vehicleAssets.interiorMat);
-      addPrewarmMat(vehicleAssets.lod1DarkMat);
+      addPrewarmMat(vehicleAssets.lod1DarkMat, { receiveShadow: true });
       addPrewarmMat(vehicleAssets.lod1LightsMat);
       addPrewarmMat(vehicleAssets.tireMat);
       addPrewarmMat(vehicleAssets.brakeDiscMat);
       addPrewarmMat(vehicleAssets.turnSignalMat);
-      addPrewarmMat(vehicleAssets.cargoMat);
+      addPrewarmMat(vehicleAssets.cargoMat, { receiveShadow: true });
       addPrewarmMat(vehicleAssets.cargoTrimMat);
-      addPrewarmMat(vehicleAssets.cargoShutterMat);
+      addPrewarmMat(vehicleAssets.cargoShutterMat, { receiveShadow: true });
       addPrewarmMat(vehicleAssets.reflectorMat);
       addPrewarmMat(vehicleAssets.taxiSignBoxMat);
       addPrewarmMat(vehicleAssets.taxiSignFaceMat);
       addPrewarmMat(vehicleAssets.taxiCheckerMat);
       addPrewarmMat(vehicleAssets.headlightBeamMat);
       addPrewarmMat(vehicleAssets.headlightPoolMat);
-      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0x2563eb, 'sedan'));
-      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xe2e8f0, 'van'));
-      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xb91c1c, 'coupe'));
-      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x2563eb, true));
-      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x22262d, false));
+      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0x2563eb, 'sedan'), { receiveShadow: true });
+      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xe2e8f0, 'van'), { receiveShadow: true });
+      addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xb91c1c, 'coupe'), { receiveShadow: true });
+      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x2563eb, true), { receiveShadow: true });
+      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x22262d, false), { receiveShadow: true });
       addPrewarmMat(vehicleAssets.sharedHeadlightOffMat);
       addPrewarmMat(vehicleAssets.sharedTaillightOffMat);
       addPrewarmMat(vehicleAssets.sharedTurnSignalOffMat);
@@ -404,7 +387,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
     }
 
     if (charAssets) {
-      addPrewarmMat(charAssets.lod2BodyMat);
+      addPrewarmMat(charAssets.lod2BodyMat, { receiveShadow: true });
       addPrewarmMat(charAssets.eyeMat);
       addPrewarmMat(charAssets.beltLeatherMat);
       addPrewarmMat(charAssets.buckleMetalMat);
@@ -492,44 +475,6 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       restoreDayNight?.();
       restoreDayNight = null;
     }
-
-    // Warm shadow depth shader permutations (uv, instancing, instancing_color) once on boot
-    if (
-      lighting?.sunLight?.castShadow &&
-      renderer.shadowMap?.enabled &&
-      typeof renderer.shadowMap.render === 'function'
-    ) {
-      const prevNeedsShadow = renderer.shadowMap.needsUpdate;
-      const prevAutoShadow = renderer.shadowMap.autoUpdate;
-      const shadowSignMat = matLib?.getTrafficSignMaterial(true);
-      const shadowColorMat = matLib?.getColorMaterial(0xffffff, 0.8);
-      if (shadowSignMat) {
-        const sMesh = new THREE.Mesh(dummyTriGeo, shadowSignMat);
-        sMesh.castShadow = true;
-        sMesh.frustumCulled = false;
-        prewarmGroup.add(sMesh);
-        const sInst = new THREE.InstancedMesh(dummyTriGeo, shadowSignMat, 1);
-        sInst.castShadow = true;
-        sInst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
-        sInst.frustumCulled = false;
-        prewarmGroup.add(sInst);
-      }
-      if (shadowColorMat) {
-        const cInst = new THREE.InstancedMesh(dummyTriGeo, shadowColorMat, 1);
-        cInst.castShadow = true;
-        cInst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
-        cInst.setColorAt(0, new THREE.Color(0xffffff));
-        cInst.frustumCulled = false;
-        prewarmGroup.add(cInst);
-      }
-      lighting.sunLight.target.updateMatrixWorld();
-      lighting.sunLight.updateMatrixWorld();
-      renderer.shadowMap.autoUpdate = false;
-      renderer.shadowMap.needsUpdate = true;
-      renderer.shadowMap.render([lighting.sunLight], scene, camera);
-      renderer.shadowMap.autoUpdate = prevAutoShadow;
-      renderer.shadowMap.needsUpdate = prevNeedsShadow;
-    }
   } catch {
     // Ignore headless/stub renderer compile failures
   } finally {
@@ -543,9 +488,6 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
     scene.remove(prewarmGroup);
     dummyTriGeo.dispose();
     tempStreetSignMat?.dispose();
-    tempAwningMat?.dispose();
-    tempSignFaceMat?.dispose();
-    tempCeilMat?.dispose();
     for (let i = savedVis.length - 1; i >= 0; i -= 1) {
       const entry = savedVis[i]!;
       entry.obj.visible = entry.vis;

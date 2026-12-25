@@ -11,6 +11,7 @@ import {
   VehicleAssetLibrary3D,
   VehicleModelId,
   createVehicleAssetLibrary3D,
+  resolveExteriorPaintFinish,
 } from './vehicleAssets3d';
 import {
   DamageableMeshRefs,
@@ -251,17 +252,11 @@ export function createVehicleRig3D(
   }
 
   // Share immutable paint & bumper materials across traffic rigs; clone bumper lazily on first sag damage
-  const isCommercial = spec.bodyStyle === 'truck' || spec.bodyStyle === 'van';
-  const isLuxuryOrSport = spec.bodyStyle === 'coupe' || spec.bodyStyle === 'executive';
   const bodyPaintMat = options?.isTraffic
     ? assets.getSharedBodyPaintMat(colorHex, spec.bodyStyle)
     : new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        roughness: isCommercial ? 0.50 : isLuxuryOrSport ? 0.36 : 0.44,
-        metalness: isCommercial ? 0.20 : isLuxuryOrSport ? 0.36 : 0.28,
-        clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
-        clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
-        envMapIntensity: 0.72,
+        ...resolveExteriorPaintFinish(colorHex, spec.bodyStyle),
       });
 
   const isPassenger =

@@ -328,6 +328,7 @@ export interface PlayerCarEffectTimers {
   tireSmokeTimer: number;
   trafficSmokeTimer: number;
   lastCurbBumpSeq: number;
+  lastEngineSeverityHp?: number;
 }
 
 export interface TireParticleProfile {
@@ -399,6 +400,19 @@ export function syncPlayerCarEffects3D(params: {
     snapshot.carHealth,
     snapshot.car.damageZones?.engine ?? snapshot.carHealth,
   );
+  if (
+    timers.lastEngineSeverityHp !== undefined &&
+    timers.lastEngineSeverityHp < 58 &&
+    engineSeverityHp >= 95
+  ) {
+    lighting.clearSmokeNear(
+      playerCarRig.hoodWorldAnchor.x,
+      playerCarRig.hoodWorldAnchor.z,
+      3.0,
+    );
+    timers.smokeTimer = 0;
+  }
+  timers.lastEngineSeverityHp = engineSeverityHp;
   if (!paused && engineSeverityHp < 58) {
     timers.smokeTimer -= dt;
     const interval = engineSeverityHp < 22 ? 0.065 : engineSeverityHp < 40 ? 0.095 : 0.18;

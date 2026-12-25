@@ -174,6 +174,17 @@ describe('engine3d — Epoch 4 PR 4B CarCockpitRig3D & 1P Portrait Framing', () 
         expect(arm.leftSleeveLengthM).toBeGreaterThan(0.25);
         expect(arm.rightSleeveLengthM).toBeGreaterThan(0.25);
       }
+
+      // Portrait mobile framing tucks right shoulder deeper behind the wheel rim while keeping continuity intact
+      for (const steer of [-0.5, 0, 0.5]) {
+        car.steeringAngle = steer;
+        rig.update(car, 80, 75, 'clear', 2.0 + steer, true, { isPortrait: true });
+        const arm = rig.getArmContinuityState();
+        expect(arm.leftGapM).toBeLessThan(0.005);
+        expect(arm.rightGapM).toBeLessThan(0.005);
+        expect(arm.rightSleeveLengthM).toBeGreaterThan(0.25);
+        expect(arm.rightCuffScaleX).toBeCloseTo(0.035 / 0.041, 4);
+      }
     } finally {
       rig.dispose();
     }

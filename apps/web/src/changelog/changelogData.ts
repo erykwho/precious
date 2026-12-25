@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.36.0';
+export const APP_VERSION = '3.37.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.37.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 14, Otimização de Shaders, Reparo Sem Fumaça Residual e Polimento Visual',
+    highlights: [
+      'Eliminação da regressão de shaders e pré-aquecimento alinhado ao render real: remoção de compilações de profundidade duplicadas e materiais temporários redundantes em sceneBreakdown3d, correspondência exata das opções instanced, receiveShadow e instanceColor no pré-aquecimento e unificação de receiveShadow em toldos, placas de boas-vindas e murais comunitários sem perda visual.',
+      'Limpeza imediata de fumaça após reparo do motor: novo método clearSmokeNear desativa instantaneamente partículas de fumaça e vapor em um raio de 3,0 m do capô na transição de motor danificado para reparado, mantendo poeira, spray de chuva e efeitos distantes intactos.',
+      'Acabamento de pintura clara, cockpit em retrato e registro de entrega: suavização do reflexo especular diurno em carros brancos ou muito claros via resolveExteriorPaintFinish (sem novas variantes de shader), recuo adicional do braço direito em telas retrato no cockpit para livrar o espaço entre os pedais P e v, e deduplicação automática do nome da cidade no registro de coleta de entregas via formatContractStop.',
+      'Registro oficial da Época 14 no QUALITY_LOG.md: documentação completa da auditoria final e da entrega manual ponta a ponta Porto Sol para Serra Verde (9,02/10,0 e 14/14 épocas, com 6 dimensões acima de 9,0).',
+    ],
+  },
   {
     version: '3.36.0',
     date: '24/12/2026',

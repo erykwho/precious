@@ -988,6 +988,27 @@ export class Particles3D {
     this.shardMesh.instanceMatrix.needsUpdate = true;
   }
 
+  public clearSmokeNear(x: number, z: number, radiusM = 3.0): void {
+    let dirty = false;
+    for (let i = 0; i < this.maxPuffs; i += 1) {
+      const s = this.puffSlots[i]!;
+      if (
+        s.active &&
+        (s.kind === 'smoke' || s.kind === 'steam') &&
+        Math.hypot(s.x - x, s.z - z) <= radiusM
+      ) {
+        s.active = false;
+        this.writePuff(i, s, 0, 0);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      this.puffPosSizeAttr.needsUpdate = true;
+      this.puffColorAlphaAttr.needsUpdate = true;
+      this.puffRotAttr.needsUpdate = true;
+    }
+  }
+
   public update(params: {
     dt: number;
     simTime: number;

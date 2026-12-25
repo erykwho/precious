@@ -832,8 +832,11 @@ export function buildBuildingRoofAndExtras(params: {
       addBatchedBox(rootBatcher, awningW, 0.08, awningD, centerWorldX, awningY, maxZ + awningD * 0.5 + 0.06, awningMat, {
         rx: 0.28,
         castShadow: true,
+        receiveShadow: true,
       });
-      addBatchedBox(rootBatcher, awningW, 0.24, 0.05, centerWorldX, awningY - 0.26, maxZ + awningD + 0.02, awningMat);
+      addBatchedBox(rootBatcher, awningW, 0.24, 0.05, centerWorldX, awningY - 0.26, maxZ + awningD + 0.02, awningMat, {
+        receiveShadow: true,
+      });
 
       const flapShape = new THREE.Shape();
       flapShape.moveTo(0, 0.19);
