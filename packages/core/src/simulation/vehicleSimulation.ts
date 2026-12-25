@@ -594,6 +594,35 @@ export function advanceVehicleMovement(
     },
   });
 
+  // Epoch 11B: Transient curb-hop transition feedback & hard-curb cargo jolt (zero hull damage < 8.0 tiles/s)
+  if (stepRes.curbBumpSpeed && stepRes.curbBumpSpeed > 0) {
+    s.car.curbBumpSpeed = stepRes.curbBumpSpeed;
+    s.car.curbBumpSeq = (s.car.curbBumpSeq ?? 0) + 1;
+    if (stepRes.curbBumpSpeed >= 8.0 && s.carHealth > 0) {
+      const curbDmg = Math.min(2, Math.round((stepRes.curbBumpSpeed - 7.0) * 0.5 * 10) / 10);
+      if (curbDmg > 0) {
+        applyDirectionalZoneDamage(s.car.damageZones, 'front', curbDmg);
+        s.carHealth = computeZoneWeightedHealth(s.car.damageZones);
+      }
+    }
+    if (s.activeDelivery && s.activeDelivery.pickedUp && stepRes.curbBumpSpeed > 4.5) {
+      const curIntegrity = s.activeDelivery.cargoIntegrity ?? 100;
+      const loss = s.activeDelivery.fragile ? 1.5 : 0.5;
+      const nextIntegrity = Math.max(0, Math.round((curIntegrity - loss) * 10) / 10);
+      s.activeDelivery.cargoIntegrity = nextIntegrity;
+      if (nextIntegrity < 85) {
+        s.activeDelivery.damagedDuringTrip = true;
+      }
+      s.nextCargoJoltSeq += 1;
+      s.lastCargoJolt = {
+        loss,
+        integrity: nextIntegrity,
+        seq: s.nextCargoJoltSeq,
+      };
+      emitWorldFeedback(s, 'info', '!', `Carga -${loss}%`, s.car.x, s.car.y, 1.5);
+    }
+  }
+
   // Apply real rigid-body momentum transfer, pushout & damage to struck traffic vehicles
   if (stepRes.trafficImpulses) {
     for (const imp of stepRes.trafficImpulses) {
@@ -711,11 +740,19 @@ export function advanceVehicleMovement(
       s.carCollisionCooldown = CAR_COLLISION_COOLDOWN_SECONDS;
       if (s.activeDelivery && s.activeDelivery.pickedUp) {
         const curIntegrity = s.activeDelivery.cargoIntegrity ?? 100;
-        const loss = dmg * (s.activeDelivery.fragile ? 2.5 : 1.0);
+        const loss = Math.round(dmg * (s.activeDelivery.fragile ? 2.5 : 1.0) * 10) / 10;
         const nextIntegrity = Math.max(0, Math.round((curIntegrity - loss) * 10) / 10);
         s.activeDelivery.cargoIntegrity = nextIntegrity;
         if (nextIntegrity < 85) {
           s.activeDelivery.damagedDuringTrip = true;
+        }
+        if (loss > 0) {
+          s.nextCargoJoltSeq += 1;
+          s.lastCargoJolt = {
+            loss,
+            integrity: nextIntegrity,
+            seq: s.nextCargoJoltSeq,
+          };
         }
       }
 

@@ -36,6 +36,7 @@ export * from './npcs/population.js';
 export * from './npcs/relationships.js';
 export * from './npcs/dialogue.js';
 export * from './npcs/npcManager.js';
+export * from './traffic/trafficBypassAndClearance.js';
 export * from './traffic/trafficManager.js';
 export * from './events/types.js';
 export * from './events/randomEvents.js';

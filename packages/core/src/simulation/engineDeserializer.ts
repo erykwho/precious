@@ -191,6 +191,8 @@ export function createInitialEngineState(options: CreateEngineOptions): EngineMu
   s.dailyObjectives = generateDailyObjectives(s.world.seed, 1);
   s.availableDeliveries = generateDeliveryContracts(s.world.seed, 1);
   s.activeDelivery = null;
+  s.lastCargoJolt = null;
+  s.nextCargoJoltSeq = 0;
   s.completedDeliveryIds = new Set<string>();
   s.lastReadBookDay = {};
   s.vehicleTierId = 'compact_sedan';
@@ -598,6 +600,8 @@ export function hydrateEngineStateFromSave(
     (c) => !s.completedDeliveryIds.has(c.id),
   );
   const restoredDelivery = sanitizeActiveDelivery(saved.activeDelivery);
+  s.lastCargoJolt = null;
+  s.nextCargoJoltSeq = 0;
   s.activeDelivery =
     restoredDelivery && !s.completedDeliveryIds.has(restoredDelivery.id)
       ? restoredDelivery

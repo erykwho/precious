@@ -21,6 +21,17 @@ import {
   getVehicleDimensions,
   getVehicleMass,
 } from '../physics/colliders.js';
+import type { VehicleTierId } from '../progression/upgrades.js';
+import {
+  PARKED_PLAYER_SPEED_THRESHOLD,
+  STANDARD_HOLD_FORWARD_MARGIN,
+  WIDE_HOLD_FORWARD_MARGIN,
+  computePlayerCarLateralThreshold,
+  computeWidePassSpeedCap,
+  findClearBypassOffset,
+  isWideTrafficVehicle,
+  separateTrafficFromParkedPlayerCar,
+} from './trafficBypassAndClearance.js';
 import {
   VEHICLE_MAX_STEER_RAD,
   VEHICLE_WHEELBASE,
@@ -147,6 +158,7 @@ export interface TrafficStepContext {
   carY: number;
   carHeading: number;
   carSpeed: number;
+  carTierId?: VehicleTierId;
   pedestrians: ReadonlyArray<TrafficPedestrianItem>;
   residents: ReadonlyArray<ResidentRecord>;
 }
@@ -670,8 +682,17 @@ export class TrafficManager {
     targetY: number,
     excludeIndex: number,
     minDist = TRAFFIC_JUNCTION_OCCUPANCY_RADIUS,
+    playerCarX?: number,
+    playerCarY?: number,
   ): boolean {
     const minDistSq = minDist * minDist;
+    if (playerCarX !== undefined && playerCarY !== undefined) {
+      const pdx = playerCarX - targetX;
+      const pdy = playerCarY - targetY;
+      if (pdx * pdx + pdy * pdy < minDistSq) {
+        return true;
+      }
+    }
     for (let k = 0; k < this.vehicles.length; k += 1) {
       if (k === excludeIndex) continue;
       const other = this.vehicles[k]!;
@@ -684,7 +705,10 @@ export class TrafficManager {
     return false;
   }
 
-  private computeStandoffGap(kindA: ParkedVehicleKind, kindB: ParkedVehicleKind): number {
+  private computeStandoffGap(
+    kindA: ParkedVehicleKind | VehicleTierId,
+    kindB: ParkedVehicleKind | VehicleTierId,
+  ): number {
     const dimsA = getVehicleDimensions(kindA);
     const dimsB = getVehicleDimensions(kindB);
     return Math.max(
@@ -705,77 +729,25 @@ export class TrafficManager {
     rx: number,
     ry: number,
     world: WorldMap,
-    obsKind: ParkedVehicleKind = 'sedan',
+    obsKind: ParkedVehicleKind | VehicleTierId = 'compact_sedan',
     parkedList: ReadonlyArray<ParkedVehicle> = [],
   ): number | null {
-    const selfDims = getVehicleDimensions(v.kind);
-    const obsDims = getVehicleDimensions(obsKind);
-    const minObsLatClearance = Math.max(1.25, selfDims.radius + obsDims.radius + 0.35);
-
-    // Prefer shifting AWAY from the obstacle's lateral side relative to the UNSHIFTED spline lane center,
-    // NOT relative to v's already-bypassed position (prevents feedback oscillation mid-pass!).
-    const laneShift = v.bypassOffset;
-    const obsLaneLat = obsLatSigned + laneShift;
-    const candidates: ReadonlyArray<number> =
-      obsLaneLat < -0.15 ? [0.95, -1.65] : [-1.65, 0.95];
-
-    for (const candidate of candidates) {
-      if (Math.abs(candidate - obsLaneLat) < minObsLatClearance) {
-        continue;
-      }
-      // Verify drivable road tile beside the obstacle and midway along the approach
-      const besideX = obsX + rx * (candidate - obsLaneLat);
-      const besideY = obsY + ry * (candidate - obsLaneLat);
-      const midX = (v.x - rx * laneShift) + fx * Math.max(0.5, forward * 0.5) + rx * candidate;
-      const midY = (v.y - ry * laneShift) + fy * Math.max(0.5, forward * 0.5) + ry * candidate;
-      if (
-        !isDrivableRoadTile(world.getTile(Math.round(besideX), Math.round(besideY))) ||
-        !isDrivableRoadTile(world.getTile(Math.round(midX), Math.round(midY)))
-      ) {
-        continue;
-      }
-      let blocked = false;
-      for (let j = 0; j < this.vehicles.length; j += 1) {
-        if (j === selfIndex) continue;
-        const other = this.vehicles[j]!;
-        const oDims = getVehicleDimensions(other.kind);
-        const odx = other.x - (v.x - rx * laneShift);
-        const ody = other.y - (v.y - ry * laneShift);
-        const oFwd = odx * fx + ody * fy;
-        const oLat = odx * rx + ody * ry;
-        const minOLat = Math.max(1.45, selfDims.radius + oDims.radius + 0.35);
-        if (oFwd > -4.0 && oFwd < Math.max(0, forward) + 8.5 && Math.abs(oLat - candidate) < minOLat) {
-          blocked = true;
-          break;
-        }
-      }
-      if (!blocked) {
-        for (let p = 0; p < parkedList.length; p += 1) {
-          const pv = parkedList[p]!;
-          const pdx = pv.tx - (v.x - rx * laneShift);
-          const pdy = pv.ty - (v.y - ry * laneShift);
-          if (Math.abs(pdx) > 16 || Math.abs(pdy) > 16) continue;
-          const pFwd = pdx * fx + pdy * fy;
-          if (pFwd <= -2.5 || pFwd >= Math.max(0, forward) + 5.5) continue;
-          const pDims = getVehicleDimensions(pv.kind);
-          const pHeading = cardinalFacingToHeading(pv.facing);
-          const sinDiff = Math.abs(-Math.sin(pHeading) * fx + Math.cos(pHeading) * fy);
-          const pvHalfLat = pDims.axleOffset * sinDiff + pDims.radius;
-          const pLat = pdx * rx + pdy * ry;
-          const minPLat = selfDims.radius + pvHalfLat + 0.25;
-          if (Math.abs(pLat - candidate) < minPLat) {
-            // Skip checking against the exact obstacle we are trying to bypass
-            if (Math.hypot(pv.tx - obsX, pv.ty - obsY) < 0.25) continue;
-            blocked = true;
-            break;
-          }
-        }
-      }
-      if (!blocked) {
-        return candidate;
-      }
-    }
-    return null;
+    return findClearBypassOffset({
+      selfIndex,
+      v,
+      vehicles: this.vehicles,
+      obsX,
+      obsY,
+      obsLatSigned,
+      forward,
+      fx,
+      fy,
+      rx,
+      ry,
+      world,
+      obsKind,
+      parkedList,
+    });
   }
 
   private shouldCommitJunctionTurn(
@@ -1175,8 +1147,9 @@ export class TrafficManager {
           continue;
         }
         const lateralSigned = dx * rx + dy * ry;
+        const obsLaneLat = lateralSigned + v.bypassOffset;
         const latLimit = Math.max(1.35, selfDims.radius + otherDims.radius + 0.35);
-        if (Math.abs(lateralSigned) > latLimit) {
+        if (Math.abs(lateralSigned) > latLimit && (v.bypassOffset === 0 || Math.abs(obsLaneLat) > latLimit)) {
           continue;
         }
         const standoff = this.computeStandoffGap(v.kind, other.kind);
@@ -1200,8 +1173,19 @@ export class TrafficManager {
           );
           if (bypass !== null) {
             desiredBypassOffset = bypass;
-            targetSpeed = Math.min(targetSpeed, 3.6);
-            if (Math.abs(v.bypassOffset - bypass) > 0.25 && forward < standoff + 0.85) {
+            const isWide = isWideTrafficVehicle(v.kind);
+            const obsLaneLat = lateralSigned + v.bypassOffset;
+            const predictedLatGap = Math.abs(bypass - obsLaneLat);
+            targetSpeed = computeWidePassSpeedCap(
+              v.kind,
+              selfDims,
+              otherDims,
+              predictedLatGap,
+              Math.min(targetSpeed, 3.6),
+              Math.abs(v.bypassOffset - bypass) > 0.25,
+            );
+            const holdMargin = isWide ? WIDE_HOLD_FORWARD_MARGIN : STANDARD_HOLD_FORWARD_MARGIN;
+            if (Math.abs(v.bypassOffset - bypass) > 0.25 && forward < standoff + holdMargin) {
               const gap = forward - standoff;
               if (gap <= 0) {
                 mustStopDist = 0;
@@ -1226,20 +1210,36 @@ export class TrafficManager {
         }
       }
 
-      // 3b. Player car (bi-directional safe bypass if player car is parked/crashed blocking our lane)
+      // 3b. Player car (size-aware bi-directional bypass & wide-vehicle clearance speed cap)
       {
         const dx = ctx.carX - v.x;
         const dy = ctx.carY - v.y;
         const forward = dx * fx + dy * fy;
         const lateralSigned = dx * rx + dy * ry;
+        const obsLaneLat = lateralSigned + v.bypassOffset;
         const absLateral = Math.abs(lateralSigned);
-        const playerParked = Math.abs(ctx.carSpeed) < 0.35;
+        const playerParked = Math.abs(ctx.carSpeed) < PARKED_PLAYER_SPEED_THRESHOLD;
+        const playerTierKind: VehicleTierId = ctx.carTierId ?? 'compact_sedan';
+        const playerDims = getVehicleDimensions(playerTierKind);
+        const playerLatThreshold = computePlayerCarLateralThreshold(selfDims, playerDims);
+        const movingPlayerLatThreshold = Math.max(1.35, selfDims.radius + playerDims.radius + 0.35);
         const playerStandoff = Math.max(
           TRAFFIC_MIN_GAP_PLAYER_CAR,
-          this.computeStandoffGap(v.kind, 'sedan'),
+          this.computeStandoffGap(v.kind, playerTierKind),
         );
+        const isWide = isWideTrafficVehicle(v.kind);
+        const holdMargin = isWide ? WIDE_HOLD_FORWARD_MARGIN : STANDARD_HOLD_FORWARD_MARGIN;
+        const holdBypassDiff = isWide ? 0.35 : 0.55;
+        const playerBlocksLane =
+          absLateral <= playerLatThreshold ||
+          (v.bypassOffset !== 0 && Math.abs(obsLaneLat) <= playerLatThreshold);
 
-        if (playerParked && forward > -1.8 && forward <= scanDist + playerStandoff + 5.5 && absLateral <= 1.55) {
+        if (
+          playerParked &&
+          forward > -2.4 &&
+          forward <= scanDist + playerStandoff + 5.5 &&
+          playerBlocksLane
+        ) {
           const bypass = this.findClearBypassOffset(
             i,
             v,
@@ -1252,14 +1252,27 @@ export class TrafficManager {
             rx,
             ry,
             world,
-            'sedan',
+            playerTierKind,
             parkedList,
           );
           if (bypass !== null) {
             desiredBypassOffset = bypass;
-            targetSpeed = Math.min(targetSpeed, 3.8);
-            // Hold safely before nosing into the stopped sedan while shifting laterally
-            if (Math.abs(v.bypassOffset - bypass) > 0.55 && forward > 0.1 && forward < playerStandoff + 0.85) {
+            const obsLaneLat = lateralSigned + v.bypassOffset;
+            const predictedLatGap = Math.abs(bypass - obsLaneLat);
+            targetSpeed = computeWidePassSpeedCap(
+              v.kind,
+              selfDims,
+              playerDims,
+              predictedLatGap,
+              Math.min(targetSpeed, 3.8),
+              Math.abs(v.bypassOffset - bypass) > 0.25,
+            );
+            // Hold safely before nosing into the stopped player vehicle while shifting laterally
+            if (
+              Math.abs(v.bypassOffset - bypass) > holdBypassDiff &&
+              forward > 0.1 &&
+              forward < playerStandoff + holdMargin
+            ) {
               const gap = forward - playerStandoff;
               if (gap <= 0) {
                 mustStopDist = 0;
@@ -1278,7 +1291,11 @@ export class TrafficManager {
               yieldToAheadSpeed = 0;
             }
           }
-        } else if (forward > 0.1 && forward <= scanDist + playerStandoff && absLateral <= 1.35) {
+        } else if (
+          forward > 0.1 &&
+          forward <= scanDist + playerStandoff &&
+          absLateral <= movingPlayerLatThreshold
+        ) {
           const gap = forward - playerStandoff;
           if (gap <= 0) {
             mustStopDist = 0;
@@ -1320,11 +1337,15 @@ export class TrafficManager {
           const pvLatThreshold = selfDims.radius + pvHalfLat + 0.32;
 
           const forward = dx * fx + dy * fy;
-          if (forward <= -(selfDims.axleOffset + pvHalfFwd) || forward > scanDist + pvStandoff + 5.5) {
+          if (forward <= -(selfDims.axleOffset + pvHalfFwd + 0.6) || forward > scanDist + pvStandoff + 5.5) {
             continue;
           }
           const lateralSigned = dx * rx + dy * ry;
-          if (Math.abs(lateralSigned) > pvLatThreshold) {
+          const obsLaneLat = lateralSigned + v.bypassOffset;
+          if (
+            Math.abs(lateralSigned) > pvLatThreshold &&
+            (v.bypassOffset === 0 || Math.abs(obsLaneLat) > pvLatThreshold)
+          ) {
             continue;
           }
 
@@ -1345,8 +1366,24 @@ export class TrafficManager {
           );
           if (bypass !== null) {
             desiredBypassOffset = bypass;
-            targetSpeed = Math.min(targetSpeed, 3.6);
-            if (Math.abs(v.bypassOffset - bypass) > 0.45 && forward > 0.05 && forward < pvStandoff + 0.85) {
+            const isWide = isWideTrafficVehicle(v.kind);
+            const obsLaneLat = lateralSigned + v.bypassOffset;
+            const predictedLatGap = Math.abs(bypass - obsLaneLat);
+            targetSpeed = computeWidePassSpeedCap(
+              v.kind,
+              selfDims,
+              pvDims,
+              predictedLatGap,
+              Math.min(targetSpeed, 3.6),
+              Math.abs(v.bypassOffset - bypass) > 0.25,
+            );
+            const holdMargin = isWide ? WIDE_HOLD_FORWARD_MARGIN : STANDARD_HOLD_FORWARD_MARGIN;
+            const holdBypassDiff = isWide ? 0.3 : 0.45;
+            if (
+              Math.abs(v.bypassOffset - bypass) > holdBypassDiff &&
+              forward > 0.05 &&
+              forward < pvStandoff + holdMargin
+            ) {
               const gap = forward - pvStandoff;
               if (gap <= 0) {
                 mustStopDist = 0;
@@ -1566,8 +1603,17 @@ export class TrafficManager {
               1.0,
               WORLD_SIZE_TILES - 2.0,
             );
-            // Abort turn cleanly if destination lane is occupied
-            if (this.isLanePointOccupied(newTargetX, newTargetY, i)) {
+            // Abort turn cleanly if destination lane is occupied by traffic or the player car
+            if (
+              this.isLanePointOccupied(
+                newTargetX,
+                newTargetY,
+                i,
+                TRAFFIC_JUNCTION_OCCUPANCY_RADIUS,
+                ctx.carX,
+                ctx.carY,
+              )
+            ) {
               continue;
             }
             const arc = buildValidatedTurnArc(
@@ -1647,7 +1693,16 @@ export class TrafficManager {
           if (targetDistSq > 3.5 * 3.5) {
             continue;
           }
-          if (this.isLanePointOccupied(endTargetX, endTargetY, i)) {
+          if (
+            this.isLanePointOccupied(
+              endTargetX,
+              endTargetY,
+              i,
+              TRAFFIC_JUNCTION_OCCUPANCY_RADIUS,
+              ctx.carX,
+              ctx.carY,
+            )
+          ) {
             sawOccupiedLink = true;
             continue;
           }
@@ -1813,6 +1868,14 @@ export class TrafficManager {
     // Physical dual-circle separation pass guarantees zero overlapping/ghosting traffic cars
     this.separateTrafficVehicles();
     this.separateParkedVehicles(parkedList);
+    separateTrafficFromParkedPlayerCar(
+      this.vehicles,
+      ctx.carX,
+      ctx.carY,
+      ctx.carHeading,
+      ctx.carSpeed,
+      ctx.carTierId ?? 'compact_sedan',
+    );
   }
 
   private trySpawnVehicle(

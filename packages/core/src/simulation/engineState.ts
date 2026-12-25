@@ -10,6 +10,7 @@ import {
   ActiveNotice,
   BrokenPropRecord,
   CarState,
+  CargoJoltEvent,
   CollisionFeedbackEvent,
   FineStatusTier,
   LifeStatus,
@@ -160,6 +161,8 @@ export interface EngineMutableState {
   dailyObjectives: DailyObjective[];
   availableDeliveries: DeliveryContract[];
   activeDelivery: ActiveDelivery | null;
+  lastCargoJolt: CargoJoltEvent | null;
+  nextCargoJoltSeq: number;
   completedDeliveryIds: Set<string>;
   lastReadBookDay: Partial<Record<FoodItemId, number>>;
   vehicleTierId: VehicleTierId;

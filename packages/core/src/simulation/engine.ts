@@ -538,6 +538,7 @@ export class GameEngine {
       hasCarInsurance: this.s.hasCarInsurance,
       morningBuffMinutesRemaining: Math.round(this.s.morningBuffMinutesRemaining * 10) / 10,
       morningBuffChecklist: { ...this.s.morningBuffChecklist },
+      ...(this.s.lastCargoJolt ? { lastCargoJolt: { ...this.s.lastCargoJolt } } : {}),
     };
   }
 
@@ -1610,6 +1611,7 @@ export class GameEngine {
         carY: this.s.car.y,
         carHeading: this.s.car.heading,
         carSpeed: this.s.car.speed,
+        carTierId: this.s.vehicleTierId,
         pedestrians: activeNpcPositions,
         residents: this.s.npcManager.getPopulationCensus(this.s.world).residents,
       });
