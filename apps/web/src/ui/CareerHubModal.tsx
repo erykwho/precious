@@ -9,6 +9,7 @@ import {
   VEHICLE_TIERS,
   VehicleTierId,
   WEEKLY_CAR_INSURANCE_COST,
+  formatContractStop,
   getNextCareerRank,
   xpForLevel,
 } from '@precious/core';
@@ -248,8 +249,8 @@ export function CareerHubModal({
                   </div>
                   <p className="muted-sm">
                     {snapshot.activeDelivery.pickedUp
-                      ? `Etapa 2/2 · Entregar em ${snapshot.activeDelivery.toName} (${snapshot.activeDelivery.toCityName})`
-                      : `Etapa 1/2 · Retirar carga em ${snapshot.activeDelivery.fromName} (${snapshot.activeDelivery.fromCityName})`}
+                      ? `Etapa 2/2 · Entregar em ${formatContractStop(snapshot.activeDelivery.toName, snapshot.activeDelivery.toCityName)}`
+                      : `Etapa 1/2 · Retirar carga em ${formatContractStop(snapshot.activeDelivery.fromName, snapshot.activeDelivery.fromCityName)}`}
                     {' · '}
                     {snapshot.activeDelivery.cargoLabel}
                   </p>
@@ -301,8 +302,8 @@ export function CareerHubModal({
                         </span>
                       </div>
                       <div className="muted-sm">
-                        {c.cargoLabel} · {c.fromName} ({c.fromCityName}) → {c.toName} ({c.toCityName},{' '}
-                        {c.distanceTiles} tiles)
+                        {c.cargoLabel} · {formatContractStop(c.fromName, c.fromCityName)} →{' '}
+                        {formatContractStop(c.toName, c.toCityName)} ({c.distanceTiles} tiles)
                       </div>
                       {!isActive && (
                         <button

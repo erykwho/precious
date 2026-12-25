@@ -268,8 +268,26 @@
 }
 
 .context-pill:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  background: rgba(20, 22, 29, 0.90);
+  border-color: rgba(148, 163, 184, 0.36);
+  color: rgba(226, 232, 240, 0.72);
   cursor: not-allowed;
+}
+
+@media (min-width: 601px) {
+  .context-action-bar.driving-offset {
+    left: max(14px, env(safe-area-inset-left, 0px));
+    right: auto;
+    bottom: max(138px, calc(env(safe-area-inset-bottom, 0px) + 130px));
+    max-width: min(420px, calc(50vw - 140px));
+    justify-content: flex-start;
+  }
+
+  .context-action-bar.driving-offset .context-action-scroll {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
 }
 
 /* --- Non-Blocking City-Entry Banner (M4) --- */

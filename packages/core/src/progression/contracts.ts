@@ -415,3 +415,21 @@ export function sanitizeActiveDelivery(raw: unknown): ActiveDelivery | null {
           : 100,
   };
 }
+
+/**
+ * Formats a contract stop label without repeating the city name when it is already
+ * embedded inside the building name (e.g. "Centro Comercial Porto Sol" + "Porto Sol").
+ */
+export function formatContractStop(
+  name: string,
+  cityName: string,
+  sep: 'paren' | 'dot' = 'paren',
+): string {
+  const p = name.trim();
+  const c = cityName.trim();
+  if (!c) return p;
+  if (!p) return c;
+  if (p.toLowerCase().includes(c.toLowerCase())) return p;
+  return sep === 'dot' ? `${p} · ${c}` : `${p} (${c})`;
+}
+

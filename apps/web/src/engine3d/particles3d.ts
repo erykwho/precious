@@ -278,8 +278,8 @@ varying vec4 vColorAlpha;
 void main() {
   vUv = uv;
   float camDist = length(cameraPosition - aPosSize.xyz);
-  // Softly fade sparks extremely close to camera so windshield impacts never create huge amber smears
-  float nearFade = smoothstep(0.65, 2.1, camDist);
+  // Softly fade sparks close to camera so cockpit windshields never create chunky orange streaks
+  float nearFade = smoothstep(1.8, 3.4, camDist);
   vColorAlpha = vec4(aColorAlpha.rgb, aColorAlpha.a * nearFade);
   if (aPosSize.w <= 0.001 || vColorAlpha.a <= 0.002) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -729,7 +729,7 @@ export class Particles3D {
       slot.life = 0;
       slot.maxLife = Math.max(0.08, maxLife);
       // Thinner, crisper metallic sparks (no chunky blooming rectangles!)
-      slot.size = Math.max(0.024, size * 0.068);
+      slot.size = Math.min(0.026, Math.max(0.014, size * 0.036));
       if (opts?.colorHex !== undefined) {
         this.tmpColor.setHex(opts.colorHex);
         slot.r = this.tmpColor.r * 1.65;
@@ -946,7 +946,7 @@ export class Particles3D {
     vl[o4] = s.vx;
     vl[o4 + 1] = s.vy;
     vl[o4 + 2] = s.vz;
-    vl[o4 + 3] = 0.16;
+    vl[o4 + 3] = 0.10;
     ca[o4] = s.r;
     ca[o4 + 1] = s.g;
     ca[o4 + 2] = s.b;

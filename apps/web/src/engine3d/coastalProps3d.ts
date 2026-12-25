@@ -930,6 +930,19 @@ export function buildHeadlandBouldersAndProps(
     const sc = 4.8 + rng() * 4.1;
     boulderTransforms.push({ x, y: 0.45 + rng() * 2.4, z, sx: sc * 1.4, sy: sc * 0.76, sz: sc * 1.15, ry: rng() * Math.PI * 2 });
   }
+  // Low shoreline cobbles/pebble clusters along Porto Sol's left beach bays (+0 extra draw calls!)
+  for (let i = 0; i < 10; i += 1) {
+    const z = 36 + (i / 9) * 30 + (rng() - 0.5) * 1.8;
+    const x = coastLineX(z) - 0.8 - rng() * 2.8;
+    const sc = 0.25 + rng() * 0.4;
+    boulderTransforms.push({ x, y: 0.02 + rng() * 0.06, z, sx: sc * 1.25, sy: sc * 0.55, sz: sc, ry: rng() * Math.PI * 2 });
+  }
+  for (let i = 0; i < 10; i += 1) {
+    const z = 82 + (i / 9) * 32 + (rng() - 0.5) * 1.8;
+    const x = coastLineX(z) - 0.8 - rng() * 2.8;
+    const sc = 0.25 + rng() * 0.4;
+    boulderTransforms.push({ x, y: 0.02 + rng() * 0.06, z, sx: sc * 1.25, sy: sc * 0.55, sz: sc, ry: rng() * Math.PI * 2 });
+  }
 
   const boulderInst = tracker.trackInst(
     new THREE.InstancedMesh(boulderGeo, boulderMat, boulderTransforms.length),
@@ -954,7 +967,7 @@ export function buildHeadlandBouldersAndProps(
   );
   const driftGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.11, 0.16, 2.5, 6));
   driftGeo.rotateZ(Math.PI * 0.5);
-  const driftZs = [16, 54, 96, 152, 208, 258];
+  const driftZs = [16, 44, 54, 62, 86, 96, 152, 208, 258];
   const driftInst = tracker.trackInst(new THREE.InstancedMesh(driftGeo, driftwoodMat, driftZs.length));
   for (let i = 0; i < driftZs.length; i += 1) {
     const z = driftZs[i]!;
@@ -1043,7 +1056,7 @@ export function buildHeadlandBouldersAndProps(
   tuftGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   tuftGeo.computeVertexNormals();
   const tuftZs: number[] = [];
-  for (let z = -30; z <= 330; z += 7.5) {
+  for (let z = -30; z <= 330; z += 5.0) {
     if (Math.abs(z - PORTO_SOL_PIER_CENTER_Z) < 9) continue;
     if (Math.abs(z - RIO_SERRA_MOUTH_Z) < 14) continue;
     tuftZs.push(z + rng() * 3.5);
@@ -1103,6 +1116,7 @@ export function buildHeadlandBouldersAndProps(
         map: uTex,
         roughness: 0.78,
         side: THREE.DoubleSide,
+        shadowSide: THREE.FrontSide,
       }),
     );
 

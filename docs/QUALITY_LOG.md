@@ -47,6 +47,7 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 9 — Pós-Correção** | `main` @ `8221332` (PR #107–#115, `v3.17.0–v3.25.0`) | 6.9 | 7.4 | 8.3 | 8.3 | 7.9 | 7.6 | 8.6 | 7.7 | 7.0 | 8.4 | **7.81** | **EPOCH_9_PASS** *(VETO geral)* |
 | **Época 10 — Pós-Correção** | `main` @ `e02f48c` (PR #116–#119, `v3.26.0–v3.29.0`) | 7.7 | 7.9 | 8.7 | 8.5 | 8.0 | 8.0 | 9.0 | 7.8 | 7.6 | 8.9 | **8.21** | **EPOCH_10_PASS** *(VETO geral)* |
 | **Época 11 — Pós-Correção** | `main` @ `d5e0179` (PR #120–#123, `v3.30.0–v3.33.0`) | 8.3 | 8.4 | 8.6 | 8.9 | 8.2 | 8.6 | 9.1 | 8.1 | 8.1 | 9.0 | **8.53** | **EPOCH_11_PASS** *(VETO geral)* |
+| **Época 12 — Pós-Correção** | `main` @ `ce851a5` (PR #124, `v3.34.0`) | 8.5 | 8.8 | 8.8 | 9.1 | 8.3 | 8.7 | 9.2 | 8.2 | 8.5 | 9.1 | **8.72** | **EPOCH_12_PASS** *(VETO geral)* |
 
 ---
 
@@ -879,3 +880,71 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 ### 14.5 Evidências Capturadas (`epoch11_after/`)
 
 - **Desktop / Mobile / Crops (`52` PNGs):** `e11_d01_main_menu.png`, `e11_d05_y_junction_crosswalks.png`, `e11_d10b_interior_light_on.png`, `e11_d11_porto_sol_ocean_day.png`, `e11_d11b_porto_sol_pier_iso.png`, `e11_d12_porto_sol_ocean_night.png`, `e11_d12b_true_porto_night_jump.png`, `e11_s2_truck.png`, `e11_s2_truck_lod1_far.png`, `e11_s5_curb_exact.png`, `e11_d20_night_storm_cockpit.png`, `e11_d20_radio_on.png`, `e11_d15_night_storm_foot_iso.png`, `e11_d22b_milestones_modal.png`, `e11_d23_delivery_active_hud.png`, `e11_d23b_delivery_jolt_pulse.png`, `e11_d24a_followup_modal_clean.png`, `e11_d24_followup_relationships.png`, `e11_m01_main_menu.png`, `e11_m05_foot_near_door.png`, `e11_m09_car_cockpit.png`, `crop_e11_s2_truck.png`, `crop_e11_d20_rain_hands.png`, `crop_e11_d20_radio_eq.png`, `crop_e11_d11_ocean_compare.png`, `crop_e11_d11_pier_ramp.png`, `crop_e11_d15_asphalt_luma.png`, `crop_e11_m05_joystick_hands.png`, `crop_e11_m09_watch_arm.png`, `crop_e11_d23_jolt_chip.png`, `crop_e11_d24_gesto_badge.png`.
+
+---
+
+## 15. Época 12 — Pós-Correção (`main` @ `ce851a5`, PR #124, `v3.34.0`)
+
+- **Veredito da Época 12:** **`EPOCH_12_PASS`** *(O PR `#124` [`ce851a5`, `v3.34.0`] entregou polimento transformador com **zero regressões P0/P1**: **(1) atmosfera de tempestade noturna `d15` acertada** — `far_left_strip` `83.28 → 42.26`, `unlit_top_left_asphalt` `64.50 → 30.00`, `unlit_upper_lawn` `83.20 → 43.65` e `unlit_bottom_road` `80.85 → 49.75` preservando reflexos molhados especulares; **(2) explosão de draw calls de tráfego em `foot_iso_storm` eliminada** — `parked_or_traffic_car: 378 / 122 uniqueMats → 63 / 33 uniqueMats` [`-83.3%` calls, `-73.0%` mats], total `466 → 335` [`-28.1%`]; **(3) `Stress 2` real (`[0,0] → [2,0]`, `x=24`) aprovado** — `prog: 139 → 140` [`Δ = +1` vs E11 `Δ = +3`], `max_calls = 687` [vs `741`], `zero_shdw_when_updated: []`; **(4) `m09` Mobile Cockpit impecável** — vão euclidiano `>` ↔ `seatbelt` `0px → 10.2px` [`dx=2, dy=10, 0 overlap`], toast inteiro `"na avenida!"` e `avg_ms 1,508.28 → 1,058.29ms` [`-29.8%`]; **(5) mundo e higiene de runtime** — halos quentes no píer [`20.87 → 24.46`], arco cinza `d12b` eliminado, ponto branco `d01` eliminado [`max_luma 147 → 53`], trinca em "8" eliminada, pico de *Serra Verde* suavizado, chanfros de 45° em `d11b`/`d23b`/`d12b`, chip `Entregar: Porto Sol` deduplicado, `Menu D 1,605 → 570ms` [`-64.5%`], e **0 erros / 0 warnings / 0 pageerrors / 0 falhas de rede nas 9/9 suítes (`138` `.woff2` OK)**!)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética exata: `87.2 / 10 =` **`8.72 / 10.0`**, **`+0.19`** vs E11 `8.53`, **`+0.51`** vs E10r `8.21`, **`+0.91`** vs E9i `7.81` e **`+5.02`** vs Baseline `3.7`; **`3/10`** dimensões `>= 9.0` [`UI/UX Editorial = 9.2`, `Câmeras/Cockpit = 9.1`, `Arquitetura = 9.1`], ainda **`0.28` abaixo** da barra `>= 9.0 / 10.0`, com itens P2 pontuais endereçados na Época 13 PR 13A além de validação externa pendente de GPU física/termometria mobile e audição humana sem `--mute-audio`.)*
+- **Data da auditoria:** `2026-12-24`
+- **Cobertura automatizada:** **`537 / 537` testes verdes** em `packages/core` e `apps/web`.
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch12_after/` (`41` PNGs primários/stress/twins + `16` crops com zoom inspecionados via `view_file` + `9` JSONs + scripts `.py`).
+
+### 15.1 PR Entregue na Época 12 (`#124`, `v3.34.0`)
+
+| PR | Merge SHA | Versão | Resumo Técnico |
+| :--- | :--- | :--- | :--- |
+| **PR #124** | `ce851a5` | `v3.34.0` | **PR 12A:** registro oficial da Época 11 no `QUALITY_LOG.md`, recalibração de `d15`, pré-aquecimento extra de shaders, compartilhamento sem mutação de materiais de luzes/riscos/feixes em carros de tráfego intactos (`LOD0/1 = 12/17m`), chanfros diagonais grama–calçada sem meio-fio, trincas suaves, espaçamento `m09` e toast em 3 linhas, árvores floridas `detail=1`, `formatStopLabel`, halo batelado no píer, falésias mais escuras, neblina `0.00115`, cordilheiras suavizadas e pólen discreto. |
+
+### 15.2 Evolução da Rubrica na Época 12 (`E11 → E12`)
+
+| # | Dimensão | E11 (`v3.33`) | **E12 (`v3.34`)** | Δ | Evidência Principal (`ce851a5`) |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 8.3 | **8.5** | **`+0.2`** | NPCs em calçadas em 10/10 cenas, sombras aterradas, `m09` pulseira oval justa, punhos 16-seg em `d20` e motoristas visíveis. Teto: rostos estilizados e rigidez sutil em repouso. |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 8.4 | **8.8** | **`+0.4`** | Trinca em "8" eliminada, ponto `d01` eliminado, arco `d12b` eliminado, chanfros 45° (`d11b`/`d23b`/`d12b`), *Serra Verde* suavizada, falésias escuras, arbustos claros e teto `LOD0`/`LOD1` impecável. Tetos: degraus externos residuais (`d21c`/`d19`), árvore rosa cinza-malva, praia esparsa e porta 1P simples. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 8.6 | **8.8** | **`+0.2`** | **`d15` acertado (`far_left 83.28 → 42.26`, `asph 64.50 → 30.00`, `lawn 83.20 → 43.65`)**, halos quentes no píer (`20.87 → 24.46`), `POSTO SOL` noturno e zero vazamento interno. Tetos: parede da cozinha `d10b` (`49.28 → 49.39`) e risco laranja de faísca em `d20`. |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 8.9 | **9.1** | **`+0.2`** | **`m09` `10.2px` entre `>` e `seatbelt` + toast `"na avenida!"`**, espelho ao vivo (`mir=58`), EQ 7 barras congelado na pausa e bloqueio estrito da Iso no carro (D/M). *(Meta `>= 9.0` atingida!)* |
+| 5 | **Física, Direção e Colisão de Veículos** | 8.2 | **8.3** | **`+0.1`** | Cruzamento real `[0,0] → [2,0]`, `curbBumps: 3`, `cargoRattles: 4`, perda frágil `100 → 97 → 0%` e radar urbano. Tetos: para-lama na floreira (`s2_after_chunk_cross`) e lanterna quebrada visualmente pendente. |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 8.6 | **8.7** | **`+0.1`** | Chip deduplicado (`Coletar: Centro Comercial Porto Sol` / `Entregar: Porto Sol`), 13 marcos SVG (`0` emojis), `wallet_thanks` pago (`+$18, +8 energia`) e `FM 98.7` D/M. Teto: duplicação `(Porto Sol)` no modal/toast. |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 9.1 | **9.2** | **`+0.1`** | `v3.34.0` em todas as telas, `0` emojis, `bf=0` (`6/6`), `60/60 >= 44px`, `m09` `10.2px`, `bodyOverflowPx: 0` e acentuação Pt-BR. Teto: contraste/sobreposição da pílula `Consertar Carro ($62)`. *(Meta `>= 9.0` atingida!)* |
+| 8 | **Áudio e Game Feel** | 8.1 | **8.2** | **`+0.1`** | `FM 98.7` D/M com mute na pausa (`0.14 → 0`), `curbBumps: 3`, `cargoRattles: 4`, `thunderStrikes: 1`, `surfGain: 0.136 → 0`, `hyd: 0.205`, oclusão acústica e `hidden → suspended → running` (`--mute-audio` pendente). |
+| 9 | **Performance e Estabilidade** | 8.1 | **8.5** | **`+0.4`** | **`Stress 2 prog Δ = +1`**, **`foot_iso_storm` tráfego `378 → 63 (-83.3%)`**, `Mob Cockpit -29.8%`, `Menu D -64.5%`, `0.0%` pausa exata, `5/5` pausas `calls=0/tFps=15`, `0` erros/warnings/falhas (`9/9` suítes). Teto: `porto_sol_pier_iso prog = 143`. |
+| 10 | **Saúde Arquitetural e Cobertura** | 9.0 | **9.1** | **`+0.1`** | Materiais compartilhados imutáveis no tráfego com clone sob dano, `emissiveMap` preservado, guarda `culDeSacCurbGeo`, spills batelados no píer, `formatStopLabel` e `0` requisições falhas (`138` `.woff2`). *(Meta `>= 9.0` atingida!)* |
+| — | **Média Aritmética** | **8.53** | **8.72** | **`+0.19`** | *Veredito da Época 12: **`EPOCH_12_PASS`** (`12 / 12` Épocas completas; `VETO` geral Steam-Ready).* |
+
+### 15.3 Tabela Quantitativa `window.__preciousPerfDebug()` (`E11 → E12`)
+
+| Cenário | `calls` (`E11 → E12`) | `prog` (`E11 → E12`) | `tFps` / `bf` | Nota Principal |
+| :--- | :--- | :--- | :--- | :--- |
+| **`MainMenu` D / M** | `185 → 185` / `177 → 176` | `134 → 134` | `45/30` / **`0/0`** | **`Menu D 1,605 → 570ms (-64.5%!)`** |
+| **`Desk. Iso` / `Mob. Iso`** | `281 → 279` / `256 → 253` | `134 → 136` / `135 → 135` | `60` / **`0`** | `Desk Iso 1,473 → 1,415ms` |
+| **`Int. Night OFF / ON`** | `320` / `324` | **`136 → 136 (Δ=0)`** | `60` / `0` | `pl: 4 → 5`, `building_interior: 29..30` |
+| **`Porto Sol` Day / Pier Iso** | `211 → 210` / `330 → 335` | `139 → 139` / **`143 → 143`** | `60` / `0` | `ocean: 48`, `pier_iso` atacado na Época 13 |
+| **`Porto Sol` N. / In-Sess.** | `202 → 203` / `415 → 419` | `138 → 138` / `136 → 138` | `60` / `0` | `mainRenderMs = 22.5ms`, `pl = 4` |
+| **`Car 3P` / `Pickup 3P`** | `596 → 615` / `569 → 578` | `140 →` **`137`** / `137 → 137` | `60` / `0` | `roads: 50 → 46` dirigindo |
+| **`Desk. Cockpit` (mir=58)** | `870 → 876` | `137 → 137` | `60` / `0` | `3,806 → 3,652ms (-4.1%)` |
+| **`Mob. Cockpit` (mir=58)** | `594 →` **`576`** | `138 → 138` | `60` / **`0`** | **`1,508 → 1,058ms (-29.8%!)`** |
+| **`Storm Iso` Ativo** | **`466 → 335 (-28.1%!)`** | `137 → 137` | `60` / `0` | **Tráfego `378/122 → 63/33 (-83.3%!)`** |
+| **`Stress 2` (`[0,0]→[2,0]`)** | `max = 687` (vs `741`) | **`139 → 140 (Δ=+1!)`** | `60` / `0` | `zero_shdw_when_updated: []` |
+| **Pausa (`5/5` superfícies)** | **`0`** (`0/0/0`), `pass=0` | plano | **`15`** / **`0`** | `0.0%` byte-exato (`0 / 921,600`) |
+
+### 15.4 Ressalvas Honestas e Itens P2 Endereçados na Época 13
+
+- **Ressalvas honestas:** `--mute-audio` em Chromium headless (audição humana pendente), rasterização SwiftShader CPU (GPU física 60 FPS e termometria/bateria mobile real pendentes), validação manual completa coleta → entrega, captura ao vivo do badge de pulso `1.4s` em 60 FPS real e reprodução visual da lanterna traseira quebrada (`[true, true]`, coberta por teste unitário). `s5b` validou ao vivo o pagamento de `wallet_thanks` (`+$18, +8 energia`).
+- **Itens P2 atacados na Época 13 PR 13A (`v3.35.0`):**
+  1. Parede divisória escura da cozinha em `d10b` (`player_home` `interiorLightAnchor` deslocado a leste de `x = 13.0m` + clone de `drywall` com preenchimento emissivo quente).
+  2. `porto_sol_pier_iso` `prog = 143 → <= 138` (`sharedFountainJetMat` e pré-aquecimento ampliado de `coastal_slate`, `alpine_stone` e `ledMat`).
+  3. Degraus residuais nas calçadas diagonais externas (`grassChamferCorner`/`chamferCorner` + `grassCornerLeg = 1.7m`).
+  4. Árvore rosa do parque em `d23b` (`blossomMap` claro `228..255` + `aoBottom` alto + paleta cerejeira quente, zero novos shaders).
+  5. Clip do para-lama na floreira (floreira mais esbelta + buffer veicular `0.09` tile em paredes externas).
+  6. Contraste e posicionamento da pílula desabilitada `Consertar Carro ($62)` fora do para-choque/placa no desktop.
+  7. Deduplicação unificada `formatContractStop` em logs, `CareerHubModal` e `Hud`.
+  8. Faísca laranja grossa em `d20` (`EMBER_VERT` `1.8..3.4`, tamanho `0.014..0.026`, comprimento `0.10`, avanço `isFpCar`).
+  9. Detalhe da porta de madeira `m05` via `doorBatcher` (0 draw calls/shaders extras), vida na praia esquerda `d11` (`boulderInst`, troncos e tufos), costura UV `0.2` em `roadRibbonBuilder3d.ts`, `NPC LOD1/2 = 6.5/9.0m`, piscada/olhar sutil de NPC e resposta amortecida de chassi em frenagem/meio-fio.
+
+### 15.5 Evidências Capturadas (`epoch12_after/`)
+
+- **Crops e Comparativos (`16` PNGs):** `crop_e12_d15_asphalt_compare.png`, `crop_e12_d12_pier_spill.png`, `crop_e12_d12b_curb_arc_compare.png`, `crop_e12_d10b_kitchen_compare.png`, `crop_e12_d11b_pier_iso.png`, `crop_e12_d11_ocean_cliffs_compare.png`, `crop_e12_d01_serra_peak.png`, `crop_e12_d01_pinhole.png`, `crop_e12_asphalt_compare.png`, `crop_e12_chamfer_compare.png`, `crop_e12_d23_pink_tree.png`, `crop_e12_delivery_chip.png`, `crop_e12_s2_chunk_shrubs.png`, `crop_e12_m09_steer_gap.png`, `crop_e12_m09_toast.png`, `crop_e12_d20_radio_eq.png`.
+- **Capturas Principais (`41` PNGs):** `e12_d01_main_menu.png`, `e12_d01b_changelog_modal.png`, `e12_d02_spawn_west_highway.png`, `e12_d02b_west_highway_close.png`, `e12_d02c_npc_sidewalk_zoom.png`, `e12_d05_y_junction_crosswalks.png`, `e12_d10a_interior_light_off.png`, `e12_d10b_interior_light_on.png`, `e12_d11_porto_sol_ocean_day.png`, `e12_d11b_porto_sol_pier_iso.png`, `e12_d12_porto_sol_ocean_night.png`, `e12_d12b_true_porto_night_jump.png`, `e12_d12b_in_session_porto_night.png`, `e12_s2_after_chunk_cross.png`, `e12_s2_crash_lights.png`, `e12_s2_truck.png`, `e12_s2_truck_lod1_far.png`, `e12_s5_curb_exact.png`, `e12_d15_night_storm_foot_iso.png`, `e12_d19_car_3p_drive.png`, `e12_d20_night_storm_cockpit.png`, `e12_d20_radio_on.png`, `e12_d21b_tall_vehicle_3p.png`, `e12_d21c_skid_close_3p.png`, `e12_d22_career_deliveries_modal.png`, `e12_d22b_milestones_modal.png`, `e12_d23_delivery_active_hud.png`, `e12_d23b_delivery_jolt_pulse.png`, `e12_d24a_followup_modal.png`, `e12_m01_main_menu.png`, `e12_m02_foot_iso.png`, `e12_m05_foot_near_door.png`, `e12_m06_settings_modal.png`, `e12_m09_car_cockpit.png`.
+

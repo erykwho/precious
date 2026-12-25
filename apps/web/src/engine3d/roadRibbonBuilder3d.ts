@@ -24,6 +24,7 @@ export interface RoadSampleNode {
 
 const ROAD_TILE_OFFSET = 0.5;
 export const ASPHALT_EDGE_Y = 0.024;
+export const URBAN_ASPHALT_EDGE_Y = 0.010;
 export const ASPHALT_CENTER_Y = 0.042;
 export const GRAVEL_SHOULDER_Y = 0.012;
 export const GRASS_VERGE_Y = 0.004;
@@ -617,8 +618,10 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     cy: number;
     approachSign: 1 | -1;
   }> = [];
-  const getDeckY = (n: RoadSampleNode): number =>
-    ASPHALT_EDGE_Y + n.bridgeBlend * (BRIDGE_DECK_Y - ASPHALT_EDGE_Y) + (n.isBridge ? BRIDGE_ARCH_BOOST * 0.35 : 0);
+  const getDeckY = (n: RoadSampleNode, isUrban = false): number => {
+    const edgeY = isUrban ? URBAN_ASPHALT_EDGE_Y : ASPHALT_EDGE_Y;
+    return edgeY + n.bridgeBlend * (BRIDGE_DECK_Y - edgeY) + (n.isBridge ? BRIDGE_ARCH_BOOST * 0.35 : 0);
+  };
 
   for (const sp of allSplines) {
     if (sp.roadClass !== 'urban') continue;
@@ -639,7 +642,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
           tz: curr.tz,
           rx: curr.rx,
           rz: curr.rz,
-          cy: getDeckY(curr) + 0.022,
+          cy: getDeckY(curr, true) + 0.022,
           // Place the stop bar on the side opposite the intersection
           approachSign: curr.nearIntersection ? -1 : 1,
         });
@@ -667,33 +670,54 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       const b = nodes[i + 1]!;
       const v0 = a.arc / 8.0;
       const v1 = b.arc / 8.0;
-      const ya = getDeckY(a);
-      const yb = getDeckY(b);
-      const crownA = ya + (ASPHALT_CENTER_Y - ASPHALT_EDGE_Y);
-      const crownB = yb + (ASPHALT_CENTER_Y - ASPHALT_EDGE_Y);
+      const isUrban = !isHighway;
+      const ya = getDeckY(a, isUrban);
+      const yb = getDeckY(b, isUrban);
+      const urbanCrownA = a.nearIntersection ? 0 : 0.006;
+      const urbanCrownB = b.nearIntersection ? 0 : 0.006;
+      const crownA = ya + (isHighway ? ASPHALT_CENTER_Y - ASPHALT_EDGE_Y : urbanCrownA);
+      const crownB = yb + (isHighway ? ASPHALT_CENTER_Y - ASPHALT_EDGE_Y : urbanCrownB);
 
-      const target = a.isBridge || b.isBridge ? bridgeDeckGeo : asphaltGeo;
-      // Left lane + right lane crowned cross-section
-      target.addRibbonRowPair(
-        [a.x - a.rx * hw, ya, a.z - a.rz * hw],
-        [a.x, crownA, a.z],
-        [b.x - b.rx * hw, yb, b.z - b.rz * hw],
-        [b.x, crownB, b.z],
-        0,
-        0.5,
-        v0,
-        v1,
-      );
-      target.addRibbonRowPair(
-        [a.x, crownA, a.z],
-        [a.x + a.rx * hw, ya, a.z + a.rz * hw],
-        [b.x, crownB, b.z],
-        [b.x + b.rx * hw, yb, b.z + b.rz * hw],
-        0.5,
-        1.0,
-        v0,
-        v1,
-      );
+      const isBridgeSegNow = a.isBridge || b.isBridge;
+      const target = isBridgeSegNow ? bridgeDeckGeo : asphaltGeo;
+      // Left lane + right lane crowned cross-section (world-space UVs 0.2 on asphalt match terrainBuilder.ts!)
+      if (isBridgeSegNow) {
+        target.addRibbonRowPair(
+          [a.x - a.rx * hw, ya, a.z - a.rz * hw],
+          [a.x, crownA, a.z],
+          [b.x - b.rx * hw, yb, b.z - b.rz * hw],
+          [b.x, crownB, b.z],
+          0,
+          0.5,
+          v0,
+          v1,
+        );
+        target.addRibbonRowPair(
+          [a.x, crownA, a.z],
+          [a.x + a.rx * hw, ya, a.z + a.rz * hw],
+          [b.x, crownB, b.z],
+          [b.x + b.rx * hw, yb, b.z + b.rz * hw],
+          0.5,
+          1.0,
+          v0,
+          v1,
+        );
+      } else {
+        target.addWorldUvRibbonRowPair(
+          [a.x - a.rx * hw, ya, a.z - a.rz * hw],
+          [a.x, crownA, a.z],
+          [b.x - b.rx * hw, yb, b.z - b.rz * hw],
+          [b.x, crownB, b.z],
+          0.2,
+        );
+        target.addWorldUvRibbonRowPair(
+          [a.x, crownA, a.z],
+          [a.x + a.rx * hw, ya, a.z + a.rz * hw],
+          [b.x, crownB, b.z],
+          [b.x + b.rx * hw, yb, b.z + b.rz * hw],
+          0.2,
+        );
+      }
 
       // Smooth rural highway gravel shoulders with feathered outer edge over a seamless world-UV grass verge skirt.
       // Evaluated per-side so sidewalks on one side never cut off the opposite shoulder.

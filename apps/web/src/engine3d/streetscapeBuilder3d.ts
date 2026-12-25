@@ -106,6 +106,20 @@ function getStreetSpillAssets(): { geo: THREE.PlaneGeometry; tex: THREE.Texture 
 
 const geoPool = new Map<string, THREE.BufferGeometry>();
 let sharedHydrantCoreGeo: THREE.LatheGeometry | null = null;
+let sharedFountainJetMat: THREE.MeshBasicMaterial | null = null;
+
+/** Shared translucent water-jet material reused across all park fountains (prewarmed once). */
+export function getSharedFountainJetMaterial(): THREE.MeshBasicMaterial {
+  if (!sharedFountainJetMat) {
+    sharedFountainJetMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.68,
+    });
+    sharedFountainJetMat.userData.shared = true;
+  }
+  return sharedFountainJetMat;
+}
 
 /** Disposes shared streetscape pooled geometries and spill assets (lazily rebuilt on next use). */
 export function disposeStreetscapeSharedCaches(): void {
@@ -116,6 +130,10 @@ export function disposeStreetscapeSharedCaches(): void {
   if (sharedHydrantCoreGeo) {
     sharedHydrantCoreGeo.dispose();
     sharedHydrantCoreGeo = null;
+  }
+  if (sharedFountainJetMat) {
+    sharedFountainJetMat.dispose();
+    sharedFountainJetMat = null;
   }
   if (sharedStreetSpillGeo) {
     sharedStreetSpillGeo.dispose();
@@ -278,7 +296,12 @@ function emitInstancedParts(
     }
   >();
   for (const part of parts) {
-    const cast = forceCast && part.visible !== false ? true : (part.castShadow ?? false);
+    const partAlphaTest =
+      !Array.isArray(part.mat) && typeof (part.mat as { alphaTest?: number }).alphaTest === 'number'
+        ? (part.mat as { alphaTest: number }).alphaTest
+        : 0;
+    const cast =
+      forceCast && part.visible !== false && partAlphaTest <= 0 ? true : (part.castShadow ?? false);
     const recv = part.receiveShadow ?? true;
     const visKey = part.visible === undefined ? 'd' : part.visible ? '1' : '0';
     const roKey = part.renderOrder ?? 0;
@@ -1806,7 +1829,7 @@ function buildPropMesh(
       for (const fl of batch.flush()) g.add(fl.mesh);
       const jet = new THREE.Mesh(
         pCone(0.22, 0.95, 10),
-        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.68 }),
+        getSharedFountainJetMaterial(),
       );
       jet.position.y = 1.65;
       g.add(jet);

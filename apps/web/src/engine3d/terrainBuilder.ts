@@ -402,6 +402,8 @@ export function buildChunkTerrain3D(
   }
 
   const cornerLeg = TILE_WORLD_SIZE * 0.5; // 1.0m matched convex/concave leg forms seamless 45-deg curb lines
+  const grassCornerLeg = TILE_WORLD_SIZE * 0.85; // 1.7m prop-safe bevel strictly for grass<->sidewalk edges
+  const greenFilletLeg = Math.max(0.25, TILE_WORLD_SIZE - grassCornerLeg); // 0.3m matched corner fillet
   const curbMiterShift = curbLipW * (Math.SQRT2 - 1);
   const swUv = getWorldUvScale('sidewalk');
   const getRoadConcaveCorner = (rtx: number, rty: number): 'nw' | 'ne' | 'sw' | 'se' | null => {
@@ -503,17 +505,19 @@ export function buildChunkTerrain3D(
                   : 'grass';
             grassChamferY = Math.min(a.y, bnb.y);
           };
-          const clearEdge = (k: TileKind) => k !== 'road' && k !== 'building';
-          if (isGreenDropN && isGreenDropW && !isGreenDropS && !isGreenDropE && clearEdge(rS.raw) && clearEdge(rE.raw)) {
+          // Relax non-adjacent opposite edges so narrow 2-tile sidewalks bordering a road still bevel smoothly against grass
+          const allowGrassBevel = (oppA: TileKind, oppB: TileKind) =>
+            !(oppA === 'road' && oppB === 'road') && oppA !== 'building' && oppB !== 'building';
+          if (isGreenDropN && isGreenDropW && !isGreenDropS && !isGreenDropE && allowGrassBevel(rS.raw, rE.raw)) {
             grassChamferCorner = 'nw';
             pickGreen(rN, rW);
-          } else if (isGreenDropN && isGreenDropE && !isGreenDropS && !isGreenDropW && clearEdge(rS.raw) && clearEdge(rW.raw)) {
+          } else if (isGreenDropN && isGreenDropE && !isGreenDropS && !isGreenDropW && allowGrassBevel(rS.raw, rW.raw)) {
             grassChamferCorner = 'ne';
             pickGreen(rN, rE);
-          } else if (isGreenDropS && isGreenDropW && !isGreenDropN && !isGreenDropE && clearEdge(rN.raw) && clearEdge(rE.raw)) {
+          } else if (isGreenDropS && isGreenDropW && !isGreenDropN && !isGreenDropE && allowGrassBevel(rN.raw, rE.raw)) {
             grassChamferCorner = 'sw';
             pickGreen(rS, rW);
-          } else if (isGreenDropS && isGreenDropE && !isGreenDropN && !isGreenDropW && clearEdge(rN.raw) && clearEdge(rW.raw)) {
+          } else if (isGreenDropS && isGreenDropE && !isGreenDropN && !isGreenDropW && allowGrassBevel(rN.raw, rW.raw)) {
             grassChamferCorner = 'se';
             pickGreen(rS, rE);
           }
@@ -650,14 +654,51 @@ export function buildChunkTerrain3D(
               ? tileYs[nly * CHUNK_SIZE + nlx]!
               : (TILE_TOP_Y[sampleRawWorld(tx + nb.dx, ty + nb.dy)] ?? 0.06);
           if (topY - ny > 0.03) {
-            b.addSideWall(nb.x0, nb.z0, nb.x1, nb.z1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, uvScale);
+            const rc = getRoadConcaveCorner(tx + nb.dx, ty + nb.dy);
+            const gRc = getGreenConcaveCorner(tx + nb.dx, ty + nb.dy);
+            let sx0 = nb.x0;
+            let sz0 = nb.z0;
+            let sx1 = nb.x1;
+            let sz1 = nb.z1;
+            if (rc) {
+              if (nb.dy === -1) {
+                if (rc === 'sw') sx1 += cornerLeg;
+                if (rc === 'se') sx0 -= cornerLeg;
+              } else if (nb.dy === 1) {
+                if (rc === 'nw') sx0 += cornerLeg;
+                if (rc === 'ne') sx1 -= cornerLeg;
+              } else if (nb.dx === -1) {
+                if (rc === 'ne') sz0 += cornerLeg;
+                if (rc === 'se') sz1 -= cornerLeg;
+              } else if (nb.dx === 1) {
+                if (rc === 'nw') sz1 += cornerLeg;
+                if (rc === 'sw') sz0 -= cornerLeg;
+              }
+            } else if (gRc) {
+              if (nb.dy === -1) {
+                if (gRc === 'sw') sx1 += greenFilletLeg;
+                if (gRc === 'se') sx0 -= greenFilletLeg;
+              } else if (nb.dy === 1) {
+                if (gRc === 'nw') sx0 += greenFilletLeg;
+                if (gRc === 'ne') sx1 -= greenFilletLeg;
+              } else if (nb.dx === -1) {
+                if (gRc === 'ne') sz0 += greenFilletLeg;
+                if (gRc === 'se') sz1 -= greenFilletLeg;
+              } else if (nb.dx === 1) {
+                if (gRc === 'nw') sz1 += greenFilletLeg;
+                if (gRc === 'sw') sz0 -= greenFilletLeg;
+              }
+            }
+            if (Math.hypot(sx1 - sx0, sz1 - sz0) > 0.02) {
+              b.addSideWall(sx0, sz0, sx1, sz1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, uvScale);
+            }
           }
         }
         continue;
       }
 
       if (grassChamferCorner) {
-        const c = cornerLeg;
+        const c = grassCornerLeg;
         const greenBuilder = getBuilder(grassChamferKind);
         const gUv = getWorldUvScale(grassChamferKind);
         const gY = grassChamferY;
@@ -704,7 +745,44 @@ export function buildChunkTerrain3D(
               ? tileYs[nly * CHUNK_SIZE + nlx]!
               : (TILE_TOP_Y[sampleRawWorld(tx + nb.dx, ty + nb.dy)] ?? 0.06);
           if (topY - ny > 0.03) {
-            b.addSideWall(nb.x0, nb.z0, nb.x1, nb.z1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, swUv);
+            const gRc = getGreenConcaveCorner(tx + nb.dx, ty + nb.dy);
+            const rc = getRoadConcaveCorner(tx + nb.dx, ty + nb.dy);
+            let sx0 = nb.x0;
+            let sz0 = nb.z0;
+            let sx1 = nb.x1;
+            let sz1 = nb.z1;
+            if (gRc) {
+              if (nb.dy === -1) {
+                if (gRc === 'sw') sx1 += greenFilletLeg;
+                if (gRc === 'se') sx0 -= greenFilletLeg;
+              } else if (nb.dy === 1) {
+                if (gRc === 'nw') sx0 += greenFilletLeg;
+                if (gRc === 'ne') sx1 -= greenFilletLeg;
+              } else if (nb.dx === -1) {
+                if (gRc === 'ne') sz0 += greenFilletLeg;
+                if (gRc === 'se') sz1 -= greenFilletLeg;
+              } else if (nb.dx === 1) {
+                if (gRc === 'nw') sz1 += greenFilletLeg;
+                if (gRc === 'sw') sz0 -= greenFilletLeg;
+              }
+            } else if (rc) {
+              if (nb.dy === -1) {
+                if (rc === 'sw') sx1 += cornerLeg;
+                if (rc === 'se') sx0 -= cornerLeg;
+              } else if (nb.dy === 1) {
+                if (rc === 'nw') sx0 += cornerLeg;
+                if (rc === 'ne') sx1 -= cornerLeg;
+              } else if (nb.dx === -1) {
+                if (rc === 'ne') sz0 += cornerLeg;
+                if (rc === 'se') sz1 -= cornerLeg;
+              } else if (nb.dx === 1) {
+                if (rc === 'nw') sz1 += cornerLeg;
+                if (rc === 'sw') sz0 -= cornerLeg;
+              }
+            }
+            if (Math.hypot(sx1 - sx0, sz1 - sz0) > 0.02) {
+              b.addSideWall(sx0, sz0, sx1, sz1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, swUv);
+            }
           }
         }
         continue;
@@ -766,7 +844,7 @@ export function buildChunkTerrain3D(
       } else if (isGreenKind(kind) && topY > 0.0) {
         const greenConcave = getGreenConcaveCorner(tx, ty);
         if (greenConcave) {
-          const f = cornerLeg;
+          const f = greenFilletLeg;
           const swY = TILE_TOP_Y.sidewalk ?? 0.14;
           const swBuilder = getBuilder('sidewalk');
           if (greenConcave === 'nw') {
@@ -918,17 +996,17 @@ export function buildChunkTerrain3D(
               let sx1 = nb.x1;
               let sz1 = nb.z1;
               if (nb.dy === -1) {
-                if (gRc === 'sw') sx1 += cornerLeg;
-                if (gRc === 'se') sx0 -= cornerLeg;
+                if (gRc === 'sw') sx1 += greenFilletLeg;
+                if (gRc === 'se') sx0 -= greenFilletLeg;
               } else if (nb.dy === 1) {
-                if (gRc === 'nw') sx0 += cornerLeg;
-                if (gRc === 'ne') sx1 -= cornerLeg;
+                if (gRc === 'nw') sx0 += greenFilletLeg;
+                if (gRc === 'ne') sx1 -= greenFilletLeg;
               } else if (nb.dx === -1) {
-                if (gRc === 'ne') sz0 += cornerLeg;
-                if (gRc === 'se') sz1 -= cornerLeg;
+                if (gRc === 'ne') sz0 += greenFilletLeg;
+                if (gRc === 'se') sz1 -= greenFilletLeg;
               } else if (nb.dx === 1) {
-                if (gRc === 'nw') sz1 += cornerLeg;
-                if (gRc === 'sw') sz0 -= cornerLeg;
+                if (gRc === 'nw') sz1 += greenFilletLeg;
+                if (gRc === 'sw') sz0 -= greenFilletLeg;
               }
               if (Math.hypot(sx1 - sx0, sz1 - sz0) > 0.02) {
                 b.addSideWall(sx0, sz0, sx1, sz1, Math.max(-0.08, neighborY), topY, nb.nx, nb.nz, uvScale);

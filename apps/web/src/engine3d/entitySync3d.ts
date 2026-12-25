@@ -63,8 +63,8 @@ import { updateVehicleRig3D } from './vehicleBuilder3d';
 import { tileToWorld3D, world3DToTile } from './worldCoords';
 
 const MAX_APPEARANCE_CACHE_SIZE = 256;
-export const NPC_LOD1_ENTER_DESKTOP_M = 7.5;
-export const NPC_LOD2_ENTER_DESKTOP_M = 10.0;
+export const NPC_LOD1_ENTER_DESKTOP_M = 6.5;
+export const NPC_LOD2_ENTER_DESKTOP_M = 9.0;
 export const NPC_LOD1_ENTER_TIGHT_M = 6.0;
 export const NPC_LOD2_ENTER_TIGHT_M = 8.5;
 
@@ -303,6 +303,9 @@ export function syncPlayerCarRig3D(params: {
     taillightDamaged: snapshot.car.taillightDamaged,
     hazardLightsOn: snapshot.carHealth <= 20,
     simTime,
+    dt,
+    paused,
+    speed: snapshot.car.speed,
     sharedAssets: vehicleAssets,
   });
   syncPlayerCarEffects3D({
@@ -425,13 +428,13 @@ export function syncPlayerCarEffects3D(params: {
       );
       if (engineSeverityHp < 22 && Math.sin(simTime * 37) > 0.65) {
         lighting.spawnParticle(
-          a.x,
-          a.y + 0.05,
-          a.z,
+          a.x + cosH * fpFwd,
+          isFpCar ? a.y - 0.08 : a.y + 0.05,
+          a.z + sinH * fpFwd,
           Math.sin(simTime * 43) * 1.4,
           2.6,
           Math.cos(simTime * 41) * 1.4,
-          0.7,
+          isFpCar ? 0.42 : 0.7,
           0.38,
           'spark',
         );
@@ -717,6 +720,27 @@ export function syncActiveNpcs3D(params: {
           : 'standing';
     const npcElev = getGroundElevation(npc.x, npc.y, npcPosture);
 
+    // Gentle gaze turn toward nearby player/speaker (clamped so necks never twist unnaturally; frozen on pause)
+    let npcLookAngle = npc.lookAngle;
+    const pDx = snapshot.player.x - npc.x;
+    const pDy = snapshot.player.y - npc.y;
+    const pDist = Math.hypot(pDx, pDy);
+    if (
+      npcPosture !== 'lying' &&
+      npc.socialCue !== 'avoid' &&
+      (npc.activity === 'talking' || (pDist > 0.25 && pDist <= 6.5))
+    ) {
+      const toPlayer = Math.atan2(pDy, pDx);
+      let rel = toPlayer - npc.facingAngle;
+      while (rel > Math.PI) rel -= Math.PI * 2;
+      while (rel < -Math.PI) rel += Math.PI * 2;
+      if (Math.abs(rel) < 1.15) {
+        const clampedRel = Math.max(-0.62, Math.min(0.62, rel));
+        const blend = npc.activity === 'talking' ? 0.85 : Math.max(0, 1 - pDist / 6.5) * 0.6;
+        npcLookAngle = npc.facingAngle + clampedRel * blend;
+      }
+    }
+
     updateCharacterRig3D(rig, {
       x: npc.x,
       y: npc.y,
@@ -724,7 +748,7 @@ export function syncActiveNpcs3D(params: {
       seatTopY: npcElev.seatTopY,
       lyingSurfaceY: npcElev.lyingSurfaceY,
       facingAngle: npc.facingAngle,
-      lookAngle: npc.lookAngle,
+      lookAngle: npcLookAngle,
       stridePhase: npc.stridePhase,
       strideAmplitude: npc.strideAmplitude,
       bodyLean: npc.bodyLean,
@@ -880,6 +904,9 @@ export function syncTrafficVehicles3D(params: {
       turnSignal: tv.turnSignal,
       isCrashed: tv.isCrashed,
       simTime,
+      dt,
+      paused,
+      speed: tv.speed,
       sharedAssets: vehicleAssets,
     });
 

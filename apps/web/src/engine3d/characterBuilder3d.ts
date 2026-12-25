@@ -622,16 +622,21 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   rig.lod1Group.visible = true;
   rig.lod2Group.visible = false;
 
-  // Periodic natural eyelid blink (150ms blink every 3.4..5.2s per rig; skipped in far LOD2)
+  // Periodic natural eyelid blink with occasional double-blink (~every 3rd cycle; frozen on pause, skipped in LOD2)
   if (rig.lod === 1) {
-    const blinkCycle = 3.4 + rig.phaseSeed * 1.8;
-    const blinkT = (pose.simTime + rig.phaseSeed * 7.3) % blinkCycle;
+    const blinkCycle = 3.2 + rig.phaseSeed * 1.9;
+    const rawBlinkTime = pose.simTime + rig.phaseSeed * 7.3;
+    const cycleIdx = Math.floor(rawBlinkTime / blinkCycle);
+    const blinkT = rawBlinkTime % blinkCycle;
+    const isDoubleCycle = cycleIdx % 3 === 0;
     const blinkAmt =
       pose.posture === 'lying'
         ? 1.0
-        : blinkT < 0.15
-          ? Math.sin((blinkT / 0.15) * Math.PI)
-          : 0.0;
+        : blinkT < 0.14
+          ? Math.sin((blinkT / 0.14) * Math.PI)
+          : isDoubleCycle && blinkT >= 0.23 && blinkT < 0.36
+            ? Math.sin(((blinkT - 0.23) / 0.13) * Math.PI) * 0.92
+            : 0.0;
     const lidAngle = 0.62 * (1 - blinkAmt);
     rig.leftEyelid.rotation.z = lidAngle;
     rig.rightEyelid.rotation.z = lidAngle;
@@ -692,8 +697,12 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     const seatSway = Math.sin(pose.simTime * 0.55 + rig.phaseSeed * 6.28) * 0.015;
     rig.pelvis.position.set(0, pelvisLocalY, 0);
     rig.pelvis.rotation.set(0, 0, 0);
+    let seatRelLook = pose.lookAngle - pose.facingAngle;
+    while (seatRelLook > Math.PI) seatRelLook -= Math.PI * 2;
+    while (seatRelLook < -Math.PI) seatRelLook += Math.PI * 2;
+    seatRelLook = Math.max(-0.7, Math.min(0.7, seatRelLook));
     rig.torso.rotation.set(seatSway, seatSway * 0.6, 0.07 + breath);
-    rig.head.rotation.set(0, -seatSway * 0.8, -0.06);
+    rig.head.rotation.set(0, -seatSway * 0.8 - seatRelLook * 0.55, -0.06);
     rig.leftHip.rotation.set(0, 0, 1.46);
     rig.rightHip.rotation.set(0, 0, 1.51);
     rig.leftKnee.rotation.set(0, 0, -1.42);
@@ -758,7 +767,7 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
         idleFactor
       : 0;
   let headYaw = -relLook + idleScan;
-  let headPitch = 0;
+  let headPitch = Math.abs(relLook) > 0.12 ? -0.025 : 0;
   let headRoll = 0;
 
   // Reset arm neutral Euler axes

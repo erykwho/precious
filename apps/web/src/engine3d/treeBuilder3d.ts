@@ -92,6 +92,7 @@ function makeJitteredLeafCluster(
   aoBottom: number,
   aoTop: number,
   detail = 0,
+  blossomWarmTint = false,
 ): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(rad, detail);
   const rng = makeRng(seed);
@@ -115,9 +116,15 @@ function makeJitteredLeafCluster(
     pos.setXYZ(i, nx, ny, nz);
     const hFrac = Math.max(0, Math.min(1, (y / Math.max(0.01, rad) + 1) * 0.5));
     const shade = aoBottom + (aoTop - aoBottom) * hFrac;
-    colors[i * 3] = shade;
-    colors[i * 3 + 1] = shade;
-    colors[i * 3 + 2] = shade * 0.96;
+    if (blossomWarmTint) {
+      colors[i * 3] = shade * 1.04;
+      colors[i * 3 + 1] = shade * 0.95;
+      colors[i * 3 + 2] = shade;
+    } else {
+      colors[i * 3] = shade;
+      colors[i * 3 + 1] = shade;
+      colors[i * 3 + 2] = shade * 0.96;
+    }
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
@@ -235,12 +242,12 @@ function getFloraPrototypes(): Record<FloraSpecies, SpeciesPrototypes> {
     makeLimb(0.06, 0.1, 1.2, 0.04, 1.9, 0.06, 0.62, 0.2),
   ]);
   const flowerFoliage = mergeGeos([
-    makeJitteredLeafCluster(0.76, 0.56, -0.82, 2.95, 0.35, 3101, 0.72, 1.12, 1),
-    makeJitteredLeafCluster(0.84, 0.54, 0.86, 2.85, -0.22, 3127, 0.7, 1.12, 1),
-    makeJitteredLeafCluster(0.72, 0.52, 0.12, 3.42, 0.58, 3151, 0.76, 1.14, 1),
-    makeJitteredLeafCluster(0.68, 0.55, -0.28, 3.55, -0.46, 3187, 0.75, 1.12, 1),
-    makeJitteredLeafCluster(0.62, 0.52, 0.42, 3.78, 0.08, 3217, 0.78, 1.14, 1),
-    makeJitteredLeafCluster(0.56, 0.5, -0.95, 2.75, -0.35, 3251, 0.7, 1.06, 1),
+    makeJitteredLeafCluster(0.76, 0.56, -0.82, 2.95, 0.35, 3101, 0.86, 1.12, 1, true),
+    makeJitteredLeafCluster(0.84, 0.54, 0.86, 2.85, -0.22, 3127, 0.86, 1.12, 1, true),
+    makeJitteredLeafCluster(0.72, 0.52, 0.12, 3.42, 0.58, 3151, 0.88, 1.14, 1, true),
+    makeJitteredLeafCluster(0.68, 0.55, -0.28, 3.55, -0.46, 3187, 0.88, 1.12, 1, true),
+    makeJitteredLeafCluster(0.62, 0.52, 0.42, 3.78, 0.08, 3217, 0.9, 1.14, 1, true),
+    makeJitteredLeafCluster(0.56, 0.5, -0.95, 2.75, -0.35, 3251, 0.86, 1.08, 1, true),
   ]);
 
   // Birch — slender twin papery white stems + airy high lime-gold crown
@@ -371,8 +378,8 @@ export function pickFloraColor(species: FloraSpecies, tx: number, ty: number): n
   const h = Math.abs(Math.imul(tx, 374761393) ^ Math.imul(ty, 668265263)) % 100;
   switch (species) {
     case 'flowering_tree': {
-      // Soft blush cherry, pale cream, or golden yellow ipê — warm, zero neon mauve/pink!
-      const pal = [0xf8ccd4, 0xfce6dc, 0xf3d4cc, 0xf0cf6b, 0xf6c4cf];
+      // Vibrant cherry blossom & golden ipê palette — warm, zero dusty mauve cast
+      const pal = [0xffa8c2, 0xffbfd0, 0xf7b2c6, 0xf4ce63, 0xff9fba];
       return pal[h % pal.length]!;
     }
     case 'birch_tree': {

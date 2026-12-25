@@ -1058,6 +1058,39 @@ export function generateFoliageSet(anisotropy: number): PbrTextureSet {
   return buildSetFromField(size, canvas, heights, 1.85, 0.76, 0.92, anisotropy, false);
 }
 
+/**
+ * Bright neutral-white dappled petal albedo (luminance 228..255) paired with foliageSet's
+ * normalMap/roughnessMap so flowering trees tint warmly without dusty mauve/green shift.
+ */
+export function generateBlossomMap(anisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size);
+  ctx.fillStyle = '#efefef';
+  ctx.fillRect(0, 0, size, size);
+  const rng = makeRng(1237);
+  for (let i = 0; i < 680; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 5 + rng() * 9;
+    const ry = 3.5 + rng() * 6;
+    const rot = rng() * Math.PI * 2;
+    const lum = 228 + Math.floor(rng() * 28);
+    ctx.fillStyle = rgbStr(lum, lum, lum, 0.9);
+    drawWrapped(size, (ox, oy) => {
+      if (x + ox < -18 || x + ox > size + 18 || y + oy < -18 || y + oy > size + 18) return;
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+  return configureTexture(canvas, true, anisotropy);
+}
+
+
 export function generateWaterSet(anisotropy: number): PbrTextureSet {
   const size = 256;
   const { canvas, ctx } = makeCanvas(size);
