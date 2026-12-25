@@ -853,7 +853,7 @@ export function buildLighthouse(
   const beamPivot = new THREE.Group();
   beamPivot.position.y = topY + 1.72;
   const beamLen = 58.0;
-  const beamGeo = tracker.trackGeo(new THREE.ConeGeometry(8.5, beamLen, 16, 1, true));
+  const beamGeo = tracker.trackGeo(new THREE.ConeGeometry(8.5, beamLen, 32, 1, true));
   for (const dir of [-1, 1] as const) {
     const cone = new THREE.Mesh(beamGeo, beamMaterial);
     cone.rotation.z = dir * Math.PI * 0.5;

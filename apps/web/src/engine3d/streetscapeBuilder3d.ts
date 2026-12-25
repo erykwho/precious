@@ -206,22 +206,45 @@ function pBushMound(r: number, detail = 1): THREE.IcosahedronGeometry {
   let g = geoPool.get(k) as THREE.IcosahedronGeometry | undefined;
   if (!g) {
     g = new THREE.IcosahedronGeometry(r, detail);
-    g.scale(1.18, 0.76, 1.06);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    const minY = -r * 0.76;
-    const spanY = Math.max(0.01, r * 1.52);
-    const bot = new THREE.Color(0x214a22);
-    const top = new THREE.Color(0x4c8f3f);
+    // Spatial-keyed jitter breaks smooth dome silhouette while keeping coincident corners watertight
+    for (let i = 0; i < pos.count; i += 1) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const jitter =
+        1 +
+        0.13 * Math.sin(vx * 23.1 + vz * 17.7) * Math.cos(vy * 19.3 - vx * 11.9) +
+        0.07 * Math.cos(vz * 31.4 - vy * 21.1);
+      pos.setXYZ(i, vx * jitter * 1.18, vy * jitter * 0.76, vz * jitter * 1.06);
+    }
+    g.computeVertexNormals();
+    const minY = -r * 0.84;
+    const spanY = Math.max(0.01, r * 1.68);
+    const bot = new THREE.Color(0x2b4d2a);
+    const top = new THREE.Color(0x557b45);
     const tmp = new THREE.Color();
     const cols = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i += 1) {
       const t = Math.max(0, Math.min(1, (pos.getY(i) - minY) / spanY));
-      tmp.copy(bot).lerp(top, t);
+      const dither = 0.94 + 0.06 * Math.sin(pos.getX(i) * 37.2 + pos.getZ(i) * 29.8);
+      tmp.copy(bot).lerp(top, t).multiplyScalar(dither);
       cols[i * 3] = tmp.r;
       cols[i * 3 + 1] = tmp.g;
       cols[i * 3 + 2] = tmp.b;
     }
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
+function pBlossomBud(r = 0.024): THREE.SphereGeometry {
+  const k = `bb:${r.toFixed(3)}`;
+  let g = geoPool.get(k) as THREE.SphereGeometry | undefined;
+  if (!g) {
+    g = new THREE.SphereGeometry(r, 5, 4);
+    g.scale(1.25, 0.65, 1.25);
     g.userData.shared = true;
     geoPool.set(k, g);
   }
@@ -777,10 +800,10 @@ export function buildChunkStreetscape3D(
     appendRigidPropsToBatcher(rigidPropBatcher, bikeRackBases, parts);
   }
 
-  // Emit batched planters (3 overlapping flattened vertex-colored detail=1 mounds + 3-bud blossoms, 0 extra calls)
+  // Emit batched planters (3 organic jittered botanical mounds + small muted flattened buds, 0 extra calls)
   if (planterBases.length > 0) {
-    const leafMat = cMat(0xffffff, 0.85);
-    const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
+    const leafMat = cMat(0xffffff, 0.90);
+    const flowerColors = [0xf2ead9, 0xc97b68, 0x9c8cb8, 0xd9a84e];
     const parts: InstancedPartSpec[] = [
       { geo: pBox(0.96, 0.48, 0.96), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.24, 0), castShadow: true },
       { geo: pBox(1.04, 0.08, 1.04), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.5, 0) },
@@ -791,15 +814,22 @@ export function buildChunkStreetscape3D(
       const mx = Math.cos(a) * 0.16;
       const mz = Math.sin(a) * 0.16;
       const mRad = i === 0 ? 0.22 : 0.19;
-      const mY = i === 0 ? 0.67 : 0.64;
+      const mY = i === 0 ? 0.65 : 0.62;
       parts.push({ geo: pBushMound(mRad, 1), mat: leafMat, localMatrix: mkLocalMat(mx, mY, mz, 0, a, 0) });
-      const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.75);
-      for (const [bx, by, bz] of [
-        [-0.06, 0.11, 0.03],
-        [0.05, 0.13, -0.04],
-        [0.01, 0.145, 0.05],
+      const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.84);
+      for (const [bx, bz] of [
+        [-0.075, 0.038],
+        [0.062, -0.048],
+        [0.012, 0.064],
       ] as const) {
-        parts.push({ geo: pSphere(0.04, 5, 4), mat: fMat, localMatrix: mkLocalMat(mx + bx, mY + by, mz + bz) });
+        const nx = bx / (mRad * 1.18);
+        const nz = bz / (mRad * 1.06);
+        const surfY = mRad * 0.76 * Math.sqrt(Math.max(0.25, 1 - nx * nx - nz * nz)) - 0.008;
+        parts.push({
+          geo: pBlossomBud(0.024),
+          mat: fMat,
+          localMatrix: mkLocalMat(mx + bx, mY + surfY, mz + bz, nz * 0.65, a, -nx * 0.65),
+        });
       }
     }
     appendRigidPropsToBatcher(rigidPropBatcher, planterBases, parts);
@@ -1775,25 +1805,29 @@ function buildPropMesh(
       addM(g, pBox(1.04, 0.08, 1.04), lib.stoneTrim, 0, 0.5, 0);
       addM(g, pBox(0.84, 0.06, 0.84), cMat(0x3e2d1e, 0.96), 0, 0.52, 0);
       const leafMat = lib.untexturedVertexColor;
-      const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
+      const flowerColors = [0xf2ead9, 0xc97b68, 0x9c8cb8, 0xd9a84e];
       for (let i = 0; i < 3; i += 1) {
         const a = (i / 3) * Math.PI * 2 + 0.35;
         const mx = Math.cos(a) * 0.16;
         const mz = Math.sin(a) * 0.16;
         const mRad = i === 0 ? 0.22 : 0.19;
-        const mY = i === 0 ? 0.67 : 0.64;
+        const mY = i === 0 ? 0.65 : 0.62;
         const b = new THREE.Mesh(pBushMound(mRad, 1), leafMat);
         b.position.set(mx, mY, mz);
         b.rotation.y = a;
         g.add(b);
-        const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.75);
-        for (const [bx, by, bz] of [
-          [-0.06, 0.11, 0.03],
-          [0.05, 0.13, -0.04],
-          [0.01, 0.145, 0.05],
+        const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.84);
+        for (const [bx, bz] of [
+          [-0.075, 0.038],
+          [0.062, -0.048],
+          [0.012, 0.064],
         ] as const) {
-          const f = new THREE.Mesh(pSphere(0.04, 5, 4), fMat);
-          f.position.set(mx + bx, mY + by, mz + bz);
+          const nx = bx / (mRad * 1.18);
+          const nz = bz / (mRad * 1.06);
+          const surfY = mRad * 0.76 * Math.sqrt(Math.max(0.25, 1 - nx * nx - nz * nz)) - 0.008;
+          const f = new THREE.Mesh(pBlossomBud(0.024), fMat);
+          f.position.set(mx + bx, mY + surfY, mz + bz);
+          f.rotation.set(nz * 0.65, a, -nx * 0.65);
           g.add(f);
         }
       }

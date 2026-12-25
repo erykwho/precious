@@ -169,8 +169,8 @@
 }
 
 .driving-lights-btn {
-  border-color: rgba(250, 204, 21, 0.5);
-  background: var(--surface-glass);
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(18, 20, 26, 0.92);
 }
 
 .driving-lights-btn.active {
@@ -181,7 +181,8 @@
 
 .driving-horn-btn {
   border-color: var(--border-accent);
-  background: rgba(106, 169, 201, 0.20);
+  background: rgba(18, 20, 26, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(106, 169, 201, 0.18);
 }
 
 .driving-horn-btn.active {
@@ -190,8 +191,8 @@
 }
 
 .driving-radio-btn {
-  border-color: rgba(232, 178, 92, 0.44);
-  background: var(--surface-glass);
+  border-color: rgba(232, 178, 92, 0.48);
+  background: rgba(18, 20, 26, 0.92);
   color: var(--ink-secondary);
 }
 

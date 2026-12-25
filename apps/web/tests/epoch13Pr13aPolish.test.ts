@@ -98,7 +98,7 @@ describe('Epoch 13 PR 13A visual, lighting, shader & UI polish', () => {
     expect(syncSrc).toContain('isFpCar ? 0.42 : 0.7');
 
     const terrainSrc = await readWebFile('src/engine3d/terrainBuilder.ts');
-    expect(terrainSrc).toContain('const grassCornerLeg = TILE_WORLD_SIZE * 0.85;');
+    expect(terrainSrc).toContain('const grassCornerLeg = cornerLeg;');
     expect(terrainSrc).toContain('const cornerLeg = TILE_WORLD_SIZE * 0.5;');
 
     const modalCss = await readWebFile('src/styles/modals-core.css');
@@ -122,11 +122,12 @@ describe('Epoch 13 PR 13A visual, lighting, shader & UI polish', () => {
     expect(doorSrc).toContain('leverGeo');
   });
 
-  it('bumps APP_VERSION to 3.35.0 with emoji-free Pt-BR changelog entry', () => {
-    expect(APP_VERSION).toBe('3.35.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.35.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const text = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('keeps v3.35.0 changelog entry intact while APP_VERSION advances to 3.36.0', () => {
+    expect(APP_VERSION).toBe('3.36.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.36.0');
+    const e13Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.35.0');
+    expect(e13Entry?.date).toBe('24/12/2026');
+    const text = `${e13Entry?.title ?? ''} ${(e13Entry?.highlights ?? []).join(' ')}`;
     expect(text).toContain('Época 12');
     expect(/\p{Extended_Pictographic}/u.test(text)).toBe(false);
   });

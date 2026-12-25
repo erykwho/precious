@@ -7,7 +7,7 @@ import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import type { SceneBreakdownEntry, ShadowMapDiagInfo } from './perfScheduler';
 import type { PostProcessing3D } from './postProcessing3d';
 import type { RearMirrorPassState } from './rearMirrorPass3d';
-import type { BuiltChunkStreetscape } from './streetscapeBuilder3d';
+import { getSharedFountainJetMaterial, type BuiltChunkStreetscape } from './streetscapeBuilder3d';
 import type { VehicleAssetLibrary3D } from './vehicleAssets3d';
 import type { VehicleRig3D } from './vehicleBuilder3d';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
@@ -262,6 +262,9 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   const prevRT = renderer.getRenderTarget();
   let restoreDayNight: (() => void) | null = null;
   let tempStreetSignMat: THREE.MeshStandardMaterial | null = null;
+  let tempAwningMat: THREE.MeshStandardMaterial | null = null;
+  let tempSignFaceMat: THREE.MeshStandardMaterial | null = null;
+  let tempCeilMat: THREE.MeshStandardMaterial | null = null;
   try {
     if (matLib) {
       addPrewarmMat(matLib.untexturedVertexColor);
@@ -333,6 +336,32 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
         metalness: 0.15,
       });
       addPrewarmMat(tempStreetSignMat);
+      tempAwningMat = new THREE.MeshStandardMaterial({
+        map: matLib.getAwningTexture(0x059669, 0xf8fafc),
+        roughness: 0.78,
+      });
+      addPrewarmMat(tempAwningMat);
+      const dummyShopSignTex = matLib.getShopSignTexture('Prewarm', 0x1e3a5f);
+      tempSignFaceMat = new THREE.MeshStandardMaterial({
+        map: dummyShopSignTex,
+        emissive: 0xffffff,
+        emissiveMap: dummyShopSignTex,
+        emissiveIntensity: 0.06,
+        roughness: 0.38,
+      });
+      addPrewarmMat(tempSignFaceMat);
+      tempCeilMat = new THREE.MeshStandardMaterial({
+        color: 0xf6f2ea,
+        map: matLib.drywall.map,
+        normalMap: matLib.drywall.normalMap,
+        emissive: 0xf1eae0,
+        emissiveIntensity: 0.22,
+        roughness: 0.94,
+        metalness: 0.0,
+      });
+      addPrewarmMat(tempCeilMat);
+      // Shared material — NEVER dispose here
+      addPrewarmMat(getSharedFountainJetMaterial());
       addPrewarmMat(matLib.getBusStopSignMaterial());
       addPrewarmMat(matLib.getAtmScreenMaterial());
       addPrewarmMat(matLib.getVendingFrontMaterial());
@@ -463,14 +492,60 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       restoreDayNight?.();
       restoreDayNight = null;
     }
+
+    // Warm shadow depth shader permutations (uv, instancing, instancing_color) once on boot
+    if (
+      lighting?.sunLight?.castShadow &&
+      renderer.shadowMap?.enabled &&
+      typeof renderer.shadowMap.render === 'function'
+    ) {
+      const prevNeedsShadow = renderer.shadowMap.needsUpdate;
+      const prevAutoShadow = renderer.shadowMap.autoUpdate;
+      const shadowSignMat = matLib?.getTrafficSignMaterial(true);
+      const shadowColorMat = matLib?.getColorMaterial(0xffffff, 0.8);
+      if (shadowSignMat) {
+        const sMesh = new THREE.Mesh(dummyTriGeo, shadowSignMat);
+        sMesh.castShadow = true;
+        sMesh.frustumCulled = false;
+        prewarmGroup.add(sMesh);
+        const sInst = new THREE.InstancedMesh(dummyTriGeo, shadowSignMat, 1);
+        sInst.castShadow = true;
+        sInst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
+        sInst.frustumCulled = false;
+        prewarmGroup.add(sInst);
+      }
+      if (shadowColorMat) {
+        const cInst = new THREE.InstancedMesh(dummyTriGeo, shadowColorMat, 1);
+        cInst.castShadow = true;
+        cInst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, -200, 0));
+        cInst.setColorAt(0, new THREE.Color(0xffffff));
+        cInst.frustumCulled = false;
+        prewarmGroup.add(cInst);
+      }
+      lighting.sunLight.target.updateMatrixWorld();
+      lighting.sunLight.updateMatrixWorld();
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+      renderer.shadowMap.render([lighting.sunLight], scene, camera);
+      renderer.shadowMap.autoUpdate = prevAutoShadow;
+      renderer.shadowMap.needsUpdate = prevNeedsShadow;
+    }
   } catch {
     // Ignore headless/stub renderer compile failures
   } finally {
     restoreDayNight?.();
     renderer.setRenderTarget(prevRT);
+    prewarmGroup.traverse((child) => {
+      if ((child as THREE.InstancedMesh).isInstancedMesh) {
+        (child as THREE.InstancedMesh).dispose();
+      }
+    });
     scene.remove(prewarmGroup);
     dummyTriGeo.dispose();
     tempStreetSignMat?.dispose();
+    tempAwningMat?.dispose();
+    tempSignFaceMat?.dispose();
+    tempCeilMat?.dispose();
     for (let i = savedVis.length - 1; i >= 0; i -= 1) {
       const entry = savedVis[i]!;
       entry.obj.visible = entry.vis;

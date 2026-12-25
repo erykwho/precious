@@ -27,12 +27,14 @@
 .changelog-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0 32px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
   touch-action: pan-y;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
 }
 
 .changelog-entry {
@@ -687,6 +689,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  text-align: left;
 }
 
 .rel-list {
@@ -867,8 +870,10 @@
   cursor: pointer;
 }
 
-.rel-empty-filter {
+.rel-empty-filter,
+.rel-empty-state {
   margin: 8px 0 4px;
+  text-align: center;
 }
 
 /* --- Painterly Character Portraits (Pillar A) --- */

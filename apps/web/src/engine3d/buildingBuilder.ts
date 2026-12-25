@@ -275,7 +275,8 @@ export function buildChunkBuildings3D(
 
     const isInBuilding = (tx: number, ty: number): boolean => {
       if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
-      return fixed.buildingGrid[ty * W + tx]?.id === fp.id;
+      const idx = ty * W + tx;
+      return fixed.interiorGrid[idx] === 1 && fixed.buildingGrid[idx]?.id === fp.id;
     };
 
     const makeWallMaterials = (

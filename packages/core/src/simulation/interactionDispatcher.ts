@@ -14,6 +14,7 @@ import {
   MAX_CAR_HEALTH,
   computeCarRepairCost,
   createDefaultCarDamageZones,
+  syncCarLightDamageFlags,
 } from '../physics/carCondition.js';
 import { hashCoords } from '../rng/prng.js';
 import { FIXED_CITIES } from '../world/fixedWorld.js';
@@ -1292,6 +1293,7 @@ export function executeWorldInteraction(
       s.player.needs.money = Math.max(0, s.player.needs.money - cost);
       s.carHealth = MAX_CAR_HEALTH;
       s.car.damageZones = createDefaultCarDamageZones(MAX_CAR_HEALTH);
+      syncCarLightDamageFlags(s.car);
       emitWorldFeedback(s, 'info', '🔧', 'Carro 100%!', s.car.x, s.car.y, 1.8);
       pushLog(s, `Carro consertado até 100% (Excelente) por $${cost}.`);
       return true;
@@ -1310,6 +1312,7 @@ export function executeWorldInteraction(
       s.car.damageZones.right = Math.max(s.car.damageZones.right, CAR_EMERGENCY_REPAIR_TARGET);
       s.car.damageZones.engine = Math.max(s.car.damageZones.engine, CAR_EMERGENCY_REPAIR_TARGET);
       s.car.damageZones.windshield = Math.max(s.car.damageZones.windshield, CAR_EMERGENCY_REPAIR_TARGET);
+      syncCarLightDamageFlags(s.car);
       emitWorldFeedback(s, 
         'info',
         '🛠️',

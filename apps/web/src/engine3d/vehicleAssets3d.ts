@@ -451,7 +451,7 @@ export class VehicleAssetLibrary3D {
 
     // Shared feathered volumetric headlight cone (apex at origin pointing +X, pitched down gently)
     const beamLen = 13.5;
-    const beamGeo = new THREE.CylinderGeometry(0.11, 1.65, beamLen, 16, 1, true);
+    const beamGeo = new THREE.CylinderGeometry(0.11, 1.65, beamLen, 32, 1, true);
     beamGeo.translate(0, -beamLen * 0.5, 0);
     beamGeo.rotateZ(Math.PI / 2); // local -Y -> +X
     beamGeo.rotateZ(-0.048); // hug asphalt smoothly
@@ -463,7 +463,7 @@ export class VehicleAssetLibrary3D {
       new THREE.ShaderMaterial({
         uniforms: {
           uColor: { value: new THREE.Color(0xffecc0) },
-          uIntensity: { value: 0.32 },
+          uIntensity: { value: 0.34 },
         },
         vertexShader: /* glsl */ `
           varying vec2 vUv;
@@ -489,8 +489,8 @@ export class VehicleAssetLibrary3D {
           void main() {
             float along = 1.0 - vUv.y;
             float longFade = pow(max(1.0 - along, 0.0), 1.45) * smoothstep(0.0, 0.06, along);
-            // Lower Fresnel power so cones remain legible from rear chase & isometric angles
-            float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.35);
+            // Smoothstep Fresnel roll-off eliminates grazing polygon seam bands while staying luminous
+            float fresnel = smoothstep(0.08, 0.92, abs(dot(normalize(vNormalView), normalize(vViewDir))));
             float camFade = smoothstep(0.6, 2.2, vDistCam);
             float a = longFade * fresnel * camFade * uIntensity;
             if (a < 0.004) discard;
@@ -575,7 +575,7 @@ export class VehicleAssetLibrary3D {
   /** Updates shared undamaged traffic headlight beam/pool shader uniforms ONCE per frame. */
   public setTrafficBeamNightFactor(headlightNightFactor: number): void {
     const beamNight = Math.max(0, Math.min(1, headlightNightFactor));
-    this.headlightBeamMat.uniforms.uIntensity!.value = 0.06 + beamNight * 0.30;
+    this.headlightBeamMat.uniforms.uIntensity!.value = 0.07 + beamNight * 0.33;
     this.headlightPoolMat.uniforms.uIntensity!.value = 0.10 + beamNight * 0.42;
   }
 

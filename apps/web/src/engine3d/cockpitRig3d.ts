@@ -1784,7 +1784,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
-  const _portraitRightShoulder = new THREE.Vector3(-0.38, 0.52, -0.06);
+  const _portraitRightShoulder = new THREE.Vector3(-0.38, 0.48, -0.22);
   const _activeShoulder = new THREE.Vector3();
   const _forearmDir = new THREE.Vector3();
   const _elbowToWristDir = new THREE.Vector3();

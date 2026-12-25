@@ -402,8 +402,8 @@ export function buildChunkTerrain3D(
   }
 
   const cornerLeg = TILE_WORLD_SIZE * 0.5; // 1.0m matched convex/concave leg forms seamless 45-deg curb lines
-  const grassCornerLeg = TILE_WORLD_SIZE * 0.85; // 1.7m prop-safe bevel strictly for grass<->sidewalk edges
-  const greenFilletLeg = Math.max(0.25, TILE_WORLD_SIZE - grassCornerLeg); // 0.3m matched corner fillet
+  const grassCornerLeg = cornerLeg; // 1.0m matched convex/concave leg eliminates scalloped grass<->sidewalk teeth
+  const greenFilletLeg = TILE_WORLD_SIZE - grassCornerLeg; // 1.0m matched corner fillet
   const curbMiterShift = curbLipW * (Math.SQRT2 - 1);
   const swUv = getWorldUvScale('sidewalk');
   const getRoadConcaveCorner = (rtx: number, rty: number): 'nw' | 'ne' | 'sw' | 'se' | null => {
@@ -1235,14 +1235,20 @@ function buildMountainRidgeRing(params: {
       const sharpCrest = ridged > 0 ? ridged * ridged : 0;
       const isCrestZone = r >= 3 && r <= 7;
       const terraced = prof + Math.sin(prof * Math.PI * 3.0) * 0.04;
+      const rawHeadlandArc =
+        localMask > 0.02 && localMask < 0.82
+          ? Math.sin(((localMask - 0.02) / 0.80) * Math.PI)
+          : 0;
+      const strataMod = 0.5 + 0.5 * Math.sin((prof * 18.0) + fbm * 2.6 + rawHeadlandArc * 1.4);
       const headlandCrag =
-        localMask > 0.02 && localMask < 0.80
-          ? ridgeFbm2D(ang * 2.2, t * 1.8, seed + 7) * 0.22
+        rawHeadlandArc > 0
+          ? ridgeFbm2D(ang * 2.4, t * 2.0, seed + 7) * 0.24 + (strataMod - 0.5) * 0.08 * rawHeadlandArc
           : 0;
       const cragLift = (isCrestZone ? (sharpCrest - 0.32) * 0.16 : fbm * 0.14) + headlandCrag;
       const localH = Math.max(0, rawCrestY * Math.max(0, terraced + cragLift));
       const rawY = r === 0 || r === cols - 1 ? -1.0 : -1.0 + localH;
-      const cliffMask = localMask <= 0.001 ? 0 : Math.pow(localMask, 0.55);
+      // Softer 0.82 exponent gives organic rising ridges flanking the bay instead of bulbous humps
+      const cliffMask = localMask <= 0.001 ? 0 : Math.pow(localMask, 0.82);
       const py = localMask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * cliffMask;
 
       positions.push(px, py, pz);
@@ -1250,7 +1256,7 @@ function buildMountainRidgeRing(params: {
         localMask > 0.02 && localMask < 0.78 ? Math.sin(((localMask - 0.02) / 0.76) * Math.PI) * 0.85 : 0;
       rockMixArr.push(headlandMix);
       hFracArr.push(Math.min(1, Math.max(0, localH / Math.max(1, peakHeight))));
-      strataArr.push(0.5 + 0.5 * Math.sin(py * 0.31 + fbm * 2.6));
+      strataArr.push(0.5 + 0.5 * Math.sin(py * 0.31 + fbm * 2.6 + headlandMix * 1.2));
 
       // Placeholder — updated after computeVertexNormals() using true slope angle!
       colors.push(baseColor.r, baseColor.g, baseColor.b);
@@ -1351,7 +1357,10 @@ function buildMountainRidgeRing(params: {
       tmpColor.lerp(peakColor, Math.min(1, (hFrac - 0.55) / 0.45));
     }
     const rockFactor = Math.min(0.95, slope * 0.92 + headlandMix);
-    outcropColor.copy(graniteColor).lerp(sandstoneColor, strata * 0.58);
+    outcropColor.copy(graniteColor).lerp(sandstoneColor, strata * 0.52);
+    if (headlandMix > 0) {
+      outcropColor.multiplyScalar(1 - headlandMix * 0.16);
+    }
     tmpColor.lerp(outcropColor, rockFactor);
     // Subtle pine shadow depth in lower concave gullies for aerial depth contrast
     if (hFrac < 0.42 && slope < 0.28) {

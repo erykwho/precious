@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.35.0';
+export const APP_VERSION = '3.36.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.36.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 13, Lanternas Sincronizadas, Lua Noturna, Paredes Externas L/U/T e Polimento Final',
+    highlights: [
+      'Sincronização imediata de faróis e lanternas danificados: novo auxiliar puro syncCarLightDamageFlags aplicado ao carregar saves, concluir reparos (normal e de emergência) e ajustar a saúde do carro no Modo Dev, garantindo faróis e lanternas fumê coerentes mesmo com o veículo parado em SAVE_SCHEMA_VERSION = 1.',
+      'Estabilidade de shaders, feixes luminosos e promontórios costeiros: pré-aquecimento ampliado para toldos, placas de loja, tetos internos, jatos compartilhados das fontes e permutações de profundidade de sombra (uv, instancing e instancing_color); cones de faróis automotivos e do farol costeiro suavizados para 32 segmentos com roll-off Fresnel contínuo; e promontórios da baía de Porto Sol esculpidos com estratificação natural e rocha mais escura.',
+      'Arquitetura L/U/T, calçadas diagonais e floreiras orgânicas: correção de isInBuilding em buildingBuilder e buildingExteriorExtras com interiorGrid para que paredes recuadas de casas em L, U e T exibam fachada externa, rodapé, janelas e cantoneiras com sombra (em vez de reboco cinza liso); chanfros grama-calçada alinhados em 1,0 m sem serrilhado; e arbustos de floreiras com variação orgânica, tom verde botânico fosco e botões menores e achatados.',
+      'Interface editorial, cockpit em retrato e registro oficial da Época 13: relógio do HUD exibe ícone lunar azulado (Noite limpa) entre 18:00 e 05:59 em tempo limpo; manga direita no cockpit em retrato recuada junto ao tronco com fundo opaco nos botões de farol, buzina e rádio; texto de Relações alinhado à esquerda (mantendo estados vazios centralizados); máscara suave de rolagem na base do Changelog; e registro completo da Época 13 (8,89/10,0 e 13/13 épocas) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.35.0',
     date: '24/12/2026',

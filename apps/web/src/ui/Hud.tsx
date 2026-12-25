@@ -34,6 +34,7 @@ import {
   IconHeart,
   IconMap,
   IconMinus,
+  IconMoon,
   IconPackage,
   IconPause,
   IconPlus,
@@ -133,6 +134,27 @@ const WEATHER_BADGE_MAP: Record<WeatherKind, { icon: ReactNode; label: string }>
   rain: { icon: <IconRain size={14} />, label: 'Chuva' },
   storm: { icon: <IconStorm size={14} />, label: 'Tempestade' },
 };
+
+export function isNightHour(hour: number): boolean {
+  return hour >= 18 || hour < 6;
+}
+
+export function getWeatherBadgeMeta(
+  weatherKind: WeatherKind,
+  hour: number,
+): { icon: ReactNode; label: string; className: string } {
+  if (weatherKind === 'clear' && isNightHour(hour)) {
+    return {
+      icon: <IconMoon size={14} />,
+      label: 'Noite limpa',
+      className: 'weather-clear-night',
+    };
+  }
+  return {
+    ...WEATHER_BADGE_MAP[weatherKind],
+    className: `weather-${weatherKind}`,
+  };
+}
 
 interface StatusMoodleSpec {
   id: 'health' | 'energy' | 'hunger';
@@ -299,7 +321,7 @@ export function Hud({
             : 'Excelente';
 
   const weatherKind: WeatherKind = snapshot.weather?.kind ?? 'clear';
-  const weatherInfo = WEATHER_BADGE_MAP[weatherKind];
+  const weatherInfo = getWeatherBadgeMeta(weatherKind, clock.hour);
   const exactMoney = Math.round(player.needs.money);
 
   return (
@@ -329,7 +351,7 @@ export function Hud({
               aria-label={`Status de tempo, clima (${weatherInfo.label}) e dinheiro`}
             >
               <span
-                className={`weather-badge weather-${weatherKind}`}
+                className={`weather-badge ${weatherInfo.className}`}
                 role="img"
                 aria-label={`Clima: ${weatherInfo.label}`}
                 title={`Clima: ${weatherInfo.label}`}

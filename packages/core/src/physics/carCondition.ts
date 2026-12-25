@@ -248,6 +248,19 @@ export function computeLightDamageFromZones(zones: Readonly<CarDamageZones>): {
 }
 
 /**
+ * Synchronizes [left, right] headlight and taillight damage tuples from directional damage zones.
+ */
+export function syncCarLightDamageFlags(car: {
+  damageZones: Readonly<CarDamageZones>;
+  headlightDamaged?: [boolean, boolean];
+  taillightDamaged?: [boolean, boolean];
+}): void {
+  const lightDmg = computeLightDamageFromZones(car.damageZones);
+  car.headlightDamaged = lightDmg.headlights;
+  car.taillightDamaged = lightDmg.taillights;
+}
+
+/**
  * Returns deterministic lateral steering alignment pull (radians) when left/right
  * suspension zones are unevenly damaged.
  */
