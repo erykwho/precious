@@ -12,7 +12,35 @@ import {
   coastLineX,
 } from './coastalMath';
 import { makeUmbrellaStripeTexture } from './coastalTextures3d';
+import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
 import { createLcgRng } from './mathUtils';
+
+export interface PierLightAnchor {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Scales box UVs proportionally to physical plank spans so ramp, walkway, and T-head
+ * share uniform timber board grain with zero stretched striping.
+ */
+export function scalePlankUvs(
+  geo: THREE.BufferGeometry,
+  lenX: number,
+  lenZ: number,
+  tileMeters = 3.2,
+): THREE.BufferGeometry {
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  if (!uv) return geo;
+  const sx = lenX / tileMeters;
+  const sz = lenZ / tileMeters;
+  for (let i = 0; i < uv.count; i += 1) {
+    uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sz);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
 
 export interface MooredBoatRig {
   group: THREE.Group;
@@ -35,7 +63,8 @@ export function buildWoodenPier(
   lanternGlassMat: THREE.MeshStandardMaterial,
   plankTex: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null,
   signTex: THREE.CanvasTexture | null,
-): { pierSignMat: THREE.MeshStandardMaterial | null; pierLights: THREE.PointLight[] } {
+  untexturedVertexColorMat?: THREE.MeshStandardMaterial | null,
+): { pierSignMat: THREE.MeshStandardMaterial | null; pierLightAnchors: PierLightAnchor[] } {
   const pierGroup = new THREE.Group();
   pierGroup.name = 'PortoSolPier';
   const cz = PORTO_SOL_PIER_CENTER_Z;
@@ -47,7 +76,14 @@ export function buildWoodenPier(
   const tHeadStart = mainEnd - 8.2;
   const tHeadW = 12.2;
   let pierSignMat: THREE.MeshStandardMaterial | null = null;
-  const pierLights: THREE.PointLight[] = [];
+  const pierLightAnchors: PierLightAnchor[] = [];
+  const pierBatcher = new MaterialGeometryBatcher();
+  if (untexturedVertexColorMat) {
+    pierBatcher.enableUntexturedVertexColorBatching(untexturedVertexColorMat);
+  }
+  const m = new THREE.Matrix4();
+  const mSub = new THREE.Matrix4();
+  const mComb = new THREE.Matrix4();
 
   const plankMat = tracker.trackMat(
     new THREE.MeshStandardMaterial({
@@ -96,46 +132,97 @@ export function buildWoodenPier(
   const rampLen = rampEnd - rampStart;
   const rampAngle = Math.atan2(deckY - 0.04, rampLen);
   const rampHyp = Math.hypot(rampLen, deckY - 0.04);
-  const rampGeo = tracker.trackGeo(new THREE.BoxGeometry(rampHyp, 0.16, w + 0.5));
-  const rampMesh = new THREE.Mesh(rampGeo, plankMat);
-  rampMesh.position.set(rampStart + rampLen * 0.5, (deckY + 0.04) * 0.5 - 0.04, cz);
-  rampMesh.rotation.z = rampAngle;
-  rampMesh.receiveShadow = true;
-  rampMesh.castShadow = true;
-  pierGroup.add(rampMesh);
+  const rampGeo = new THREE.BoxGeometry(rampHyp, 0.16, w + 0.5);
+  if (plankTex) {
+    scalePlankUvs(rampGeo, rampHyp, w + 0.5);
+  }
+  composeBoxMatrix(m, rampStart + rampLen * 0.5, (deckY + 0.04) * 0.5 - 0.04, cz, 0, 0, rampAngle);
+  pierBatcher.appendGeometry({
+    geometry: rampGeo,
+    material: plankMat,
+    matrix: m,
+    cutaway: false,
+    castShadow: true,
+    receiveShadow: true,
+    disposeSource: true,
+  });
+
+  // Bolted iron road-to-ramp threshold strip
+  const threshGeo = new THREE.BoxGeometry(0.36, 0.045, w + 0.56);
+  composeBoxMatrix(m, rampStart + 0.08, 0.055, cz);
+  pierBatcher.appendGeometry({
+    geometry: threshGeo,
+    material: ironMat,
+    matrix: m,
+    cutaway: false,
+    castShadow: false,
+    receiveShadow: true,
+    disposeSource: true,
+  });
+  const boltGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.03, 6);
+  for (let bz = -w * 0.44; bz <= w * 0.44 + 0.01; bz += 0.92) {
+    composeBoxMatrix(m, rampStart + 0.08, 0.085, cz + bz);
+    pierBatcher.appendGeometry({
+      geometry: boltGeo,
+      material: ironMat,
+      matrix: m,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: false,
+    });
+  }
+  boltGeo.dispose();
 
   // Main pier walkway deck
   const mainLen = tHeadStart - rampEnd;
-  const mainGeo = tracker.trackGeo(new THREE.BoxGeometry(mainLen, 0.18, w));
+  const mainGeo = new THREE.BoxGeometry(mainLen, 0.18, w);
   if (plankTex) {
-    const u = mainGeo.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < u.count; i += 1) {
-      u.setXY(i, u.getX(i) * (mainLen / 3.2), u.getY(i) * (w / 3.2));
-    }
+    scalePlankUvs(mainGeo, mainLen, w);
   }
-  const mainDeck = new THREE.Mesh(mainGeo, plankMat);
-  mainDeck.position.set(rampEnd + mainLen * 0.5, deckY - 0.09, cz);
-  mainDeck.receiveShadow = true;
-  mainDeck.castShadow = true;
-  pierGroup.add(mainDeck);
+  composeBoxMatrix(m, rampEnd + mainLen * 0.5, deckY - 0.09, cz);
+  pierBatcher.appendGeometry({
+    geometry: mainGeo,
+    material: plankMat,
+    matrix: m,
+    cutaway: false,
+    castShadow: true,
+    receiveShadow: true,
+    disposeSource: true,
+  });
 
   // Widened T-head fishing/harbor platform
   const tLen = mainEnd - tHeadStart;
-  const tGeo = tracker.trackGeo(new THREE.BoxGeometry(tLen, 0.2, tHeadW));
-  const tDeck = new THREE.Mesh(tGeo, plankMat);
-  tDeck.position.set(tHeadStart + tLen * 0.5, deckY - 0.1, cz);
-  tDeck.receiveShadow = true;
-  tDeck.castShadow = true;
-  pierGroup.add(tDeck);
+  const tGeo = new THREE.BoxGeometry(tLen, 0.2, tHeadW);
+  if (plankTex) {
+    scalePlankUvs(tGeo, tLen, tHeadW);
+  }
+  composeBoxMatrix(m, tHeadStart + tLen * 0.5, deckY - 0.1, cz);
+  pierBatcher.appendGeometry({
+    geometry: tGeo,
+    material: plankMat,
+    matrix: m,
+    cutaway: false,
+    castShadow: true,
+    receiveShadow: true,
+    disposeSource: true,
+  });
 
   // Side edge stringers & curb rails
-  const curbGeo = tracker.trackGeo(new THREE.BoxGeometry(mainLen + 0.2, 0.14, 0.22));
+  const curbGeo = new THREE.BoxGeometry(mainLen + 0.2, 0.14, 0.22);
   for (const side of [-1, 1] as const) {
-    const curb = new THREE.Mesh(curbGeo, beamMat);
-    curb.position.set(rampEnd + mainLen * 0.5, deckY + 0.05, cz + side * (w * 0.5 - 0.14));
-    curb.receiveShadow = true;
-    pierGroup.add(curb);
+    composeBoxMatrix(m, rampEnd + mainLen * 0.5, deckY + 0.05, cz + side * (w * 0.5 - 0.14));
+    pierBatcher.appendGeometry({
+      geometry: curbGeo,
+      material: beamMat,
+      matrix: m,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: true,
+      disposeSource: false,
+    });
   }
+  curbGeo.dispose();
 
   // Barnacled timber pilings (InstancedMesh)
   const pilingPositions: Array<{ x: number; z: number; h: number }> = [];
@@ -194,20 +281,33 @@ export function buildWoodenPier(
     const mid = a.clone().lerp(b, 0.5);
     mid.y -= 0.16;
     const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-    const rGeo = tracker.trackGeo(new THREE.TubeGeometry(curve, 8, 0.032, 6, false));
-    const rMesh = new THREE.Mesh(rGeo, ropeMat);
-    pierGroup.add(rMesh);
+    const rGeo = new THREE.TubeGeometry(curve, 8, 0.032, 6, false);
+    pierBatcher.appendGeometry({
+      geometry: rGeo,
+      material: ropeMat,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: true,
+    });
   }
 
   // Pier entrance arch sign ("PIER DE PORTO SOL")
   const archX = rampEnd + 0.4;
-  const archPostGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 3.8, 8));
+  const archPostGeo = new THREE.CylinderGeometry(0.14, 0.17, 3.8, 8);
   for (const side of [-1, 1] as const) {
-    const ap = new THREE.Mesh(archPostGeo, beamMat);
-    ap.position.set(archX, deckY + 1.9, cz + side * (w * 0.5 - 0.12));
-    ap.castShadow = true;
-    pierGroup.add(ap);
+    composeBoxMatrix(m, archX, deckY + 1.9, cz + side * (w * 0.5 - 0.12));
+    pierBatcher.appendGeometry({
+      geometry: archPostGeo,
+      material: beamMat,
+      matrix: m,
+      cutaway: false,
+      castShadow: true,
+      receiveShadow: false,
+      disposeSource: false,
+    });
   }
+  archPostGeo.dispose();
   const headerGeo = tracker.trackGeo(new THREE.BoxGeometry(0.32, 1.0, w + 0.2));
   const headerMat = signTex
     ? tracker.trackMat(
@@ -229,58 +329,89 @@ export function buildWoodenPier(
   pierGroup.add(headerMesh);
 
   // Warm arch beam downlight hoods highlighting the pier sign at night
-  const hoodGeo = tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.08, 0.34));
-  const hoodLensGeo = tracker.trackGeo(new THREE.PlaneGeometry(0.18, 0.26));
+  const hoodGeo = new THREE.BoxGeometry(0.24, 0.08, 0.34);
+  const hoodLensGeo = new THREE.PlaneGeometry(0.18, 0.26);
   for (const side of [-1, 1] as const) {
     const hz = cz + side * (w * 0.28);
-    const hood = new THREE.Mesh(hoodGeo, ironMat);
-    hood.position.set(archX - 0.22, deckY + 4.08, hz);
-    pierGroup.add(hood);
-    const lens = new THREE.Mesh(hoodLensGeo, lanternGlassMat);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.set(archX - 0.22, deckY + 4.038, hz);
-    pierGroup.add(lens);
+    composeBoxMatrix(m, archX - 0.22, deckY + 4.08, hz);
+    pierBatcher.appendGeometry({
+      geometry: hoodGeo,
+      material: ironMat,
+      matrix: m,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: false,
+    });
+    composeBoxMatrix(m, archX - 0.22, deckY + 4.038, hz, Math.PI / 2, 0, 0);
+    pierBatcher.appendGeometry({
+      geometry: hoodLensGeo,
+      material: lanternGlassMat,
+      matrix: m,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: false,
+    });
   }
+  hoodGeo.dispose();
+  hoodLensGeo.dispose();
 
   // Warm amber nautical harbor lantern posts
-  const lanternPostGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.085, 2.35, 7));
-  const lanternCapGeo = tracker.trackGeo(new THREE.ConeGeometry(0.24, 0.18, 6));
-  const lanternBulbGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.12, 0.1, 0.24, 6));
+  const lanternPostGeo = new THREE.CylinderGeometry(0.06, 0.085, 2.35, 7);
+  const lanternCapGeo = new THREE.ConeGeometry(0.24, 0.18, 6);
+  const lanternBulbGeo = new THREE.CylinderGeometry(0.12, 0.1, 0.24, 6);
   const lanternXs = [rampEnd + 5.2, rampEnd + 14.4, rampEnd + 23.6, rampEnd + 32.8, mainEnd - 1.2];
   for (let i = 0; i < lanternXs.length; i += 1) {
     const lx = lanternXs[i]!;
     const zOff = i === lanternXs.length - 1 ? tHeadW * 0.47 : w * 0.46;
     for (const side of [-1, 1] as const) {
       const lz = cz + side * zOff;
-      const post = new THREE.Mesh(lanternPostGeo, ironMat);
-      post.position.set(lx, deckY + 1.95, lz);
-      post.castShadow = true;
-      pierGroup.add(post);
-
-      const glass = new THREE.Mesh(lanternBulbGeo, lanternGlassMat);
-      glass.position.set(lx, deckY + 3.22, lz);
-      pierGroup.add(glass);
-
-      const cap = new THREE.Mesh(lanternCapGeo, ironMat);
-      cap.position.set(lx, deckY + 3.4, lz);
-      pierGroup.add(cap);
+      composeBoxMatrix(m, lx, deckY + 1.95, lz);
+      pierBatcher.appendGeometry({
+        geometry: lanternPostGeo,
+        material: ironMat,
+        matrix: m,
+        cutaway: false,
+        castShadow: true,
+        receiveShadow: false,
+        disposeSource: false,
+      });
+      composeBoxMatrix(m, lx, deckY + 3.22, lz);
+      pierBatcher.appendGeometry({
+        geometry: lanternBulbGeo,
+        material: lanternGlassMat,
+        matrix: m,
+        cutaway: false,
+        castShadow: false,
+        receiveShadow: false,
+        disposeSource: false,
+      });
+      composeBoxMatrix(m, lx, deckY + 3.4, lz);
+      pierBatcher.appendGeometry({
+        geometry: lanternCapGeo,
+        material: ironMat,
+        matrix: m,
+        cutaway: false,
+        castShadow: false,
+        receiveShadow: false,
+        disposeSource: false,
+      });
     }
   }
+  lanternPostGeo.dispose();
+  lanternCapGeo.dispose();
+  lanternBulbGeo.dispose();
 
-  // Two soft non-shadow pooled PointLights casting warm amber sheen onto planks & boats at night
+  // Feed pier lamp coordinates into the existing prewarmed streetLightPool (ZERO extra PointLights!)
   for (const px of [rampEnd + 12.0, mainEnd - 4.0]) {
-    const pl = new THREE.PointLight(0xffbd6b, 0, 24, 1.75);
-    pl.position.set(px, deckY + 3.1, cz);
-    pl.castShadow = false;
-    pl.visible = false;
-    pierGroup.add(pl);
-    pierLights.push(pl);
+    pierLightAnchors.push({ x: px, y: deckY + 3.1, z: cz });
   }
 
-  // 4 slatted pier benches
-  const benchSeatGeo = tracker.trackGeo(new THREE.BoxGeometry(1.7, 0.08, 0.52));
-  const benchBackGeo = tracker.trackGeo(new THREE.BoxGeometry(1.7, 0.42, 0.07));
-  const benchLegGeo = tracker.trackGeo(new THREE.BoxGeometry(0.08, 0.45, 0.48));
+  // 4 slatted pier benches (batched into pierBatcher)
+  const benchSeatGeo = new THREE.BoxGeometry(1.7, 0.08, 0.52);
+  const benchBackGeo = new THREE.BoxGeometry(1.7, 0.42, 0.07);
+  const benchLegGeo = new THREE.BoxGeometry(0.08, 0.45, 0.48);
   const benchCoords: Array<[number, number, number]> = [
     [rampEnd + 10.0, cz - 2.35, 0],
     [rampEnd + 22.0, cz + 2.35, Math.PI],
@@ -288,63 +419,67 @@ export function buildWoodenPier(
     [tHeadStart + 4.1, cz + 4.6, Math.PI],
   ];
   for (const [bx, bz, ry] of benchCoords) {
-    const bg = new THREE.Group();
-    bg.position.set(bx, deckY, bz);
-    bg.rotation.y = ry;
-    const seat = new THREE.Mesh(benchSeatGeo, plankMat);
-    seat.position.y = 0.45;
-    const back = new THREE.Mesh(benchBackGeo, plankMat);
-    back.position.set(0, 0.72, -0.22);
-    const legL = new THREE.Mesh(benchLegGeo, ironMat);
-    legL.position.set(-0.68, 0.22, 0);
-    const legR = new THREE.Mesh(benchLegGeo, ironMat);
-    legR.position.set(0.68, 0.22, 0);
-    bg.add(seat, back, legL, legR);
-    pierGroup.add(bg);
+    composeBoxMatrix(m, bx, deckY, bz, 0, ry, 0);
+    composeBoxMatrix(mSub, 0, 0.45, 0);
+    mComb.multiplyMatrices(m, mSub);
+    pierBatcher.appendGeometry({ geometry: benchSeatGeo, material: plankMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+    composeBoxMatrix(mSub, 0, 0.72, -0.22);
+    mComb.multiplyMatrices(m, mSub);
+    pierBatcher.appendGeometry({ geometry: benchBackGeo, material: plankMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+    for (const lx of [-0.68, 0.68] as const) {
+      composeBoxMatrix(mSub, lx, 0.22, 0);
+      mComb.multiplyMatrices(m, mSub);
+      pierBatcher.appendGeometry({ geometry: benchLegGeo, material: ironMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+    }
   }
+  benchSeatGeo.dispose();
+  benchBackGeo.dispose();
+  benchLegGeo.dispose();
 
-  // Red-and-white lifebuoy rings mounted near pier mid & T-head
-  const buoyGeo = tracker.trackGeo(new THREE.TorusGeometry(0.32, 0.09, 8, 18));
-  const stripeGeo = tracker.trackGeo(new THREE.TorusGeometry(0.32, 0.094, 8, 5, 0.75));
+  // Red-and-white lifebuoy rings mounted near pier mid & T-head (batched into pierBatcher)
+  const buoyGeo = new THREE.TorusGeometry(0.32, 0.09, 8, 18);
+  const stripeGeo = new THREE.TorusGeometry(0.32, 0.094, 8, 5, 0.75);
   for (const [bx, bz, ry] of [
     [rampEnd + 18.8, cz - w * 0.49, 0],
     [mainEnd - 0.6, cz + tHeadW * 0.47 - 0.24, Math.PI * 0.5],
   ] as const) {
-    const ring = new THREE.Mesh(buoyGeo, buoyWhiteMat);
-    ring.position.set(bx, deckY + 0.92, bz);
-    ring.rotation.y = ry;
+    composeBoxMatrix(m, bx, deckY + 0.92, bz, 0, ry, 0);
+    pierBatcher.appendGeometry({ geometry: buoyGeo, material: buoyWhiteMat, matrix: m, cutaway: false, castShadow: false, receiveShadow: false, disposeSource: false });
     for (let k = 0; k < 4; k += 1) {
-      const arc = new THREE.Mesh(stripeGeo, buoyRedMat);
-      arc.rotation.z = k * Math.PI * 0.5;
-      ring.add(arc);
+      composeBoxMatrix(mSub, 0, 0, 0, 0, 0, k * Math.PI * 0.5);
+      mComb.multiplyMatrices(m, mSub);
+      pierBatcher.appendGeometry({ geometry: stripeGeo, material: buoyRedMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: false, disposeSource: false });
     }
-    pierGroup.add(ring);
   }
+  buoyGeo.dispose();
+  stripeGeo.dispose();
 
-  // Dock cleats & stacked wooden crates near T-head
-  const cleatGeo = tracker.trackGeo(new THREE.BoxGeometry(0.55, 0.14, 0.12));
+  // Dock cleats & stacked wooden crates near T-head (batched into pierBatcher)
+  const cleatGeo = new THREE.BoxGeometry(0.55, 0.14, 0.12);
   for (const [cx, sz] of [
     [600.0, -1],
     [606.5, 1],
     [618.0, -1],
   ] as const) {
-    const cl = new THREE.Mesh(cleatGeo, ironMat);
-    cl.position.set(cx, deckY + 0.08, cz + sz * (w * 0.44));
-    pierGroup.add(cl);
+    composeBoxMatrix(m, cx, deckY + 0.08, cz + sz * (w * 0.44));
+    pierBatcher.appendGeometry({ geometry: cleatGeo, material: ironMat, matrix: m, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
   }
-  const crateGeo = tracker.trackGeo(new THREE.BoxGeometry(0.85, 0.68, 0.85));
-  const crate1 = new THREE.Mesh(crateGeo, beamMat);
-  crate1.position.set(mainEnd - 2.6, deckY + 0.34, cz - 4.0);
-  crate1.rotation.y = 0.22;
-  crate1.castShadow = true;
-  const crate2 = new THREE.Mesh(crateGeo, plankMat);
-  crate2.scale.setScalar(0.75);
-  crate2.position.set(mainEnd - 1.75, deckY + 0.25, cz - 3.6);
-  crate2.rotation.y = -0.35;
-  pierGroup.add(crate1, crate2);
+  cleatGeo.dispose();
+
+  const crateGeo = new THREE.BoxGeometry(0.85, 0.68, 0.85);
+  composeBoxMatrix(m, mainEnd - 2.6, deckY + 0.34, cz - 4.0, 0, 0.22, 0);
+  pierBatcher.appendGeometry({ geometry: crateGeo, material: beamMat, matrix: m, cutaway: false, castShadow: true, receiveShadow: true, disposeSource: false });
+  composeBoxMatrix(m, mainEnd - 1.75, deckY + 0.25, cz - 3.6, 0, -0.35, 0, 0.75, 0.75, 0.75);
+  pierBatcher.appendGeometry({ geometry: crateGeo, material: plankMat, matrix: m, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+  crateGeo.dispose();
+
+  for (const fl of pierBatcher.flush()) {
+    tracker.trackGeo(fl.mesh.geometry);
+    pierGroup.add(fl.mesh);
+  }
 
   parent.add(pierGroup);
-  return { pierSignMat, pierLights };
+  return { pierSignMat, pierLightAnchors };
 }
 
 export function buildFishingBoat(
@@ -520,10 +655,16 @@ export function buildLighthouse(
   lighthouseWindowMat: THREE.MeshStandardMaterial,
   beamMaterial: THREE.ShaderMaterial,
   stripeTex: THREE.CanvasTexture | null,
+  untexturedVertexColorMat?: THREE.MeshStandardMaterial | null,
 ): THREE.Group {
   const lh = new THREE.Group();
   lh.name = 'PortoSolLighthouse';
   lh.position.set(LIGHTHOUSE_POS_X, 0, LIGHTHOUSE_POS_Z);
+  const lhBatcher = new MaterialGeometryBatcher();
+  if (untexturedVertexColorMat) {
+    lhBatcher.enableUntexturedVertexColorBatching(untexturedVertexColorMat);
+  }
+  const lm = new THREE.Matrix4();
 
   const rockMat = tracker.trackMat(
     new THREE.MeshStandardMaterial({ color: 0x62666b, roughness: 0.94 }),
@@ -568,13 +709,18 @@ export function buildLighthouse(
   mound.castShadow = true;
   lh.add(mound);
 
-  // Concrete masonry plinth foundation
+  // Concrete masonry plinth foundation (batched into lhBatcher)
   const baseY = 4.0;
-  const plinth = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(4.2, 4.7, 1.8, 16)), stoneMat);
-  plinth.position.y = baseY;
-  plinth.castShadow = true;
-  plinth.receiveShadow = true;
-  lh.add(plinth);
+  composeBoxMatrix(lm, 0, baseY, 0);
+  lhBatcher.appendGeometry({
+    geometry: new THREE.CylinderGeometry(4.2, 4.7, 1.8, 16),
+    material: stoneMat,
+    matrix: lm,
+    cutaway: false,
+    castShadow: true,
+    receiveShadow: true,
+    disposeSource: true,
+  });
 
   // Tapered red-and-white striped tower
   const towerH = 14.5;
@@ -587,29 +733,49 @@ export function buildLighthouse(
   tower.receiveShadow = true;
   lh.add(tower);
 
-  // Small glowing porthole windows on tower
-  const portGeo = tracker.trackGeo(new THREE.BoxGeometry(0.45, 0.72, 0.25));
+  // Small glowing porthole windows on tower (batched by dynamic lighthouseWindowMat)
+  const portGeo = new THREE.BoxGeometry(0.45, 0.72, 0.25);
   for (const [py, ang] of [
     [baseY + 4.5, 1.2],
     [baseY + 8.5, -0.5],
     [baseY + 12.0, 2.2],
   ] as const) {
-    const win = new THREE.Mesh(portGeo, lighthouseWindowMat);
     const r = 3.05 - ((py - baseY) / towerH) * 0.95;
-    win.position.set(Math.cos(ang) * r, py, Math.sin(ang) * r);
-    win.rotation.y = -ang + Math.PI * 0.5;
-    lh.add(win);
+    composeBoxMatrix(lm, Math.cos(ang) * r, py, Math.sin(ang) * r, 0, -ang + Math.PI * 0.5, 0);
+    lhBatcher.appendGeometry({
+      geometry: portGeo,
+      material: lighthouseWindowMat,
+      matrix: lm,
+      cutaway: false,
+      castShadow: false,
+      receiveShadow: false,
+      disposeSource: false,
+    });
   }
+  portGeo.dispose();
 
   // Cantilevered gallery deck + perimeter railing
   const topY = baseY + 0.9 + towerH;
-  const gallery = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(2.85, 2.35, 0.55, 16)), stoneMat);
-  gallery.position.y = topY + 0.25;
-  lh.add(gallery);
-  const rail = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(2.72, 0.06, 6, 20)), ironMat);
-  rail.rotation.x = Math.PI * 0.5;
-  rail.position.y = topY + 1.1;
-  lh.add(rail);
+  composeBoxMatrix(lm, 0, topY + 0.25, 0);
+  lhBatcher.appendGeometry({
+    geometry: new THREE.CylinderGeometry(2.85, 2.35, 0.55, 16),
+    material: stoneMat,
+    matrix: lm,
+    cutaway: false,
+    castShadow: false,
+    receiveShadow: false,
+    disposeSource: true,
+  });
+  composeBoxMatrix(lm, 0, topY + 1.1, 0, Math.PI * 0.5, 0, 0);
+  lhBatcher.appendGeometry({
+    geometry: new THREE.TorusGeometry(2.72, 0.06, 6, 20),
+    material: ironMat,
+    matrix: lm,
+    cutaway: false,
+    castShadow: false,
+    receiveShadow: false,
+    disposeSource: true,
+  });
 
   // Glazed lantern room + warm Fresnel optic core + copper cupola dome
   const glassMat = tracker.trackMat(
@@ -629,15 +795,31 @@ export function buildLighthouse(
   core.position.y = topY + 1.72;
   lh.add(core);
 
-  const dome = new THREE.Mesh(
-    tracker.trackGeo(new THREE.SphereGeometry(1.9, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)),
-    copperMat,
-  );
-  dome.position.y = topY + 2.8;
-  lh.add(dome);
-  const spire = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.05, 0.14, 1.8, 6)), ironMat);
-  spire.position.y = topY + 5.1;
-  lh.add(spire);
+  composeBoxMatrix(lm, 0, topY + 2.8, 0);
+  lhBatcher.appendGeometry({
+    geometry: new THREE.SphereGeometry(1.9, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    material: copperMat,
+    matrix: lm,
+    cutaway: false,
+    castShadow: false,
+    receiveShadow: false,
+    disposeSource: true,
+  });
+  composeBoxMatrix(lm, 0, topY + 5.1, 0);
+  lhBatcher.appendGeometry({
+    geometry: new THREE.CylinderGeometry(0.05, 0.14, 1.8, 6),
+    material: ironMat,
+    matrix: lm,
+    cutaway: false,
+    castShadow: false,
+    receiveShadow: false,
+    disposeSource: true,
+  });
+
+  for (const fl of lhBatcher.flush()) {
+    tracker.trackGeo(fl.mesh.geometry);
+    lh.add(fl.mesh);
+  }
 
   // Twin rotating translucent amber light cones (hidden at clear noon, glowing softly at night/storm)
   const beamPivot = new THREE.Group();
@@ -660,6 +842,7 @@ export function buildLighthouse(
 export function buildHeadlandBouldersAndProps(
   parent: THREE.Group,
   tracker: CoastalPropTracker,
+  untexturedVertexColorMat?: THREE.MeshStandardMaterial | null,
 ): void {
   const rng = createLcgRng(6029);
   const dummy = new THREE.Object3D();
@@ -705,6 +888,19 @@ export function buildHeadlandBouldersAndProps(
     const x = coastLineX(z) - 1.5 + rng() * 6;
     const sc = 0.75 + rng() * 1.25;
     boulderTransforms.push({ x, y: -0.1, z, sx: sc, sy: sc * 0.6, sz: sc, ry: rng() * Math.PI });
+  }
+  // Stratified bay-flanking cliff rock outcrops folded into the same InstancedMesh (+0 extra draw calls!)
+  for (let i = 0; i < 12; i += 1) {
+    const z = -96 + i * 7.8;
+    const x = coastLineX(z) + 18 + rng() * 24;
+    const sc = 4.6 + rng() * 3.8;
+    boulderTransforms.push({ x, y: 0.4 + rng() * 2.2, z, sx: sc * 1.45, sy: sc * 0.72, sz: sc * 1.1, ry: rng() * Math.PI * 2 });
+  }
+  for (let i = 0; i < 12; i += 1) {
+    const z = 326 + i * 7.2;
+    const x = coastLineX(z) + 16 + rng() * 26;
+    const sc = 4.8 + rng() * 4.1;
+    boulderTransforms.push({ x, y: 0.45 + rng() * 2.4, z, sx: sc * 1.4, sy: sc * 0.76, sz: sc * 1.15, ry: rng() * Math.PI * 2 });
   }
 
   const boulderInst = tracker.trackInst(
@@ -850,17 +1046,26 @@ export function buildHeadlandBouldersAndProps(
     { z: 102, hexA: '#d49a45', hexB: '#f7f2e8', cushionHex: 0xe8c88c },
     { z: 124, hexA: '#3f7e6c', hexB: '#f4efe6', cushionHex: 0x91bfb0 },
   ];
-  const poleGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.036, 0.04, 2.15, 7));
+  const poleGeo = new THREE.CylinderGeometry(0.036, 0.04, 2.15, 7);
   const canopyGeo = tracker.trackGeo(new THREE.ConeGeometry(1.55, 0.48, 8, 1, true));
-  const chairFrameGeo = tracker.trackGeo(new THREE.BoxGeometry(1.65, 0.08, 0.68));
-  const chairBackGeo = tracker.trackGeo(new THREE.BoxGeometry(0.62, 0.08, 0.64));
-  const chairLegGeo = tracker.trackGeo(new THREE.BoxGeometry(0.08, 0.28, 0.62));
+  const chairFrameGeo = new THREE.BoxGeometry(1.65, 0.08, 0.68);
+  const chairBackGeo = new THREE.BoxGeometry(0.62, 0.08, 0.64);
+  const chairLegGeo = new THREE.BoxGeometry(0.08, 0.28, 0.62);
+  const cushionGeo = new THREE.BoxGeometry(1.52, 0.05, 0.6);
+
+  const propsBatcher = new MaterialGeometryBatcher();
+  if (untexturedVertexColorMat) {
+    propsBatcher.enableUntexturedVertexColorBatching(untexturedVertexColorMat);
+  }
+  const mSet = new THREE.Matrix4();
+  const mCh = new THREE.Matrix4();
+  const mSub = new THREE.Matrix4();
+  const mComb = new THREE.Matrix4();
 
   for (let i = 0; i < umbrellaConfigs.length; i += 1) {
     const cfg = umbrellaConfigs[i]!;
     const ux = coastLineX(cfg.z) - 4.4;
-    const set = new THREE.Group();
-    set.position.set(ux, 0.11, cfg.z);
+    composeBoxMatrix(mSet, ux, 0.11, cfg.z);
 
     const uTex = makeUmbrellaStripeTexture(cfg.hexA, cfg.hexB);
     if (uTex) tracker.trackTex(uTex);
@@ -873,37 +1078,45 @@ export function buildHeadlandBouldersAndProps(
       }),
     );
 
-    const pole = new THREE.Mesh(poleGeo, poleMat);
-    pole.position.y = 1.0;
-    pole.rotation.z = 0.08;
-    pole.castShadow = true;
+    composeBoxMatrix(mSub, 0, 1.0, 0, 0, 0, 0.08);
+    mComb.multiplyMatrices(mSet, mSub);
+    propsBatcher.appendGeometry({ geometry: poleGeo, material: poleMat, matrix: mComb, cutaway: false, castShadow: true, receiveShadow: false, disposeSource: false });
+
     const canopy = new THREE.Mesh(canopyGeo, canopyMat);
-    canopy.position.set(-0.08, 2.02, 0);
+    canopy.position.set(ux - 0.08, 0.11 + 2.02, cfg.z);
     canopy.rotation.z = 0.08;
     canopy.castShadow = true;
-    set.add(pole, canopy);
+    parent.add(canopy);
 
     const cushMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({ color: cfg.cushionHex, roughness: 0.85 }),
     );
     for (const dz of [-0.95, 0.95] as const) {
-      const ch = new THREE.Group();
-      ch.position.set(0.35, 0.24, dz);
-      ch.rotation.y = dz > 0 ? -0.18 : 0.14;
-      const base = new THREE.Mesh(chairFrameGeo, chairWoodMat);
-      const cushion = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.52, 0.05, 0.6)), cushMat);
-      cushion.position.y = 0.06;
-      const back = new THREE.Mesh(chairBackGeo, cushMat);
-      back.position.set(-0.78, 0.24, 0);
-      back.rotation.z = -0.68;
-      const leg1 = new THREE.Mesh(chairLegGeo, chairWoodMat);
-      leg1.position.set(-0.55, -0.12, 0);
-      const leg2 = new THREE.Mesh(chairLegGeo, chairWoodMat);
-      leg2.position.set(0.55, -0.12, 0);
-      ch.add(base, cushion, back, leg1, leg2);
-      set.add(ch);
-    }
+      composeBoxMatrix(mSub, 0.35, 0.24, dz, 0, dz > 0 ? -0.18 : 0.14, 0);
+      mCh.multiplyMatrices(mSet, mSub);
 
-    parent.add(set);
+      propsBatcher.appendGeometry({ geometry: chairFrameGeo, material: chairWoodMat, matrix: mCh, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+      composeBoxMatrix(mSub, 0, 0.06, 0);
+      mComb.multiplyMatrices(mCh, mSub);
+      propsBatcher.appendGeometry({ geometry: cushionGeo, material: cushMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+      composeBoxMatrix(mSub, -0.78, 0.24, 0, 0, 0, -0.68);
+      mComb.multiplyMatrices(mCh, mSub);
+      propsBatcher.appendGeometry({ geometry: chairBackGeo, material: cushMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+      for (const lx of [-0.55, 0.55] as const) {
+        composeBoxMatrix(mSub, lx, -0.12, 0);
+        mComb.multiplyMatrices(mCh, mSub);
+        propsBatcher.appendGeometry({ geometry: chairLegGeo, material: chairWoodMat, matrix: mComb, cutaway: false, castShadow: false, receiveShadow: true, disposeSource: false });
+      }
+    }
+  }
+  poleGeo.dispose();
+  chairFrameGeo.dispose();
+  chairBackGeo.dispose();
+  chairLegGeo.dispose();
+  cushionGeo.dispose();
+
+  for (const fl of propsBatcher.flush()) {
+    tracker.trackGeo(fl.mesh.geometry);
+    parent.add(fl.mesh);
   }
 }

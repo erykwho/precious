@@ -396,7 +396,8 @@ export function evaluateSkyMood(
     out.mieStrength *= 0.18;
     out.fogDensity = 0.0086;
     if (out.nightFactor > 0.2) {
-      out.ambientIntensity = Math.max(out.ambientIntensity, 0.28 + out.nightFactor * 0.08);
+      out.ambientIntensity = Math.max(out.ambientIntensity, 0.34 + out.nightFactor * 0.12);
+      out.hemiIntensity = Math.max(out.hemiIntensity, 0.62);
     }
   } else if (weatherKind === 'rain') {
     out.cloudCover = 0.86;
@@ -424,6 +425,9 @@ export function evaluateSkyMood(
   }
 
   out.sunLightIntensity *= out.weatherDim;
+  if (weatherKind === 'storm' && out.nightFactor > 0.4) {
+    out.sunLightIntensity = Math.max(out.sunLightIntensity, 0.44);
+  }
   // Keep linear sky radiance restrained (< 0.78) so clear daytime sky NEVER triggers bloom washout!
   out.fogColor.copy(out.horizonColor);
   if (out.goldenFactor > 0.01 && weatherKind === 'clear') {
@@ -441,7 +445,9 @@ export function evaluateSkyMood(
 
   out.envIntensity =
     (out.nightFactor > 0.5
-      ? 0.48
+      ? weatherKind === 'storm'
+        ? 0.56
+        : 0.48
       : out.duskFactor > 0.3 || out.dawnFactor > 0.3 || weatherKind === 'overcast'
         ? 0.68
         : weatherKind === 'storm'

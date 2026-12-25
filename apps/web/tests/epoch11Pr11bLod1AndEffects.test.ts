@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP_VERSION, CHANGELOG_ENTRIES } from '../src/changelog/changelogData';
+import { CHANGELOG_ENTRIES } from '../src/changelog/changelogData';
 import { resolveTireParticleProfile } from '../src/engine3d/entitySync3d';
 import {
   createCollisionDedupState,
@@ -103,9 +103,9 @@ describe('Epoch 11 PR 11B — LOD1 truck roof UVs, surface-keyed tire particles 
   });
 
   it('ships v3.31.0 Pt-BR changelog entry describing PR 11B features', () => {
-    expect(APP_VERSION).toBe('3.31.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.31.0');
-    const text = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+    const entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.31.0');
+    expect(entry).toBeDefined();
+    const text = `${entry?.title ?? ''} ${(entry?.highlights ?? []).join(' ')}`;
     expect(text).toContain('LOD1');
     expect(text).toContain('meio-fio');
     expect(text).toContain('2,2');

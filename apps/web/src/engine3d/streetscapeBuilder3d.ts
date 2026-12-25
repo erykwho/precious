@@ -183,6 +183,32 @@ function pIco(r: number, detail = 0): THREE.IcosahedronGeometry {
   }
   return g;
 }
+function pBushMound(r: number, detail = 1): THREE.IcosahedronGeometry {
+  const k = `bm:${r.toFixed(3)}:${detail}`;
+  let g = geoPool.get(k) as THREE.IcosahedronGeometry | undefined;
+  if (!g) {
+    g = new THREE.IcosahedronGeometry(r, detail);
+    g.scale(1.18, 0.76, 1.06);
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const minY = -r * 0.76;
+    const spanY = Math.max(0.01, r * 1.52);
+    const bot = new THREE.Color(0x214a22);
+    const top = new THREE.Color(0x4c8f3f);
+    const tmp = new THREE.Color();
+    const cols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i += 1) {
+      const t = Math.max(0, Math.min(1, (pos.getY(i) - minY) / spanY));
+      tmp.copy(bot).lerp(top, t);
+      cols[i * 3] = tmp.r;
+      cols[i * 3 + 1] = tmp.g;
+      cols[i * 3 + 2] = tmp.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.userData.shared = true;
+    geoPool.set(k, g);
+  }
+  return g;
+}
 function pPlane(w: number, h: number): THREE.PlaneGeometry {
   const k = `p:${w.toFixed(3)}:${h.toFixed(3)}`;
   let g = geoPool.get(k) as THREE.PlaneGeometry | undefined;
@@ -234,9 +260,11 @@ function emitInstancedParts(
   bases: ReadonlyArray<THREE.Matrix4>,
   parts: ReadonlyArray<InstancedPartSpec>,
   untexturedVertexColorMat?: THREE.MeshStandardMaterial,
+  foldShadows = false,
 ): THREE.InstancedMesh[] {
   if (bases.length === 0) return [];
   const created: THREE.InstancedMesh[] = [];
+  const forceCast = foldShadows && parts.some((p) => p.visible !== false && p.castShadow === true);
 
   // Merge parts sharing identical render-state bucket (castShadow, receiveShadow, visible, renderOrder)
   const buckets = new Map<
@@ -250,7 +278,7 @@ function emitInstancedParts(
     }
   >();
   for (const part of parts) {
-    const cast = part.castShadow ?? false;
+    const cast = forceCast && part.visible !== false ? true : (part.castShadow ?? false);
     const recv = part.receiveShadow ?? true;
     const visKey = part.visible === undefined ? 'd' : part.visible ? '1' : '0';
     const roKey = part.renderOrder ?? 0;
@@ -564,15 +592,13 @@ export function buildChunkStreetscape3D(
       const g = new THREE.Group();
       g.position.set(pos.x, pos.y, pos.z);
       g.rotation.y = yaw;
-      const redMat = new THREE.MeshStandardMaterial({ color: 0x3b0d0d, emissive: 0xef4444, emissiveIntensity: 0 });
-      const yellowMat = new THREE.MeshStandardMaterial({ color: 0x3b2f0b, emissive: 0xf59e0b, emissiveIntensity: 0 });
-      const greenMat = new THREE.MeshStandardMaterial({ color: 0x0b3b1e, emissive: 0x22c55e, emissiveIntensity: 0 });
+      const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
+      const { redMat, yellowMat, greenMat } = lib.getTrafficLightMaterials(axis);
       for (const [oy, mat] of [[3.82, redMat], [3.55, yellowMat], [3.28, greenMat]] as const) {
         const lens = new THREE.Mesh(pSphere(0.085, 8, 8), mat);
         lens.position.set(0.46, oy, 0);
         g.add(lens);
       }
-      const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
       trafficLights.push({ axis, redMat, yellowMat, greenMat });
       g.userData.propId = prop.id;
       g.userData.propKind = prop.kind;
@@ -683,7 +709,7 @@ export function buildChunkStreetscape3D(
 
   // Emit batched power poles
   if (powerPoleBases.length > 0) {
-    const insMat = cMat(0xdbe2ea, 0.25, 0.2);
+    const insMat = cMat(0xdbe2ea, 0.42, 0.2);
     const parts: InstancedPartSpec[] = [
       { geo: pCyl(0.08, 0.13, 5.9, 8), mat: cMat(0x5b4230, 0.92), localMatrix: mkLocalMat(0, 2.95, 0), castShadow: true },
       { geo: pBox(0.12, 0.12, 1.9), mat: lib.cedarTimber, localMatrix: mkLocalMat(0, 5.38, 0) },
@@ -728,21 +754,30 @@ export function buildChunkStreetscape3D(
     appendRigidPropsToBatcher(rigidPropBatcher, bikeRackBases, parts);
   }
 
-  // Emit batched planters (low-poly detail=0 lobes preserve lush silhouette at 1/4 triangles)
+  // Emit batched planters (3 overlapping flattened vertex-colored detail=1 mounds + 3-bud blossoms, 0 extra calls)
   if (planterBases.length > 0) {
-    const leafMat = cMat(0x3d7d38, 0.85);
+    const leafMat = cMat(0xffffff, 0.85);
     const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
     const parts: InstancedPartSpec[] = [
       { geo: pBox(0.96, 0.48, 0.96), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.24, 0), castShadow: true },
       { geo: pBox(1.04, 0.08, 1.04), mat: lib.stoneTrim, localMatrix: mkLocalMat(0, 0.5, 0) },
       { geo: pBox(0.84, 0.06, 0.84), mat: cMat(0x3e2d1e, 0.96), localMatrix: mkLocalMat(0, 0.52, 0) },
     ];
-    for (let i = 0; i < 4; i += 1) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      parts.push(
-        { geo: pIco(0.24, 0), mat: leafMat, localMatrix: mkLocalMat(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2) },
-        { geo: pSphere(0.06, 5, 4), mat: cMat(flowerColors[i]!, 0.75), localMatrix: mkLocalMat(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24) },
-      );
+    for (let i = 0; i < 3; i += 1) {
+      const a = (i / 3) * Math.PI * 2 + 0.35;
+      const mx = Math.cos(a) * 0.16;
+      const mz = Math.sin(a) * 0.16;
+      const mRad = i === 0 ? 0.22 : 0.19;
+      const mY = i === 0 ? 0.67 : 0.64;
+      parts.push({ geo: pBushMound(mRad, 1), mat: leafMat, localMatrix: mkLocalMat(mx, mY, mz, 0, a, 0) });
+      const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.75);
+      for (const [bx, by, bz] of [
+        [-0.06, 0.11, 0.03],
+        [0.05, 0.13, -0.04],
+        [0.01, 0.145, 0.05],
+      ] as const) {
+        parts.push({ geo: pSphere(0.04, 5, 4), mat: fMat, localMatrix: mkLocalMat(mx + bx, mY + by, mz + bz) });
+      }
     }
     appendRigidPropsToBatcher(rigidPropBatcher, planterBases, parts);
   }
@@ -812,11 +847,18 @@ export function buildChunkStreetscape3D(
     extra?: Record<string, unknown>,
   ) => {
     if (entries.length === 0) return;
+    const foldSmallShadows =
+      kind === 'fire_hydrant' ||
+      kind === 'mailbox' ||
+      kind === 'trash_bin' ||
+      kind === 'bollard' ||
+      kind === 'traffic_sign';
     const instMeshes = emitInstancedParts(
       group,
       entries.map((e) => e.mat),
       parts,
       lib.untexturedVertexColor,
+      foldSmallShadows,
     );
     for (let i = 0; i < entries.length; i += 1) {
       const e = entries[i]!;
@@ -1374,9 +1416,8 @@ function buildPropMesh(
       addM(g, pCyl(0.06, 0.09, 3.85, 8), lib.darkTrim, 0, 1.92, 0, true);
       addM(g, pBox(0.45, 0.08, 0.08), lib.darkTrim, 0.2, 3.65, 0);
       addM(g, pBox(0.28, 0.88, 0.28), cMat(0xd99b26, 0.45, 0.35), 0.32, 3.55, 0, true);
-      const redMat = new THREE.MeshStandardMaterial({ color: 0x3b0d0d, emissive: 0xef4444, emissiveIntensity: 0 });
-      const yellowMat = new THREE.MeshStandardMaterial({ color: 0x3b2f0b, emissive: 0xf59e0b, emissiveIntensity: 0 });
-      const greenMat = new THREE.MeshStandardMaterial({ color: 0x0b3b1e, emissive: 0x22c55e, emissiveIntensity: 0 });
+      const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
+      const { redMat, yellowMat, greenMat } = lib.getTrafficLightMaterials(axis);
       for (const [oy, mat] of [
         [3.82, redMat],
         [3.55, yellowMat],
@@ -1388,7 +1429,6 @@ function buildPropMesh(
         // Sun visor hood above lens
         addM(g, pBox(0.16, 0.03, 0.18), lib.ironDark, 0.5, oy + 0.08, 0);
       }
-      const axis: TrafficLightAxis = prop.metadata?.axis === 'ew' ? 'ew' : 'ns';
       trafficLights.push({ axis, redMat, yellowMat, greenMat });
       return g;
     }
@@ -1732,16 +1772,28 @@ function buildPropMesh(
       addM(g, pBox(0.96, 0.48, 0.96), lib.stoneTrim, 0, 0.24, 0, true);
       addM(g, pBox(1.04, 0.08, 1.04), lib.stoneTrim, 0, 0.5, 0);
       addM(g, pBox(0.84, 0.06, 0.84), cMat(0x3e2d1e, 0.96), 0, 0.52, 0);
-      const leafMat = cMat(0x3d7d38, 0.85);
+      const leafMat = lib.untexturedVertexColor;
       const flowerColors = [0xe11d48, 0xfacc15, 0xa855f7, 0xf97316];
-      for (let i = 0; i < 4; i += 1) {
-        const a = (i / 4) * Math.PI * 2 + 0.4;
-        const b = new THREE.Mesh(pIco(0.24, 1), leafMat);
-        b.position.set(Math.cos(a) * 0.2, 0.68, Math.sin(a) * 0.2);
+      for (let i = 0; i < 3; i += 1) {
+        const a = (i / 3) * Math.PI * 2 + 0.35;
+        const mx = Math.cos(a) * 0.16;
+        const mz = Math.sin(a) * 0.16;
+        const mRad = i === 0 ? 0.22 : 0.19;
+        const mY = i === 0 ? 0.67 : 0.64;
+        const b = new THREE.Mesh(pBushMound(mRad, 1), leafMat);
+        b.position.set(mx, mY, mz);
+        b.rotation.y = a;
         g.add(b);
-        const f = new THREE.Mesh(pSphere(0.06, 6, 5), cMat(flowerColors[i]!, 0.75));
-        f.position.set(Math.cos(a) * 0.24, 0.86, Math.sin(a) * 0.24);
-        g.add(f);
+        const fMat = cMat(flowerColors[i % flowerColors.length]!, 0.75);
+        for (const [bx, by, bz] of [
+          [-0.06, 0.11, 0.03],
+          [0.05, 0.13, -0.04],
+          [0.01, 0.145, 0.05],
+        ] as const) {
+          const f = new THREE.Mesh(pSphere(0.04, 5, 4), fMat);
+          f.position.set(mx + bx, mY + by, mz + bz);
+          g.add(f);
+        }
       }
       return g;
     }

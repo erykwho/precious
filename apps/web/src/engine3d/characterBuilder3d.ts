@@ -7,6 +7,7 @@ import {
 } from '@precious/core';
 import {
   CharacterAssetLibrary3D,
+  clampMinSrgbLuminance,
   createCharacterAssetLibrary3D,
   isWeaponItemId,
 } from './characterAssets';
@@ -448,46 +449,84 @@ export function createCharacterRig3D(
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
-  // True low-poly LOD2 proxy (3 draw calls: skin, vertex-colored clothing, hair; ~550 tris!)
+  // True single-draw-call low-poly LOD2 proxy (skin + vertex-colored clothing + non-buzz hair baked into assets.lod2BodyMat!)
   const lod2Group = new THREE.Group();
   lod2Group.name = 'CharacterLOD2';
-  const lod2SkinMesh = new THREE.Mesh(assets.getLod2SkinGeo(build), skinMat);
-  lod2SkinMesh.receiveShadow = true;
-  lod2Group.add(lod2SkinMesh);
 
+  const skinTemplate = assets.getLod2SkinGeo(build);
   const clothTemplate = assets.getLod2ClothingGeo(build, hasDistinctJacket);
-  const clothGeo = new THREE.BufferGeometry();
-  clothGeo.setAttribute('position', (clothTemplate.getAttribute('position') as THREE.BufferAttribute).clone());
-  clothGeo.setAttribute('normal', (clothTemplate.getAttribute('normal') as THREE.BufferAttribute).clone());
-  clothGeo.setAttribute('uv', (clothTemplate.getAttribute('uv') as THREE.BufferAttribute).clone());
-  const slots = clothTemplate.userData.lodSlots as Float32Array;
-  const colArr = new Float32Array(slots.length * 3);
+  const lod2HairGeo =
+    appearance.hairStyle !== 'buzz' ? assets.getHairGeo(appearance.hairStyle, build, 2) : null;
+
+  const skinCol = new THREE.Color(appearance.skinHex);
   const upperCol = new THREE.Color(hasDistinctJacket ? appearance.jacketHex : appearance.shirtHex);
   const pantsCol = new THREE.Color(appearance.pantsHex);
   const shoeCol = new THREE.Color(appearance.shoeHex);
-  for (let i = 0; i < slots.length; i += 1) {
-    const c = slots[i] === 0 ? upperCol : slots[i] === 1 ? pantsCol : shoeCol;
-    colArr[i * 3] = c.r;
-    colArr[i * 3 + 1] = c.g;
-    colArr[i * 3 + 2] = c.b;
-  }
-  clothGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
-  clothGeo.computeBoundingSphere();
-  const lod2ClothMesh = new THREE.Mesh(clothGeo, assets.lod2BodyMat);
-  lod2ClothMesh.receiveShadow = true;
-  lod2Group.add(lod2ClothMesh);
+  const hairCol = new THREE.Color(clampMinSrgbLuminance(appearance.hairHex, 0.15));
 
-  const lod2HairGeo = assets.getHairGeo(appearance.hairStyle, build, 2);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+
+  const appendLod2Part = (
+    src: THREE.BufferGeometry,
+    ox: number,
+    oy: number,
+    oz: number,
+    colorFn: (vi: number) => THREE.Color,
+  ) => {
+    const pos = src.getAttribute('position') as THREE.BufferAttribute;
+    const nrm = src.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    const uv = src.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    const idx = src.getIndex();
+    const count = idx ? idx.count : pos.count;
+    for (let k = 0; k < count; k += 1) {
+      const vi = idx ? idx.getX(k) : k;
+      positions.push(pos.getX(vi) + ox, pos.getY(vi) + oy, pos.getZ(vi) + oz);
+      if (nrm) {
+        normals.push(nrm.getX(vi), nrm.getY(vi), nrm.getZ(vi));
+      } else {
+        normals.push(0, 1, 0);
+      }
+      if (uv) {
+        uvs.push(uv.getX(vi), uv.getY(vi));
+      } else {
+        uvs.push(0, 0);
+      }
+      const c = colorFn(vi);
+      colors.push(c.r, c.g, c.b);
+    }
+  };
+
+  appendLod2Part(skinTemplate, 0, 0, 0, () => skinCol);
+  const slots = clothTemplate.userData.lodSlots as Float32Array;
+  appendLod2Part(clothTemplate, 0, 0, 0, (vi) =>
+    slots[vi] === 0 ? upperCol : slots[vi] === 1 ? pantsCol : shoeCol,
+  );
   if (lod2HairGeo) {
-    const hairMat2 = assets.getHairMat(appearance.hairHex, appearance.hairStyle === 'buzz');
-    const lod2HairMesh = new THREE.Mesh(lod2HairGeo, hairMat2);
-    lod2HairMesh.position.set(
+    appendLod2Part(
+      lod2HairGeo,
       RIG_DIMS.headOffsetX,
       RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.headOffsetY,
       0,
+      () => hairCol,
     );
-    lod2Group.add(lod2HairMesh);
   }
+
+  const lod2Geo = new THREE.BufferGeometry();
+  lod2Geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  lod2Geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  lod2Geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  lod2Geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  lod2Geo.computeBoundingSphere();
+
+  const lod2Mesh = new THREE.Mesh(lod2Geo, assets.lod2BodyMat);
+  lod2Mesh.name = 'CharacterLOD2Mesh';
+  lod2Mesh.receiveShadow = true;
+  lod2Mesh.castShadow = false;
+  lod2Group.add(lod2Mesh);
+
   lod1Group.visible = lod === 1;
   lod2Group.visible = lod === 2;
   bodyPivot.add(lod2Group);
@@ -570,7 +609,7 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   const hScale = rig.bodyPivot.scale.y || 1;
   const assets = (rig.root.userData.assetsRef as CharacterAssetLibrary3D | undefined) ?? rig.ownedAssets;
 
-  // Lightweight LOD2 proxy animation (keeps distant NPCs lively at ~550 tris / 3 calls)
+  // Lightweight single-draw-call LOD2 proxy animation (~550 tris / 1 call)
   if (rig.lod === 2 && pose.posture === 'standing') {
     rig.lod1Group.visible = false;
     rig.lod2Group.visible = true;

@@ -143,6 +143,8 @@ export class MaterialGeometryBatcher {
     cutaway: boolean;
     castShadow: boolean;
     receiveShadow: boolean;
+    /** Optional bottom contact-AO darkening height in meters (0.78 at -h/2 -> 1.0). Only applied on redirected untextured vertex-color boxes. */
+    baseAoHeight?: number;
   }): void {
     if (!params.cutaway && this.nonCutawayTarget) {
       this.nonCutawayTarget.appendBoxFaces(params);
@@ -160,6 +162,7 @@ export class MaterialGeometryBatcher {
       cutaway,
       castShadow,
       receiveShadow,
+      baseAoHeight,
     } = params;
 
     const hw = w * 0.5;
@@ -276,7 +279,15 @@ export class MaterialGeometryBatcher {
         bucket.uvs.push(u, vv);
         bucket.uv1s.push(u, vv);
         if (bucket.hasColor) {
-          bucket.colors.push(resolved.tintR, resolved.tintG, resolved.tintB);
+          let ao = 1.0;
+          if (resolved.redirected && baseAoHeight && baseAoHeight > 0) {
+            const distFromBottom = vy + hh;
+            if (distFromBottom < baseAoHeight) {
+              const t = Math.max(0, Math.min(1, distFromBottom / baseAoHeight));
+              ao = 0.78 + t * 0.22;
+            }
+          }
+          bucket.colors.push(resolved.tintR * ao, resolved.tintG * ao, resolved.tintB * ao);
         }
       }
 

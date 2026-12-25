@@ -244,7 +244,7 @@ class StripGeometryBuilder {
   }
 }
 
-export const ROAD_SECTOR_GRID = 4;
+export const ROAD_SECTOR_GRID = 2;
 const ROAD_WORLD_METERS = 288 * TILE_WORLD_SIZE;
 const ROAD_SECTOR_SPAN_M = ROAD_WORLD_METERS / ROAD_SECTOR_GRID;
 

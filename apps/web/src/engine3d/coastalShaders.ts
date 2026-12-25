@@ -103,19 +103,19 @@ void main() {
   vec4 tapA = texture2D(uOceanNoise, uvA);
   vec4 tapB = texture2D(uOceanNoise, uvB);
   vec2 normXY = ((tapA.rg * 2.0 - 1.0) * 0.62 + (tapB.rg * 2.0 - 1.0) * 0.52);
-  float ripAmp = 0.20 + uChop * 0.26;
+  float ripAmp = 0.28 + uChop * 0.30;
   vec3 N = normalize(vWaveNormal + vec3(normXY.x * ripAmp, 0.0, normXY.y * ripAmp));
 
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndv = max(dot(N, V), 0.0);
   float fresnel = pow(1.0 - ndv, 3.6);
 
-  // Beer-Lambert depth tint: translucent turquoise shallows -> cerulean mid-bay -> deep sapphire
+  // Beer-Lambert depth tint: deep turquoise shallows -> rich cerulean mid-bay -> deep sapphire
   float depthShallow = smoothstep(0.0, 18.0, effShore);
   float depthDeep = smoothstep(14.0, 130.0, effShore);
-  vec3 shallowCol = vec3(0.11, 0.60, 0.64);
-  vec3 midCol = vec3(0.05, 0.34, 0.55);
-  vec3 deepCol = vec3(0.02, 0.16, 0.35);
+  vec3 shallowCol = vec3(0.06, 0.50, 0.58);
+  vec3 midCol = vec3(0.02, 0.25, 0.48);
+  vec3 deepCol = vec3(0.01, 0.11, 0.29);
   vec3 waterBody = mix(shallowCol, midCol, depthShallow);
   waterBody = mix(waterBody, deepCol, depthDeep);
 
@@ -123,11 +123,12 @@ void main() {
   float dayLift = mix(1.0, 0.28, uNightFactor) + uLightningFlash * 0.45;
   waterBody *= dayLift;
 
-  // Sky reflection (Fresnel — restrained so turquoise->sapphire water body dominates calm midday view!)
+  // Sky reflection (Fresnel — softened at midday so turquoise->sapphire water body stays rich!)
   vec3 R = reflect(-V, N);
   float rUp = clamp(R.y, 0.0, 1.0);
   vec3 skyRefl = mix(uHorizonColor, uZenithColor, pow(rUp, 0.62));
-  vec3 col = mix(waterBody, skyRefl, clamp(0.12 + fresnel * 0.56, 0.0, 0.72));
+  float reflWeight = mix(0.10 + fresnel * 0.40, 0.16 + fresnel * 0.58, uNightFactor);
+  vec3 col = mix(waterBody, skyRefl, clamp(reflWeight, 0.0, 0.64));
 
   // Sun & moon specular glitter track
   vec3 L = normalize(mix(uSunDir, uMoonDir, smoothstep(0.45, 0.85, uNightFactor)));
@@ -136,6 +137,9 @@ void main() {
   float specSharp = pow(max(dot(N, H), 0.0), 200.0) * (0.95 + uChop * 0.35);
   vec3 glintColor = mix(uSunColor, vec3(0.76, 0.86, 1.0), smoothstep(0.45, 0.85, uNightFactor));
   col += glintColor * (specBroad + specSharp) * (0.7 + uLightningFlash * 0.8);
+
+  // Sunlit subsurface crest scatter
+  col += vec3(0.08, 0.48, 0.52) * pow(clamp(dot(V, normalize(-L + N * 0.4)), 0.0, 1.0), 3.0) * vWaveCrest * 0.22 * (1.0 - uNightFactor);
 
   // Subtle warm amber reflections on water around Porto Sol pier lanterns at night/dusk
   if (uLanternGlow > 0.01 && abs(vWorldPos.z - 73.0) < 20.0 && vWorldPos.x > 572.0 && vWorldPos.x < 636.0) {
@@ -168,7 +172,7 @@ void main() {
   col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
   float edgeAlpha = smoothstep(-2.4, 0.8, effShore);
-  float alpha = mix(0.68, 0.99, smoothstep(0.0, 14.0, effShore));
+  float alpha = mix(0.80, 0.995, smoothstep(0.0, 9.0, effShore));
   alpha = max(alpha, foamMask * 0.92);
   alpha *= edgeAlpha;
 

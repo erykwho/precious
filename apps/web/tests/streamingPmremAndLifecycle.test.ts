@@ -81,7 +81,7 @@ describe('Epoch 9 PR 9C streaming, PMREM slot cache, culling, and lifecycle resi
     expect(evicted).toEqual(['c5', 'c2', 'c3']); // c0/c1 protected as active!
   });
 
-  it('partitions RoadRibbons3D into 4x4 regional world sectors with Box3 frustum bounds', () => {
+  it('partitions RoadRibbons3D into 2x2 regional world sectors with Box3 frustum bounds', () => {
     const dummyMat = new THREE.MeshBasicMaterial();
     const lib = {
       grassVerge: dummyMat,
@@ -99,8 +99,8 @@ describe('Epoch 9 PR 9C streaming, PMREM slot cache, culling, and lifecycle resi
     } as unknown as WorldMaterialLibrary3D;
 
     const rs = buildRoadRibbons3D(lib);
-    expect(ROAD_SECTOR_GRID).toBe(4);
-    expect(rs.sectors.length).toBeGreaterThanOrEqual(6);
+    expect(ROAD_SECTOR_GRID).toBe(2);
+    expect(rs.sectors.length).toBeGreaterThanOrEqual(2);
     expect(rs.sectors.length).toBeLessThanOrEqual(ROAD_SECTOR_GRID * ROAD_SECTOR_GRID);
 
     // Every sector has finite non-empty Box3 bounds and a frustum over Vila Aurora culls far sectors

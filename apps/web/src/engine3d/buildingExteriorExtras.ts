@@ -414,6 +414,7 @@ export type AddBatchedBoxFn = (
     cutaway?: boolean;
     castShadow?: boolean;
     receiveShadow?: boolean;
+    baseAoHeight?: number;
   },
 ) => void;
 
@@ -577,7 +578,7 @@ export function buildBuildingRoofAndExtras(params: {
       city === 'serra_verde' ? lib.cedarTimber : trimMat,
     );
 
-    const pipeMat = lib.getColorMaterial(0x9aa3ad, 0.42, 0.48);
+    const pipeMat = lib.getColorMaterial(0x9aa3ad, 0.42, 0.30);
     for (const sx of [-1, 1]) {
       const px = centerWorldX + sx * (widthM * 0.5 + 0.035);
       const pz = minZ - 0.035;
@@ -633,7 +634,7 @@ export function buildBuildingRoofAndExtras(params: {
           0.22 + 1.275,
           maxZ + porchD - 0.12,
           pPostMat,
-          { castShadow: true },
+          { castShadow: true, baseAoHeight: 0.28 },
         );
       }
       addBatchedBox(
@@ -652,6 +653,23 @@ export function buildBuildingRoofAndExtras(params: {
         for (const ox of [-porchW * 0.36, porchW * 0.36]) {
           addBatchedBox(roofBatcher, 0.55, 0.08, 0.08, doorX + ox, 0.92, maxZ + porchD - 0.12, lib.cedarTimber);
         }
+      }
+    }
+
+    // Serra Verde mossy stone corner plinth accents (batched, 0 extra calls)
+    if (city === 'serra_verde') {
+      const mossStoneMat = lib.getColorMaterial(0x4d5d42, 0.94);
+      for (const [cx, cz] of [
+        [minX - 0.03, minZ - 0.03],
+        [maxX + 0.03, minZ - 0.03],
+        [minX - 0.03, maxZ + 0.03],
+        [maxX + 0.03, maxZ + 0.03],
+      ] as const) {
+        addBatchedBox(rootBatcher, 0.34, 0.34, 0.34, cx, FLOOR_Y + 0.17, cz, mossStoneMat, {
+          cutaway: cz > centerWorldZ || cx > centerWorldX,
+          receiveShadow: true,
+          baseAoHeight: 0.28,
+        });
       }
     }
   } else {
@@ -782,11 +800,22 @@ export function buildBuildingRoofAndExtras(params: {
         emissiveIntensity: 0.18,
       });
       canopyLedMats.push(ledMat);
+      const ledBatcher = new MaterialGeometryBatcher();
       for (const sx of [-2.4, 0, 2.4]) {
-        const led = new THREE.Mesh(getSharedUnitBoxGeo(), ledMat);
-        led.scale.set(1.4, 0.06, 0.45);
-        led.position.set(centerWorldX + sx, canY - 0.26, canZ);
-        root.add(led);
+        composeBoxMatrix(matLocal, centerWorldX + sx, canY - 0.26, canZ);
+        ledBatcher.appendBoxFaces({
+          w: 1.4,
+          h: 0.06,
+          d: 0.45,
+          matrix: matLocal,
+          materials: ledMat,
+          cutaway: false,
+          castShadow: false,
+          receiveShadow: false,
+        });
+      }
+      for (const fl of ledBatcher.flush()) {
+        root.add(fl.mesh);
       }
     } else {
       const awningColor = fp.exterior?.awningColor ?? 0x059669;
@@ -951,6 +980,7 @@ export function appendWindowFrameAndFlowerBox(params: {
     cutaway: boolean,
     castShadow?: boolean,
     receiveShadow?: boolean,
+    baseAoHeight?: number,
   ) => void;
 }): void {
   const {
@@ -983,6 +1013,7 @@ export function appendWindowFrameAndFlowerBox(params: {
   } = params;
 
   if (isCommercialStorefront) {
+    // Recessed warm-lit interior shelf backdrop behind commercial glass (reads like lived-in shop interior)
     addLocalBoxToParent(
       rootBatcher,
       matParent,
@@ -992,21 +1023,23 @@ export function appendWindowFrameAndFlowerBox(params: {
       0,
       0,
       -outSign * 0.16,
-      lib.getColorMaterial(0x1f2630, 0.85),
+      lib.getColorMaterial(0x3a3228, 0.88),
       isExteriorSouthOrEast,
     );
-    addLocalBoxToParent(
-      rootBatcher,
-      matParent,
-      winW - 0.16,
-      0.06,
-      0.12,
-      0,
-      -0.35,
-      -outSign * 0.11,
-      lib.woodTrim,
-      isExteriorSouthOrEast,
-    );
+    for (const sy of [-0.35, 0.18]) {
+      addLocalBoxToParent(
+        rootBatcher,
+        matParent,
+        winW - 0.16,
+        0.06,
+        0.12,
+        0,
+        sy,
+        -outSign * 0.11,
+        lib.woodTrim,
+        isExteriorSouthOrEast,
+      );
+    }
     for (const bx of [-0.36, 0, 0.36]) {
       addLocalBoxToParent(
         rootBatcher,
@@ -1017,7 +1050,19 @@ export function appendWindowFrameAndFlowerBox(params: {
         bx,
         -0.18,
         -outSign * 0.1,
-        lib.getColorMaterial(bx < 0 ? 0xd97706 : bx > 0 ? 0x2563eb : 0x16a34a, 0.65),
+        lib.getColorMaterial(bx < 0 ? 0xd99b43 : bx > 0 ? 0x6089b8 : 0x5c9b6e, 0.68),
+        isExteriorSouthOrEast,
+      );
+      addLocalBoxToParent(
+        rootBatcher,
+        matParent,
+        0.15,
+        0.22,
+        0.07,
+        bx + 0.04,
+        0.32,
+        -outSign * 0.1,
+        lib.getColorMaterial(bx < 0 ? 0xc27b58 : bx > 0 ? 0x897a66 : 0xb59b67, 0.72),
         isExteriorSouthOrEast,
       );
     }
@@ -1090,22 +1135,47 @@ export function appendWindowFrameAndFlowerBox(params: {
     isExteriorSouthOrEast,
   );
 
-  if (!isInterior && !isCommercialStorefront && (fp.style?.windowStyle === 'shuttered' || city === 'vila_aurora')) {
+  if (
+    !isInterior &&
+    !isCommercialStorefront &&
+    (fp.style?.windowStyle === 'shuttered' || city === 'vila_aurora' || city === 'porto_sol')
+  ) {
+    const slatMat = lib.getColorMaterial(0x2a4058, 0.72);
     for (const sideDir of [-1, 1]) {
+      const shX = sideDir * (winW * 0.5 + 0.18);
+      const shZ = outSign * (WALL_THICK * 0.5 + 0.025);
       addLocalBoxToParent(
         rootBatcher,
         matParent,
         0.28,
         winH + 0.04,
         0.045,
-        sideDir * (winW * 0.5 + 0.18),
+        shX,
         0,
-        outSign * (WALL_THICK * 0.5 + 0.025),
+        shZ,
         shutterMat,
         isExteriorSouthOrEast,
         false,
         true,
       );
+      if (city === 'porto_sol') {
+        for (const ly of [-winH * 0.28, 0, winH * 0.28]) {
+          addLocalBoxToParent(
+            rootBatcher,
+            matParent,
+            0.24,
+            0.045,
+            0.06,
+            shX,
+            ly,
+            shZ,
+            slatMat,
+            isExteriorSouthOrEast,
+            false,
+            false,
+          );
+        }
+      }
     }
   }
 
@@ -1142,7 +1212,7 @@ export function appendWindowFrameAndFlowerBox(params: {
       const h = Math.abs(Math.imul(tx * 17 + ty * 31 + fi * 13, 2654435761)) % 100;
       const fx = -winW * 0.28 + (fi / 2) * winW * 0.56 + ((h % 7) - 3) * 0.012;
       const fz = boxZ + (((h >> 2) % 5) - 2) * 0.014;
-      const foliageGeo = new THREE.IcosahedronGeometry(0.088 + (h % 4) * 0.009, 0);
+      const foliageGeo = new THREE.DodecahedronGeometry(0.088 + (h % 4) * 0.009, 0);
       tmpPos.set(fx, -winH * 0.5 + 0.025 + (h % 3) * 0.01, fz);
       tmpEuler.set(h * 0.07, h * 0.13, h * 0.05, 'XYZ');
       tmpQuat.setFromEuler(tmpEuler);
@@ -1161,26 +1231,32 @@ export function appendWindowFrameAndFlowerBox(params: {
 
       const pColor = petalPal[(tx + fi + (h % 4)) % petalPal.length]!;
       const blossomMat = lib.getColorMaterial(pColor, 0.78);
-      const budGeo = new THREE.TetrahedronGeometry(0.038, 0);
-      tmpPos.set(
-        fx + (fi === 1 ? 0.022 : -0.018),
-        -winH * 0.5 + 0.078 + (fi % 2) * 0.012,
-        fz + (fi === 0 ? 0.022 : -0.014),
-      );
-      tmpEuler.set(h * 0.11, h * 0.19, 0.4, 'XYZ');
-      tmpQuat.setFromEuler(tmpEuler);
-      tmpScale.set(1, 1, 1);
-      matLocal.compose(tmpPos, tmpQuat, tmpScale);
-      matCombined.multiplyMatrices(matParent, matLocal);
-      rootBatcher.appendGeometry({
-        geometry: budGeo,
-        material: blossomMat,
-        matrix: matCombined,
-        cutaway: isExteriorSouthOrEast,
-        castShadow: false,
-        receiveShadow: false,
-        disposeSource: true,
-      });
+      for (const [bx, by, bz] of [
+        [-0.028, 0.0, 0.014],
+        [0.026, 0.012, -0.012],
+        [0.002, 0.024, 0.022],
+      ] as const) {
+        const budGeo = new THREE.SphereGeometry(0.024, 4, 2);
+        tmpPos.set(
+          fx + (fi === 1 ? 0.022 : -0.018) + bx,
+          -winH * 0.5 + 0.078 + (fi % 2) * 0.012 + by,
+          fz + (fi === 0 ? 0.022 : -0.014) + bz,
+        );
+        tmpEuler.set(0, 0, 0, 'XYZ');
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpScale.set(1, 1, 1);
+        matLocal.compose(tmpPos, tmpQuat, tmpScale);
+        matCombined.multiplyMatrices(matParent, matLocal);
+        rootBatcher.appendGeometry({
+          geometry: budGeo,
+          material: blossomMat,
+          matrix: matCombined,
+          cutaway: isExteriorSouthOrEast,
+          castShadow: false,
+          receiveShadow: false,
+          disposeSource: true,
+        });
+      }
     }
   }
 
