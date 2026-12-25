@@ -191,6 +191,7 @@ export class ThreeWorldRenderer {
   };
   private menuShowcaseMode = false;
   private menuShowcaseElapsed = 0;
+  private radioPlaying = false;
   private lastEmittedMode: CameraMode = 'isometric';
   private lastEmittedInCar = false;
   private lastCamUiEmit = 0;
@@ -513,6 +514,13 @@ export class ThreeWorldRenderer {
     if (enabled) {
       clearRendererPointers(this.inputState);
     }
+  }
+
+  public setRadioPlaying(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.radioPlaying === next) return;
+    this.radioPlaying = next;
+    this.carCockpitRig?.setRadioPlaying(next);
   }
 
   public getGraphicsQuality(): GraphicsQualityMode {
@@ -935,7 +943,7 @@ export class ThreeWorldRenderer {
       ? MENU_SHOWCASE_WEATHER_INTENSITY
       : snapshot.weather.intensity;
     const isFpCar = !isShowcase && snapshot.car.inCar && effectiveMode === 'first_person';
-    const visualStateSig = `${snapshot.seed}|${renderHour}:${renderMinute}|${renderWeatherKind}:${renderWeatherIntensity.toFixed(2)}|${this.graphicsQuality}|${effectiveMode}|${snapshot.player.x.toFixed(2)},${snapshot.player.y.toFixed(2)},${snapshot.player.facingAngle.toFixed(2)},${snapshot.player.posture ?? 'standing'},${snapshot.player.currentBuildingId ?? ''}|${snapshot.car.inCar ? 1 : 0},${snapshot.car.x.toFixed(2)},${snapshot.car.y.toFixed(2)},${snapshot.car.heading.toFixed(2)},${snapshot.car.headlightsOn ? 1 : 0},${Math.round(snapshot.carHealth)}|${snapshot.openDoors.length}:${snapshot.lockedDoors.length}:${snapshot.litRooms.length}:${snapshot.openWindows.length}:${snapshot.closedCurtains.length}:${snapshot.brokenProps.length}|${npcHash}|${trafficHash}`;
+    const visualStateSig = `${snapshot.seed}|${renderHour}:${renderMinute}|${renderWeatherKind}:${renderWeatherIntensity.toFixed(2)}|${this.graphicsQuality}|${effectiveMode}|${this.radioPlaying ? 1 : 0}|${snapshot.player.x.toFixed(2)},${snapshot.player.y.toFixed(2)},${snapshot.player.facingAngle.toFixed(2)},${snapshot.player.posture ?? 'standing'},${snapshot.player.currentBuildingId ?? ''}|${snapshot.car.inCar ? 1 : 0},${snapshot.car.x.toFixed(2)},${snapshot.car.y.toFixed(2)},${snapshot.car.heading.toFixed(2)},${snapshot.car.headlightsOn ? 1 : 0},${Math.round(snapshot.carHealth)}|${snapshot.openDoors.length}:${snapshot.lockedDoors.length}:${snapshot.litRooms.length}:${snapshot.openWindows.length}:${snapshot.closedCurtains.length}:${snapshot.brokenProps.length}|${npcHash}|${trafficHash}`;
 
     if (
       shouldSkipPausedRender({
@@ -993,6 +1001,7 @@ export class ThreeWorldRenderer {
       focusX: focus.x,
       focusZ: focus.z,
       isIndoors: isShowcase ? false : snapshot.player.currentBuildingId !== null,
+      isFpCar,
       isNearPark,
       simTime: isShowcase ? this.simTime + this.menuShowcaseElapsed * 0.55 : this.simTime,
       dt,
@@ -1128,6 +1137,7 @@ export class ThreeWorldRenderer {
         lightsOnFactor,
         skyMood,
         aspect: this.camera.aspect,
+        radioPlaying: this.radioPlaying,
       });
     }
 

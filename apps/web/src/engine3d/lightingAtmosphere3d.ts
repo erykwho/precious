@@ -249,6 +249,7 @@ export class LightingAtmosphere3D {
     focusX: number;
     focusZ: number;
     isIndoors: boolean;
+    isFpCar?: boolean;
     isNearPark?: boolean;
     simTime?: number;
     dt: number;
@@ -434,6 +435,7 @@ export class LightingAtmosphere3D {
       dt,
       paused,
       isIndoors,
+      isFpCar: params.isFpCar,
       focusX,
       focusZ,
       skyMood: mood,

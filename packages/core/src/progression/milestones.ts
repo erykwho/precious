@@ -11,7 +11,10 @@ export type MilestoneId =
   | 'three_cities'
   | 'road_trip'
   | 'city_explorer'
-  | 'week_survivor';
+  | 'week_survivor'
+  | 'steady_hands'
+  | 'good_neighbor'
+  | 'three_horizons';
 
 export type MilestoneCategory = 'survival' | 'career' | 'social' | 'exploration' | 'wealth';
 
@@ -36,6 +39,9 @@ export interface LifeProgressStats {
   carTilesDriven: number;
   visitedBuildingIds: string[];
   eventsResolved: number;
+  deliveriesHighIntegrity?: number;
+  followUpsResolved?: number;
+  deliveriesCompleted?: number;
 }
 
 export interface MilestoneEvalInput {
@@ -126,6 +132,30 @@ export const MILESTONE_CATALOG: ReadonlyArray<LifeMilestoneDef> = [
     category: 'survival',
     target: 8,
   },
+  {
+    id: 'steady_hands',
+    title: 'Mão Firme',
+    description: 'Conclua 3 entregas com integridade igual ou superior a 90%.',
+    icon: '📦',
+    category: 'career',
+    target: 3,
+  },
+  {
+    id: 'good_neighbor',
+    title: 'Bom Vizinho',
+    description: 'Conclua 3 encontros de retorno ou gestos comunitários.',
+    icon: '🤝',
+    category: 'social',
+    target: 3,
+  },
+  {
+    id: 'three_horizons',
+    title: 'Três Horizontes',
+    description: 'Visite as 3 cidades e conclua ao menos 1 entrega.',
+    icon: '🧭',
+    category: 'exploration',
+    target: 4,
+  },
 ];
 
 const VALID_CITY_IDS = new Set<string>(['vila_aurora', 'porto_sol', 'serra_verde']);
@@ -182,12 +212,28 @@ export function sanitizeLifeProgressStats(
     }
   }
 
+  const deliveriesHighIntegrity =
+    typeof src.deliveriesHighIntegrity === 'number' && Number.isFinite(src.deliveriesHighIntegrity)
+      ? Math.max(0, Math.trunc(src.deliveriesHighIntegrity))
+      : 0;
+  const followUpsResolved =
+    typeof src.followUpsResolved === 'number' && Number.isFinite(src.followUpsResolved)
+      ? Math.max(0, Math.trunc(src.followUpsResolved))
+      : 0;
+  const deliveriesCompleted =
+    typeof src.deliveriesCompleted === 'number' && Number.isFinite(src.deliveriesCompleted)
+      ? Math.max(0, Math.trunc(src.deliveriesCompleted))
+      : 0;
+
   return {
     shiftsCompleted,
     visitedCityIds: Array.from(citySet),
     carTilesDriven,
     visitedBuildingIds: Array.from(buildingSet),
     eventsResolved,
+    ...(deliveriesHighIntegrity > 0 ? { deliveriesHighIntegrity } : {}),
+    ...(followUpsResolved > 0 ? { followUpsResolved } : {}),
+    ...(deliveriesCompleted > 0 ? { deliveriesCompleted } : {}),
   };
 }
 
@@ -228,6 +274,15 @@ function computeProgress(def: LifeMilestoneDef, input: MilestoneEvalInput): numb
       return input.stats.visitedBuildingIds.length;
     case 'week_survivor':
       return Math.max(1, Math.trunc(input.day));
+    case 'steady_hands':
+      return Math.max(0, Math.trunc(input.stats.deliveriesHighIntegrity ?? 0));
+    case 'good_neighbor':
+      return Math.max(0, Math.trunc(input.stats.followUpsResolved ?? 0));
+    case 'three_horizons': {
+      const cities = Math.min(3, input.stats.visitedCityIds.length);
+      const delivered = (input.stats.deliveriesCompleted ?? 0) >= 1 ? 1 : 0;
+      return cities + delivered;
+    }
   }
 }
 

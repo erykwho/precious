@@ -233,6 +233,28 @@ export function Hud({
     ? cityPopulations?.find((c) => c.cityId === bannerCity.id)?.totalResidents
     : undefined;
 
+  const cargoJoltSeq = snapshot.lastCargoJolt?.seq ?? 0;
+  const cargoJoltLoss = snapshot.lastCargoJolt?.loss ?? 0;
+  const lastCargoJoltSeqRef = useRef<number>(cargoJoltSeq);
+  const lastCargoSeedRef = useRef<string>(snapshot.seed);
+  const [cargoJoltBadge, setCargoJoltBadge] = useState<{ loss: number; seq: number } | null>(null);
+
+  useEffect(() => {
+    if (lastCargoSeedRef.current !== snapshot.seed) {
+      lastCargoSeedRef.current = snapshot.seed;
+      lastCargoJoltSeqRef.current = cargoJoltSeq;
+      setCargoJoltBadge(null);
+      return undefined;
+    }
+    if (cargoJoltSeq > lastCargoJoltSeqRef.current) {
+      lastCargoJoltSeqRef.current = cargoJoltSeq;
+      setCargoJoltBadge({ loss: cargoJoltLoss, seq: cargoJoltSeq });
+      const timer = window.setTimeout(() => setCargoJoltBadge(null), 1400);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [cargoJoltLoss, cargoJoltSeq, snapshot.seed]);
+
   const allStatuses: StatusMoodleSpec[] = [
     { id: 'health', label: 'Saúde', icon: <IconHeart size={13} />, value: player.needs.health },
     { id: 'energy', label: 'Energia', icon: <IconBolt size={13} />, value: player.needs.energy },
@@ -497,19 +519,48 @@ export function Hud({
                     <span>Multas ${snapshot.unpaidFines}</span>
                   </button>
                 )}
-                {snapshot.activeDelivery && (
-                  <button
-                    type="button"
-                    className="hud-alert-chip delivery"
-                    onClick={() => onOpenCareerHub?.('deliveries')}
-                    title={`Entrega até ${snapshot.activeDelivery.toName}`}
-                  >
-                    <IconPackage size={14} />
-                    <span>
-                      {snapshot.activeDelivery.toName} · {snapshot.activeDelivery.toCityName}
-                    </span>
-                  </button>
-                )}
+                {snapshot.activeDelivery && (() => {
+                  const del = snapshot.activeDelivery;
+                  const pickedUp = Boolean(del.pickedUp);
+                  const phaseLabel = pickedUp ? 'Entregar' : 'Coletar';
+                  const targetLabel = pickedUp
+                    ? `${del.toName} · ${del.toCityName}`
+                    : `${del.fromName} · ${del.fromCityName}`;
+                  const integrityPct = Math.max(0, Math.min(100, Math.round(del.cargoIntegrity ?? 100)));
+                  const integrityTier = integrityPct < 50 ? 'crit' : integrityPct < 85 ? 'warn' : 'ok';
+                  const formattedLoss = cargoJoltBadge
+                    ? `-${cargoJoltBadge.loss.toFixed(1).replace(/\.0$/, '').replace('.', ',')}%`
+                    : null;
+                  return (
+                    <button
+                      type="button"
+                      className={`hud-alert-chip delivery ${cargoJoltBadge ? 'jolted' : ''}`}
+                      onClick={() => onOpenCareerHub?.('deliveries')}
+                      title={`${phaseLabel}: ${targetLabel} (${integrityPct}%)`}
+                    >
+                      <span className="delivery-chip-top">
+                        <IconPackage size={14} />
+                        <span>
+                          {phaseLabel}: {targetLabel}
+                        </span>
+                        {formattedLoss && (
+                          <span className="delivery-jolt-badge" role="status">
+                            {formattedLoss}
+                          </span>
+                        )}
+                      </span>
+                      <span className="delivery-integrity-row" aria-label={`Integridade da carga: ${integrityPct}%`}>
+                        <span className="delivery-integrity-track">
+                          <span
+                            className={`delivery-integrity-fill ${integrityTier}`}
+                            style={{ width: `${integrityPct}%` }}
+                          />
+                        </span>
+                        <span className="delivery-integrity-pct">{integrityPct}%</span>
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
 

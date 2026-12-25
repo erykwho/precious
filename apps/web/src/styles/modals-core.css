@@ -161,7 +161,8 @@
 
 .driving-lights-btn,
 .driving-horn-btn,
-.driving-seatbelt-btn {
+.driving-seatbelt-btn,
+.driving-radio-btn {
   width: 48px;
   height: 48px;
   font-size: 1.05rem;
@@ -186,6 +187,19 @@
 .driving-horn-btn.active {
   border-color: var(--accent-slate);
   background: rgba(184, 130, 49, 0.68);
+}
+
+.driving-radio-btn {
+  border-color: rgba(232, 178, 92, 0.44);
+  background: var(--surface-glass);
+  color: var(--ink-secondary);
+}
+
+.driving-radio-btn.active {
+  border-color: rgba(232, 178, 92, 0.92);
+  background: rgba(184, 130, 49, 0.46);
+  color: #fdf0d5;
+  box-shadow: 0 0 12px rgba(232, 178, 92, 0.35);
 }
 
 .driving-btn.disabled,

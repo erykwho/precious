@@ -779,10 +779,32 @@
   line-height: 1.35;
 }
 
+.rel-memory-event-help {
+  padding-left: 7px;
+  border-left: 2px solid rgba(113, 181, 141, 0.56);
+  color: var(--ink-primary);
+}
+
 .rel-mem-day {
   color: var(--accent-amber);
   font-weight: 700;
   margin-right: 4px;
+}
+
+.rel-mem-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(113, 181, 141, 0.45);
+  background: rgba(113, 181, 141, 0.14);
+  color: #a9dec0;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: middle;
 }
 
 .rel-controls {

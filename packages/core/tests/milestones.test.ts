@@ -14,10 +14,10 @@ import {
 } from '../src/index.js';
 
 describe('INV-BIZ-18: Life milestones & everyday emergent events', () => {
-  it('defines 10 distinct milestones and evaluates unlocks deterministically', () => {
-    expect(MILESTONE_CATALOG).toHaveLength(10);
+  it('defines 13 distinct milestones and evaluates unlocks deterministically', () => {
+    expect(MILESTONE_CATALOG).toHaveLength(13);
     const ids = new Set(MILESTONE_CATALOG.map((m) => m.id));
-    expect(ids.size).toBe(10);
+    expect(ids.size).toBe(13);
 
     const baseStats = createInitialLifeProgressStats('vila_aurora');
     const first = evaluateLifeMilestones({}, {
@@ -81,7 +81,7 @@ describe('INV-BIZ-18: Life milestones & everyday emergent events', () => {
     delete legacy.unlockedMilestones;
 
     const restored = GameEngine.deserialize(legacy);
-    expect(restored.getSnapshot().milestones).toHaveLength(10);
+    expect(restored.getSnapshot().milestones).toHaveLength(13);
     expect(sanitizeUnlockedMilestones({ savings_100: 2, invalid_id: 5, first_shift: -1 })).toEqual({
       savings_100: 2,
     });

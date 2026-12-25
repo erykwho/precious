@@ -182,7 +182,7 @@ describe('Epoch 11 PR 11C — world craft, shader stability & lossless batching'
   });
 
   it('ships v3.32.0 Pt-BR changelog entry with date 24/12/2026 and zero emojis', () => {
-    expect(APP_VERSION).toBe('3.32.0');
+    expect(APP_VERSION).toBe(CHANGELOG_ENTRIES[0]?.version);
     const entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.32.0');
     expect(entry).toBeDefined();
     expect(entry?.date).toBe('24/12/2026');

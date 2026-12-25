@@ -7,6 +7,8 @@ import { generatePuddleMaskTexture } from './worldTextures';
 const MAX_LIGHT_UNIFORMS = 6;
 const PUDDLE_ROAD_Y = 0.039;
 const PUDDLE_SIDEWALK_Y = 0.147;
+export const RAIN_MIN_CAM_DIST_DEFAULT = 1.05;
+export const RAIN_MIN_CAM_DIST_FP_CAR = 2.1;
 
 function hashInt(a: number, b: number, salt: number): number {
   let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(salt, 1442695041)) | 0;
@@ -26,6 +28,7 @@ uniform vec3 uBoxSize;
 uniform vec3 uWindDir;
 uniform float uBaseWidth;
 uniform float uBaseLen;
+uniform float uMinCamDist;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -42,6 +45,15 @@ void main() {
     uFocusPos.z + mod(moved.z - uFocusPos.z + halfBox.z, uBoxSize.z) - halfBox.z
   );
 
+  float camDist = length(cameraPosition - center);
+  float nearFade = smoothstep(uMinCamDist, uMinCamDist + 0.9, camDist);
+  if (nearFade < 0.005) {
+    vWorldPos = center;
+    vAlphaSeed = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
   vec3 toCam = normalize(cameraPosition - center);
   vec3 side = cross(fallDir, toCam);
   float sideLen = length(side);
@@ -55,7 +67,7 @@ void main() {
   float wid = uBaseWidth;
   vec3 worldPos = center + side * (position.x * wid) - fallDir * (position.y * len);
   vWorldPos = worldPos;
-  vAlphaSeed = 0.65 + 0.35 * sin(aPhase * 6.2831);
+  vAlphaSeed = (0.65 + 0.35 * sin(aPhase * 6.2831)) * nearFade;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 }
@@ -403,6 +415,7 @@ function createRainLayerMesh(
     uWindDir: { value: new THREE.Vector3(-0.14, -1.0, 0.06) },
     uBaseWidth: { value: baseWidth },
     uBaseLen: { value: baseLen },
+    uMinCamDist: { value: RAIN_MIN_CAM_DIST_DEFAULT },
     uStreetLights: { value: streetLights },
     uRainOpacity: { value: 0.28 },
     uLightningFlash: { value: 0 },
@@ -578,6 +591,14 @@ export class WetWeather3D {
     return this.chunkPuddles.size;
   }
 
+  public getRainMinCamDist(): number {
+    return Number(this.rainNear.uniforms.uMinCamDist?.value ?? RAIN_MIN_CAM_DIST_DEFAULT);
+  }
+
+  public getRainVertexShader(): string {
+    return (this.rainNear.mesh.material as THREE.ShaderMaterial).vertexShader;
+  }
+
   public setWetnessImmediate(w: number): void {
     this.wetness = Math.max(0, Math.min(1, w));
     this.puddleUniforms.uWetness!.value = this.wetness;
@@ -626,6 +647,7 @@ export class WetWeather3D {
     dt: number;
     paused: boolean;
     isIndoors: boolean;
+    isFpCar?: boolean;
     focusX: number;
     focusZ: number;
     skyMood: SkyMood;
@@ -704,6 +726,9 @@ export class WetWeather3D {
       layer.uniforms.uRainTime!.value = simTime;
       (layer.uniforms.uFocusPos!.value as THREE.Vector3).set(focusX, 0.2, focusZ);
       (layer.uniforms.uWindDir!.value as THREE.Vector3).set(windX, -1.0, windZ);
+      layer.uniforms.uMinCamDist!.value = params.isFpCar
+        ? RAIN_MIN_CAM_DIST_FP_CAR
+        : RAIN_MIN_CAM_DIST_DEFAULT;
       layer.uniforms.uRainOpacity!.value = op;
       layer.uniforms.uLightningFlash!.value = lightningFlash;
       layer.uniforms.uNightFactor!.value = skyMood.nightFactor;

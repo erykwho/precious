@@ -43,6 +43,7 @@ export interface UseGameLoopParams {
   rendererRef: MutableRefObject<ThreeWorldRenderer | null>;
   soundEngineRef: MutableRefObject<ProceduralSoundEngine | null>;
   soundEnabledRef: MutableRefObject<boolean>;
+  radioEnabledRef: MutableRefObject<boolean>;
   storage: LocalStorageAdapter;
   initialCamPrefs: CameraPreferences;
   graphicsQualityRef: MutableRefObject<GraphicsQuality>;
@@ -66,6 +67,7 @@ export interface UseGameLoopParams {
   lastPublishedSpeedRef: MutableRefObject<GameSpeed | null>;
   lastPublishedCarKmhRef: MutableRefObject<number | null>;
   lastPublishedCarGearRef: MutableRefObject<string | null>;
+  lastPublishedCargoJoltSeqRef: MutableRefObject<number>;
   cachedSnapshotRef: MutableRefObject<GameSnapshot | null>;
   cachedSnapEngineRef: MutableRefObject<GameEngine | null>;
   cachedVisibleChunksRef: MutableRefObject<Chunk[] | null>;
@@ -92,6 +94,7 @@ export function useGameLoop(params: UseGameLoopParams): void {
     rendererRef,
     soundEngineRef,
     soundEnabledRef,
+    radioEnabledRef,
     storage,
     initialCamPrefs,
     graphicsQualityRef,
@@ -115,6 +118,7 @@ export function useGameLoop(params: UseGameLoopParams): void {
     lastPublishedSpeedRef,
     lastPublishedCarKmhRef,
     lastPublishedCarGearRef,
+    lastPublishedCargoJoltSeqRef,
     cachedSnapshotRef,
     cachedSnapEngineRef,
     cachedVisibleChunksRef,
@@ -442,6 +446,7 @@ export function useGameLoop(params: UseGameLoopParams): void {
           const chunksQueryMs = performance.now() - chunksT0;
           renderer.setSimPhaseTimings(simStepMs, chunksQueryMs);
 
+          renderer.setRadioPlaying(radioEnabledRef.current);
           renderer.render(current, visibleChunks, dt);
           let surfaceTile: TileKind | null = null;
           if (!menuOpenRef.current && !isPausedNow) {
@@ -464,6 +469,7 @@ export function useGameLoop(params: UseGameLoopParams): void {
             transitionActive: transitionInProgressRef.current,
             visibleChunks,
             sceneContext: renderer.getAudioSceneContext(),
+            radioEnabled: radioEnabledRef.current,
           });
 
           if (
@@ -490,9 +496,12 @@ export function useGameLoop(params: UseGameLoopParams): void {
               ? Math.round(Math.abs(current.car.speed) * 6.5)
               : null;
             const carGearNow = current.car.inCar ? deriveCarGearLabel(current.car) : null;
+            const cargoJoltSeqNow = current.lastCargoJolt?.seq ?? 0;
+            const cargoJoltChanged = cargoJoltSeqNow !== lastPublishedCargoJoltSeqRef.current;
             const carTelemetryChanged =
               carKmhNow !== lastPublishedCarKmhRef.current ||
-              carGearNow !== lastPublishedCarGearRef.current;
+              carGearNow !== lastPublishedCarGearRef.current ||
+              cargoJoltChanged;
             uiAccumulator += dt;
             if (eventTriggered || speedChanged || carTelemetryChanged) {
               uiAccumulator = 0;

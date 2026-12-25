@@ -13,6 +13,7 @@ export interface UseKeyboardControlsOptions {
   onToggleHeadlights: () => void;
   onHonkHorn: () => void;
   onToggleSeatbelt: () => void;
+  onToggleRadio?: () => void;
   onToggleCareerHub: () => void;
 }
 
@@ -30,6 +31,7 @@ export function useKeyboardControls({
   onToggleHeadlights,
   onHonkHorn,
   onToggleSeatbelt,
+  onToggleRadio,
   onToggleCareerHub,
 }: UseKeyboardControlsOptions): void {
   useEffect(() => {
@@ -128,6 +130,13 @@ export function useKeyboardControls({
         }
         return;
       }
+      if (e.code === 'KeyM' && !e.repeat) {
+        if (engineRef.current?.isInCar() && onToggleRadio) {
+          e.preventDefault();
+          onToggleRadio();
+        }
+        return;
+      }
       if ((e.code === 'KeyV' || e.code === 'KeyC') && !e.repeat) {
         e.preventDefault();
         onCycleCameraMode();
@@ -206,6 +215,7 @@ export function useKeyboardControls({
     onToggleCar,
     onToggleCareerHub,
     onToggleHeadlights,
+    onToggleRadio,
     onToggleSeatbelt,
     pressedKeysRef,
     rendererRef,

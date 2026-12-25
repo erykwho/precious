@@ -43,7 +43,7 @@ export function evaluateMilestones(
 ): LifeMilestoneState[] {
   const rels = relationships;
   const moneyFloor = Math.floor(s.player.needs.money);
-  const cacheKey = `${s.clock.day}:${moneyFloor}:${s.relationshipsRevision}:${s.lifeProgressStats.shiftsCompleted}:${s.lifeProgressStats.visitedCityIds.length}:${Math.floor(s.lifeProgressStats.carTilesDriven)}:${s.lifeProgressStats.visitedBuildingIds.length}:${s.lifeProgressStats.eventsResolved}:${Object.keys(s.unlockedMilestoneDays).length}`;
+  const cacheKey = `${s.clock.day}:${moneyFloor}:${s.relationshipsRevision}:${s.lifeProgressStats.shiftsCompleted}:${s.lifeProgressStats.visitedCityIds.length}:${Math.floor(s.lifeProgressStats.carTilesDriven)}:${s.lifeProgressStats.visitedBuildingIds.length}:${s.lifeProgressStats.eventsResolved}:${s.lifeProgressStats.deliveriesHighIntegrity ?? 0}:${s.lifeProgressStats.followUpsResolved ?? 0}:${s.lifeProgressStats.deliveriesCompleted ?? 0}:${Object.keys(s.unlockedMilestoneDays).length}`;
   if (!recordNew && cacheKey === s.cachedMilestonesKey && s.cachedMilestones.length > 0) {
     return s.cachedMilestones.slice();
   }
@@ -207,6 +207,12 @@ export function checkDeliveryCompletion(
     s.completedDeliveryIds.add(d.id);
     s.availableDeliveries = s.availableDeliveries.filter((c) => c.id !== d.id);
     s.activeDelivery = null;
+    s.lifeProgressStats.deliveriesCompleted =
+      (s.lifeProgressStats.deliveriesCompleted ?? 0) + 1;
+    if (integrity >= 90) {
+      s.lifeProgressStats.deliveriesHighIntegrity =
+        (s.lifeProgressStats.deliveriesHighIntegrity ?? 0) + 1;
+    }
     gainSkillXp(s, 'driving', 30);
     advanceDailyObjective(s, 'complete_delivery', 1);
     emitWorldFeedback(s, 'money', '📦', `+$${total}`, s.player.x, s.player.y, 2.0);

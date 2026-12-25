@@ -546,8 +546,9 @@ export function updateCockpitRigState3D(params: {
   lightsOnFactor: number;
   skyMood: SkyMood;
   aspect: number;
+  radioPlaying?: boolean;
 }): void {
-  const { carCockpitRig, snapshot, isFpCar, simTime, lightsOnFactor, skyMood, aspect } = params;
+  const { carCockpitRig, snapshot, isFpCar, simTime, lightsOnFactor, skyMood, aspect, radioPlaying } = params;
   if (!isFpCar) {
     carCockpitRig.root.visible = false;
     return;
@@ -592,6 +593,7 @@ export function updateCockpitRigState3D(params: {
       clockText,
       hasTrafficBehind,
       isPortrait: (aspect || 1) < 0.85,
+      radioPlaying,
     },
   );
 }

@@ -9,6 +9,7 @@ import {
   EVERYDAY_EVENT_CHANCE,
   EVENT_CHECK_INTERVAL_MINUTES,
   HOSTILE_STRANGER_CHANCE,
+  sanitizePendingFollowUps,
 } from '../events/randomEvents.js';
 import {
   DOCTOR_APPEARANCE,
@@ -237,6 +238,7 @@ export function createInitialEngineState(options: CreateEngineOptions): EngineMu
   );
   s.unlockedMilestoneDays = {};
   s.activeEvent = null;
+  s.pendingFollowUps = [];
   s.eventRollCounter = 0;
   s.nextEventCheckMinute = EVENT_CHECK_INTERVAL_MINUTES;
   s.summary = null;
@@ -643,6 +645,7 @@ export function hydrateEngineStateFromSave(
   s.playerMoveInput = { dx: 0, dy: 0, sprint: false };
   s.lastVisibilityFacingAngle = s.player.facingAngle;
   s.activeEvent = null;
+  s.pendingFollowUps = sanitizePendingFollowUps(saved.pendingFollowUps);
   s.eventRollCounter =
     typeof saved.eventRollCounter === 'number' && Number.isFinite(saved.eventRollCounter)
       ? Math.max(0, Math.trunc(saved.eventRollCounter))
@@ -734,6 +737,9 @@ export function serializeEngineState(s: EngineMutableState): SavedLifeState {
     stepsTaken: s.player.stepsTaken,
     eventRollCounter: s.eventRollCounter,
     nextEventCheckMinute: s.nextEventCheckMinute,
+    ...(s.pendingFollowUps.length > 0
+      ? { pendingFollowUps: s.pendingFollowUps.map((f) => ({ ...f })) }
+      : {}),
     exploredTiles: Array.from(s.exploredTiles),
     openDoors: Array.from(s.openDoors),
     lockedDoors: Array.from(s.lockedDoors),
@@ -786,6 +792,15 @@ export function serializeEngineState(s: EngineMutableState): SavedLifeState {
       carTilesDriven: s.lifeProgressStats.carTilesDriven,
       visitedBuildingIds: [...s.lifeProgressStats.visitedBuildingIds],
       eventsResolved: s.lifeProgressStats.eventsResolved,
+      ...((s.lifeProgressStats.deliveriesHighIntegrity ?? 0) > 0
+        ? { deliveriesHighIntegrity: s.lifeProgressStats.deliveriesHighIntegrity }
+        : {}),
+      ...((s.lifeProgressStats.followUpsResolved ?? 0) > 0
+        ? { followUpsResolved: s.lifeProgressStats.followUpsResolved }
+        : {}),
+      ...((s.lifeProgressStats.deliveriesCompleted ?? 0) > 0
+        ? { deliveriesCompleted: s.lifeProgressStats.deliveriesCompleted }
+        : {}),
     },
     unlockedMilestones: { ...s.unlockedMilestoneDays },
     weather: { ...s.weather },

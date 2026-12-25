@@ -27,7 +27,7 @@ import {
   FINE_CREDIT_BLOCK_THRESHOLD,
   FINE_ENFORCEMENT_THRESHOLD,
 } from '../events/randomEvents.js';
-import { ActiveRandomEvent } from '../events/types.js';
+import { ActiveRandomEvent, PendingFollowUpEvent } from '../events/types.js';
 import { CollapseCause, HospitalDoctorSnapshot } from '../health/hospital.js';
 import { FOOD_CATALOG, FoodItemId, InventorySlot, ShopKind } from '../inventory/items.js';
 import { ActiveDialogue, DialogueContext, DialogueTopic } from '../npcs/dialogue.js';
@@ -205,6 +205,7 @@ export interface EngineMutableState {
   lifeProgressStats: LifeProgressStats;
   unlockedMilestoneDays: Record<string, number>;
   activeEvent: ActiveRandomEvent | null;
+  pendingFollowUps: PendingFollowUpEvent[];
   eventRollCounter: number;
   nextEventCheckMinute: number;
   summary: LifeSummary | null;

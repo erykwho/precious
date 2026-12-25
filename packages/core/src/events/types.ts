@@ -1,3 +1,9 @@
+export type FollowUpEventId =
+  | 'wallet_thanks'
+  | 'neighbor_coffee'
+  | 'power_crew_bonus'
+  | 'musician_encore';
+
 export type RandomEventId =
   | 'hostile_stranger'
   | 'lost_wallet'
@@ -7,7 +13,16 @@ export type RandomEventId =
   | 'urgent_delivery_offer'
   | 'highway_breakdown'
   | 'neighbor_emergency'
-  | 'fine_enforcement';
+  | 'fine_enforcement'
+  | FollowUpEventId;
+
+export interface PendingFollowUpEvent {
+  id: string;
+  eventId: FollowUpEventId;
+  triggerAtMinute: number;
+  sourceEventId: RandomEventId;
+  npcName?: string;
+}
 
 export interface EventChoice {
   id: string;

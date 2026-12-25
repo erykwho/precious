@@ -285,3 +285,25 @@ export function saveGraphicsQuality(
   }
 }
 
+const RADIO_ENABLED_KEY = 'precious:radioEnabled';
+
+export function loadRadioEnabled(storage?: StorageLike | null): boolean {
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    return store.getItem(RADIO_ENABLED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveRadioEnabled(value: boolean, storage?: StorageLike | null): boolean {
+  const store = resolveStorage(storage);
+  if (!store) return false;
+  try {
+    store.setItem(RADIO_ENABLED_KEY, String(value));
+    return true;
+  } catch {
+    return false;
+  }
+}

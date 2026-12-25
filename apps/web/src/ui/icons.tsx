@@ -980,6 +980,15 @@ export function InteractionIcon({
 
 export function MilestoneIcon({ id, size = 18 }: { id: string; size?: number }) {
   const lower = id.toLowerCase();
+  if (lower === 'steady_hands') {
+    return <IconPackage size={size} />;
+  }
+  if (lower === 'good_neighbor') {
+    return <IconUsers size={size} />;
+  }
+  if (lower === 'three_horizons') {
+    return <IconCompass size={size} />;
+  }
   if (lower.includes('car') || lower.includes('drive') || lower.includes('road')) {
     return <IconCar size={size} />;
   }

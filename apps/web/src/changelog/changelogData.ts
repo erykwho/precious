@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.32.0';
+export const APP_VERSION = '3.33.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.33.0',
+    date: '24/12/2026',
+    title: 'Rádio FM 98.7, Reencontros no Bairro, Pulso de Carga e Cockpit Refinado',
+    highlights: [
+      'Rádio procedural FM 98.7 (Rádio Aurora) e novos efeitos sonoros: sintetizador lo-fi de piano elétrico e chiado sutil de vinil desligado por padrão (precious:radioEnabled), com botão dedicado de 48×48 px nos controles de direção e atalho M no desktop, roteado pela oclusão da cabine para silenciar em até 60 ms na pausa. Inclui também toque acolhedor ao acordar no hospital, impacto de meio-fio sincronizado a curbBumpSeq e chocalho da caixa de entrega em trancos de carga.',
+      'Reencontros comunitários e três novos marcos de vida: escolhas solidárias em eventos cotidianos (carteira perdida, favor e emergência de vizinho, queda de energia e músico de rua) agendam eventos de retorno determinísticos entre 24 e 36 horas de jogo fora da roleta aleatória, gravando a memória event_help (selo editorial Gesto no diário) com compatibilidade total em SAVE_SCHEMA_VERSION = 1. Adicionados os marcos Mão Firme (3 entregas com integridade mínima de 90%), Bom Vizinho (3 encontros comunitários) e Três Horizontes (3 cidades e ao menos 1 entrega concluída).',
+      'Painel de entregas com pulso de impacto e barra de integridade: o cartão ativo no HUD passa a exibir a fase atual (Coletar ou Entregar), o destino, a barra percentual de integridade da carga em cores editoriais (sálvia, âmbar e carmesim) e um pulso breve de 1,4 s com badge de perda quando ocorre abalo no meio-fio.',
+      'Acabamento do cockpit e corte de chuva interna em 1ª pessoa: chuva na cabine eliminada sem shaders extras via uMinCamDist (2,1 m dentro do carro, 1,05 m fora), punhos, antebraços e cotovelos mais arredondados (16 segmentos), pulseira do relógio ajustada ao pulso oval, escala do punho direito em telas retrato harmonizada fora do painel e sete barras de equalizador âmbar/creme na multimídia congeladas na pausa.',
+    ],
+  },
   {
     version: '3.32.0',
     date: '24/12/2026',

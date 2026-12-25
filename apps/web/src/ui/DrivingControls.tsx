@@ -10,6 +10,7 @@ import {
   IconFuel,
   IconHeadlight,
   IconHorn,
+  IconRadio,
   IconSeatbelt,
   IconWrench,
 } from './icons';
@@ -22,6 +23,8 @@ export interface DrivingControlsProps {
   onToggleHeadlights: () => void;
   onHonkHorn: () => void;
   onToggleSeatbelt?: () => void;
+  radioEnabled?: boolean;
+  onToggleRadio?: () => void;
   compactDesktop?: boolean;
   cameraMode?: CameraMode;
 }
@@ -40,6 +43,8 @@ export function DrivingControls({
   onToggleHeadlights,
   onHonkHorn,
   onToggleSeatbelt,
+  radioEnabled = false,
+  onToggleRadio,
   compactDesktop = false,
   cameraMode,
 }: DrivingControlsProps) {
@@ -168,6 +173,18 @@ export function DrivingControls({
           <IconHorn size={14} />
           <span>[H]</span>
         </button>
+        {onToggleRadio && (
+          <button
+            type="button"
+            className={`dt-chip ${radioEnabled ? 'active' : ''}`}
+            aria-pressed={radioEnabled}
+            onClick={onToggleRadio}
+            title="Rádio FM 98.7 (M)"
+          >
+            <IconRadio size={14} />
+            <span>FM 98.7 [M]</span>
+          </button>
+        )}
         <div className="dt-sep" />
         <span className={`dt-stat ${fuelPct <= 20 ? 'warn' : ''}`}>
           <IconFuel size={14} />
@@ -292,6 +309,28 @@ export function DrivingControls({
           >
             <IconHorn size={19} />
           </button>
+          {onToggleRadio && (
+            <button
+              type="button"
+              className={`driving-btn driving-radio-btn ${radioEnabled ? 'active' : ''}`}
+              aria-label={radioEnabled ? 'Desligar rádio FM 98.7' : 'Ligar rádio FM 98.7'}
+              aria-pressed={radioEnabled}
+              title="Rádio FM 98.7 (M)"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleRadio();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onToggleRadio();
+                }
+              }}
+            >
+              <IconRadio size={19} />
+            </button>
+          )}
         </div>
         <div className="driving-pedal-row">
           <button

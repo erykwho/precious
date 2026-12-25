@@ -30,6 +30,7 @@ import {
   loadCameraModePrefs,
   loadGraphicsQuality,
   loadOnboardingDismissed,
+  loadRadioEnabled,
   loadTouchControlsMode,
   loadUiPref,
 } from './storage/uiPrefsStorage';
@@ -136,6 +137,7 @@ export function App() {
   const lastPublishedSpeedRef = useRef<GameSpeed | null>(null);
   const lastPublishedCarKmhRef = useRef<number | null>(null);
   const lastPublishedCarGearRef = useRef<string | null>(null);
+  const lastPublishedCargoJoltSeqRef = useRef<number>(0);
   const cachedSnapshotRef = useRef<GameSnapshot | null>(null);
   const cachedSnapEngineRef = useRef<GameEngine | null>(null);
   const cachedVisibleChunksRef = useRef<Chunk[] | null>(null);
@@ -163,17 +165,21 @@ export function App() {
   const [minimapVisible, setMinimapVisible] = useState<boolean>(() => loadUiPref('minimapVisible'));
   const [showLogs, setShowLogs] = useState<boolean>(() => loadUiPref('showLogs'));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadUiPref('soundEnabled'));
+  const [radioEnabled, setRadioEnabled] = useState<boolean>(() => loadRadioEnabled());
   const [audioVolumes, setAudioVolumes] = useState<AudioVolumes>(() => loadAudioVolumes());
   const [devMode, setDevMode] = useState<boolean>(() => loadUiPref('devMode'));
   const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const radioEnabledRef = useRef<boolean>(radioEnabled);
+  radioEnabledRef.current = radioEnabled;
   const [updatingApp, setUpdatingApp] = useState(false);
   const { canInstall, promptInstall } = usePwaInstall();
 
   useEffect(() => {
     const audio = new ProceduralSoundEngine();
     audio.setEnabled(loadUiPref('soundEnabled'));
+    audio.setRadioEnabled(loadRadioEnabled());
     audio.setVolumes(loadAudioVolumes());
     soundEngineRef.current = audio;
     const readDebugMetrics = (): AudioEngineMetrics => audio.getAudioDebugMetrics();
@@ -254,6 +260,7 @@ export function App() {
       ? Math.round(Math.abs(next.car.speed) * 6.5)
       : null;
     lastPublishedCarGearRef.current = next.car.inCar ? deriveCarGearLabel(next.car) : null;
+    lastPublishedCargoJoltSeqRef.current = next.lastCargoJolt?.seq ?? 0;
     uiDirtyRef.current = false;
     const unlockedNow = new Set<string>();
     let newlyUnlocked: LifeMilestoneState | null = null;
@@ -410,6 +417,7 @@ export function App() {
     rendererRef,
     soundEngineRef,
     soundEnabledRef,
+    radioEnabledRef,
     storage,
     initialCamPrefs,
     graphicsQualityRef,
@@ -433,6 +441,7 @@ export function App() {
     lastPublishedSpeedRef,
     lastPublishedCarKmhRef,
     lastPublishedCarGearRef,
+    lastPublishedCargoJoltSeqRef,
     cachedSnapshotRef,
     cachedSnapEngineRef,
     cachedVisibleChunksRef,
@@ -464,6 +473,7 @@ export function App() {
     setMinimapVisible,
     setShowLogs,
     setSoundEnabled,
+    setRadioEnabled,
     setAudioVolumes,
     setTouchControlsMode,
     setGraphicsQuality,
@@ -765,6 +775,7 @@ export function App() {
     onToggleHeadlights: actions.handleToggleCarHeadlights,
     onHonkHorn: actions.handleHonkCarHorn,
     onToggleSeatbelt: actions.handleToggleCarSeatbelt,
+    onToggleRadio: actions.handleToggleRadio,
     onToggleCareerHub: actions.handleToggleCareerHub,
   });
 
@@ -864,6 +875,8 @@ export function App() {
             onToggleHeadlights={actions.handleToggleCarHeadlights}
             onHonkHorn={actions.handleHonkCarHorn}
             onToggleSeatbelt={actions.handleToggleCarSeatbelt}
+            radioEnabled={radioEnabled}
+            onToggleRadio={actions.handleToggleRadio}
             compactDesktop={!showTouchOverlay}
             cameraMode={cameraMode}
           />
