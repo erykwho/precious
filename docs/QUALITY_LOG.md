@@ -52,6 +52,7 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 14 — Auditoria Final** | `main` @ `6cb6a76` (PR #126, `v3.36.0`) | 8.8 | 9.3 | 9.3 | 9.3 | 8.9 | 9.2 | 9.5 | 8.2* | 8.5 | 9.2 | **9.02** | **EPOCH_14_PASS_WITH_P2_REGRESSION** *(VETO geral)* |
 | **Época 15 — Remoção da Regressão de Shaders & Polimento Final** | `main` @ `43b3fa6` (PR #127, `v3.37.0`) | 8.8 | 9.3 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.8 | 9.3 | **9.09** | **EPOCH_15_PASS** *(VETO geral)* |
 | **Época 16 — Pré-Aquecimento Cirúrgico, Calhas, Logs Limpos & Close-Ups** | `main` @ `81211de` (PR #128, `v3.38.0`) | 8.9 | 8.9 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.07** | **EPOCH_16_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
+| **Época 17 — Cercas/Muros 90°, Telhados L/U/T, Desobstrução & Polimento** | `main` @ `f9fc2c6` (PR #129, `v3.39.0`) | 8.9 | 8.6 | 9.4 | 9.3 | 9.0 | 9.3 | 9.5 | 8.2* | 8.9 | 9.3 | **9.04** | **EPOCH_17_PASS_WITH_NEW_P1_FINDS** *(VETO geral)* |
 
 ---
 
@@ -1202,3 +1203,49 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 
 - **Crops e Comparativos (`6` PNGs):** `crop_e16_face_closeup_compare.png`, `crop_e16_downspouts_compare.png`, `crop_e16_fence_yaw_bug.png`, `crop_e16_m09_sleeve_compare.png`, `crop_e16_smoke_and_eq.png`, `crop_e16_whispers_emoji_free.png`.
 - **Capturas Principais (`68` PNGs):** `e16_ds_{home_nw_3p,home_north_iso,layout08_north_iso,layout08_nw_3p,layout09_ne_3p}.png`, `e16_face_closeup_player_{front,low}.png`, `e16_log_{buy_ok,consume_ok,vending_ok,buy_whisper,consume_whisper,vending_whisper}.png` e suíte completa de regressão `e16_{d01..d24,m01..m09,s2,s5,s10}_*.png`.
+
+---
+
+## 20. Época 17 — Cercas/Muros `90°`, Telhados L/U/T, Desobstrução Frontal & Polimento (`main` @ `f9fc2c6`, PR #129, `v3.39.0`)
+
+- **Veredito da Época 17:** **`EPOCH_17_PASS_WITH_NEW_P1_FINDS`** *(O PR `#129` [`f9fc2c6`, `v3.39.0`] **resolveu integralmente os 6 alvos da PR 17A**: cercas/muros/cercas vivas paralelos às divisas nas **3 cidades**, telhados/forros/testeiras/chaminés/sapatas perfeitos nas plantas em L/T [`layout_08`, `layout_09`, `layout_14` e *Serra Verde* `layout_08`], **`27/27`** props interativos desobstruídos [`vending_machine` ao sul: compra ao vivo em `(15,8)` `$50→$46`, `(231,30)` e `(157,244)` livres], diálogos e memórias de presente com **`0` emojis**, calhas residenciais livres das venezianas, e `m06` `"Estados Vitais"` em **1 única linha** [`16px`, `63px` gap, `111×44px nowrap`]. Manteve **`27/27` cenas `prog Δ = 0`**, **`Stress 2 Δ = +1` (`137→138`, `max_calls=642`)**, **`2/2` congelamentos de pausa `0.0%`**, e **`0` erros, `0` warnings, `0` pageerrors, `0` falhas de rede e `258` `.woff2` OK** em **`17/17` suítes JSON**! **Contudo**, a exploração adversarial em *Serra Verde* e nos pátios internos (`layout_12`/`layout_13`) revelou **3 bugs P1 pré-existentes de Mundo 3D afetando `46` edificações**.)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética exata: `90.4 / 10 =` **`9.04 / 10.0`**, **`-0.03`** vs E16 `9.07`, **`-0.05`** vs E15 `9.09`, **`+0.02`** vs E14 `9.02`, **`+0.15`** vs E13 `8.89`, **`+0.32`** vs E12 `8.72`, **`+0.51`** vs E11 `8.53`, **`+0.83`** vs E10r `8.21`, **`+1.23`** vs E9i `7.81` e **`+5.34`** vs Baseline `3.7`; **`6/10`** dimensões `>= 9.0` [`UI/UX = 9.5`, `Iluminação = 9.4`, `Câmeras/Cockpit = 9.3`, `Gameplay = 9.3`, `Arquitetura = 9.3`, `Física = 9.0`]. Permanece `VETO` estrito devido aos 3 P1s encontrados ao vivo, `4/10` dimensões `< 9.0` [`Personagens = 8.9`, `Perf = 8.9`, `Mundo 3D = 8.6`, `Áudio = 8.2*`] e pendências externas de GPU física, termometria mobile e audição humana.)*
+- **Data da auditoria:** `2026-12-24`
+- **Cobertura automatizada:** **`567 / 567` testes verdes** em `packages/core` e `apps/web`.
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch17_after/` (**`86` PNGs** = `78` capturas completas + `8` crops comparativos + `17` JSONs, `258` `.woff2` OK).
+
+### 20.1 PR Entregue na Época 17 (`#129`, `v3.39.0`)
+
+| PR | Merge SHA | Versão | Resumo Técnico |
+| :--- | :--- | :--- | :--- |
+| **PR #129** | `f9fc2c6` | `v3.39.0` | **PR 17A:** `perimeterFacingToYaw`/`isPerimeterPropKind`, `decomposeOccupiedRects`/`buildEaveRects`/`makeMaskHipRoofGeometry`, `interactiveFrontTiles`/`FRONT_CLEARANCE_PROP_KINDS`, limpeza de emojis em presentes (`engine.ts`), calhas residenciais livres das venezianas, `"Estados Vitais"` `nowrap` e registro da Época 16 no `QUALITY_LOG.md`. |
+
+### 20.2 Evolução da Rubrica na Época 17 (`E16 → E17`)
+
+| # | Dimensão | E16 (`v3.38`) | **E17 (`v3.39`)** | Δ | Evidência Principal (`f9fc2c6`) |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 8.9 | **8.9** | `0.0` | Rosto quente em `d20` intacto. Teto: close-up `3.6x`, ângulo de manga `m09` e **novo P2**: cabeças sobrepostas de 2 NPCs junto a `layout_09`. |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 8.9 | **8.6** | **`-0.3`** | Todos os 6 itens PR 17A verificados (cercas/muros alinhados nas 3 cidades, L/T sem beiral flutuante, calhas livres, `27/27` frentes livres). **Queda honesta:** **3 P1s pré-existentes (`46` prédios)**: `14` empenas/águas de *Serra Verde*, `24` janelas em arco em `90°`, `8` crateras de pátio `L12`/`L13`. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 9.4 | **9.4** | `0.0` | `d10b` bounce `148.73 / 125.04`, sedã branco suave (`104.45 / max 221`), píer noturno (`27.81`), cones `32` segs e lua `Noite limpa`. *(Meta `>= 9.0`!)* |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 9.3 | **9.3** | `0.0` | `d20` sem faísca + retrovisor (`mir=61/63/65`) + EQ 7 barras (`0.0%` congelado), `m05` porta madeira + `278px`, `m09` `0.92`, bloqueio estrito da Iso no carro (D/M). *(Meta `>= 9.0`!)* |
+| 5 | **Física, Direção e Colisão de Veículos** | 9.0 | **9.0** | `0.0` | Fumaça limpa em `+2 rAF` + lanternas vermelhas (`prog Δ=0`), `24% HP` lanternas fumê, `glassShatters: 1`, `curbBumps: 1`, pílula `d21d` opaca. *(Meta `>= 9.0`!)* |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 9.3 | **9.3** | `0.0` | `27/27` frentes livres + compra ao vivo `(15,8)` (`50→46`, `0` emojis), presentes/memórias limpos, `Relações (1)` `GESTO`, dedup de coleta e `FM 98.7` D/M. *(Meta `>= 9.0`!)* |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 9.5 | **9.5** | `0.0` | `v3.39.0` consistente, `m06` `"Estados Vitais"` 1 linha (`16px`, `63px` gap, `nowrap`), `0` emojis nos modais/logs/presentes, `bf=0` (`6/6`), `60/60 >= 44px`, `258` `.woff2` OK. *(Meta `>= 9.0`!)* |
+| 8 | **Áudio e Game Feel** | 8.2* | **8.2\*** | `0.0` | `FM 98.7` D/M + mute na pausa, `wiperSwishes: 6→6`, `thunderStrikes: 1`, `glassShatters: 1`, `curbBumps: 1`, `surfGain: 0.1400→0`, oclusão e `hidden→suspended→running`. *(\*Ressalva honesta: `--mute-audio`.)* |
+| 9 | **Performance e Estabilidade** | 8.9 | **8.9** | `0.0` | **`27/27` cenas `prog Δ = 0`**, **`Stress 2 Δ = +1` (`137→138`, `max_calls=642`)**, `17/17` suítes limpas, `2/2` `0.0%` pausa byte-exata, `Menu D -47.2%/-97.3%`. Teto: `ps_iron/sv_l12=142`, `pier_iso=143` e GPU real pendente. |
+| 10 | **Saúde Arquitetural e Cobertura** | 9.3 | **9.3** | `0.0` | `perimeterFacingToYaw`, `makeMaskHipRoofGeometry`, `FRONT_CLEARANCE_PROP_KINDS`, `SAVE_SCHEMA_VERSION = 1`. *(Pendências atacadas na PR 18A: `makeOpenGableRoofGeometries`, arco em `90°`, `L12`/`L13`.)* *(Meta `>= 9.0`!)* |
+| — | **Média Aritmética** | **9.07** | **9.04** | **`-0.03`** | *Veredito da Época 17: **`EPOCH_17_PASS_WITH_NEW_P1_FINDS`** (`17 / 17` Épocas completas; `6/10 >= 9.0`; `VETO` geral Steam-Ready).* |
+
+### 20.3 Achados P1/P2 Atacados na Época 18 PR 18A (`v3.40.0`)
+
+- **P1 — Empenas/Águas Flutuantes nas `14` Casas Retangulares de *Serra Verde* (`buildingExteriorExtras.ts`):** `makeOpenGableRoofGeometries` exportado com `rakeSoffitAndFascia` (`lib.cedarTimber`, `t = 0.12`, 4 triângulos inferiores `ny < 0` + 4 testeiras inclinadas `|nx| > 0.99`) e empenas pentagonais rentes à parede externa (`gw`/`gd` com `WALL_THICK * 0.5 - 0.01`, zero shaders/calls extras).
+- **P1 — Janelas em Arco Rotacionadas em `90°` (`24` Prédios: `22` SV + `2` VA):** `computeArchedWindowLocalTransform` com `Euler(π/2, π/2, 0, 'XYZ')`, `scale(0.55, 1, 1)`, `archDepth = WALL_THICK + 0.04` e guarda `!isInterior`.
+- **P1 — Telhados de Pátio em Cratera (`8` Casas `layout_12`/`layout_13` nas 3 Cidades):** `fillEnclosedFootprintHoles` (BFS 4-conectado a partir da borda) preenche átrios fechados **somente para geração de telhado**, usando `makeOpenHipRoofGeometry`, `soffitAndFasciaMat` e altura de chaminé via `computeRectangularHipRoofHeightAt` (mantendo `isInBuilding` intacto para paredes, tetos, calhas e sapatas).
+- **P2 — Sobreposição de NPCs (`npcManager.ts`):** `resolveNpcOverlaps(world, 0.56)` determinístico (`O(N)` spatial hash, índices ordenados por `id`, ancoragem em `'talking'`/`'sitting'`, guarda `effectiveDt > 0`, clamp contra colisão) + fallback de vizinhos caminháveis externos (`raio 1..2`) em `pickWakeTile`.
+- **P2 — Balizadores Comerciais em Grama (`streetscape.ts`):** restrição de balizadores comerciais a tiles `'sidewalk'` (removendo os `18` em grama, mantendo os `6` em calçada). *(Nota: sondagem em `PASS 5b` confirmou que os `8` carros de entrada estão em `'sidewalk'` e `parked:sedan:11` em `(8,22)` tem `adjRoad=false`, `nsSW=true`, portanto não foi alterada especulativamente.)*
+- **Ressalvas externas pendentes:** GPU dedicada 60 FPS / termometria mobile real, audição humana sem `--mute-audio` e captura ao vivo do pulso `1.4s` `.delivery-jolt-badge` em `60 FPS`.
+
+### 20.4 Evidências Capturadas (`epoch17_after/`)
+
+- **Crops e Comparativos (`8` PNGs):** `crop_e17_fences_compare.png`, `crop_e17_roofs_l_u_t_compare.png`, `crop_e17_downspouts_compare.png`, `crop_e17_m06_estados_compare.png`, `crop_e17_vending_clear_compare.png`, `crop_e17_new_p1_finds.png`, `crop_e17_sv_gable_bug.png`, `crop_e17_sv_arch_funnel.png`.
+- **Capturas Principais (`78` PNGs):** `e17_va_*`, `e17_ps_*`, `e17_sv_*`, `e17_gift_*` e suíte completa de regressão `e17_{d01..d24,m01..m09,s2,s5,s10}_*.png`.

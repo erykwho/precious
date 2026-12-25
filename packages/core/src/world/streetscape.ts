@@ -1417,9 +1417,12 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     tryAddProp('planter', b.minTx - 1, b.doorTile.ty, 'S', 'Floreira');
     tryAddProp('planter', b.maxTx + 1, b.doorTile.ty, 'S', 'Floreira');
 
-    // Bollards along commercial curb edge
-    tryAddProp('bollard', b.minTx, b.doorTile.ty + 1, 'S', 'Balizador');
-    tryAddProp('bollard', b.maxTx, b.doorTile.ty + 1, 'S', 'Balizador');
+    // Bollards along commercial curb edge (sidewalk only — never grass yards like Serra Verde MERCADO)
+    for (const bx of [b.minTx, b.maxTx]) {
+      if (getTile(tiles, bx, b.doorTile.ty + 1) === 'sidewalk') {
+        tryAddProp('bollard', bx, b.doorTile.ty + 1, 'S', 'Balizador');
+      }
+    }
   }
 
   // =========================================================================
