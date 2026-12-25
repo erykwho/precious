@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFixedWorld } from '@precious/core';
+import { getFixedWorld } from '../src/index.js';
 
 describe('PR 9H — Straight-curb longitudinal parking continuity', () => {
   it('never parks a roadside vehicle at corner-adjacent tile (47, 28) or touching a diagonal/corner sidewalk', () => {

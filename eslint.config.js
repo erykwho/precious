@@ -5,7 +5,7 @@ import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', 'coverage/**'],
+    ignores: ['**/dist/**', '**/node_modules/**', 'coverage/**', '.agents/**', 'teamwork_tmp/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -29,6 +29,11 @@ export default tseslint.config(
           object: 'Math',
           property: 'random',
           message: 'INV-ARCH-02: Use the deterministic seeded PRNG instead of Math.random().',
+        },
+        {
+          object: 'Date',
+          property: 'now',
+          message: 'INV-ARCH-01: Use injected dt / GameClock instead of Date.now() in packages/core.',
         },
       ],
     },

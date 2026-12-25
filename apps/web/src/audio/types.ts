@@ -138,6 +138,13 @@ export interface AmbienceMetrics {
   lastThunderDelaySec: number | null;
 }
 
+export interface AudioSignalMetrics {
+  contextState: AudioContextState | 'uninitialized';
+  masterRms: number;
+  masterPeak: number;
+  activeLoops: string[];
+}
+
 export interface AudioEngineMetrics {
   initialized: boolean;
   contextState: AudioContextState | 'uninitialized';
@@ -163,6 +170,7 @@ export interface AudioEngineMetrics {
     chordIndex: number;
     chordsPlayed: number;
   };
+  signal: AudioSignalMetrics;
   events: AudioDebugCounters;
   cooldowns: {
     crashCooldownRemaining: number;

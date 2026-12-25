@@ -9,7 +9,7 @@ import {
   VehicleTierId,
   getFixedWorld,
 } from '@precious/core';
-import { type AudioSceneContext } from '../audio/types';
+import { type AudioSceneContext, type AudioSignalMetrics } from '../audio/types';
 import {
   BuiltBuilding3D,
   InteriorLightAnchor,
@@ -126,6 +126,11 @@ import {
   resetCollisionDedupState,
   triggerImpactEffect3D,
 } from './rendererDiagnostics3d';
+import {
+  type PreciousQaDebugSnapshot,
+  QaTelemetryTracker,
+  buildQaDebugSnapshot,
+} from './qaDiagnostics3d';
 
 export { disposeGroup };
 
@@ -262,6 +267,7 @@ export class ThreeWorldRenderer {
     mirrorMs: 0,
     mainRenderMs: 0,
   };
+  private readonly qaTracker = new QaTelemetryTracker();
 
   // Reusable per-frame scratch buffers to avoid young-gen GC churn
   private readonly neededChunkKeysScratch = new Set<string>();
@@ -604,6 +610,33 @@ export class ThreeWorldRenderer {
     });
   }
 
+  public getQaDebugSnapshot(audioSignal: AudioSignalMetrics): PreciousQaDebugSnapshot | null {
+    if (!this.lastSnapshot || !this.camera) return null;
+    const mode = this.getCameraMode();
+    const isoAngles = this.cameraController.getIsoAngles();
+    const cameraYawRad =
+      mode === 'isometric' ? isoAngles.yaw : this.cameraController.getLookYaw();
+    const cameraPitchRad =
+      mode === 'isometric' ? isoAngles.pitch : this.cameraController.getLookPitch();
+    return buildQaDebugSnapshot({
+      snapshot: this.lastSnapshot,
+      simTimeSec: this.simTime,
+      cameraMode: mode,
+      cameraPosition: this.camera.position,
+      cameraYawRad,
+      cameraPitchRad,
+      occludersFadedCount: 0,
+      fpAimTarget: null,
+      playerRig: this.playerRig,
+      playerFpHands: this.playerFpHands,
+      npcRigs: this.npcRigs,
+      buildings: this.allBuildingsScratch,
+      roadSystem: this.roadSystem,
+      audioSignal,
+      tracker: this.qaTracker,
+    });
+  }
+
   private ensureMirrorTarget(): boolean {
     return ensureRearMirrorTarget(this.mirrorState, this.renderer, this.graphicsQuality);
   }
@@ -672,6 +705,7 @@ export class ThreeWorldRenderer {
    */
   public resetLifeVisuals(): void {
     resetCollisionDedupState(this.collisionState);
+    this.qaTracker.reset();
     this.lastSnapshotSeed = '';
     this.effectTimers.smokeTimer = 0;
     this.effectTimers.tireSmokeTimer = 0;
@@ -1183,6 +1217,10 @@ export class ThreeWorldRenderer {
       getTileKindAt: this.getTileKindAt,
     });
 
+    if (!isShowcase && !paused) {
+      this.qaTracker.recordFrame(snapshot, this.simTime);
+    }
+
     updateBuildingsState(this.allBuildingsScratch, {
       activeBuildingId: isShowcase ? null : snapshot.player.currentBuildingId,
       isIsometric: !isShowcase && effectiveMode === 'isometric',
@@ -1542,5 +1580,6 @@ export class ThreeWorldRenderer {
     this.prevFrameRecorded = false;
     this.shadowRate.clear();
     this.mirrorRate.clear();
+    this.qaTracker.reset();
   }
 }
