@@ -122,9 +122,9 @@ describe('Epoch 13 PR 13A visual, lighting, shader & UI polish', () => {
     expect(doorSrc).toContain('leverGeo');
   });
 
-  it('keeps v3.35.0 changelog entry intact while APP_VERSION advances to 3.39.0', () => {
-    expect(APP_VERSION).toBe('3.39.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.39.0');
+  it('keeps v3.35.0 changelog entry intact while APP_VERSION advances to 3.40.0', () => {
+    expect(APP_VERSION).toBe('3.40.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.40.0');
     const e13Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.35.0');
     expect(e13Entry?.date).toBe('24/12/2026');
     const text = `${e13Entry?.title ?? ''} ${(e13Entry?.highlights ?? []).join(' ')}`;

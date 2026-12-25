@@ -121,6 +121,109 @@ export function getFurnitureForBuilding(buildingId: string): FurnitureProp[] {
 }
 
 /**
+ * Computes exact surface height of a rectangular hip roof (`makeOpenHipRoofGeometry`)
+ * centered at `(centerX, centerZ)` with eave footprint `(rw, rd)` and ridge height `roofH`.
+ */
+export function computeRectangularHipRoofHeightAt(
+  x: number,
+  z: number,
+  centerX: number,
+  centerZ: number,
+  rw: number,
+  rd: number,
+  roofH: number,
+): number {
+  const eaveMinX = centerX - rw * 0.5;
+  const eaveMaxX = centerX + rw * 0.5;
+  const eaveMinZ = centerZ - rd * 0.5;
+  const eaveMaxZ = centerZ + rd * 0.5;
+  const dist = Math.max(0, Math.min(x - eaveMinX, eaveMaxX - x, z - eaveMinZ, eaveMaxZ - z));
+  const halfShort = Math.min(rw, rd) * 0.5;
+  if (halfShort <= 1e-6) return 0;
+  return Math.min(roofH, (roofH / halfShort) * dist);
+}
+
+/**
+ * 4-connected BFS flood-fill from all empty bbox-border cells.
+ * Returns a predicate where strictly enclosed atrium holes (e.g. layout_12/13)
+ * become `true` for roof generation ONLY, leaving exterior cutouts open.
+ */
+export function fillEnclosedFootprintHoles(
+  minTx: number,
+  minTy: number,
+  maxTx: number,
+  maxTy: number,
+  isInBuilding: (tx: number, ty: number) => boolean,
+): (tx: number, ty: number) => boolean {
+  const w = maxTx - minTx + 1;
+  const h = maxTy - minTy + 1;
+  if (w <= 0 || h <= 0) return isInBuilding;
+
+  const exterior = new Uint8Array(w * h);
+  const queue: number[] = [];
+
+  const enqueue = (lx: number, ly: number) => {
+    const idx = ly * w + lx;
+    if (exterior[idx] === 1) return;
+    if (isInBuilding(minTx + lx, minTy + ly)) return;
+    exterior[idx] = 1;
+    queue.push(idx);
+  };
+
+  for (let lx = 0; lx < w; lx += 1) {
+    enqueue(lx, 0);
+    enqueue(lx, h - 1);
+  }
+  for (let ly = 1; ly < h - 1; ly += 1) {
+    enqueue(0, ly);
+    enqueue(w - 1, ly);
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head]!;
+    head += 1;
+    const lx = idx % w;
+    const ly = (idx - lx) / w;
+    if (lx > 0) enqueue(lx - 1, ly);
+    if (lx + 1 < w) enqueue(lx + 1, ly);
+    if (ly > 0) enqueue(lx, ly - 1);
+    if (ly + 1 < h) enqueue(lx, ly + 1);
+  }
+
+  return (tx: number, ty: number): boolean => {
+    if (tx < minTx || tx > maxTx || ty < minTy || ty > maxTy) return false;
+    const idx = (ty - minTy) * w + (tx - minTx);
+    return exterior[idx] === 0;
+  };
+}
+
+/**
+ * Pure local transform for exterior arched window headers (`CylinderGeometry` theta ∈ [0, π]).
+ * Euler `(π/2, π/2, 0)` maps `(x, y, z) -> (z, x, y)` (`det = +1`) so the semicircle arches
+ * cleanly above the header bar along ±X while spanning `WALL_THICK + 0.04` through the wall.
+ */
+export function computeArchedWindowLocalTransform(
+  winW: number,
+  winH: number,
+  outSign: number,
+): {
+  radius: number;
+  archDepth: number;
+  position: [number, number, number];
+  euler: [number, number, number];
+  scale: [number, number, number];
+} {
+  return {
+    radius: winW * 0.52,
+    archDepth: WALL_THICK + 0.04,
+    position: [0, winH * 0.5 + 0.03, outSign * 0.02],
+    euler: [Math.PI / 2, Math.PI / 2, 0],
+    scale: [0.55, 1, 1],
+  };
+}
+
+/**
  * Builds an open-ended 4-slope hip roof (ZERO bottom cap penetrating interior ceiling!).
  * All triangle normals strictly face outward/upward for FrontSide rendering.
  */
@@ -705,18 +808,27 @@ export function makeMaskHipRoofGeometry(
 }
 
 /**
- * Builds an open-ended pitched alpine gable roof + separate gable-end wall triangles.
+ * Builds an open-ended pitched alpine gable roof with:
+ * - `slopes`: 4 upward top roof triangles (ny > 0)
+ * - `gables`: closed flush pentagon gable-end walls (3 tris per end, outward ±X)
+ * - `rakeSoffitAndFascia`: 4 downward underside rake soffit tris (ny < 0) +
+ *   4 outward sloped rake fascia quads closing x = ±hw between y and y - 0.12 (|nx| > 0.99)
  */
-function makeOpenGableRoofGeometries(
+export function makeOpenGableRoofGeometries(
   widthM: number,
   depthM: number,
   heightM: number,
   overhangX: number,
   overhangZ: number,
-): { slopes: THREE.BufferGeometry; gables: THREE.BufferGeometry } {
+): {
+  slopes: THREE.BufferGeometry;
+  gables: THREE.BufferGeometry;
+  rakeSoffitAndFascia: THREE.BufferGeometry;
+} {
   const hw = widthM * 0.5 + overhangX;
   const hd = depthM * 0.5 + overhangZ;
   const uvScale = 0.38;
+  const rakeThick = 0.12;
 
   const sPos: number[] = [];
   const sUv: number[] = [];
@@ -749,17 +861,104 @@ function makeOpenGableRoofGeometries(
   slopes.setAttribute('uv1', sUvAttr.clone());
   slopes.computeVertexNormals();
 
-  const gw = widthM * 0.5 - 0.04;
-  const gd = depthM * 0.5 - 0.04;
-  const gh = heightM * (gd / hd);
-  const gPos = [
-    gw, 0, gd,   gw, 0, -gd,   gw, gh, 0,
-    -gw, 0, -gd, -gw, 0, gd,   -gw, gh, 0,
-  ];
-  const gUv = [
-    gd * 0.42, 0, -gd * 0.42, 0, 0, gh * 0.42,
-    -gd * 0.42, 0, gd * 0.42, 0, 0, gh * 0.42,
-  ];
+  // Rake soffit (downward ny < 0) + sloped rake fascia closing x = ±hw (|nx| > 0.99)
+  const nwB: [number, number, number] = [-hw, -rakeThick, -hd];
+  const neB: [number, number, number] = [hw, -rakeThick, -hd];
+  const seB: [number, number, number] = [hw, -rakeThick, hd];
+  const swB: [number, number, number] = [-hw, -rakeThick, hd];
+  const rlB: [number, number, number] = [-hw, heightM - rakeThick, 0];
+  const rrB: [number, number, number] = [hw, heightM - rakeThick, 0];
+
+  const rPos: number[] = [];
+  const rUv: number[] = [];
+  const pushRakeSoffitTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ) => {
+    rPos.push(...a, ...b, ...c);
+    for (const p of [a, b, c]) {
+      rUv.push(p[0] * uvScale, Math.hypot(p[1], p[2]) * uvScale);
+    }
+  };
+  const pushRakeFasciaTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ) => {
+    rPos.push(...a, ...b, ...c);
+    for (const p of [a, b, c]) {
+      rUv.push(p[2] * 0.42, p[1] * 0.42);
+    }
+  };
+
+  // 4 downward underside rake soffit triangles (reversed winding of top slopes)
+  pushRakeSoffitTri(swB, rrB, seB);
+  pushRakeSoffitTri(swB, rlB, rrB);
+  pushRakeSoffitTri(neB, rlB, nwB);
+  pushRakeSoffitTri(neB, rrB, rlB);
+
+  // 4 outward-facing sloped rake fascia quads along East (+X) and West (-X)
+  // East-South (+X)
+  pushRakeFasciaTri(seB, rr, se);
+  pushRakeFasciaTri(seB, rrB, rr);
+  // East-North (+X)
+  pushRakeFasciaTri(rrB, ne, rr);
+  pushRakeFasciaTri(rrB, neB, ne);
+  // West-South (-X)
+  pushRakeFasciaTri(swB, sw, rl);
+  pushRakeFasciaTri(swB, rl, rlB);
+  // West-North (-X)
+  pushRakeFasciaTri(rlB, rl, nw);
+  pushRakeFasciaTri(rlB, nw, nwB);
+
+  const rakeSoffitAndFascia = new THREE.BufferGeometry();
+  rakeSoffitAndFascia.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+  const rUvAttr = new THREE.Float32BufferAttribute(rUv, 2);
+  rakeSoffitAndFascia.setAttribute('uv', rUvAttr);
+  rakeSoffitAndFascia.setAttribute('uv1', rUvAttr.clone());
+  rakeSoffitAndFascia.computeVertexNormals();
+
+  // Flush closed pentagon gable-end walls (3 tris per end: bottom quad 0..shoulderH + top tri shoulderH..peakY)
+  const gw = widthM * 0.5 + WALL_THICK * 0.5 - 0.01;
+  const gd = depthM * 0.5 + WALL_THICK * 0.5 - 0.01;
+  const shoulderH = Math.max(0, heightM * (1 - gd / hd) - 0.01);
+  const peakY = Math.max(shoulderH, heightM - 0.02);
+
+  const eSW: [number, number, number] = [gw, 0, gd];
+  const eNW: [number, number, number] = [gw, 0, -gd];
+  const eNSh: [number, number, number] = [gw, shoulderH, -gd];
+  const eSSh: [number, number, number] = [gw, shoulderH, gd];
+  const ePk: [number, number, number] = [gw, peakY, 0];
+
+  const wSW: [number, number, number] = [-gw, 0, gd];
+  const wNW: [number, number, number] = [-gw, 0, -gd];
+  const wNSh: [number, number, number] = [-gw, shoulderH, -gd];
+  const wSSh: [number, number, number] = [-gw, shoulderH, gd];
+  const wPk: [number, number, number] = [-gw, peakY, 0];
+
+  const gPos: number[] = [];
+  const gUv: number[] = [];
+  const pushGableTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ) => {
+    gPos.push(...a, ...b, ...c);
+    for (const p of [a, b, c]) {
+      gUv.push(p[2] * 0.42, p[1] * 0.42);
+    }
+  };
+
+  // East (+X) pentagon
+  pushGableTri(eSW, eNW, eNSh);
+  pushGableTri(eSW, eNSh, eSSh);
+  pushGableTri(eSSh, eNSh, ePk);
+  // West (-X) pentagon
+  pushGableTri(wNW, wSW, wSSh);
+  pushGableTri(wNW, wSSh, wNSh);
+  pushGableTri(wNSh, wSSh, wPk);
+
   const gables = new THREE.BufferGeometry();
   gables.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
   const gUvAttr = new THREE.Float32BufferAttribute(gUv, 2);
@@ -767,7 +966,7 @@ function makeOpenGableRoofGeometries(
   gables.setAttribute('uv1', gUvAttr.clone());
   gables.computeVertexNormals();
 
-  return { slopes, gables };
+  return { slopes, gables, rakeSoffitAndFascia };
 }
 
 export interface ResolvedCityMaterials {
@@ -1082,6 +1281,27 @@ export function buildBuildingRoofAndExtras(params: {
       Math.abs(occupiedRects[0]!.maxX - maxX) < 1e-4 &&
       Math.abs(occupiedRects[0]!.minZ - minZ) < 1e-4 &&
       Math.abs(occupiedRects[0]!.maxZ - maxZ) < 1e-4;
+    // Fill strictly enclosed courtyard holes (layout_12/13) for roof generation ONLY
+    const isRoofInBuilding = fillEnclosedFootprintHoles(
+      fp.minTx,
+      fp.minTy,
+      fp.maxTx,
+      fp.maxTy,
+      isInBuilding,
+    );
+    const roofOccupiedRects = decomposeOccupiedRects(
+      fp.minTx,
+      fp.minTy,
+      fp.maxTx,
+      fp.maxTy,
+      isRoofInBuilding,
+    );
+    const isRoofRectangular =
+      roofOccupiedRects.length === 1 &&
+      Math.abs(roofOccupiedRects[0]!.minX - minX) < 1e-4 &&
+      Math.abs(roofOccupiedRects[0]!.maxX - maxX) < 1e-4 &&
+      Math.abs(roofOccupiedRects[0]!.minZ - minZ) < 1e-4 &&
+      Math.abs(roofOccupiedRects[0]!.maxZ - maxZ) < 1e-4;
 
     const overhang = city === 'serra_verde' ? 0.82 : 0.56;
     const rw = widthM + overhang * 2;
@@ -1097,7 +1317,13 @@ export function buildBuildingRoofAndExtras(params: {
     const nonRectSlope = city === 'serra_verde' ? 0.62 : 0.52;
 
     if (isRectangular && city === 'serra_verde') {
-      const { slopes, gables } = makeOpenGableRoofGeometries(widthM, depthM, roofH, overhang, overhang);
+      const { slopes, gables, rakeSoffitAndFascia } = makeOpenGableRoofGeometries(
+        widthM,
+        depthM,
+        roofH,
+        overhang,
+        overhang,
+      );
       composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
       roofBatcher.appendGeometry({
         geometry: slopes,
@@ -1117,6 +1343,15 @@ export function buildBuildingRoofAndExtras(params: {
         receiveShadow: false,
         disposeSource: true,
       });
+      roofBatcher.appendGeometry({
+        geometry: rakeSoffitAndFascia,
+        material: lib.cedarTimber,
+        matrix: matLocal,
+        cutaway: false,
+        castShadow: true,
+        receiveShadow: true,
+        disposeSource: true,
+      });
       addBatchedBox(roofBatcher, rw + 0.16, 0.2, 0.2, centerWorldX, roofMinY + roofH, centerWorldZ, lib.cedarTimber);
       for (const sz of [-1, 1]) {
         addBatchedBox(
@@ -1131,7 +1366,7 @@ export function buildBuildingRoofAndExtras(params: {
         );
       }
       addBatchedBox(roofBatcher, rw, 0.04, rd, centerWorldX, roofMinY - 0.01, centerWorldZ, lib.cedarTimber);
-    } else if (isRectangular) {
+    } else if (isRoofRectangular) {
       const hipGeo = makeOpenHipRoofGeometry(rw, rd, roofH);
       composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
       roofBatcher.appendGeometry({
@@ -1166,7 +1401,7 @@ export function buildBuildingRoofAndExtras(params: {
           centerWorldX,
           roofMinY + 0.01,
           centerWorldZ + sz * rd * 0.5,
-          trimMat,
+          soffitAndFasciaMat,
         );
       }
       for (const sx of [-1, 1]) {
@@ -1178,13 +1413,13 @@ export function buildBuildingRoofAndExtras(params: {
           centerWorldX + sx * rw * 0.5,
           roofMinY + 0.01,
           centerWorldZ,
-          trimMat,
+          soffitAndFasciaMat,
         );
       }
-      addBatchedBox(roofBatcher, rw, 0.04, rd, centerWorldX, roofMinY - 0.01, centerWorldZ, trimMat);
+      addBatchedBox(roofBatcher, rw, 0.04, rd, centerWorldX, roofMinY - 0.01, centerWorldZ, soffitAndFasciaMat);
     } else {
       // Mask-fitted watertight hip roof, disjoint soffit slabs, and exposed-edge fascia for L/U/T layouts
-      nonRectEaveRects = buildEaveRects(fp.minTx, fp.minTy, fp.maxTx, fp.maxTy, isInBuilding, overhang);
+      nonRectEaveRects = buildEaveRects(fp.minTx, fp.minTy, fp.maxTx, fp.maxTy, isRoofInBuilding, overhang);
       nonRectBoundary = extractRectUnionBoundarySegments(nonRectEaveRects);
       const maskHipGeo = makeMaskHipRoofGeometry(
         nonRectEaveRects,
@@ -1312,11 +1547,23 @@ export function buildBuildingRoofAndExtras(params: {
       });
       const chY = isRectangular
         ? roofMinY + roofH * 0.72
-        : roofMinY +
-          (nonRectBoundary
-            ? Math.min(roofH, nonRectSlope * pointToUnionBoundaryDist(chPos.x, chPos.z, nonRectBoundary))
-            : roofH * 0.65) +
-          0.35;
+        : isRoofRectangular
+          ? roofMinY +
+            computeRectangularHipRoofHeightAt(
+              chPos.x,
+              chPos.z,
+              centerWorldX,
+              centerWorldZ,
+              rw,
+              rd,
+              roofH,
+            ) +
+            0.35
+          : roofMinY +
+            (nonRectBoundary
+              ? Math.min(roofH, nonRectSlope * pointToUnionBoundaryDist(chPos.x, chPos.z, nonRectBoundary))
+              : roofH * 0.65) +
+            0.35;
       addBatchedBox(roofBatcher, 0.72, 1.55, 0.72, chPos.x, chY, chPos.z, chMat, { castShadow: true });
       addBatchedBox(roofBatcher, 0.88, 0.12, 0.88, chPos.x, chY + 0.8, chPos.z, lib.stoneTrim);
     }
@@ -1970,12 +2217,22 @@ export function appendWindowFrameAndFlowerBox(params: {
     }
   }
 
-  if (fp.style?.windowStyle === 'arched' && !isCommercialStorefront) {
-    const archGeo = new THREE.CylinderGeometry(winW * 0.52, winW * 0.52, 0.06, 12, 1, false, 0, Math.PI);
-    tmpPos.set(0, winH * 0.45, outSign * 0.07);
-    tmpEuler.set(Math.PI / 2, 0, Math.PI / 2, 'XYZ');
+  if (fp.style?.windowStyle === 'arched' && !isCommercialStorefront && !isInterior) {
+    const xf = computeArchedWindowLocalTransform(winW, winH, outSign);
+    const archGeo = new THREE.CylinderGeometry(
+      xf.radius,
+      xf.radius,
+      xf.archDepth,
+      12,
+      1,
+      false,
+      0,
+      Math.PI,
+    );
+    tmpPos.set(xf.position[0], xf.position[1], xf.position[2]);
+    tmpEuler.set(xf.euler[0], xf.euler[1], xf.euler[2], 'XYZ');
     tmpQuat.setFromEuler(tmpEuler);
-    tmpScale.set(1, 1, 1);
+    tmpScale.set(xf.scale[0], xf.scale[1], xf.scale[2]);
     matLocal.compose(tmpPos, tmpQuat, tmpScale);
     matCombined.multiplyMatrices(matParent, matLocal);
     rootBatcher.appendGeometry({

@@ -2,7 +2,11 @@ import type { CityPopulationSummary, GaitState, LocomotionState } from '../entit
 import type { InjuryKind } from '../health/injuries.js';
 import { findPath, smoothPath } from '../pathfinding/astar.js';
 import { numericCoordKey } from '../pathfinding/minHeap.js';
-import { resolvePersonWorldCollision } from '../physics/collision.js';
+import {
+  WORLD_PERSON_MAX_COORD,
+  WORLD_PERSON_MIN_COORD,
+  resolvePersonWorldCollision,
+} from '../physics/collision.js';
 import {
   NPC_ACCEL,
   NPC_DECEL,
@@ -48,6 +52,8 @@ export const NPC_DESPAWN_RADIUS_TILES = 36;
 export const MAX_PATHFINDS_PER_STEP = 2;
 export const NPC_SEP_CELL_SIZE = 1.0;
 export const NPC_SEP_RADIUS = 0.9;
+export const NPC_HARD_SEP_MIN_DIST = 0.56;
+export const NPC_HARD_SEP_MAX_PUSH = 0.35;
 
 export const NPC_STEP_COST_PREFERRED = 1.0;
 export const NPC_STEP_COST_GRASS = 1.35;
@@ -517,6 +523,7 @@ export class NpcManager {
   private readonly npcs = new Map<string, InternalNpc>();
   private readonly outdoorPositionsScratch: Array<{ x: number; y: number }> = [];
   private readonly stepOutdoorPositionsScratch: Array<{ id: string; x: number; y: number }> = [];
+  private readonly sepOutdoorNpcsScratch: InternalNpc[] = [];
   private readonly sepGrid = new Map<number, number[]>();
   private readonly sepBucketPool: number[][] = [];
   private readonly sepCandidateIndicesScratch: number[] = [];
@@ -665,6 +672,33 @@ export class NpcManager {
       ) {
         occupiedTiles.add(key);
         return { tx, ty };
+      }
+    }
+
+    // Fallback before stacking on an occupied door: check immediate walkable outdoor neighbors (radius 1..2)
+    for (let radius = 1; radius <= 2; radius += 1) {
+      for (let oy = -radius; oy <= radius; oy += 1) {
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          if (Math.max(Math.abs(ox), Math.abs(oy)) !== radius) {
+            continue;
+          }
+          const tx = door.tx + ox;
+          const ty = door.ty + oy;
+          const key = `${tx},${ty}`;
+          if (occupiedTiles.has(key)) {
+            continue;
+          }
+          const tileKind = world.getTile(tx, ty);
+          if (
+            tileKind !== 'road' &&
+            tileKind !== 'bridge' &&
+            world.isWalkable(tx, ty) &&
+            !world.isInteriorTile(tx, ty)
+          ) {
+            occupiedTiles.add(key);
+            return { tx, ty };
+          }
+        }
       }
     }
 
@@ -1472,7 +1506,142 @@ export class NpcManager {
       npc.idleRemainingSec = 4;
     }
 
+    if (effectiveDt > 0) {
+      this.resolveNpcOverlaps(world);
+    }
+
     this.lastStepPathfinds = pathBudget.used;
+  }
+
+  /**
+   * Hard deterministic positional separation for outdoor active NPCs using the O(N) spatial hash.
+   * Processes each pair (aIdx < bIdx) once after sorting ascending by `id`.
+   * Anchored NPCs (`talking` or `sitting`) stay pinned; wall/water clamping prevents clipping.
+   */
+  public resolveNpcOverlaps(world: WorldMap, minDist = NPC_HARD_SEP_MIN_DIST): void {
+    const outdoorNpcs = this.sepOutdoorNpcsScratch;
+    outdoorNpcs.length = 0;
+    for (const n of this.npcs.values()) {
+      if (n.activity !== 'at_home') {
+        outdoorNpcs.push(n);
+      }
+    }
+    if (outdoorNpcs.length < 2) {
+      outdoorNpcs.length = 0;
+      return;
+    }
+
+    outdoorNpcs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+    const positions = this.stepOutdoorPositionsScratch;
+    for (let i = 0; i < outdoorNpcs.length; i += 1) {
+      const n = outdoorNpcs[i]!;
+      const slot = positions[i];
+      if (slot) {
+        slot.id = n.id;
+        slot.x = n.x;
+        slot.y = n.y;
+      } else {
+        positions.push({ id: n.id, x: n.x, y: n.y });
+      }
+    }
+    positions.length = outdoorNpcs.length;
+
+    buildNpcSeparationGrid(positions, this.sepGrid, this.sepBucketPool);
+
+    const minDistSq = minDist * minDist;
+    const candidates = this.sepCandidateIndicesScratch;
+    const CARDINAL_DIRS: ReadonlyArray<readonly [number, number]> = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ];
+
+    for (let aIdx = 0; aIdx < outdoorNpcs.length; aIdx += 1) {
+      const a = outdoorNpcs[aIdx]!;
+      const snapA = positions[aIdx]!;
+      const cx = Math.floor(snapA.x / NPC_SEP_CELL_SIZE);
+      const cy = Math.floor(snapA.y / NPC_SEP_CELL_SIZE);
+
+      candidates.length = 0;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const bucket = this.sepGrid.get(npcSepCellKey(cx + dx, cy + dy));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi += 1) {
+            candidates.push(bucket[bi]!);
+          }
+        }
+      }
+      if (candidates.length > 1) {
+        candidates.sort((i, j) => i - j);
+      }
+
+      for (let ci = 0; ci < candidates.length; ci += 1) {
+        const bIdx = candidates[ci]!;
+        if (bIdx <= aIdx) {
+          continue;
+        }
+        const b = outdoorNpcs[bIdx]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= minDistSq) {
+          continue;
+        }
+
+        const aAnchored =
+          a.activity === 'talking' || a.activity === 'sitting' || a.activity === 'visiting_shop';
+        const bAnchored =
+          b.activity === 'talking' || b.activity === 'sitting' || b.activity === 'visiting_shop';
+        if (aAnchored && bAnchored) {
+          continue;
+        }
+
+        const dist = Math.sqrt(distSq);
+        let nx: number;
+        let ny: number;
+        if (dist > 1e-4) {
+          nx = dx / dist;
+          ny = dy / dist;
+        } else {
+          const dir = CARDINAL_DIRS[hashCoords(this.seedHash ^ 0x2c1b, a.censusIndex, b.censusIndex) & 3]!;
+          nx = dir[0];
+          ny = dir[1];
+        }
+
+        const overlap = minDist - dist;
+        let pushA = 0;
+        let pushB = 0;
+        if (aAnchored) {
+          pushB = Math.min(NPC_HARD_SEP_MAX_PUSH, overlap);
+        } else if (bAnchored) {
+          pushA = Math.min(NPC_HARD_SEP_MAX_PUSH, overlap);
+        } else {
+          const half = Math.min(NPC_HARD_SEP_MAX_PUSH, overlap * 0.5);
+          pushA = half;
+          pushB = half;
+        }
+
+        if (pushA > 0) {
+          const colA = resolvePersonWorldCollision(world, a.x - nx * pushA, a.y - ny * pushA, 0, 0);
+          a.x = colA.x;
+          a.y = colA.y;
+          a.tileX = Math.round(a.x);
+          a.tileY = Math.round(a.y);
+        }
+        if (pushB > 0) {
+          const colB = resolvePersonWorldCollision(world, b.x + nx * pushB, b.y + ny * pushB, 0, 0);
+          b.x = colB.x;
+          b.y = colB.y;
+          b.tileX = Math.round(b.x);
+          b.tileY = Math.round(b.y);
+        }
+      }
+    }
+
+    outdoorNpcs.length = 0;
   }
 
   /**
@@ -1831,6 +2000,20 @@ export class NpcManager {
 
     const maxSpeed = isEvadingCar ? 3.3 : baseSpeed;
     const maxSubstep = isEvadingCar ? 0.05 : effectiveDt > 0.1 ? 0.125 : 1 / 30;
+
+    // Pop intermediate waypoints along world-edge clamped border tiles (e.g. tx = 0 vs min coord 0.30)
+    while (npc.path.length > 1) {
+      const wp = npc.path[0]!;
+      const clampedX = Math.max(WORLD_PERSON_MIN_COORD, Math.min(WORLD_PERSON_MAX_COORD, wp.tx));
+      const clampedY = Math.max(WORLD_PERSON_MIN_COORD, Math.min(WORLD_PERSON_MAX_COORD, wp.ty));
+      if (clampedX !== wp.tx || clampedY !== wp.ty) {
+        if (Math.hypot(clampedX - npc.x, clampedY - npc.y) <= 0.25) {
+          npc.path.shift();
+          continue;
+        }
+      }
+      break;
+    }
 
     const res = stepPersonLocomotion(
       {

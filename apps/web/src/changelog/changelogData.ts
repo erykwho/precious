@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.39.0';
+export const APP_VERSION = '3.40.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.40.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 17, Empenas de Serra Verde, Arcos de Janela e Telhados de Pátio',
+    highlights: [
+      'Telhados de duas águas e empenas fechadas em Serra Verde: as 14 casas retangulares da cidade serrana ganham forro inclinado inferior, testeiras laterais inclinadas e empenas pentagonais rentes à parede externa, eliminando cumeeiras e chaminés aparentes por baixo sem novos shaders ou chamadas extras.',
+      'Arcos de janela alinhados nas 24 edificações afetadas: a moldura semicircular superior agora se curva corretamente sobre a verga da janela externa em vez de atravessar o vidro em 90 graus, ignorando o lado interno das paredes.',
+      'Telhados de pátio corrigidos nas 3 cidades: as 8 residências dos layouts com átrio interno fechado (layout_12 e layout_13) preenchem apenas a malha do telhado com um telhado quatro águas limpo, eliminando a cratera côncava e posicionando a chaminé diretamente sobre a inclinação correta.',
+      'Separação física de NPCs, balizadores apenas na calçada e registro da Época 17: separação posicional determinística impede cabeças sobrepostas entre moradores (mantendo NPCs sentados ou em diálogo fixos e pausa congelada), balizadores comerciais agora nascem somente em calçadas e a Época 17 (9,04/10,0) foi registrada oficialmente no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.39.0',
     date: '24/12/2026',
