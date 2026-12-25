@@ -18,6 +18,20 @@ export interface WheelPositionSpec {
   isLeft: boolean;
 }
 
+/**
+ * Remaps +X, -X, +Y (roof), and -Y (bottom) faces (vertices 0..15) of a Three.js BoxGeometry
+ * into the spotless white ribbed band v in [0.08, 0.48] (flipY=true puts the navy/yellow
+ * stripe at [0.535, 0.64] and grime at [0.74, 1.0]), keeping side faces +Z/-Z (16..23) intact.
+ */
+export function remapTruckCargoRoofUvs(geo: THREE.BufferGeometry): void {
+  const uv = geo.getAttribute('uv');
+  if (!uv || uv.count < 16) return;
+  for (let vi = 0; vi < 16; vi += 1) {
+    uv.setY(vi, 0.08 + uv.getY(vi) * 0.4);
+  }
+  uv.needsUpdate = true;
+}
+
 function makeBoxAt(
   w: number,
   h: number,
@@ -348,9 +362,12 @@ export function buildVehicleLod1Proxy(
   for (const lp of lightParts) lp.geo.dispose();
 
   // Exact match to LOD0 delivery_truck corrugated cargo box (3.82 x 2.18 x (w-0.04) at x=-0.92, y=1.81)
-  const cargoLow = isTruck
-    ? makeBoxAt(3.82, 2.18, spec.width - 0.04, -0.92, 1.81, 0)
-    : undefined;
+  let cargoLow: THREE.BufferGeometry | undefined;
+  if (isTruck) {
+    cargoLow = new THREE.BoxGeometry(3.82, 2.18, spec.width - 0.04);
+    remapTruckCargoRoofUvs(cargoLow);
+    cargoLow.translate(-0.92, 1.81, 0);
+  }
 
   return {
     bodyPaint: mergeNormalized(bodyParts),

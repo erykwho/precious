@@ -90,6 +90,8 @@ export interface VehicleStepResult {
   events?: VehicleCollisionEventData[];
   brokenProps?: BrokenPropHit[];
   trafficImpulses?: DynamicTrafficImpulse[];
+  /** Epoch 11B transient max speed (tiles/s) of any road<->curb transition during this step */
+  curbBumpSpeed?: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -353,6 +355,8 @@ export function stepVehiclePhysics(
   let lastLongAccel = 0;
   let lastLocked = false;
   let maxSkidThisStep = 0;
+  let curbBumpSpeed = 0;
+  let prevSurface: VehicleSurface = car.surface;
   let lastWheels: [WheelTelemetry, WheelTelemetry, WheelTelemetry, WheelTelemetry] =
     car.wheels ?? [
       { slipRatio: 0, slipAngle: 0, compression: 0.5, skidIntensity: 0, isLocked: false, contactSurface: car.surface },
@@ -371,7 +375,33 @@ export function stepVehiclePhysics(
   for (let i = 0; i < substeps; i += 1) {
     const sampleTx = clamp(Math.round(car.x), 0, WORLD_SIZE_TILES - 1);
     const sampleTy = clamp(Math.round(car.y), 0, WORLD_SIZE_TILES - 1);
-    car.surface = tileKindToVehicleSurface(ctx.world.getTile(sampleTx, sampleTy));
+    const nextSurface = tileKindToVehicleSurface(ctx.world.getTile(sampleTx, sampleTy));
+    car.surface = nextSurface;
+    const wasRoadLike = prevSurface === 'road';
+    const isRoadLike = nextSurface === 'road';
+    if (wasRoadLike !== isRoadLike && Math.abs(car.speed) > 1.8) {
+      const bumpSpeed = Math.abs(car.speed);
+      const climbing = wasRoadLike;
+      const strength = clamp((bumpSpeed - 1.5) / 6.5, 0.18, 1.0);
+      const speedSign = Math.sign(car.speed || 1);
+      const steerSign =
+        Math.abs(car.steeringAngle) > 0.04
+          ? Math.sign(car.steeringAngle)
+          : car.lateralVelocity !== 0
+            ? Math.sign(car.lateralVelocity)
+            : 1;
+      const pitchKick = (climbing ? -1 : 1) * speedSign * strength * 0.42;
+      const rollKick = steerSign * strength * 0.28;
+      car.pitch = clamp(car.pitch + pitchKick, -1, 1);
+      car.roll = clamp(car.roll + rollKick, -1, 1);
+      car.lateralVelocity += steerSign * strength * 0.48;
+      car.speed *= climbing ? 0.96 : 0.99;
+      maxSkidThisStep = Math.max(maxSkidThisStep, clamp(0.28 + strength * 0.42, 0, 0.72));
+      if (bumpSpeed > curbBumpSpeed) {
+        curbBumpSpeed = bumpSpeed;
+      }
+    }
+    prevSurface = nextSurface;
     const traction = getVehicleTraction(car.surface, ctx.weather);
 
     // Smooth road wetness drying lag (shared between VFX ribbons & audio wet hiss)
@@ -761,6 +791,7 @@ export function stepVehiclePhysics(
     events: events.length > 0 ? events : undefined,
     brokenProps: brokenProps.length > 0 ? brokenProps : undefined,
     trafficImpulses: trafficImpulses.length > 0 ? trafficImpulses : undefined,
+    curbBumpSpeed: curbBumpSpeed > 0 ? Math.round(curbBumpSpeed * 100) / 100 : undefined,
   };
 }
 
@@ -953,8 +984,20 @@ export function computeAutopilotInput(
   );
   const steer = clamp(desiredSteer / VEHICLE_MAX_STEER_RAD, -1, 1);
 
-  // Speed profile: corner slowdown + arrival slowdown + obstacle yielding
-  const cornerSpeed = VEHICLE_AUTOPILOT_CRUISE_SPEED * clamp(1 - Math.abs(alpha) * 0.35, 0.58, 1.0);
+  // Speed profile: tighter corner slowdown + upcoming bend braking + arrival slowdown + obstacle yielding
+  let bendFactor = 1.0;
+  if (path.length >= 3) {
+    const lookIdx = Math.min(path.length - 1, 4);
+    const farWp = path[lookIdx]!;
+    const farAngle = Math.atan2(farWp.ty - car.y, farWp.tx - car.x);
+    const farDelta = Math.abs(wrapVehicleAngle(farAngle - car.heading));
+    if (farDelta > 0.55) {
+      bendFactor = clamp(1 - (farDelta - 0.55) * 0.42, 0.55, 1.0);
+    }
+  }
+  const cornerSpeed =
+    VEHICLE_AUTOPILOT_CRUISE_SPEED *
+    Math.min(clamp(1 - Math.abs(alpha) * 0.46, 0.46, 1.0), bendFactor);
   const arrivalSpeed =
     path.length <= 4 ? Math.sqrt(2 * 9.0 * Math.max(0, distToFinal - 0.12)) : Infinity;
   let targetSpeed = Math.min(cornerSpeed, arrivalSpeed);

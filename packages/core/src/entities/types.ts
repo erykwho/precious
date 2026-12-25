@@ -276,6 +276,15 @@ export interface CarState {
   headlightDamaged?: [boolean, boolean];
   taillightDamaged?: [boolean, boolean];
   yawSpinVelocity?: number;
+  /** Epoch 11B transient runtime curb-hop impulse event (NOT persisted in save) */
+  curbBumpSpeed?: number;
+  curbBumpSeq?: number;
+}
+
+export interface CargoJoltEvent {
+  loss: number;
+  integrity: number;
+  seq: number;
 }
 
 export interface BrokenPropRecord {
@@ -477,6 +486,8 @@ export interface GameSnapshot {
   /** Epoch 10C: Optional "Bem Preparado" morning comfort buff (+15% skill XP, -20% energy drain for 6h) */
   morningBuffMinutesRemaining?: number;
   morningBuffChecklist?: MorningBuffChecklist;
+  /** Epoch 11B transient runtime cargo-jolt feedback (NOT persisted in save) */
+  lastCargoJolt?: CargoJoltEvent;
 }
 
 export interface MorningBuffChecklist {

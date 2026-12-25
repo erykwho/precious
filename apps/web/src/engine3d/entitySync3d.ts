@@ -7,6 +7,7 @@ import {
   type PlayerAppearance,
   type PlayerPosture,
   type TileKind,
+  type VehicleSurface,
   type VehicleTierId,
   chunkKey,
   deriveNpcCharacterAppearance,
@@ -321,6 +322,59 @@ export interface PlayerCarEffectTimers {
   smokeTimer: number;
   tireSmokeTimer: number;
   trafficSmokeTimer: number;
+  lastCurbBumpSeq: number;
+}
+
+export interface TireParticleProfile {
+  kind: 'dust' | 'smoke' | 'spray';
+  colorHex: number;
+  baseOpacity: number;
+  vy: number;
+  sizeScale: number;
+  life: number;
+}
+
+/**
+ * Resolves tire particle appearance using the existing Particles3D puff pool (0 new shaders).
+ * - grass/park -> tan dust plumes (darker damp earth when wet)
+ * - roadWetness > 0.25 or active rain -> translucent water spray
+ * - dry road/sidewalk -> light grey rubber smoke
+ */
+export function resolveTireParticleProfile(
+  surface: VehicleSurface,
+  roadWetness: number,
+  isRaining: boolean,
+): TireParticleProfile {
+  const isOffRoad = surface === 'grass' || surface === 'park';
+  const isWet = roadWetness > 0.25 || isRaining;
+  if (isOffRoad) {
+    return {
+      kind: 'dust',
+      colorHex: isWet ? 0x8b7355 : 0xc2a882,
+      baseOpacity: isWet ? 0.28 : 0.34,
+      vy: 0.92,
+      sizeScale: 0.88,
+      life: 0.72,
+    };
+  }
+  if (isWet) {
+    return {
+      kind: 'spray',
+      colorHex: 0xd8ecff,
+      baseOpacity: 0.24,
+      vy: 1.12,
+      sizeScale: 0.68,
+      life: 0.44,
+    };
+  }
+  return {
+    kind: 'smoke',
+    colorHex: 0xd1d5db,
+    baseOpacity: 0.22,
+    vy: 0.75,
+    sizeScale: 0.92,
+    life: 0.82,
+  };
 }
 
 export function syncPlayerCarEffects3D(params: {
@@ -412,44 +466,69 @@ export function syncPlayerCarEffects3D(params: {
       snapshot.car.brakeLightsOn && carSpeedAbs > 2.4 ? 0.55 : 0,
     );
     const roadWet = snapshot.car.roadWetness ?? (isRaining ? 0.75 : 0);
+    const tireProfile = resolveTireParticleProfile(snapshot.car.surface, roadWet, isRaining);
+
+    const curbSeq = snapshot.car.curbBumpSeq ?? 0;
+    if (curbSeq > timers.lastCurbBumpSeq) {
+      timers.lastCurbBumpSeq = curbSeq;
+      const bumpStrength = Math.min(1, Math.max(0.25, ((snapshot.car.curbBumpSpeed ?? 2.0) - 1.5) / 6.5));
+      for (const side of [-0.74, 0.74]) {
+        lighting.spawnParticle(
+          cPos.x - cosH * 0.9 + rx * side,
+          0.22,
+          cPos.z - sinH * 0.9 + rz * side,
+          -cosH * 0.8 + rx * side * 0.85,
+          0.8 + bumpStrength * 0.5,
+          -sinH * 0.8 + rz * side * 0.85,
+          tireProfile.sizeScale * (0.72 + bumpStrength * 0.35),
+          tireProfile.life * 0.85,
+          tireProfile.kind,
+          {
+            colorHex: tireProfile.colorHex,
+            opacity: tireProfile.baseOpacity + bumpStrength * 0.14,
+          },
+        );
+      }
+    }
+
     if (skidVal > 0.22 && carSpeedAbs > 1.2) {
       timers.tireSmokeTimer -= dt;
       if (timers.tireSmokeTimer <= 0) {
         timers.tireSmokeTimer = Math.max(0.035, 0.11 - skidVal * 0.065);
-        const wetSpray = roadWet > 0.35;
         for (const side of [-0.72, 0.72]) {
           lighting.spawnParticle(
             cPos.x - cosH * 1.32 + rx * side,
             0.22,
             cPos.z - sinH * 1.32 + rz * side,
             -cosH * 1.1 + rx * side * 0.35,
-            wetSpray ? 1.15 : 0.75,
+            tireProfile.vy,
             -sinH * 1.1 + rz * side * 0.35,
-            (wetSpray ? 0.65 : 0.92) * (0.65 + skidVal * 0.6),
-            wetSpray ? 0.42 : 0.85,
-            wetSpray ? 'spray' : 'smoke',
+            tireProfile.sizeScale * (0.65 + skidVal * 0.6),
+            tireProfile.life,
+            tireProfile.kind,
             {
-              colorHex: wetSpray ? 0xd8ecff : 0xd1d5db,
-              opacity: wetSpray ? 0.24 + skidVal * 0.18 : 0.22 + skidVal * 0.26,
+              colorHex: tireProfile.colorHex,
+              opacity: tireProfile.baseOpacity + skidVal * 0.24,
             },
           );
         }
       }
     } else if (carSpeedAbs > 1.8 && Math.sin(simTime * 28) > 0.72) {
       const offRoad = snapshot.car.surface === 'grass' || snapshot.car.surface === 'park';
-      if (isRaining || offRoad) {
+      const wetRoad = roadWet > 0.25 || isRaining;
+      if (wetRoad || offRoad) {
         for (const side of [-0.72, 0.72]) {
           lighting.spawnParticle(
             cPos.x - cosH * 1.35 + rx * side,
             0.22,
             cPos.z - sinH * 1.35 + rz * side,
             -cosH * 1.1 + rx * side * 0.4,
-            0.95,
+            tireProfile.vy * 0.85,
             -sinH * 1.1 + rz * side * 0.4,
-            isRaining ? 0.65 : 0.78,
-            isRaining ? 0.45 : 0.7,
-            isRaining ? 'spray' : 'dust',
-            isRaining ? { opacity: 0.28 } : { opacity: 0.34 },
+            tireProfile.sizeScale * 0.85,
+            tireProfile.life * 0.85,
+            tireProfile.kind,
+            { colorHex: tireProfile.colorHex, opacity: tireProfile.baseOpacity * 0.9 },
           );
         }
       }

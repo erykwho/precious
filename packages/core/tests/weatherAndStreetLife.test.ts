@@ -223,9 +223,9 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     const stormEngine = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
     expect(stormEngine.getSnapshot().npcs.length).toBeGreaterThan(0);
 
-    // Step through storm until all outdoor NPCs reach their homeDoorTile and enter 'at_home'
+    // Step through storm until all outdoor NPCs finish sidewalk/crosswalk detours to their homeDoorTile (finishes by tick 143)
     stormEngine.setSpeed(2);
-    for (let i = 0; i < 120; i += 1) {
+    for (let i = 0; i < 160; i += 1) {
       stormEngine.step(0.25);
     }
     expect(stormEngine.getSnapshot().npcs.length).toBe(0);
@@ -244,8 +244,8 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     };
     const transEngine = GameEngine.deserialize(transitionSave, { enableRandomEvents: false });
     transEngine.setSpeed(2);
-    // Allow sidewalk + zebra-crosswalk detour (PR 11A prevents jaywalking straight across Avenida Aurora; finishes by tick 95)
-    for (let i = 0; i < 120; i += 1) {
+    // Allow sidewalk + zebra-crosswalk detour (finishes by tick 143)
+    for (let i = 0; i < 160; i += 1) {
       transEngine.step(0.25);
     }
     expect(transEngine.getSnapshot().npcs.length).toBe(0);

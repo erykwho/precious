@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { PlayerAppearance } from '@precious/core';
-import { APP_VERSION, CHANGELOG_ENTRIES } from '../src/changelog/changelogData';
+import { CHANGELOG_ENTRIES } from '../src/changelog/changelogData';
 import { createCharacterAssetLibrary3D } from '../src/engine3d/characterAssets';
 import {
   buildDriverBust3D,
@@ -213,10 +213,10 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
     const joyTsx = fs.readFileSync(new URL('../src/ui/VirtualJoystick.tsx', import.meta.url), 'utf8');
     expect(joyTsx).toContain('const PAD_RADIUS = 42;');
 
-    expect(APP_VERSION).toBe('3.30.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.30.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const text = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+    const entry330 = CHANGELOG_ENTRIES.find((e) => e.version === '3.30.0');
+    expect(entry330).toBeDefined();
+    expect(entry330?.date).toBe('24/12/2026');
+    const text = `${entry330?.title ?? ''} ${(entry330?.highlights ?? []).join(' ')}`;
     expect(text).toContain('Época 10');
     expect(text).toContain('calçadas');
     expect(text).toContain('sobrancelhas');

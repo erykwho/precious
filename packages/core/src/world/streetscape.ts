@@ -1480,9 +1480,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     facing: CardinalFacing;
     color: number;
   }> = [
-    // Mercado da Esquina (lot_mercado_esquina: 20..22, 5..8)
-    { kind: 'delivery_truck', tx: 21, ty: 5, facing: 'S', color: 0xe6eaee },
-    { kind: 'sedan', tx: 22, ty: 8, facing: 'S', color: 0x2f527a },
+    // Mercado da Esquina (lot_mercado_esquina: 20..22, 5..8 — spacious single-truck loading bay)
+    { kind: 'delivery_truck', tx: 21, ty: 6, facing: 'S', color: 0xe6eaee },
     // Seu Trabalho (lot_work: 237..240, 27..30)
     { kind: 'sedan', tx: 238, ty: 27, facing: 'S', color: 0x8c2d38 },
     { kind: 'taxi', tx: 239, ty: 27, facing: 'S', color: 0xe2b72f },

@@ -22,6 +22,7 @@ export interface CollisionDedupState {
   seenIds: Set<number>;
   queue: number[];
   lastCarHealth: number | null;
+  lastCurbBumpSeq: number;
 }
 
 export function createCollisionDedupState(): CollisionDedupState {
@@ -29,6 +30,7 @@ export function createCollisionDedupState(): CollisionDedupState {
     seenIds: new Set(),
     queue: [],
     lastCarHealth: null,
+    lastCurbBumpSeq: 0,
   };
 }
 
@@ -36,6 +38,7 @@ export function resetCollisionDedupState(state: CollisionDedupState): void {
   state.seenIds.clear();
   state.queue.length = 0;
   state.lastCarHealth = null;
+  state.lastCurbBumpSeq = 0;
 }
 
 export function triggerImpactEffect3D(params: {
@@ -55,7 +58,11 @@ export function triggerImpactEffect3D(params: {
   const clampedIntensity = Math.min(1.35, Math.max(0.2, intensity));
   const dirX = event?.normalX ?? 0;
   const dirZ = event?.normalY ?? 0;
-  cameraController.triggerShake(Math.min(1.2, clampedIntensity), 0.34, dirX, dirZ, {
+  const highSpeedImpact = (event?.magnitude ?? 0) >= 7.5;
+  const shakeIntensity = highSpeedImpact
+    ? Math.min(1.35, Math.max(0.95, clampedIntensity * 1.12))
+    : Math.min(1.2, clampedIntensity);
+  cameraController.triggerShake(shakeIntensity, highSpeedImpact ? 0.38 : 0.34, dirX, dirZ, {
     isInCarCockpit: isCockpit,
     seatbeltFastened: snapshot?.car.seatbeltFastened ?? false,
   });
@@ -80,8 +87,9 @@ export function processCollisionFeedback(params: {
   state: CollisionDedupState;
   snapshot: GameSnapshot;
   onTrigger: (tx: number, ty: number, intensity: number, event?: Partial<CollisionFeedbackEvent>) => void;
+  onCurbBump?: (tx: number, ty: number, bumpSpeed: number) => void;
 }): void {
-  const { state, snapshot, onTrigger } = params;
+  const { state, snapshot, onTrigger, onCurbBump } = params;
   let firedCollisionEvent = false;
   for (const ev of snapshot.collisionEvents) {
     if (!state.seenIds.has(ev.id)) {
@@ -110,6 +118,14 @@ export function processCollisionFeedback(params: {
     onTrigger(snapshot.car.x, snapshot.car.y, Math.min(1.15, 0.35 + dmg * 0.06));
   }
   state.lastCarHealth = snapshot.carHealth;
+
+  // Transient curb-hop camera rebound kick (does NOT pause simulation clock)
+  const curbSeq = snapshot.car.curbBumpSeq ?? 0;
+  if (curbSeq > state.lastCurbBumpSeq) {
+    state.lastCurbBumpSeq = curbSeq;
+    const bumpSpeed = snapshot.car.curbBumpSpeed ?? 2.0;
+    onCurbBump?.(snapshot.car.x, snapshot.car.y, bumpSpeed);
+  }
 }
 
 export interface ShadowScheduleState {

@@ -187,6 +187,7 @@ export class ThreeWorldRenderer {
     smokeTimer: 0,
     tireSmokeTimer: 0,
     trafficSmokeTimer: 0,
+    lastCurbBumpSeq: 0,
   };
   private menuShowcaseMode = false;
   private menuShowcaseElapsed = 0;
@@ -661,6 +662,7 @@ export class ThreeWorldRenderer {
     this.effectTimers.smokeTimer = 0;
     this.effectTimers.tireSmokeTimer = 0;
     this.effectTimers.trafficSmokeTimer = 0;
+    this.effectTimers.lastCurbBumpSeq = 0;
     this.prevPlayerCarPose.active = false;
     this.skidPool?.clear();
     if (this.scene && this.playerRig) {
@@ -1167,6 +1169,15 @@ export class ThreeWorldRenderer {
       state: this.collisionState,
       snapshot,
       onTrigger: (tx, ty, intensity, ev) => this.triggerImpactEffect(tx, ty, intensity, ev),
+      onCurbBump: (_tx, _ty, bumpSpeed) => {
+        const rightX = -Math.sin(snapshot.car.heading);
+        const rightZ = Math.cos(snapshot.car.heading);
+        const intensity = Math.min(0.45, 0.16 + Math.max(0, (bumpSpeed - 1.8) / 8.0) * 0.25);
+        this.cameraController.triggerShake(intensity, 0.24, rightX, rightZ, {
+          isInCarCockpit: isFpCar,
+          seatbeltFastened: snapshot.car.seatbeltFastened,
+        });
+      },
     });
 
     if (this.skidPool) {

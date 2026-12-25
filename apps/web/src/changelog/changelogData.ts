@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.30.0';
+export const APP_VERSION = '3.31.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.31.0',
+    date: '24/12/2026',
+    title: 'Folga de Caminhões no Tráfego, Impacto de Meio-Fio, Partículas por Piso e Teto LOD1',
+    highlights: [
+      'Ultrapassagem segura para veículos largos: o tráfego agora usa as dimensões reais do veículo do jogador ao calcular folga lateral, amplia a margem de desvio e reduz a velocidade para até 2,2 tiles/s em passagens estreitas de caminhões e vans, com separação física contra o carro estacionado e frenagem de curva refinada no piloto automático.',
+      'Reação física ao meio-fio e abalos de carga: subir ou descer guias acima de 1,8 tile/s gera impulso determinístico de arfagem/rolagem, leve deflexão lateral, marca de pneu e retorno de câmera sem pausar o relógio nem danificar a lataria abaixo de 8,0 tiles/s; acima de 4,5 tiles/s com carga coletada, o tranco reduz a integridade da entrega (-1,5% frágil / -0,5% padrão) com evento transitório preservando SAVE_SCHEMA_VERSION = 1.',
+      'Partículas de pneu por superfície sem shaders extras: reutilizando o pool existente (programCount estável), poeira bege surge em grama e parque, fumaça cinza clara no asfalto seco e spray translúcido no asfalto molhado (roadWetness > 0,25), além de nuvem rápida nas rodas ao vencer o meio-fio.',
+      'Correção visual do caminhão de entrega (LOD1) e pátio do Mercado: o baú simplificado LOD1 agora compartilha o mesmo remapeamento UV do LOD0 (teto e extremidades na faixa branca limpa, mantendo a faixa lateral azul/amarela) e o caminhão do Mercado da Esquina ganhou vaga exclusiva em (21, 6) com folga em todos os lados.',
+    ],
+  },
   {
     version: '3.30.0',
     date: '24/12/2026',
