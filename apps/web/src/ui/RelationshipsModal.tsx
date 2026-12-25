@@ -109,7 +109,7 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
         </div>
 
         {relationships.length === 0 ? (
-          <p className="modal-subtitle">
+          <p className="modal-subtitle rel-empty-state">
             Você ainda não conversou com nenhum morador. Toque em qualquer pessoa na rua para criar
             laços e memórias!
           </p>

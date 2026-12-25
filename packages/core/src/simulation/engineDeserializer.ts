@@ -32,6 +32,7 @@ import {
   MAX_CAR_HEALTH,
   clampCarHealth,
   sanitizeCarDamageZones,
+  syncCarLightDamageFlags,
 } from '../physics/carCondition.js';
 import { isVehicleBlockedTile } from '../physics/collision.js';
 import {
@@ -556,6 +557,7 @@ export function hydrateEngineStateFromSave(
   s.car.hornTimer = 0;
   s.car.seatbeltFastened = Boolean(saved.carSeatbeltFastened);
   s.car.damageZones = sanitizeCarDamageZones(saved.carDamageZones, s.carHealth);
+  syncCarLightDamageFlags(s.car);
   const restoredBroken = sanitizeBrokenProps(saved.brokenProps);
   s.brokenProps = new Map(restoredBroken.map((b) => [b.id, b]));
   s.brokenPropIds = new Set(restoredBroken.map((b) => b.id));

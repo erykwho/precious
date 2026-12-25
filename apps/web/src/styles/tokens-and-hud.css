@@ -173,6 +173,10 @@ body,
   color: var(--accent-amber);
 }
 
+.weather-clear-night {
+  color: #c8d8f0;
+}
+
 .weather-overcast {
   color: var(--ink-secondary);
 }

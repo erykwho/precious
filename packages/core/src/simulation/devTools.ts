@@ -7,7 +7,11 @@ import {
 } from '../clock/clock.js';
 import { computeAgedAppearance } from '../entities/appearance.js';
 import { NpcRelationshipMemory } from '../npcs/relationships.js';
-import { clampCarHealth, createDefaultCarDamageZones } from '../physics/carCondition.js';
+import {
+  clampCarHealth,
+  createDefaultCarDamageZones,
+  syncCarLightDamageFlags,
+} from '../physics/carCondition.js';
 import { isVehicleBlockedTile } from '../physics/collision.js';
 import { createNeutralVehicleInput, tileKindToVehicleSurface } from '../physics/vehiclePhysics.js';
 import { VEHICLE_TIERS, VehicleTierId } from '../progression/upgrades.js';
@@ -157,6 +161,7 @@ export function devSetCarHealth(s: EngineMutableState, value: number): boolean {
   }
   s.carHealth = clampCarHealth(value);
   s.car.damageZones = createDefaultCarDamageZones(s.carHealth);
+  syncCarLightDamageFlags(s.car);
   return true;
 }
 

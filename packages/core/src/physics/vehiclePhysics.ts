@@ -19,11 +19,11 @@ import {
   resolveVehicleWorldCollision,
 } from './collision.js';
 import {
-  computeLightDamageFromZones,
   computeSteeringAlignmentPull,
   createDefaultCarDamageZones,
   getCarConditionModifiers,
   isEngineSputtering,
+  syncCarLightDamageFlags,
 } from './carCondition.js';
 
 export const VEHICLE_PHYSICS_MAX_SUBSTEP = 1 / 60;
@@ -762,7 +762,6 @@ export function stepVehiclePhysics(
     rpm = 1200 + ratio * 5200 + (shiftingTimer > 0 ? -700 : lastThrottle * 260);
   }
   const safeRpm = clamp(Math.round(rpm), 0, 6800);
-  const lightDmg = computeLightDamageFromZones(car.damageZones);
 
   car.gearIndex = prevGear;
   car.rpm = safeRpm;
@@ -775,8 +774,7 @@ export function stepVehiclePhysics(
   car.wheels = lastWheels;
   car.skidIntensity = Math.round(maxSkidThisStep * 1000) / 1000;
   car.roadWetness = Math.round(roadWetness * 1000) / 1000;
-  car.headlightDamaged = lightDmg.headlights;
-  car.taillightDamaged = lightDmg.taillights;
+  syncCarLightDamageFlags(car);
   void lastLongAccel;
 
   // Sync discrete legacy fields
