@@ -1554,13 +1554,7 @@ function buildPropMesh(
       addM(g, pBox(0.86, 0.12, 0.98), lib.darkTrim, 0.12, 1.8, 0, true);
       // Recessed dark surround bezel on +X face
       addM(g, pBox(0.06, 0.96, 0.78), cMat(0x0f172a, 0.6, 0.3), 0.32, 1.18, 0);
-      const scrMat = new THREE.MeshStandardMaterial({
-        map: lib.getAtmScreenTexture(),
-        emissive: 0xffffff,
-        emissiveMap: lib.getAtmScreenTexture(),
-        emissiveIntensity: 0.14,
-        roughness: 0.18,
-      });
+      const scrMat = lib.getAtmScreenMaterial();
       emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.24 });
       const scr = new THREE.Mesh(pPlane(0.5, 0.5), scrMat);
       scr.position.set(0.355, 1.32, -0.06);
@@ -1580,14 +1574,7 @@ function buildPropMesh(
       addM(g, pBox(0.68, 1.88, 0.96), cMat(0x991b1b, 0.38, 0.35), 0, 0.94, 0, true);
       addM(g, pBox(0.72, 0.08, 1.0), lib.darkTrim, 0, 1.9, 0);
       // Lit glass front stocked rows (ONLY on +X front!)
-      const vfTex = lib.getVendingFrontTexture();
-      const vfMat = new THREE.MeshStandardMaterial({
-        map: vfTex,
-        emissive: 0xffffff,
-        emissiveMap: vfTex,
-        emissiveIntensity: 0.14,
-        roughness: 0.16,
-      });
+      const vfMat = lib.getVendingFrontMaterial();
       emissiveSigns.push({ mat: vfMat, dayIntensity: 0.14, nightIntensity: 1.26 });
       const frontWin = new THREE.Mesh(pPlane(0.64, 1.18), vfMat);
       frontWin.position.set(0.345, 1.2, -0.09);
@@ -1604,14 +1591,7 @@ function buildPropMesh(
       addM(g, pBox(0.56, 0.14, 0.96), lib.stoneTrim, 0, 0.07, 0);
       addM(g, pBox(0.46, 1.48, 0.78), cMat(0xdc2626, 0.38, 0.25), 0, 0.88, 0, true);
       addM(g, pBox(0.5, 0.26, 0.82), lib.whiteTrim, 0, 1.56, 0);
-      const scrTex = lib.getFuelPumpScreenTexture();
-      const scrMat = new THREE.MeshStandardMaterial({
-        map: scrTex,
-        emissive: 0xffffff,
-        emissiveMap: scrTex,
-        emissiveIntensity: 0.14,
-        roughness: 0.2,
-      });
+      const scrMat = lib.getFuelPumpScreenMaterial();
       emissiveSigns.push({ mat: scrMat, dayIntensity: 0.14, nightIntensity: 1.15 });
       for (const sd of [-1, 1]) {
         const s = new THREE.Mesh(pPlane(0.56, 0.34), scrMat);
@@ -1641,8 +1621,7 @@ function buildPropMesh(
     case 'traffic_sign': {
       const isStop = prop.metadata?.signType === 'stop';
       addM(g, pCyl(0.036, 0.045, 2.35, 7), lib.brushedMetal, 0, 1.175, 0, true);
-      const tex = lib.getTrafficSignTexture(isStop);
-      const signMat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.25, roughness: 0.35 });
+      const signMat = lib.getTrafficSignMaterial(isStop);
       const plate = new THREE.Mesh(pPlane(0.66, 0.66), signMat);
       plate.position.set(0.04, 2.35, 0);
       plate.rotation.y = Math.PI / 2;

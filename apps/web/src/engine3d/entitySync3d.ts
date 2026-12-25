@@ -799,6 +799,7 @@ export function syncTrafficVehicles3D(params: {
       emitTrafficSmokeThisFrame = true;
     }
   }
+  vehicleAssets?.setTrafficBeamNightFactor(headlightNightFactor);
   activeTrafficIdsScratch.clear();
   for (const tv of snapshot.trafficVehicles) {
     activeTrafficIdsScratch.add(tv.id);
@@ -812,7 +813,7 @@ export function syncTrafficVehicles3D(params: {
     rigSphereScratch.radius = 3.8;
     const tvInRangeAndFrustum =
       tvDistSq <= RIG_CULL_DIST_SQ &&
-      (tvDistSq < 324 || frustum.intersectsSphere(rigSphereScratch));
+      (tvDistSq < 64 || frustum.intersectsSphere(rigSphereScratch));
     if (!tvInRangeAndFrustum) {
       if (entry) {
         entry.rig.root.visible = false;

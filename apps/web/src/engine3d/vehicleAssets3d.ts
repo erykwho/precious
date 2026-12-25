@@ -88,6 +88,14 @@ export class VehicleAssetLibrary3D {
 
   public readonly sharedReverseOffMat: THREE.MeshStandardMaterial;
   public readonly sharedScuffHiddenMat: THREE.MeshStandardMaterial;
+  public readonly sharedCrackHiddenMat: THREE.MeshBasicMaterial;
+  public readonly sharedHeadlightOffMat: THREE.MeshStandardMaterial;
+  public readonly sharedHeadlightOnMat: THREE.MeshStandardMaterial;
+  public readonly sharedTaillightOffMat: THREE.MeshStandardMaterial;
+  public readonly sharedTaillightOnMat: THREE.MeshStandardMaterial;
+  public readonly sharedTaillightBrakeMat: THREE.MeshStandardMaterial;
+  public readonly sharedTurnSignalOffMat: THREE.MeshStandardMaterial;
+  public readonly sharedTurnSignalOnMat: THREE.MeshStandardMaterial;
   private readonly rimMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly caliperMats = new Map<number, THREE.MeshStandardMaterial>();
   private readonly sharedBodyPaintMats = new Map<string, THREE.MeshPhysicalMaterial>();
@@ -209,14 +217,79 @@ export class VehicleAssetLibrary3D {
       }),
     );
 
+    this.scuffTex = makeScuffScratchTexture();
+    if (this.scuffTex) {
+      tagShared(this.scuffTex);
+      this.sharedTexs.push(this.scuffTex);
+    }
+
     this.sharedScuffHiddenMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x181412,
+        color: this.scuffTex ? 0xffffff : 0x181412,
+        map: this.scuffTex ?? null,
         roughness: 0.62,
         metalness: 0.45,
         transparent: true,
         opacity: 0,
+        alphaTest: 0.02,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    this.crackTex = typeof document !== 'undefined' ? makeWindshieldCrackTexture() : null;
+    if (this.crackTex) {
+      tagShared(this.crackTex);
+      this.sharedTexs.push(this.crackTex);
+    }
+
+    this.sharedCrackHiddenMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xcbd5e1,
+        map: this.crackTex,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    );
+
+    this.sharedHeadlightOffMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xffe8b0,
+        emissiveIntensity: 0.12,
+        roughness: 0.14,
+        metalness: 0.18,
+      }),
+    );
+    this.sharedHeadlightOnMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xffe8b0,
+        emissiveIntensity: 2.05,
+        roughness: 0.14,
+        metalness: 0.18,
+      }),
+    );
+    this.sharedTurnSignalOffMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x78350f,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.08,
+        roughness: 0.24,
+      }),
+    );
+    this.sharedTurnSignalOnMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 2.4,
+        roughness: 0.24,
       }),
     );
 
@@ -294,18 +367,6 @@ export class VehicleAssetLibrary3D {
       }),
     );
 
-    this.crackTex = typeof document !== 'undefined' ? makeWindshieldCrackTexture() : null;
-    if (this.crackTex) {
-      tagShared(this.crackTex);
-      this.sharedTexs.push(this.crackTex);
-    }
-
-    this.scuffTex = makeScuffScratchTexture();
-    if (this.scuffTex) {
-      tagShared(this.scuffTex);
-      this.sharedTexs.push(this.scuffTex);
-    }
-
     this.brokenLensTex = makeBrokenLensTexture();
     if (this.brokenLensTex) {
       tagShared(this.brokenLensTex);
@@ -353,6 +414,40 @@ export class VehicleAssetLibrary3D {
       tagShared(this.taillightLensTex);
       this.sharedTexs.push(this.taillightLensTex);
     }
+
+    this.sharedTaillightOffMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b0509,
+        map: this.taillightLensTex ?? null,
+        emissive: 0xc8040c,
+        emissiveMap: this.taillightLensTex ?? null,
+        emissiveIntensity: 0.06,
+        roughness: 0.18,
+        metalness: 0.08,
+      }),
+    );
+    this.sharedTaillightOnMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b0509,
+        map: this.taillightLensTex ?? null,
+        emissive: 0xc8040c,
+        emissiveMap: this.taillightLensTex ?? null,
+        emissiveIntensity: 1.45,
+        roughness: 0.18,
+        metalness: 0.08,
+      }),
+    );
+    this.sharedTaillightBrakeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b0509,
+        map: this.taillightLensTex ?? null,
+        emissive: 0xc8040c,
+        emissiveMap: this.taillightLensTex ?? null,
+        emissiveIntensity: 2.15,
+        roughness: 0.18,
+        metalness: 0.08,
+      }),
+    );
 
     // Shared feathered volumetric headlight cone (apex at origin pointing +X, pitched down gently)
     const beamLen = 13.5;
@@ -475,6 +570,13 @@ export class VehicleAssetLibrary3D {
     const f = Math.max(0, Math.min(1, factor));
     this.taxiSignBoxMat.emissiveIntensity = 0.12 + f * 1.06; // -> 1.18 HDR night
     this.taxiSignFaceMat.emissiveIntensity = 0.12 + f * 1.3; // -> 1.42 HDR night
+  }
+
+  /** Updates shared undamaged traffic headlight beam/pool shader uniforms ONCE per frame. */
+  public setTrafficBeamNightFactor(headlightNightFactor: number): void {
+    const beamNight = Math.max(0, Math.min(1, headlightNightFactor));
+    this.headlightBeamMat.uniforms.uIntensity!.value = 0.06 + beamNight * 0.30;
+    this.headlightPoolMat.uniforms.uIntensity!.value = 0.10 + beamNight * 0.42;
   }
 
   private trackMat<T extends THREE.Material>(mat: T): T {

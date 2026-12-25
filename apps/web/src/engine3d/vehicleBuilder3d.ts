@@ -38,6 +38,10 @@ export interface VehicleRig3D {
   reverseMats: THREE.MeshStandardMaterial[];
   turnSignalLeftMat: THREE.MeshStandardMaterial;
   turnSignalRightMat: THREE.MeshStandardMaterial;
+  headlightMeshes: THREE.Mesh[];
+  taillightMeshes: THREE.Mesh[];
+  turnSignalLeftMeshes: THREE.Mesh[];
+  turnSignalRightMeshes: THREE.Mesh[];
   driverGroup: THREE.Group;
   driverAppearanceKey: string;
   roofMesh: THREE.Object3D;
@@ -194,6 +198,10 @@ export function createVehicleRig3D(
       reverseMats: [],
       turnSignalLeftMat: dummyMat,
       turnSignalRightMat: dummyMat,
+      headlightMeshes: [],
+      taillightMeshes: [],
+      turnSignalLeftMeshes: [],
+      turnSignalRightMeshes: [],
       driverGroup: dummyGroup,
       driverAppearanceKey: '',
       roofMesh: dummyGroup,
@@ -316,17 +324,19 @@ export function createVehicleRig3D(
   const windshield = new THREE.Mesh(proto.windshieldGlass, assets.glassMat);
   roofGroup.add(windshield);
 
-  // Exterior windshield crack overlay (soft etched/translucent glass fractures)
-  const windshieldCrackMat = new THREE.MeshBasicMaterial({
-    color: 0xcbd5e1,
-    map: assets.crackTex,
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
+  // Exterior windshield crack overlay (shared hidden mat on undamaged traffic; cloned lazily on crack!)
+  const windshieldCrackMat = options?.isTraffic
+    ? assets.sharedCrackHiddenMat
+    : new THREE.MeshBasicMaterial({
+        color: 0xcbd5e1,
+        map: assets.crackTex,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
   const crackMesh = new THREE.Mesh(proto.windshieldCrackPlane, windshieldCrackMat);
   crackMesh.visible = false;
   roofGroup.add(crackMesh);
@@ -409,39 +419,36 @@ export function createVehicleRig3D(
   rightMirrorPivot.add(new THREE.Mesh(proto.rightMirror, assets.trimMat));
   body.add(rightMirrorPivot);
 
-  // Headlight, taillight, reverse & split L/R blinker clusters (per-side materials enable shattered cavities!)
-  const hlLeftMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    emissive: 0xffe8b0,
-    emissiveIntensity: 0.14,
-    roughness: 0.14,
-    metalness: 0.18,
-  });
-  const hlRightMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    emissive: 0xffe8b0,
-    emissiveIntensity: 0.14,
-    roughness: 0.14,
-    metalness: 0.18,
-  });
-  const tlLeftMat = new THREE.MeshStandardMaterial({
-    color: 0x3b0509,
-    map: assets.taillightLensTex ?? null,
-    emissive: 0xc8040c,
-    emissiveMap: assets.taillightLensTex ?? null,
-    emissiveIntensity: 0.08,
-    roughness: 0.18,
-    metalness: 0.08,
-  });
-  const tlRightMat = new THREE.MeshStandardMaterial({
-    color: 0x3b0509,
-    map: assets.taillightLensTex ?? null,
-    emissive: 0xc8040c,
-    emissiveMap: assets.taillightLensTex ?? null,
-    emissiveIntensity: 0.08,
-    roughness: 0.18,
-    metalness: 0.08,
-  });
+  // Headlight, taillight, reverse & split L/R blinker clusters (shared on undamaged traffic; cloned lazily on damage!)
+  const makeOwnHeadlightMat = () =>
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xffe8b0,
+      emissiveIntensity: 0.14,
+      roughness: 0.14,
+      metalness: 0.18,
+    });
+  const makeOwnTaillightMat = () =>
+    new THREE.MeshStandardMaterial({
+      color: 0x3b0509,
+      map: assets.taillightLensTex ?? null,
+      emissive: 0xc8040c,
+      emissiveMap: assets.taillightLensTex ?? null,
+      emissiveIntensity: 0.08,
+      roughness: 0.18,
+      metalness: 0.08,
+    });
+  const makeOwnTurnSignalMat = () =>
+    new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.12,
+      roughness: 0.24,
+    });
+  const hlLeftMat = options?.isTraffic ? assets.sharedHeadlightOffMat : makeOwnHeadlightMat();
+  const hlRightMat = options?.isTraffic ? assets.sharedHeadlightOffMat : makeOwnHeadlightMat();
+  const tlLeftMat = options?.isTraffic ? assets.sharedTaillightOffMat : makeOwnTaillightMat();
+  const tlRightMat = options?.isTraffic ? assets.sharedTaillightOffMat : makeOwnTaillightMat();
   const revLeftMat = options?.isTraffic
     ? assets.sharedReverseOffMat
     : new THREE.MeshStandardMaterial({
@@ -458,47 +465,47 @@ export function createVehicleRig3D(
         emissiveIntensity: 0.0,
         roughness: 0.18,
       });
-  const turnSignalLeftMat = new THREE.MeshStandardMaterial({
-    color: 0xd97706,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.12,
-    roughness: 0.24,
-  });
-  const turnSignalRightMat = new THREE.MeshStandardMaterial({
-    color: 0xd97706,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.12,
-    roughness: 0.24,
-  });
+  const turnSignalLeftMat = options?.isTraffic ? assets.sharedTurnSignalOffMat : makeOwnTurnSignalMat();
+  const turnSignalRightMat = options?.isTraffic ? assets.sharedTurnSignalOffMat : makeOwnTurnSignalMat();
 
+  const hlLeftMesh = new THREE.Mesh(proto.headlightLeft, hlLeftMat);
+  const hlRightMesh = new THREE.Mesh(proto.headlightRight, hlRightMat);
+  const tsFrontLeftMesh = new THREE.Mesh(proto.turnSignalFrontLeft, turnSignalLeftMat);
+  const tsFrontRightMesh = new THREE.Mesh(proto.turnSignalFrontRight, turnSignalRightMat);
+  const tsRearLeftMesh = new THREE.Mesh(proto.turnSignalRearLeft, turnSignalLeftMat);
+  const tsRearRightMesh = new THREE.Mesh(proto.turnSignalRearRight, turnSignalRightMat);
+  const tlLeftMesh = new THREE.Mesh(proto.taillightLeft, tlLeftMat);
+  const tlRightMesh = new THREE.Mesh(proto.taillightRight, tlRightMat);
   body.add(
-    new THREE.Mesh(proto.headlightLeft, hlLeftMat),
-    new THREE.Mesh(proto.headlightRight, hlRightMat),
-    new THREE.Mesh(proto.turnSignalFrontLeft, turnSignalLeftMat),
-    new THREE.Mesh(proto.turnSignalFrontRight, turnSignalRightMat),
-    new THREE.Mesh(proto.turnSignalRearLeft, turnSignalLeftMat),
-    new THREE.Mesh(proto.turnSignalRearRight, turnSignalRightMat),
-    new THREE.Mesh(proto.taillightLeft, tlLeftMat),
-    new THREE.Mesh(proto.taillightRight, tlRightMat),
+    hlLeftMesh,
+    hlRightMesh,
+    tsFrontLeftMesh,
+    tsFrontRightMesh,
+    tsRearLeftMesh,
+    tsRearRightMesh,
+    tlLeftMesh,
+    tlRightMesh,
     new THREE.Mesh(proto.reverseLeft, revLeftMat),
     new THREE.Mesh(proto.reverseRight, revRightMat),
   );
 
-  // PBR scuff / bare-metal scratch / paint-chip decals across ALL zones
+  // PBR scuff / bare-metal scratch / paint-chip decals across ALL zones (shared hidden mat on undamaged traffic)
   const makeScuffMat = () =>
-    new THREE.MeshStandardMaterial({
-      color: assets.scuffTex ? 0xffffff : 0x181412,
-      map: assets.scuffTex ?? null,
-      roughness: 0.62,
-      metalness: 0.45,
-      transparent: true,
-      opacity: 0,
-      alphaTest: 0.02,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      side: THREE.DoubleSide,
-    });
+    options?.isTraffic
+      ? assets.sharedScuffHiddenMat
+      : new THREE.MeshStandardMaterial({
+          color: assets.scuffTex ? 0xffffff : 0x181412,
+          map: assets.scuffTex ?? null,
+          roughness: 0.62,
+          metalness: 0.45,
+          transparent: true,
+          opacity: 0,
+          alphaTest: 0.02,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          side: THREE.DoubleSide,
+        });
   const scuffLeftMat = makeScuffMat();
   const scuffRightMat = makeScuffMat();
   const scuffFrontMat = makeScuffMat();
@@ -576,21 +583,30 @@ export function createVehicleRig3D(
   // Volumetric feathered headlight cones + soft road spill quad (sibling of body so hull Box3 stays exact!)
   const hlY = spec.noseY - 0.12;
   const hlZ = spec.width * 0.5 - 0.28;
-  const beamLeftMat = assets.headlightBeamMat.clone();
-  beamLeftMat.uniforms = {
-    uColor: { value: new THREE.Color(0xfff0c8) },
-    uIntensity: { value: 0 },
-  };
-  const beamRightMat = assets.headlightBeamMat.clone();
-  beamRightMat.uniforms = {
-    uColor: { value: new THREE.Color(0xfff0c8) },
-    uIntensity: { value: 0 },
-  };
-  const beamPoolMat = assets.headlightPoolMat.clone();
-  beamPoolMat.uniforms = {
-    uColor: { value: new THREE.Color(0xffeeb8) },
-    uIntensity: { value: 0 },
-  };
+  const beamLeftMat = options?.isTraffic ? assets.headlightBeamMat : assets.headlightBeamMat.clone();
+  if (!options?.isTraffic) {
+    beamLeftMat.userData = {};
+    beamLeftMat.uniforms = {
+      uColor: { value: new THREE.Color(0xfff0c8) },
+      uIntensity: { value: 0 },
+    };
+  }
+  const beamRightMat = options?.isTraffic ? assets.headlightBeamMat : assets.headlightBeamMat.clone();
+  if (!options?.isTraffic) {
+    beamRightMat.userData = {};
+    beamRightMat.uniforms = {
+      uColor: { value: new THREE.Color(0xfff0c8) },
+      uIntensity: { value: 0 },
+    };
+  }
+  const beamPoolMat = options?.isTraffic ? assets.headlightPoolMat : assets.headlightPoolMat.clone();
+  if (!options?.isTraffic) {
+    beamPoolMat.userData = {};
+    beamPoolMat.uniforms = {
+      uColor: { value: new THREE.Color(0xffeeb8) },
+      uIntensity: { value: 0 },
+    };
+  }
 
   const headlightBeamGroup = new THREE.Group();
   headlightBeamGroup.visible = false;
@@ -643,6 +659,10 @@ export function createVehicleRig3D(
     reverseMats: [revLeftMat, revRightMat],
     turnSignalLeftMat,
     turnSignalRightMat,
+    headlightMeshes: [hlLeftMesh, hlRightMesh],
+    taillightMeshes: [tlLeftMesh, tlRightMesh],
+    turnSignalLeftMeshes: [tsFrontLeftMesh, tsRearLeftMesh],
+    turnSignalRightMeshes: [tsFrontRightMesh, tsRearRightMesh],
     driverGroup,
     driverAppearanceKey: '',
     roofMesh: roofGroup,
@@ -905,29 +925,60 @@ export function updateVehicleRig3D(
   const intactTaillightTex =
     params.sharedAssets?.taillightLensTex ?? rig.ownedVehicleAssets?.taillightLensTex ?? null;
 
+  const sharedAssets = params.sharedAssets ?? rig.ownedVehicleAssets ?? null;
   const hlLeftMult = hlLeftBroken ? 0.12 : frontHp < 65 ? 0.72 : 1.0;
   const hlRightMult = hlRightBroken ? (params.headlightsOn && flickerWave ? 0.16 : 0.35) : 1.0;
 
   if (rig.headlightMats[0]) {
-    const m = rig.headlightMats[0];
-    m.emissiveIntensity = params.headlightsOn ? 2.05 * hlLeftMult : hlLeftBroken ? 0.0 : 0.12;
-    m.color.setHex(hlLeftBroken ? 0x262426 : 0xf8fafc);
-    if (brokenTex) {
-      m.map = hlLeftBroken ? brokenTex : null;
-      m.needsUpdate = false;
+    const needsCustom = hlLeftBroken || frontHp < 65;
+    let m = rig.headlightMats[0];
+    if (!needsCustom && m.userData?.shared === true && sharedAssets) {
+      m = params.headlightsOn ? sharedAssets.sharedHeadlightOnMat : sharedAssets.sharedHeadlightOffMat;
+      rig.headlightMats[0] = m;
+      if (rig.headlightMeshes[0]) rig.headlightMeshes[0].material = m;
+    } else {
+      if (needsCustom && m.userData?.shared === true) {
+        m = m.clone();
+        m.userData = {};
+        rig.headlightMats[0] = m;
+        if (rig.headlightMeshes[0]) rig.headlightMeshes[0].material = m;
+      }
+      if (m.userData?.shared !== true) {
+        m.emissiveIntensity = params.headlightsOn ? 2.05 * hlLeftMult : hlLeftBroken ? 0.0 : 0.12;
+        m.color.setHex(hlLeftBroken ? 0x262426 : 0xf8fafc);
+        if (brokenTex) {
+          m.map = hlLeftBroken ? brokenTex : null;
+          m.needsUpdate = false;
+        }
+      }
     }
   }
   if (rig.headlightMats[1]) {
-    const m = rig.headlightMats[1];
-    const rightLitMult = frontHp < 55 ? (flickerWave ? 0.18 : 1.0) : hlRightMult;
-    m.emissiveIntensity = params.headlightsOn ? 2.05 * rightLitMult : hlRightBroken ? 0.0 : 0.12;
-    m.color.setHex(hlRightBroken ? 0x4b484a : frontHp < 55 ? 0x9ca3af : 0xf8fafc);
-    if (brokenTex) {
-      m.map = hlRightBroken ? brokenTex : null;
+    const needsCustom = hlRightBroken || frontHp < 55;
+    let m = rig.headlightMats[1];
+    if (!needsCustom && m.userData?.shared === true && sharedAssets) {
+      m = params.headlightsOn ? sharedAssets.sharedHeadlightOnMat : sharedAssets.sharedHeadlightOffMat;
+      rig.headlightMats[1] = m;
+      if (rig.headlightMeshes[1]) rig.headlightMeshes[1].material = m;
+    } else {
+      if (needsCustom && m.userData?.shared === true) {
+        m = m.clone();
+        m.userData = {};
+        rig.headlightMats[1] = m;
+        if (rig.headlightMeshes[1]) rig.headlightMeshes[1].material = m;
+      }
+      if (m.userData?.shared !== true) {
+        const rightLitMult = frontHp < 55 ? (flickerWave ? 0.18 : 1.0) : hlRightMult;
+        m.emissiveIntensity = params.headlightsOn ? 2.05 * rightLitMult : hlRightBroken ? 0.0 : 0.12;
+        m.color.setHex(hlRightBroken ? 0x4b484a : frontHp < 55 ? 0x9ca3af : 0xf8fafc);
+        if (brokenTex) {
+          m.map = hlRightBroken ? brokenTex : null;
+        }
+      }
     }
   }
 
-  // Sync volumetric headlight cones & twin-lobe road spill quad
+  // Sync volumetric headlight cones & twin-lobe road spill quad (shared traffic mats updated once/frame in entitySync3d)
   const beamNight = params.headlightNightFactor ?? (params.headlightsOn ? 1.0 : 0);
   const showBeams = params.headlightsOn && !params.hideRoofForCockpit && beamNight > 0.02;
   rig.headlightBeamGroup.visible = showBeams;
@@ -936,26 +987,83 @@ export function updateVehicleRig3D(
     rig.headlightBeamGroup.rotation.x = rig.body.rotation.x;
     const beamBase = 0.06 + beamNight * 0.30;
     const rightBeamMult = frontHp < 55 && flickerWave ? 0.18 : hlRightMult;
-    rig.beamLeftMat.uniforms.uIntensity!.value = beamBase * hlLeftMult;
-    rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightBeamMult;
+    const beamDamaged = hlLeftMult < 0.99 || rightBeamMult < 0.99;
+    if (beamDamaged && rig.beamLeftMat.userData?.shared === true) {
+      const cloned = rig.beamLeftMat.clone();
+      cloned.userData = {};
+      cloned.uniforms = {
+        uColor: { value: new THREE.Color(0xfff0c8) },
+        uIntensity: { value: beamBase * hlLeftMult },
+      };
+      rig.beamLeftMat = cloned;
+      rig.headlightBeamLeft.material = cloned;
+    }
+    if (beamDamaged && rig.beamRightMat.userData?.shared === true) {
+      const cloned = rig.beamRightMat.clone();
+      cloned.userData = {};
+      cloned.uniforms = {
+        uColor: { value: new THREE.Color(0xfff0c8) },
+        uIntensity: { value: beamBase * rightBeamMult },
+      };
+      rig.beamRightMat = cloned;
+      rig.headlightBeamRight.material = cloned;
+    }
+    if (beamDamaged && rig.beamPoolMat.userData?.shared === true) {
+      const cloned = rig.beamPoolMat.clone();
+      cloned.userData = {};
+      cloned.uniforms = {
+        uColor: { value: new THREE.Color(0xffeeb8) },
+        uIntensity: { value: 0 },
+      };
+      rig.beamPoolMat = cloned;
+      rig.headlightPoolMesh.material = cloned;
+    }
+    if (rig.beamLeftMat.userData?.shared !== true) {
+      rig.beamLeftMat.uniforms.uIntensity!.value = beamBase * hlLeftMult;
+    }
+    if (rig.beamRightMat.userData?.shared !== true) {
+      rig.beamRightMat.uniforms.uIntensity!.value = beamBase * rightBeamMult;
+    }
     rig.headlightBeamLeft.visible = hlLeftMult > 0.2;
     rig.headlightBeamRight.visible = rightBeamMult > 0.2;
     const poolStrength = (0.10 + beamNight * 0.42) * Math.max(hlLeftMult, rightBeamMult);
-    rig.beamPoolMat.uniforms.uIntensity!.value = poolStrength;
+    if (rig.beamPoolMat.userData?.shared !== true) {
+      rig.beamPoolMat.uniforms.uIntensity!.value = poolStrength;
+    }
   }
 
-  // Taillight clusters — unmistakable smoked dark broken socket even at bright noon!
+  // Taillight clusters — unmistakable smoked dark broken socket while keeping emissiveMap (zero mid-crash shader fork!)
   const tlBase = params.brakeLightsOn ? 2.15 : params.headlightsOn ? 1.45 : 0.06;
   const tlLeftBroken = params.taillightDamaged ? params.taillightDamaged[0] : rearHp < 38;
   const tlRightBroken = params.taillightDamaged ? params.taillightDamaged[1] : rearHp < 28;
-  const applyTaillight = (m: THREE.MeshStandardMaterial | undefined, broken: boolean) => {
+  const applyTaillight = (idx: 0 | 1, broken: boolean) => {
+    let m = rig.taillightMats[idx];
     if (!m) return;
+    if (!broken && m.userData?.shared === true && sharedAssets) {
+      m = params.brakeLightsOn
+        ? sharedAssets.sharedTaillightBrakeMat
+        : params.headlightsOn
+          ? sharedAssets.sharedTaillightOnMat
+          : sharedAssets.sharedTaillightOffMat;
+      rig.taillightMats[idx] = m;
+      if (rig.taillightMeshes[idx]) rig.taillightMeshes[idx].material = m;
+      return;
+    }
+    if (broken && m.userData?.shared === true) {
+      m = m.clone();
+      m.userData = {};
+      rig.taillightMats[idx] = m;
+      if (rig.taillightMeshes[idx]) rig.taillightMeshes[idx].material = m;
+    }
+    if (m.userData?.shared === true) return;
     if (broken) {
       m.color.setHex(0x1b1517);
       m.emissiveIntensity = params.brakeLightsOn || params.headlightsOn ? tlBase * 0.18 : 0.0;
       if (brokenTex) {
         m.map = brokenTex;
-        m.emissiveMap = null;
+        if (intactTaillightTex) {
+          m.emissiveMap = intactTaillightTex;
+        }
       }
     } else {
       m.color.setHex(0x3b0509);
@@ -966,17 +1074,29 @@ export function updateVehicleRig3D(
       }
     }
   };
-  applyTaillight(rig.taillightMats[0], tlLeftBroken);
-  applyTaillight(rig.taillightMats[1], tlRightBroken);
+  applyTaillight(0, tlLeftBroken);
+  applyTaillight(1, tlRightBroken);
 
   // Hazard lights & turn signal amber blinkers (both front & rear!)
   const hazard = Boolean(params.hazardLightsOn || (params.isCrashed && overallHp <= 30));
   const leftBlink = (hazard || params.turnSignal === 'left') && blinkOn;
   const rightBlink = (hazard || params.turnSignal === 'right') && blinkOn;
-  rig.turnSignalLeftMat.emissiveIntensity = leftBlink ? 2.4 : 0.08;
-  rig.turnSignalLeftMat.color.setHex(leftBlink ? 0xfbbf24 : 0x78350f);
-  rig.turnSignalRightMat.emissiveIntensity = rightBlink ? 2.4 : 0.08;
-  rig.turnSignalRightMat.color.setHex(rightBlink ? 0xfbbf24 : 0x78350f);
+  if (rig.turnSignalLeftMat.userData?.shared === true && sharedAssets) {
+    const target = leftBlink ? sharedAssets.sharedTurnSignalOnMat : sharedAssets.sharedTurnSignalOffMat;
+    rig.turnSignalLeftMat = target;
+    for (const mesh of rig.turnSignalLeftMeshes) mesh.material = target;
+  } else if (rig.turnSignalLeftMat.userData?.shared !== true) {
+    rig.turnSignalLeftMat.emissiveIntensity = leftBlink ? 2.4 : 0.08;
+    rig.turnSignalLeftMat.color.setHex(leftBlink ? 0xfbbf24 : 0x78350f);
+  }
+  if (rig.turnSignalRightMat.userData?.shared === true && sharedAssets) {
+    const target = rightBlink ? sharedAssets.sharedTurnSignalOnMat : sharedAssets.sharedTurnSignalOffMat;
+    rig.turnSignalRightMat = target;
+    for (const mesh of rig.turnSignalRightMeshes) mesh.material = target;
+  } else if (rig.turnSignalRightMat.userData?.shared !== true) {
+    rig.turnSignalRightMat.emissiveIntensity = rightBlink ? 2.4 : 0.08;
+    rig.turnSignalRightMat.color.setHex(rightBlink ? 0xfbbf24 : 0x78350f);
+  }
 
   for (const m of rig.reverseMats) {
     if (m.userData?.shared !== true) {
@@ -1050,32 +1170,64 @@ export function updateVehicleRig3D(
     rig.plateRearMesh.rotation.x = rearHp < 65 ? -Math.min(0.26, ((65 - rearHp) / 65) * 0.26) : 0;
   }
 
-  // 4) PBR scuff/scratch/exposed-metal overlays on ALL sides (visible starting < 80% HP!)
-  const applyScuff = (mat: THREE.MeshStandardMaterial, mesh: THREE.Mesh, dmg: number) => {
+  // 4) PBR scuff/scratch/exposed-metal overlays on ALL sides (visible starting < 80% HP; lazy clone from shared mat!)
+  const applyScuff = (
+    mat: THREE.MeshStandardMaterial,
+    mesh: THREE.Mesh,
+    dmg: number,
+  ): THREE.MeshStandardMaterial => {
     const op = dmg > 0.20 ? Math.min(0.92, (dmg - 0.20) * 1.25) : 0;
-    mat.opacity = op;
-    mesh.visible = op > 0.02;
+    if (op > 0.02) {
+      let target = mat;
+      if (target.userData?.shared === true) {
+        target = target.clone();
+        target.userData = {};
+        mesh.material = target;
+      }
+      target.opacity = op;
+      mesh.visible = true;
+      return target;
+    }
+    if (mat.userData?.shared !== true) {
+      mat.opacity = 0;
+    }
+    mesh.visible = false;
+    return mat;
   };
   const lDmg = Math.max(0, Math.min(1, 1 - leftHp / 100));
   const rtDmg = Math.max(0, Math.min(1, 1 - rightHp / 100));
   const hoodScuffDmg = Math.max(fDmg, Math.max(0, Math.min(1, 1 - engineHp / 100)) * 0.85);
   const roofScuffDmg = Math.max(0, Math.min(1, 1 - overallHp / 100)) * 0.65;
 
-  applyScuff(rig.scuffLeftMat, rig.scuffLeftMesh, lDmg);
-  applyScuff(rig.scuffRightMat, rig.scuffRightMesh, rtDmg);
-  applyScuff(rig.scuffFrontMat, rig.scuffFrontMesh, fDmg);
-  applyScuff(rig.scuffRearMat, rig.scuffRearMesh, rDmg);
-  applyScuff(rig.scuffHoodMat, rig.scuffHoodMesh, hoodScuffDmg);
-  applyScuff(rig.scuffRoofMat, rig.scuffRoofMesh, roofScuffDmg);
+  rig.scuffLeftMat = applyScuff(rig.scuffLeftMat, rig.scuffLeftMesh, lDmg);
+  rig.scuffRightMat = applyScuff(rig.scuffRightMat, rig.scuffRightMesh, rtDmg);
+  rig.scuffFrontMat = applyScuff(rig.scuffFrontMat, rig.scuffFrontMesh, fDmg);
+  rig.scuffRearMat = applyScuff(rig.scuffRearMat, rig.scuffRearMesh, rDmg);
+  rig.scuffHoodMat = applyScuff(rig.scuffHoodMat, rig.scuffHoodMesh, hoodScuffDmg);
+  rig.scuffRoofMat = applyScuff(rig.scuffRoofMat, rig.scuffRoofMesh, roofScuffDmg);
 
   // Drooping wing mirrors
   rig.leftMirrorPivot.rotation.x = lDmg > 0.4 ? -(lDmg - 0.4) * 0.82 : 0;
   rig.rightMirrorPivot.rotation.x = rtDmg > 0.4 ? (rtDmg - 0.4) * 0.82 : 0;
 
-  // 5) Exterior windshield spiderweb crack overlay
+  // 5) Exterior windshield spiderweb crack overlay (lazy clone from shared hidden mat!)
   const wsDmg = Math.max(0, Math.min(1, 1 - windshieldHp / 100));
-  rig.windshieldCrackMat.opacity = wsDmg > 0.18 ? Math.min(0.86, (wsDmg - 0.15) * 1.05) : 0;
-  rig.crackMesh.visible = rig.windshieldCrackMat.opacity > 0.01;
+  const crackOp = wsDmg > 0.18 ? Math.min(0.86, (wsDmg - 0.15) * 1.05) : 0;
+  if (crackOp > 0.01) {
+    if (rig.windshieldCrackMat.userData?.shared === true) {
+      const cloned = rig.windshieldCrackMat.clone();
+      cloned.userData = {};
+      rig.windshieldCrackMat = cloned;
+      rig.crackMesh.material = cloned;
+    }
+    rig.windshieldCrackMat.opacity = crackOp;
+    rig.crackMesh.visible = true;
+  } else {
+    if (rig.windshieldCrackMat.userData?.shared !== true) {
+      rig.windshieldCrackMat.opacity = 0;
+    }
+    rig.crackMesh.visible = false;
+  }
 
   // Hide exterior shell cleanly during 1P Cockpit camera so zero exterior triangles clip camera
   rig.body.visible = !params.hideRoofForCockpit;

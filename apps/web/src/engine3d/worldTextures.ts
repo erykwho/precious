@@ -243,19 +243,20 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Subtle hairline tar cracks (wrapped seamlessly)
+  // Faint micro-weathering hairline cracks (short non-looping segments, wrapped seamlessly)
   const rng = makeRng(1041);
-  ctx.strokeStyle = 'rgba(24, 26, 30, 0.32)';
-  ctx.lineWidth = 1.05;
-  for (let c = 0; c < 4; c += 1) {
+  ctx.strokeStyle = 'rgba(24, 26, 30, 0.09)';
+  ctx.lineWidth = 0.7;
+  for (let c = 0; c < 3; c += 1) {
     let cx = rng() * size;
     let cy = rng() * size;
-    let ang = rng() * Math.PI * 2;
+    const baseAng = rng() * Math.PI * 2;
+    let ang = baseAng;
     const pts: Array<[number, number]> = [[cx, cy]];
-    for (let s = 0; s < 10; s += 1) {
-      ang += (rng() - 0.5) * 0.85;
-      cx += Math.cos(ang) * (8 + rng() * 10);
-      cy += Math.sin(ang) * (8 + rng() * 10);
+    for (let s = 0; s < 4; s += 1) {
+      ang = baseAng + Math.max(-0.32, Math.min(0.32, (ang - baseAng) + (rng() - 0.5) * 0.64));
+      cx += Math.cos(ang) * (4 + rng() * 4);
+      cy += Math.sin(ang) * (4 + rng() * 4);
       pts.push([cx, cy]);
     }
     drawWrapped(size, (ox, oy) => {
@@ -270,7 +271,7 @@ export function generateAsphaltSet(anisotropy: number): PbrTextureSet {
     for (const [px, py] of pts) {
       const ix = ((Math.round(px) % size) + size) % size;
       const iy = ((Math.round(py) % size) + size) % size;
-      heights[iy * size + ix] = Math.max(0, heights[iy * size + ix]! - 0.12);
+      heights[iy * size + ix] = Math.max(0, heights[iy * size + ix]! - 0.05);
     }
   }
 

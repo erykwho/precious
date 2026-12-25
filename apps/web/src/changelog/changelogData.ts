@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.33.0';
+export const APP_VERSION = '3.34.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.34.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 11, Noite Chuvosa Calibrada, Estabilidade de Shaders e Micro-Acabamento',
+    highlights: [
+      'Recalibração da tempestade noturna e contraste de interiores: ajuste de luz ambiente, hemisfério, lua, reflexo úmido e base das poças para restaurar atmosfera de madrugada chuvosa preservando brilhos especulares, enquanto o drywall interno recebe maior preenchimento para iluminar a divisória da cozinha.',
+      'Estabilidade de shaders e otimização do tráfego urbano: pré-aquecimento ampliado (placas não instanciadas, semáforos, placa de rua e para-choques compartilhados), reuso de materiais em quiosques e placas, manutenção de emissiveMap em lanternas danificadas, compartilhamento de materiais de luzes/riscos/feixes em carros de tráfego intactos (clone sob dano), histerese LOD0/LOD1 em 12/17 m e culling fora do frustum acima de 8 m.',
+      'Acabamento urbano, vegetação e horizonte: chanfros de 45° sem meio-fio em encontros diagonais grama-calçada, remoção do arco de guia atrás do ponto de ônibus de Porto Sol, trincas suaves no asfalto, árvores floridas mais arredondadas com paleta quente, arbustos e cercas vivas mais luminosos, halo quente batelado sob os lampiões do píer, falésias mais definidas com neblina diurna limpa, cordilheiras suavizadas e pólen dourado discreto acima do asfalto.',
+      'Interface móvel e registro oficial da Época 11: controles de direção elevados para afastar o botão de cinto, toast móvel ampliado em até 3 linhas sem corte abrupto, remoção da duplicação de cidade no cartão de entregas e registro completo da Época 11 (8,53/10,0 e 11/11 épocas) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.33.0',
     date: '24/12/2026',

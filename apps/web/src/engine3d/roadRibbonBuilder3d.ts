@@ -994,31 +994,33 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
         const co1x = cx + d1x * curbOuterR;
         const co1z = cz + d1z * curbOuterR;
 
-        culDeSacCurbGeo.addRibbonRowPair(
-          [ci0x, curbTopY, ci0z],
-          [co0x, curbTopY, co0z],
-          [ci1x, curbTopY, ci1z],
-          [co1x, curbTopY, co1z],
-          0,
-          0.25,
-          s / segs,
-          (s + 1) / segs,
-          [0, 1, 0],
-        );
-        // Inner vertical lip facing asphalt
-        culDeSacCurbGeo.addQuad(
-          [ci0x, deckY - 0.02, ci0z],
-          [ci1x, deckY - 0.02, ci1z],
-          [ci0x, curbTopY, ci0z],
-          [ci1x, curbTopY, ci1z],
-          [s / segs, 0],
-          [(s + 1) / segs, 0],
-          [s / segs, 0.2],
-          [(s + 1) / segs, 0.2],
-          -d0x,
-          0,
-          -d0z,
-        );
+        if (!hasSidewalkNearPoint((co0x + co1x) * 0.5, (co0z + co1z) * 0.5, 0.55)) {
+          culDeSacCurbGeo.addRibbonRowPair(
+            [ci0x, curbTopY, ci0z],
+            [co0x, curbTopY, co0z],
+            [ci1x, curbTopY, ci1z],
+            [co1x, curbTopY, co1z],
+            0,
+            0.25,
+            s / segs,
+            (s + 1) / segs,
+            [0, 1, 0],
+          );
+          // Inner vertical lip facing asphalt
+          culDeSacCurbGeo.addQuad(
+            [ci0x, deckY - 0.02, ci0z],
+            [ci1x, deckY - 0.02, ci1z],
+            [ci0x, curbTopY, ci0z],
+            [ci1x, curbTopY, ci1z],
+            [s / segs, 0],
+            [(s + 1) / segs, 0],
+            [s / segs, 0.2],
+            [(s + 1) / segs, 0.2],
+            -d0x,
+            0,
+            -d0z,
+          );
+        }
 
         // Feathered gravel transition apron behind curb when not buried under sidewalk slab
         const fo0x = cx + d0x * featherOuterR;

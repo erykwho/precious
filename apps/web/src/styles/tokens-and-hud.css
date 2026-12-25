@@ -815,20 +815,21 @@ body,
 .hud-bottom-center.mobile-driving {
   top: max(76px, calc(env(safe-area-inset-top, 0px) + 68px));
   bottom: auto;
-  left: max(112px, calc(env(safe-area-inset-left, 0px) + 104px));
+  left: max(104px, calc(env(safe-area-inset-left, 0px) + 98px));
   right: max(14px, env(safe-area-inset-right, 0px));
 }
 
 .hud-bottom-center.mobile-driving .log-whisper {
-  padding: 5px 10px;
-  font-size: 0.67rem;
+  padding: 5px 11px;
+  font-size: 0.65rem;
   line-height: 1.28;
   max-height: none;
 }
 
 .hud-bottom-center.mobile-driving .log-whisper-text {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  padding-right: 2px;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   text-overflow: ellipsis;
