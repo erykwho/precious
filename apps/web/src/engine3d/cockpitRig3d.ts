@@ -699,6 +699,8 @@ function drawInfotainmentScreen(
   clockText: string,
   cityName: string,
   weatherKind: WeatherKind,
+  radioPlaying = false,
+  eqStep = 0,
 ): void {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
@@ -739,14 +741,27 @@ function drawInfotainmentScreen(
   ctx.lineTo(w - 16, 86);
   ctx.stroke();
 
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(18, 102, 54, 4);
+  ctx.fillStyle = radioPlaying ? '#e8b25c' : '#38bdf8';
+  ctx.fillRect(18, 102, radioPlaying ? 104 : 54, 4);
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(72, 102, w - 90, 4);
-  ctx.fillStyle = '#64748b';
+  ctx.fillRect(radioPlaying ? 122 : 72, 102, w - (radioPlaying ? 140 : 90), 4);
+  ctx.fillStyle = radioPlaying ? '#f4e7ce' : '#64748b';
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('FM 98.7 • RÁDIO AURORA', 18, 120);
+
+  if (radioPlaying) {
+    // 7 subtle animated amber/cream equalizer bars frozen strictly when simTime pauses (INV-SIM-01)
+    const barCount = 7;
+    const baseX = 190;
+    const baseY = 122;
+    for (let i = 0; i < barCount; i += 1) {
+      const wave = 0.5 + 0.5 * Math.sin(eqStep * 0.92 + i * 1.18 + Math.cos(eqStep * 0.43 + i * 0.7));
+      const barH = 3 + Math.round(wave * 11);
+      ctx.fillStyle = i % 2 === 0 ? '#e8b25c' : '#f4e7ce';
+      ctx.fillRect(baseX + i * 7, baseY - barH, 4, barH);
+    }
+  }
 }
 
 function drawGaugeCluster(
@@ -1058,6 +1073,7 @@ export interface CockpitUpdateOptions {
   clockText?: string;
   hasTrafficBehind?: boolean;
   isPortrait?: boolean;
+  radioPlaying?: boolean;
 }
 
 /**
@@ -1074,6 +1090,8 @@ export interface CarCockpitRig3D {
   setVehicleTier: (tierId: VehicleTierId, colorHex: number) => void;
   setLiveMirrorTexture: (texture: THREE.Texture | null) => void;
   isUsingLiveMirror: () => boolean;
+  setRadioPlaying: (enabled: boolean) => void;
+  getInfotainmentState: () => { radioPlaying: boolean; lastInfoKey: string };
   getWiperState: () => { angle: number; rainIntensity: number; time: number };
   getSeatDeltaY: () => number;
   getArmContinuityState: () => {
@@ -1081,6 +1099,9 @@ export interface CarCockpitRig3D {
     rightGapM: number;
     leftSleeveLengthM: number;
     rightSleeveLengthM: number;
+    rightCuffScaleX: number;
+    watchStrapRadius: number;
+    wristRadialSegments: number;
   };
   update: (
     car: CarState,
@@ -1713,31 +1734,33 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6, metalness: 0.14 }),
   );
   const WRIST_CAP_BASE_H = 0.04 + 2 * 0.0235;
+  const WATCH_STRAP_RADIUS = 0.0214;
+  const WRIST_RADIAL_SEGMENTS = 16;
   const makeDynamicArm = (shoulderPos: THREE.Vector3, sideSign: -1 | 1, hasWatch: boolean) => {
-    const wristGeo = trackGeo(new THREE.CapsuleGeometry(0.0235, 0.04, 6, 12));
+    const wristGeo = trackGeo(new THREE.CapsuleGeometry(0.0235, 0.04, 6, WRIST_RADIAL_SEGMENTS));
     const wristMesh = new THREE.Mesh(wristGeo, handSkinMat);
     // Beveled torus sleeve cuff collar aligned perpendicular to forearm axis (+Y)
     const cuffGeo = trackGeo(new THREE.TorusGeometry(0.031, 0.0115, 8, 16));
     cuffGeo.rotateX(Math.PI / 2);
     const cuffMesh = new THREE.Mesh(cuffGeo, armCuffMat);
     // 2-segment bent sleeve: forearm (cuff -> elbow) + smooth elbow cap + upper arm (elbow -> shoulder)
-    const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.041, 1, 14));
+    const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.031, 0.041, 1, 16));
     const forearmMesh = new THREE.Mesh(forearmGeo, handSleeveMat);
-    const elbowCapGeo = trackGeo(new THREE.SphereGeometry(0.041, 12, 10));
+    const elbowCapGeo = trackGeo(new THREE.SphereGeometry(0.041, 16, 12));
     const elbowCapMesh = new THREE.Mesh(elbowCapGeo, handSleeveMat);
-    const upperGeo = trackGeo(new THREE.CylinderGeometry(0.041, 0.052, 1, 14));
+    const upperGeo = trackGeo(new THREE.CylinderGeometry(0.041, 0.052, 1, 16));
     const upperMesh = new THREE.Mesh(upperGeo, handSleeveMat);
     cabinGroup.add(wristMesh, cuffMesh, forearmMesh, elbowCapMesh, upperMesh);
 
     let watchGroup: THREE.Group | null = null;
     if (hasWatch) {
       watchGroup = new THREE.Group();
-      const strapGeo = trackGeo(new THREE.TorusGeometry(0.023, 0.0036, 6, 16));
+      const strapGeo = trackGeo(new THREE.TorusGeometry(WATCH_STRAP_RADIUS, 0.0028, 8, 20));
       strapGeo.rotateX(Math.PI / 2);
       strapGeo.scale(1.0, 1.0, 0.88);
       const strap = new THREE.Mesh(strapGeo, watchStrapMat);
-      const bezel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12)), chromeMat);
-      bezel.position.set(-0.0185, 0, -0.0132);
+      const bezel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0122, 0.0122, 0.0068, 16)), chromeMat);
+      bezel.position.set(-0.0172, 0, -0.0120);
       bezel.rotation.z = Math.PI * 0.45;
       watchGroup.add(strap, bezel);
       cabinGroup.add(watchGroup);
@@ -1761,7 +1784,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
-  const _portraitRightShoulder = new THREE.Vector3(-0.36, 0.50, -0.02);
+  const _portraitRightShoulder = new THREE.Vector3(-0.38, 0.52, -0.06);
   const _activeShoulder = new THREE.Vector3();
   const _forearmDir = new THREE.Vector3();
   const _elbowToWristDir = new THREE.Vector3();
@@ -1784,9 +1807,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     _armWristPos.copy(localWristOnWheel).applyMatrix4(steeringWheel.matrix);
     if (portraitRight) {
       // Tuck portrait right forearm cleanly below the wheel rim (clears FM 98.7, right rail & mobile pedals)
-      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.44);
-      _armElbowPos.y -= 0.065;
-      _armElbowPos.z += 0.015;
+      _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.46);
+      _armElbowPos.y -= 0.055;
+      _armElbowPos.z += 0.012;
     } else {
       _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.54);
       _armElbowPos.y -= 0.045;
@@ -1815,7 +1838,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
     const sleeveStart = wristSegLen * 0.92 - 0.008;
     const forearmLen = Math.max(0.06, forearmTotalLen - sleeveStart);
-    const rScale = portraitRight ? 0.030 / 0.041 : 1;
+    const rScale = portraitRight ? 0.035 / 0.041 : 1;
+    arm.cuffMesh.scale.set(rScale, 1, rScale);
     arm.forearmMesh.position
       .copy(_armWristPos)
       .addScaledVector(_forearmDir, sleeveStart + forearmLen * 0.5);
@@ -2138,6 +2162,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
   let lastCrackTier: 0 | 1 | 2 | 3 = 0;
   let lastMirrorKey = '';
   let lastInfoKey = '';
+  let radioPlayingState = false;
 
   const applyTier = (tierId: VehicleTierId, colorHex: number) => {
     currentTier = tierId;
@@ -2179,6 +2204,15 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     isUsingLiveMirror() {
       return activeLiveMirrorTex !== null;
     },
+    setRadioPlaying(enabled: boolean) {
+      radioPlayingState = Boolean(enabled);
+    },
+    getInfotainmentState() {
+      return {
+        radioPlaying: radioPlayingState,
+        lastInfoKey,
+      };
+    },
     getWiperState() {
       return {
         angle: rainUniforms.uWiperAngle.value,
@@ -2195,6 +2229,9 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
         rightGapM: rightArm.gapM,
         leftSleeveLengthM: leftArm.sleeveLenM,
         rightSleeveLengthM: rightArm.sleeveLenM,
+        rightCuffScaleX: rightArm.cuffMesh.scale.x,
+        watchStrapRadius: WATCH_STRAP_RADIUS,
+        wristRadialSegments: WRIST_RADIAL_SEGMENTS,
       };
     },
     update(car, carFuel, carHealth, weatherKind, simTime, visible, opts) {
@@ -2291,14 +2328,17 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
         }
       }
 
-      // Quantized infotainment screen refresh
-      if (infoCanvasRes && infoTex) {
-        const clockText = opts?.clockText ?? '08:00';
-        const cityName = opts?.cityName ?? 'Vila Aurora';
-        const iKey = `${clockText}-${cityName}-${weatherKind}`;
-        if (iKey !== lastInfoKey) {
-          lastInfoKey = iKey;
-          drawInfotainmentScreen(infoCanvasRes.ctx, clockText, cityName, weatherKind);
+      // Quantized infotainment screen refresh (equalizer quantized at 6Hz on simTime -> freezes strictly on pause!)
+      const activeRadio = opts?.radioPlaying ?? radioPlayingState;
+      const eqStepNum = activeRadio ? Math.floor(simTime * 6) : 0;
+      const eqKey = activeRadio ? String(eqStepNum) : 'off';
+      const clockText = opts?.clockText ?? '08:00';
+      const cityName = opts?.cityName ?? 'Vila Aurora';
+      const iKey = `${clockText}-${cityName}-${weatherKind}-${eqKey}`;
+      if (iKey !== lastInfoKey) {
+        lastInfoKey = iKey;
+        if (infoCanvasRes && infoTex) {
+          drawInfotainmentScreen(infoCanvasRes.ctx, clockText, cityName, weatherKind, activeRadio, eqStepNum);
           infoTex.needsUpdate = true;
         }
       }

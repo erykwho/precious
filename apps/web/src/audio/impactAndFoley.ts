@@ -834,4 +834,54 @@ export class ImpactAndFoleySynth {
       this.trackVoice(idx * 0.068 + 0.38);
     }
   }
+
+  /**
+   * 2-3 short filtered pink-noise box knocks when cargo jolts over a curb (0 extra persistent nodes).
+   */
+  public playCargoRattle(loss = 0.5): void {
+    if (this.ctx.state !== 'running') return;
+    this.counters.cargoRattles = (this.counters.cargoRattles ?? 0) + 1;
+    const isHeavy = loss >= 1.2;
+    const knocks = isHeavy ? 3 : 2;
+    const baseVol = isHeavy ? 0.14 : 0.095;
+    for (let i = 0; i < knocks; i += 1) {
+      const delay = i * 0.055;
+      const freq = 420 + i * 165;
+      this.playNoiseBurst(
+        this.sfxBus,
+        this.noises.pink,
+        0.048,
+        'bandpass',
+        freq,
+        2.3,
+        baseVol * (1 - i * 0.18),
+        delay,
+      );
+    }
+  }
+
+  /**
+   * Warm 3-note bedside wake-up chime on uiBus (bypasses worldPauseGateGain during hospital dialogue).
+   */
+  public playHospitalWakeUp(): void {
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    this.counters.hospitalChimes = (this.counters.hospitalChimes ?? 0) + 1;
+    const notes = [349.23, 440.0, 523.25]; // F4 -> A4 -> C5
+    for (let i = 0; i < notes.length; i += 1) {
+      const t = now + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i]!, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.075, t + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+      osc.connect(gain);
+      gain.connect(this.uiBus);
+      osc.start(t);
+      osc.stop(t + 0.55);
+      this.trackVoice(i * 0.11 + 0.55);
+    }
+  }
 }

@@ -112,7 +112,7 @@ describe('Epoch 9 PR 9C deterministic O(N) NPC spatial hash & snapshot caching',
     // Mutating returned snapshot array cannot poison internal engine cache
     (s1.milestones as unknown[]).length = 0;
     const s3 = engine.getSnapshot();
-    expect(s3.milestones.length).toBe(10);
+    expect(s3.milestones.length).toBe(13);
 
     // Reactive invalidation when state changes (money crosses $100 milestone + interaction availability)
     engine.devAddMoney(150);

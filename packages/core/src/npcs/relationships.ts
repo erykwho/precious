@@ -26,7 +26,8 @@ export type NpcMemoryKind =
   | 'rude'
   | 'horn_startled'
   | 'assaulted'
-  | 'witnessed_assault';
+  | 'witnessed_assault'
+  | 'event_help';
 
 export interface NpcMemoryEntry {
   day: number;
@@ -363,6 +364,7 @@ const VALID_MEMORY_KINDS: ReadonlySet<NpcMemoryKind> = new Set<NpcMemoryKind>([
   'horn_startled',
   'assaulted',
   'witnessed_assault',
+  'event_help',
 ]);
 
 const VALID_NPC_PROFILES: ReadonlySet<NpcProfile> = new Set<NpcProfile>([

@@ -11,6 +11,7 @@ import { CareerTrackId, PlayerSkills } from '../progression/skills.js';
 import { HomeUpgradeId, VehicleTierId } from '../progression/upgrades.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { BrokenPropRecord } from '../entities/types.js';
+import { PendingFollowUpEvent } from '../events/types.js';
 
 export const SAVE_SCHEMA_VERSION = 1;
 
@@ -38,6 +39,7 @@ export interface SavedLifeState {
   stepsTaken: number;
   eventRollCounter?: number;
   nextEventCheckMinute?: number;
+  pendingFollowUps?: PendingFollowUpEvent[];
   exploredTiles?: string[];
   openDoors?: string[];
   lockedDoors?: string[];

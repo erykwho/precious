@@ -22,6 +22,7 @@ import {
   createEmptyAudioCounters,
 } from './types';
 import { VehicleAudioSynth } from './vehicleSynth';
+import { RadioAuroraSynth } from './radioSynth';
 
 /** Throttle continuous ambient/engine AudioParam updates to 25 Hz (>= 40ms). */
 export const CONTINUOUS_AUDIO_SYNC_INTERVAL_SEC = 0.04;
@@ -65,8 +66,10 @@ export class ProceduralSoundEngine {
   private ambienceEngine: SpatialAmbienceEngine | null = null;
   private vehicleSynth: VehicleAudioSynth | null = null;
   private impactAndFoley: ImpactAndFoleySynth | null = null;
+  private radioSynth: RadioAuroraSynth | null = null;
 
   private enabled = true;
+  private radioEnabled = false;
   private volumes: AudioVolumes = { ...DEFAULT_AUDIO_VOLUMES };
   private counters = createEmptyAudioCounters();
 
@@ -85,6 +88,9 @@ export class ProceduralSoundEngine {
   private lastMoneyChimeAtMs = -1000;
   private lastSeatbeltState: boolean | null = null;
   private lastCarSurface: VehicleSurface | null = null;
+  private lastConsciousness: string | null = null;
+  private lastCurbBumpSeq = 0;
+  private lastCargoJoltSeq = 0;
   private lastCrashDazeTimer = 0;
   private heartbeatAccum = 0;
 
@@ -114,6 +120,17 @@ export class ProceduralSoundEngine {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public setRadioEnabled(enabled: boolean): void {
+    this.radioEnabled = Boolean(enabled);
+    if (!this.radioEnabled) {
+      this.radioSynth?.sync(0, false, false, true);
+    }
+  }
+
+  public isRadioEnabled(): boolean {
+    return this.radioEnabled;
   }
 
   public setVolumes(partial: Partial<AudioVolumes>): void {
@@ -152,6 +169,9 @@ export class ProceduralSoundEngine {
     this.lastMoneyChimeAtMs = -1000;
     this.lastSeatbeltState = null;
     this.lastCarSurface = null;
+    this.lastConsciousness = null;
+    this.lastCurbBumpSeq = 0;
+    this.lastCargoJoltSeq = 0;
     this.lastCrashDazeTimer = 0;
     this.heartbeatAccum = 0;
     this.highestSeenCollisionId = -1;
@@ -174,6 +194,7 @@ export class ProceduralSoundEngine {
     this.vehicleSynth?.reset();
     this.ambienceEngine?.reset();
     this.impactAndFoley?.reset();
+    this.radioSynth?.reset();
   }
 
   public unlock(): void {
@@ -238,6 +259,11 @@ export class ProceduralSoundEngine {
           sfxGain,
           uiGain,
           this.counters,
+        );
+        this.radioSynth = new RadioAuroraSynth(
+          ctx,
+          noises,
+          this.ambienceEngine.getVehicleOcclusionBus(),
         );
 
         this.ctx = ctx;
@@ -329,9 +355,25 @@ export class ProceduralSoundEngine {
     const dt = Math.max(0, Math.min(0.25, Number.isFinite(dtSeconds) ? dtSeconds : 0));
     const pauseChanged = this.prevAppliedPaused !== isPaused;
 
+    if (syncCtx?.radioEnabled !== undefined) {
+      this.radioEnabled = syncCtx.radioEnabled;
+    }
+
+    // Detect hospital rescue transition BEFORE pausing early-return (activeDialogue pauses immediately!)
+    const curConsciousness = snapshot.player.consciousness ?? 'awake';
+    if (
+      this.lastConsciousness !== null &&
+      this.lastConsciousness !== 'hospital_recovery' &&
+      curConsciousness === 'hospital_recovery'
+    ) {
+      this.playHospitalWakeUp();
+    }
+    this.lastConsciousness = curConsciousness;
+
     // Instant crisp pause gating (tau = 0.03s -> -40 dB in ~0.14s) while uiGain bypasses gate.
     // On paused frames we NEVER run resolveAcousticSurfaceContext() (zero tile/decal/prop scans).
     if (isPaused) {
+      this.radioSynth?.sync(dt, this.radioEnabled, snapshot.car.inCar, true);
       if (pauseChanged) {
         safeSetTarget(this.worldPauseGateGain?.gain, 0, now, 0.03);
         this.ambienceEngine?.sync(
@@ -359,6 +401,7 @@ export class ProceduralSoundEngine {
     if (pauseChanged) {
       safeSetTarget(this.worldPauseGateGain?.gain, 1, now, 0.03);
     }
+    this.radioSynth?.sync(dt, this.radioEnabled, snapshot.car.inCar, false);
 
     const lightningActive = (syncCtx?.sceneContext?.lightningFlash ?? 0) > 0.25;
     const lightningRising = lightningActive && !this.prevLightningActive;
@@ -431,8 +474,18 @@ export class ProceduralSoundEngine {
     }
     this.lastInCar = snapshot.car.inCar;
 
-    // Curb bump transition thud
+    // Curb bump transition thud (prefers monotonic core curbBumpSeq; falls back cleanly without double-firing)
+    let curbBumpedThisTick = false;
+    const curbSeq = snapshot.car.curbBumpSeq ?? 0;
+    if (curbSeq > this.lastCurbBumpSeq) {
+      this.lastCurbBumpSeq = curbSeq;
+      if (snapshot.car.inCar) {
+        curbBumpedThisTick = true;
+        this.impactAndFoley?.playCurbBump(snapshot.car.curbBumpSpeed ?? Math.abs(snapshot.car.speed));
+      }
+    }
     if (
+      !curbBumpedThisTick &&
       snapshot.car.inCar &&
       this.lastCarSurface !== null &&
       this.lastCarSurface !== snapshot.car.surface &&
@@ -445,6 +498,13 @@ export class ProceduralSoundEngine {
       }
     }
     this.lastCarSurface = snapshot.car.inCar ? snapshot.car.surface : null;
+
+    // Cargo-jolt crate rattle foley
+    const joltSeq = snapshot.lastCargoJolt?.seq ?? 0;
+    if (joltSeq > this.lastCargoJoltSeq) {
+      this.lastCargoJoltSeq = joltSeq;
+      this.impactAndFoley?.playCargoRattle(snapshot.lastCargoJolt?.loss ?? 0.5);
+    }
 
     // Monotonic FIFO collision deduplication (>128 safe, never clears active TTL events)
     const needPrune = this.activeCollisionIds.size > 128;
@@ -611,6 +671,16 @@ export class ProceduralSoundEngine {
     this.impactAndFoley?.playLevelUp();
   }
 
+  public playHospitalWakeUp(): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.impactAndFoley?.playHospitalWakeUp();
+  }
+
+  public playCargoRattle(loss = 0.5): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    this.impactAndFoley?.playCargoRattle(loss);
+  }
+
   public playThunder(intensity = 1.0): void {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     this.ambienceEngine?.playThunder(intensity, this.lastAcousticSpace);
@@ -750,6 +820,13 @@ export class ProceduralSoundEngine {
       engine: this.vehicleSynth?.getEngineMetrics() ?? defaultEngine,
       skids: this.vehicleSynth?.getSkidMetrics() ?? defaultSkids,
       ambience: this.ambienceEngine?.getMetrics() ?? defaultAmbience,
+      radio: this.radioSynth?.getMetrics() ?? {
+        enabled: this.radioEnabled,
+        active: false,
+        gainTarget: 0,
+        chordIndex: 0,
+        chordsPlayed: 0,
+      },
       events: { ...this.counters },
       cooldowns: {
         crashCooldownRemaining: this.impactAndFoley?.getCrashCooldownRemaining() ?? 0,
@@ -761,8 +838,10 @@ export class ProceduralSoundEngine {
   }
 
   public destroy(): void {
+    this.radioSynth?.destroy();
     this.vehicleSynth?.destroy();
     this.ambienceEngine?.destroy();
+    this.radioSynth = null;
     this.vehicleSynth = null;
     this.ambienceEngine = null;
     this.impactAndFoley = null;

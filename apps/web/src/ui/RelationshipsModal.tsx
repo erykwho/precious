@@ -201,8 +201,15 @@ export function RelationshipsModal({ relationships, onClose }: RelationshipsModa
                       {visibleMemories.length > 0 && (
                         <ul className="rel-memories">
                           {visibleMemories.map((mem, idx) => (
-                            <li key={`${mem.day}-${mem.kind}-${idx}`} className="rel-memory-item">
-                              <span className="rel-mem-day">D{mem.day}</span> {mem.summary}
+                            <li
+                              key={`${mem.day}-${mem.kind}-${idx}`}
+                              className={`rel-memory-item ${mem.kind === 'event_help' ? 'rel-memory-event-help' : ''}`}
+                            >
+                              <span className="rel-mem-day">D{mem.day}</span>
+                              {mem.kind === 'event_help' && (
+                                <span className="rel-mem-tag">Gesto</span>
+                              )}
+                              {mem.summary}
                             </li>
                           ))}
                         </ul>

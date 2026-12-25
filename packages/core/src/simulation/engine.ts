@@ -20,11 +20,14 @@ import {
   EVENT_COOLDOWN_MINUTES,
   FINE_CREDIT_BLOCK_THRESHOLD,
   FINE_ENFORCEMENT_THRESHOLD,
+  MAX_PENDING_FOLLOW_UPS,
   createEverydayEvent,
   createFineEnforcementEvent,
+  createFollowUpEvent,
   createHostileStrangerEvent,
   deterministicEventRoll,
   findNpcSpawnTile,
+  isFollowUpEventId,
   pickDrivingEventId,
   pickOnFootEventId,
   resolveRandomEventChoice,
@@ -1487,6 +1490,43 @@ export class GameEngine {
     this.s.player.needs.energy = clampNeed(this.s.player.needs.energy + outcome.energyDelta);
     this.s.player.needs.money = Math.max(0, this.s.player.needs.money + outcome.moneyDelta);
     this.s.lifeProgressStats.eventsResolved += 1;
+    if (isFollowUpEventId(current.id)) {
+      this.s.lifeProgressStats.followUpsResolved =
+        (this.s.lifeProgressStats.followUpsResolved ?? 0) + 1;
+    }
+
+    if (outcome.relationshipHint && this.s.npcMemories.size > 0) {
+      const sorted = getSortedRelationships(this.s);
+      const targetPersonaId = sorted[0]?.personaId;
+      const targetRecord = targetPersonaId ? this.s.npcMemories.get(targetPersonaId) : undefined;
+      if (targetRecord) {
+        applyAffinityDelta(targetRecord, outcome.relationshipHint.delta);
+        pushNpcMemory(targetRecord, {
+          day: this.s.clock.day,
+          kind: 'event_help',
+          summary: outcome.relationshipHint.memorySummary,
+        });
+        this.s.relationshipsDirty = true;
+      }
+    }
+
+    if (
+      outcome.followUp &&
+      !this.s.pendingFollowUps.some((f) => f.eventId === outcome.followUp!.eventId) &&
+      this.s.pendingFollowUps.length < MAX_PENDING_FOLLOW_UPS
+    ) {
+      const knownNpcName =
+        this.s.npcMemories.size > 0 ? getSortedRelationships(this.s)[0]?.npcName : undefined;
+      this.s.pendingFollowUps.push({
+        id: `followup:${outcome.followUp.eventId}:${this.s.eventRollCounter}`,
+        eventId: outcome.followUp.eventId,
+        triggerAtMinute: this.s.clock.elapsedMinutes + outcome.followUp.delayMinutes,
+        sourceEventId: current.id,
+        ...(knownNpcName ? { npcName: knownNpcName } : {}),
+      });
+      this.s.pendingFollowUps.sort((a, b) => a.triggerAtMinute - b.triggerAtMinute);
+    }
+
     pushLog(this.s, outcome.message);
 
     this.s.activeEvent = null;
@@ -1824,6 +1864,21 @@ export class GameEngine {
     // Never ambush the player inside their own home or a commercial building (work/market)
     if (this.s.player.currentBuildingId !== null || this.s.player.insidePoiId !== null) {
       return;
+    }
+    if (this.s.pendingFollowUps.length > 0) {
+      const dueIdx = this.s.pendingFollowUps.findIndex(
+        (f) => this.s.clock.elapsedMinutes >= f.triggerAtMinute,
+      );
+      if (dueIdx >= 0) {
+        const [due] = this.s.pendingFollowUps.splice(dueIdx, 1);
+        if (due) {
+          const ev = createFollowUpEvent(due.eventId, due.npcName);
+          this.haltPlayerAndCarForEvent();
+          this.s.activeEvent = ev;
+          pushLog(this.s, `Reencontro no bairro: ${ev.title}.`);
+          return;
+        }
+      }
     }
     if (this.s.clock.elapsedMinutes < this.s.nextEventCheckMinute) {
       return;

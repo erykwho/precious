@@ -36,6 +36,7 @@ export interface AudioSyncContext {
   visibleChunks?: ReadonlyArray<Chunk>;
   sceneContext?: AudioSceneContext;
   surfaceTile?: TileKind | null;
+  radioEnabled?: boolean;
 }
 
 export interface NoiseBuffers {
@@ -92,6 +93,8 @@ export interface AudioDebugCounters {
   purchases: number;
   incomes?: number;
   levelUps?: number;
+  cargoRattles?: number;
+  hospitalChimes?: number;
   heartbeats: number;
 }
 
@@ -153,6 +156,13 @@ export interface AudioEngineMetrics {
   engine: VehicleEngineMetrics;
   skids: VehicleSkidMetrics;
   ambience: AmbienceMetrics;
+  radio?: {
+    enabled: boolean;
+    active: boolean;
+    gainTarget: number;
+    chordIndex: number;
+    chordsPlayed: number;
+  };
   events: AudioDebugCounters;
   cooldowns: {
     crashCooldownRemaining: number;
@@ -184,6 +194,8 @@ export function createEmptyAudioCounters(): AudioDebugCounters {
     purchases: 0,
     incomes: 0,
     levelUps: 0,
+    cargoRattles: 0,
+    hospitalChimes: 0,
     heartbeats: 0,
   };
 }

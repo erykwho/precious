@@ -1,7 +1,7 @@
 import { DeathCause, Needs } from '../entities/types.js';
 import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { TileCoord } from '../world/types.js';
-import { ActiveRandomEvent } from './types.js';
+import { ActiveRandomEvent, FollowUpEventId, PendingFollowUpEvent, RandomEventId } from './types.js';
 
 /** Game minutes between random event rolls (1 check per in-game hour). */
 export const EVENT_CHECK_INTERVAL_MINUTES = 60;
@@ -29,6 +29,14 @@ export interface EventResolutionResult {
   moneyDelta: number;
   killed: boolean;
   deathCause: DeathCause | null;
+  followUp?: {
+    eventId: FollowUpEventId;
+    delayMinutes: number;
+  };
+  relationshipHint?: {
+    delta: number;
+    memorySummary: string;
+  };
 }
 
 /**
@@ -196,6 +204,304 @@ export const EVERYDAY_EVENT_IDS: ReadonlyArray<EverydayEventId> = [
   'highway_breakdown',
   'neighbor_emergency',
 ];
+
+export const MAX_PENDING_FOLLOW_UPS = 8;
+
+export const FOLLOW_UP_EVENT_IDS: ReadonlyArray<FollowUpEventId> = [
+  'wallet_thanks',
+  'neighbor_coffee',
+  'power_crew_bonus',
+  'musician_encore',
+];
+
+const FOLLOW_UP_ID_SET: ReadonlySet<string> = new Set<string>(FOLLOW_UP_EVENT_IDS);
+
+const VALID_RANDOM_EVENT_ID_SET: ReadonlySet<string> = new Set<string>([
+  'hostile_stranger',
+  'lost_wallet',
+  'street_musician',
+  'neighbor_favor',
+  'power_outage',
+  'urgent_delivery_offer',
+  'highway_breakdown',
+  'neighbor_emergency',
+  'fine_enforcement',
+  ...FOLLOW_UP_EVENT_IDS,
+]);
+
+export function isFollowUpEventId(id: string): id is FollowUpEventId {
+  return FOLLOW_UP_ID_SET.has(id);
+}
+
+export function createFollowUpEvent(
+  eventId: FollowUpEventId,
+  npcName?: string,
+): ActiveRandomEvent {
+  const neighborLabel = npcName && npcName.trim().length > 0 ? npcName.trim() : 'Um vizinho';
+  if (eventId === 'wallet_thanks') {
+    return {
+      id: 'wallet_thanks',
+      title: 'Reencontro da Carteira',
+      description:
+        `${neighborLabel} reconhece você na calçada e sorri: graças à carteira devolvida, conseguiu resolver todos os documentos a tempo.`,
+      npc: null,
+      choices: [
+        {
+          id: 'accept_thanks',
+          label: 'Aceitar o agradecimento (+$18)',
+          description: '+$18 • +8 energia pelo gesto sincero',
+        },
+        {
+          id: 'share_smile',
+          label: 'Recusar o dinheiro e desejar sorte',
+          description: '+14 energia • +4 saúde pela leveza do momento',
+        },
+      ],
+    };
+  }
+  if (eventId === 'power_crew_bonus') {
+    return {
+      id: 'power_crew_bonus',
+      title: 'Gratificação da Equipe',
+      description:
+        'O responsável pela manutenção elétrica passa pela rua e lembra da sua ajuda durante a queda de energia no bairro.',
+      npc: null,
+      choices: [
+        {
+          id: 'collect_bonus',
+          label: 'Receber a gratificação',
+          description: '+$34 • -2 energia',
+        },
+        {
+          id: 'donate_tools',
+          label: 'Deixar parte para o bairro',
+          description: '+$18 • +10 energia • +4 saúde',
+        },
+      ],
+    };
+  }
+  if (eventId === 'musician_encore') {
+    return {
+      id: 'musician_encore',
+      title: 'Bis na Esquina',
+      description:
+        'O violonista lembra do seu apoio no outro dia, acena de longe e começa uma melodia especial em homenagem à vizinhança.',
+      npc: null,
+      choices: [
+        {
+          id: 'stay_encore',
+          label: 'Ouvir o bis completo',
+          description: '+20 energia • +6 saúde',
+        },
+        {
+          id: 'tip_encore',
+          label: 'Apoiar com mais $5',
+          description: '-$5 se houver saldo • +26 energia • +8 saúde',
+        },
+      ],
+    };
+  }
+  return {
+    id: 'neighbor_coffee',
+    title: 'Convite de Café',
+    description:
+      `${neighborLabel} abre o portão e convida você para um café fresco na varanda, lembrando da ajuda que você ofereceu recentemente.`,
+    npc: null,
+    choices: [
+      {
+        id: 'join_coffee',
+        label: 'Aceitar o café na varanda',
+        description: '+16 energia • +6 saúde • +$10 de mimo',
+      },
+      {
+        id: 'rain_check',
+        label: 'Agradecer e combinar outro dia',
+        description: '+8 energia pelo carinho',
+      },
+    ],
+  };
+}
+
+export function resolveFollowUpEventChoice(
+  eventId: FollowUpEventId,
+  choiceId: string,
+  needs: Readonly<Needs>,
+): EventResolutionResult | null {
+  if (eventId === 'wallet_thanks') {
+    if (choiceId === 'accept_thanks') {
+      return {
+        message: 'Você aceitou o agradecimento pela carteira devolvida (+$18, +8 energia).',
+        healthDelta: 0,
+        energyDelta: 8,
+        moneyDelta: 18,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 8,
+          memorySummary: 'Agradeceu novamente pela carteira devolvida.',
+        },
+      };
+    }
+    if (choiceId === 'share_smile') {
+      return {
+        message: 'Você desejou boa sorte e seguiu o dia mais leve (+14 energia, +4 saúde).',
+        healthDelta: 4,
+        energyDelta: 14,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 12,
+          memorySummary: 'Recusou recompensa extra após devolver a carteira.',
+        },
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'neighbor_coffee') {
+    if (choiceId === 'join_coffee') {
+      return {
+        message: 'A conversa na varanda renovou suas forças (+16 energia, +6 saúde, +$10).',
+        healthDelta: 6,
+        energyDelta: 16,
+        moneyDelta: 10,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 10,
+          memorySummary: 'Tomamos um café na varanda em agradecimento.',
+        },
+      };
+    }
+    if (choiceId === 'rain_check') {
+      return {
+        message: 'Você agradeceu o convite e deixou o encontro combinado (+8 energia).',
+        healthDelta: 0,
+        energyDelta: 8,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 5,
+          memorySummary: 'Agradeceu o convite de café no bairro.',
+        },
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'power_crew_bonus') {
+    if (choiceId === 'collect_bonus') {
+      return {
+        message: 'A equipe elétrica entregou sua gratificação (+$34, -2 energia).',
+        healthDelta: 0,
+        energyDelta: -2,
+        moneyDelta: 34,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 6,
+          memorySummary: 'Recebeu reconhecimento pela ajuda no apagão.',
+        },
+      };
+    }
+    if (choiceId === 'donate_tools') {
+      return {
+        message: 'Você destinou parte do valor ao bairro e saiu satisfeito (+$18, +10 energia, +4 saúde).',
+        healthDelta: 4,
+        energyDelta: 10,
+        moneyDelta: 18,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 10,
+          memorySummary: 'Contribuiu com a associação do bairro após o apagão.',
+        },
+      };
+    }
+    return null;
+  }
+
+  if (eventId === 'musician_encore') {
+    if (choiceId === 'stay_encore') {
+      return {
+        message: 'O bis trouxe calma ao quarteirão (+20 energia, +6 saúde).',
+        healthDelta: 6,
+        energyDelta: 20,
+        moneyDelta: 0,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: 6,
+          memorySummary: 'Parou para ouvir o bis do músico na esquina.',
+        },
+      };
+    }
+    if (choiceId === 'tip_encore') {
+      const paid = needs.money >= 5 ? 5 : 0;
+      return {
+        message:
+          paid > 0
+            ? 'Você apoiou o músico novamente (-$5, +26 energia, +8 saúde).'
+            : 'Você aplaudiu o bis com entusiasmo (+22 energia, +6 saúde).',
+        healthDelta: paid > 0 ? 8 : 6,
+        energyDelta: paid > 0 ? 26 : 22,
+        moneyDelta: -paid,
+        killed: false,
+        deathCause: null,
+        relationshipHint: {
+          delta: paid > 0 ? 10 : 6,
+          memorySummary: 'Prestigiou o bis musical na esquina.',
+        },
+      };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function sanitizePendingFollowUps(raw: unknown): PendingFollowUpEvent[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: PendingFollowUpEvent[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<PendingFollowUpEvent>;
+    if (
+      typeof candidate.id !== 'string' ||
+      candidate.id.trim().length === 0 ||
+      seenIds.has(candidate.id.trim()) ||
+      typeof candidate.eventId !== 'string' ||
+      !isFollowUpEventId(candidate.eventId) ||
+      typeof candidate.triggerAtMinute !== 'number' ||
+      !Number.isFinite(candidate.triggerAtMinute) ||
+      candidate.triggerAtMinute < 0 ||
+      typeof candidate.sourceEventId !== 'string' ||
+      !VALID_RANDOM_EVENT_ID_SET.has(candidate.sourceEventId)
+    ) {
+      continue;
+    }
+    const cleanId = candidate.id.trim();
+    seenIds.add(cleanId);
+    const cleanNpcName =
+      typeof candidate.npcName === 'string' && candidate.npcName.trim().length > 0
+        ? candidate.npcName.trim().slice(0, 64)
+        : undefined;
+    out.push({
+      id: cleanId,
+      eventId: candidate.eventId,
+      triggerAtMinute: Math.max(0, candidate.triggerAtMinute),
+      sourceEventId: candidate.sourceEventId as RandomEventId,
+      ...(cleanNpcName ? { npcName: cleanNpcName } : {}),
+    });
+  }
+  out.sort((a, b) => a.triggerAtMinute - b.triggerAtMinute);
+  return out.slice(0, MAX_PENDING_FOLLOW_UPS);
+}
 
 export function pickEverydayEventId(seed: string, rollCounter: number): EverydayEventId {
   const r = deterministicEventRoll(seed, rollCounter, 773);
@@ -461,12 +767,23 @@ export function resolveRandomEventChoice(
   needs: Readonly<Needs>,
   roll: number,
 ): EventResolutionResult | null {
+  if (isFollowUpEventId(eventId)) {
+    return resolveFollowUpEventChoice(eventId, choiceId, needs);
+  }
   if (eventId === 'hostile_stranger') {
     return resolveHostileStrangerChoice(choiceId, needs, roll);
   }
 
   if (eventId === 'lost_wallet') {
     if (choiceId === 'return_wallet') {
+      const followUp = {
+        eventId: 'wallet_thanks' as const,
+        delayMinutes: 1440 + Math.round(Math.max(0, Math.min(0.999, roll)) * 720),
+      };
+      const relationshipHint = {
+        delta: 10,
+        memorySummary: 'Devolveu uma carteira perdida no bairro.',
+      };
       if (roll < 0.6) {
         return {
           message: 'Você devolveu a carteira e o dono agradeceu com +$15!',
@@ -475,6 +792,8 @@ export function resolveRandomEventChoice(
           moneyDelta: 15,
           killed: false,
           deathCause: null,
+          followUp,
+          relationshipHint,
         };
       }
       return {
@@ -484,6 +803,8 @@ export function resolveRandomEventChoice(
         moneyDelta: 0,
         killed: false,
         deathCause: null,
+        followUp,
+        relationshipHint,
       };
     }
     if (choiceId === 'keep_wallet') {
@@ -522,6 +843,14 @@ export function resolveRandomEventChoice(
         moneyDelta: -paid,
         killed: false,
         deathCause: null,
+        followUp: {
+          eventId: 'musician_encore',
+          delayMinutes: 1440 + Math.round(Math.max(0, Math.min(0.999, roll)) * 720),
+        },
+        relationshipHint: {
+          delta: 8,
+          memorySummary: 'Apoiou o músico de rua na esquina.',
+        },
       };
     }
     if (choiceId === 'listen') {
@@ -556,6 +885,14 @@ export function resolveRandomEventChoice(
         moneyDelta: 22,
         killed: false,
         deathCause: null,
+        followUp: {
+          eventId: 'neighbor_coffee',
+          delayMinutes: 1440 + Math.round(Math.max(0, Math.min(0.999, roll)) * 720),
+        },
+        relationshipHint: {
+          delta: 10,
+          memorySummary: 'Ajudou a carregar sacolas pesadas.',
+        },
       };
     }
     if (choiceId === 'give_directions') {
@@ -590,6 +927,14 @@ export function resolveRandomEventChoice(
         moneyDelta: 26,
         killed: false,
         deathCause: null,
+        followUp: {
+          eventId: 'power_crew_bonus',
+          delayMinutes: 1620 + Math.round(Math.max(0, Math.min(0.999, roll)) * 540),
+        },
+        relationshipHint: {
+          delta: 8,
+          memorySummary: 'Colaborou durante a queda de energia do bairro.',
+        },
       };
     }
     if (choiceId === 'wait_out') {
@@ -706,6 +1051,14 @@ export function resolveRandomEventChoice(
         moneyDelta: 20,
         killed: false,
         deathCause: null,
+        followUp: {
+          eventId: 'neighbor_coffee',
+          delayMinutes: 1440 + Math.round(Math.max(0, Math.min(0.999, roll)) * 480),
+        },
+        relationshipHint: {
+          delta: 14,
+          memorySummary: 'Apoiou um morador machucado até em casa.',
+        },
       };
     }
     if (choiceId === 'call_clinic') {

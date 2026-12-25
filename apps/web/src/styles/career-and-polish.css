@@ -286,9 +286,110 @@
 }
 
 .hud-alert-chip.delivery {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 14px;
+  padding: 6px 12px;
   border-color: rgba(232, 178, 92, 0.56);
-  background: rgba(34, 58, 72, 0.86);
+  background: rgba(34, 58, 72, 0.88);
   color: var(--ink-primary);
+  text-align: left;
+}
+
+.hud-alert-chip.delivery.jolted {
+  animation: cargoJoltPulse 1.4s ease-out;
+}
+
+.delivery-chip-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+}
+
+.delivery-jolt-badge {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(185, 28, 28, 0.88);
+  color: #fecaca;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.delivery-integrity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.delivery-integrity-track {
+  flex: 1;
+  min-width: 72px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.delivery-integrity-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.delivery-integrity-fill.ok {
+  background: var(--accent-sage);
+}
+
+.delivery-integrity-fill.warn {
+  background: var(--accent-amber);
+}
+
+.delivery-integrity-fill.crit {
+  background: var(--accent-crimson);
+}
+
+.delivery-integrity-pct {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+@keyframes cargoJoltPulse {
+  0% {
+    border-color: rgba(248, 113, 113, 0.96);
+    background: rgba(127, 29, 29, 0.92);
+    transform: translateX(0);
+  }
+  12% {
+    transform: translateX(-3px);
+  }
+  24% {
+    transform: translateX(3px);
+  }
+  36% {
+    transform: translateX(-2px);
+  }
+  48% {
+    transform: translateX(1px);
+  }
+  60% {
+    transform: translateX(0);
+    border-color: rgba(248, 113, 113, 0.72);
+  }
+  100% {
+    border-color: rgba(232, 178, 92, 0.56);
+    background: rgba(34, 58, 72, 0.88);
+  }
 }
 
 /* Compact desktop telemetry bar (replaces large touch pedals when using keyboard/mouse) */

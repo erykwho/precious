@@ -26,6 +26,7 @@ import {
   saveAudioVolume,
   saveGraphicsQuality,
   saveOnboardingDismissed,
+  saveRadioEnabled,
   saveTouchControlsMode,
   saveUiPref,
 } from '../storage/uiPrefsStorage';
@@ -43,6 +44,7 @@ export interface UseGameActionsParams {
   setMinimapVisible: Dispatch<SetStateAction<boolean>>;
   setShowLogs: Dispatch<SetStateAction<boolean>>;
   setSoundEnabled: Dispatch<SetStateAction<boolean>>;
+  setRadioEnabled: Dispatch<SetStateAction<boolean>>;
   setAudioVolumes: Dispatch<SetStateAction<AudioVolumes>>;
   setTouchControlsMode: Dispatch<SetStateAction<TouchControlsMode>>;
   setGraphicsQuality: Dispatch<SetStateAction<GraphicsQuality>>;
@@ -80,6 +82,7 @@ export function useGameActions(params: UseGameActionsParams) {
     setMinimapVisible,
     setShowLogs,
     setSoundEnabled,
+    setRadioEnabled,
     setAudioVolumes,
     setTouchControlsMode,
     setGraphicsQuality,
@@ -134,6 +137,20 @@ export function useGameActions(params: UseGameActionsParams) {
       return next;
     });
   }, [setSoundEnabled, soundEngineRef]);
+
+  const handleToggleRadio = useCallback(() => {
+    setRadioEnabled((prev) => {
+      const next = !prev;
+      saveRadioEnabled(next);
+      soundEngineRef.current?.setRadioEnabled(next);
+      rendererRef.current?.setRadioPlaying(next);
+      if (next) {
+        soundEngineRef.current?.unlock();
+      }
+      soundEngineRef.current?.playUiClick();
+      return next;
+    });
+  }, [rendererRef, setRadioEnabled, soundEngineRef]);
 
   const handleChangeAudioVolume = useCallback(
     (channel: AudioChannel, value: number) => {
@@ -628,6 +645,7 @@ export function useGameActions(params: UseGameActionsParams) {
     handleToggleMinimap,
     handleToggleLogs,
     handleToggleSound,
+    handleToggleRadio,
     handleChangeAudioVolume,
     handleDismissOnboarding,
     handleSetSpeed,
