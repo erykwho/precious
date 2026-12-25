@@ -261,6 +261,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
 
   const prevRT = renderer.getRenderTarget();
   let restoreDayNight: (() => void) | null = null;
+  let tempStreetSignMat: THREE.MeshStandardMaterial | null = null;
   try {
     if (matLib) {
       addPrewarmMat(matLib.untexturedVertexColor);
@@ -319,6 +320,17 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(matLib.getColorMaterial(0xffffff, 0.72, 0.04));
       addPrewarmMat(matLib.getTrafficSignMaterial(true), true);
       addPrewarmMat(matLib.getTrafficSignMaterial(false), true);
+      addPrewarmMat(matLib.getTrafficSignMaterial(true), false);
+      const tlEw = matLib.getTrafficLightMaterials('ew');
+      addPrewarmMat(tlEw.redMat);
+      addPrewarmMat(tlEw.yellowMat);
+      addPrewarmMat(tlEw.greenMat);
+      tempStreetSignMat = new THREE.MeshStandardMaterial({
+        map: matLib.getStreetSignTexture('Rua'),
+        roughness: 0.36,
+        metalness: 0.15,
+      });
+      addPrewarmMat(tempStreetSignMat);
       addPrewarmMat(matLib.getBusStopSignMaterial());
       addPrewarmMat(matLib.getAtmScreenMaterial());
       addPrewarmMat(matLib.getVendingFrontMaterial());
@@ -348,6 +360,13 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0x2563eb, 'sedan'));
       addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xe2e8f0, 'van'));
       addPrewarmMat(vehicleAssets.getSharedBodyPaintMat(0xb91c1c, 'coupe'));
+      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x2563eb, true));
+      addPrewarmMat(vehicleAssets.getSharedBumperMat(0x22262d, false));
+      addPrewarmMat(vehicleAssets.sharedHeadlightOffMat);
+      addPrewarmMat(vehicleAssets.sharedTaillightOffMat);
+      addPrewarmMat(vehicleAssets.sharedTurnSignalOffMat);
+      addPrewarmMat(vehicleAssets.sharedScuffHiddenMat);
+      addPrewarmMat(vehicleAssets.sharedCrackHiddenMat);
       addPrewarmMat(vehicleAssets.getPlateMat(0));
       addPrewarmMat(vehicleAssets.getRimMat(0xb8c2cf));
       addPrewarmMat(vehicleAssets.getCaliperMat(0x64748b));
@@ -449,6 +468,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
     renderer.setRenderTarget(prevRT);
     scene.remove(prewarmGroup);
     dummyTriGeo.dispose();
+    tempStreetSignMat?.dispose();
     for (let i = savedVis.length - 1; i >= 0; i -= 1) {
       const entry = savedVis[i]!;
       entry.obj.visible = entry.vis;

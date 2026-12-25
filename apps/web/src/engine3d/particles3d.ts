@@ -317,9 +317,10 @@ void main() {
   float driftX = sin(uSimTime * 0.42 + aPhase * 12.1) * 1.6;
   float driftY = sin(uSimTime * 0.65 + aPhase * 9.3) * 0.75;
   float driftZ = cos(uSimTime * 0.37 + aPhase * 7.7) * 1.6;
+  float minY = uMode > 0.5 && uMode < 1.5 ? 1.95 : 0.55;
   vec3 p = vec3(
     uFocusPos.x + aSeedOffset.x * uSpread + driftX,
-    0.55 + aSeedOffset.y * 2.8 + driftY,
+    minY + aSeedOffset.y * 2.8 + driftY,
     uFocusPos.z + aSeedOffset.z * uSpread + driftZ
   );
   float blink = uMode > 1.5
@@ -588,7 +589,7 @@ export class Particles3D {
       mOff[i * 3 + 1] = this.nextRand();
       mOff[i * 3 + 2] = this.nextRand() - 0.5;
       mPhase[i] = this.nextRand();
-      mSize[i] = 0.045 + this.nextRand() * 0.042;
+      mSize[i] = 0.045 + this.nextRand() * 0.01;
     }
     mGeo.setAttribute('aSeedOffset', new THREE.InstancedBufferAttribute(mOff, 3));
     mGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(mPhase, 1));
@@ -1142,7 +1143,7 @@ export class Particles3D {
     (this.moteUniforms.uFocusPos!.value as THREE.Vector3).set(focusX, 0, focusZ);
     if (moteMode === 1) {
       (this.moteUniforms.uColor!.value as THREE.Color).setRGB(1.0, 0.88, 0.62);
-      this.moteUniforms.uOpacity!.value = 0.22;
+      this.moteUniforms.uOpacity!.value = 0.09;
     } else if (moteMode === 2) {
       const parkBoost = params.isNearPark ? 1.48 : 0.85;
       (this.moteUniforms.uColor!.value as THREE.Color).setRGB(

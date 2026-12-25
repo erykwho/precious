@@ -106,7 +106,7 @@ function makeJitteredLeafCluster(
     const key = `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
     let j = jitterCache.get(key);
     if (j === undefined) {
-      j = 0.84 + rng() * 0.3;
+      j = detail >= 1 ? 0.90 + rng() * 0.18 : 0.84 + rng() * 0.3;
       jitterCache.set(key, j);
     }
     const nx = x * j + cx;
@@ -235,12 +235,12 @@ function getFloraPrototypes(): Record<FloraSpecies, SpeciesPrototypes> {
     makeLimb(0.06, 0.1, 1.2, 0.04, 1.9, 0.06, 0.62, 0.2),
   ]);
   const flowerFoliage = mergeGeos([
-    makeJitteredLeafCluster(0.76, 0.56, -0.82, 2.95, 0.35, 3101, 0.72, 1.12),
-    makeJitteredLeafCluster(0.84, 0.54, 0.86, 2.85, -0.22, 3127, 0.7, 1.12),
-    makeJitteredLeafCluster(0.72, 0.52, 0.12, 3.42, 0.58, 3151, 0.76, 1.14),
-    makeJitteredLeafCluster(0.68, 0.55, -0.28, 3.55, -0.46, 3187, 0.75, 1.12),
-    makeJitteredLeafCluster(0.62, 0.52, 0.42, 3.78, 0.08, 3217, 0.78, 1.14),
-    makeJitteredLeafCluster(0.56, 0.5, -0.95, 2.75, -0.35, 3251, 0.7, 1.06),
+    makeJitteredLeafCluster(0.76, 0.56, -0.82, 2.95, 0.35, 3101, 0.72, 1.12, 1),
+    makeJitteredLeafCluster(0.84, 0.54, 0.86, 2.85, -0.22, 3127, 0.7, 1.12, 1),
+    makeJitteredLeafCluster(0.72, 0.52, 0.12, 3.42, 0.58, 3151, 0.76, 1.14, 1),
+    makeJitteredLeafCluster(0.68, 0.55, -0.28, 3.55, -0.46, 3187, 0.75, 1.12, 1),
+    makeJitteredLeafCluster(0.62, 0.52, 0.42, 3.78, 0.08, 3217, 0.78, 1.14, 1),
+    makeJitteredLeafCluster(0.56, 0.5, -0.95, 2.75, -0.35, 3251, 0.7, 1.06, 1),
   ]);
 
   // Birch — slender twin papery white stems + airy high lime-gold crown
@@ -270,17 +270,17 @@ function getFloraPrototypes(): Record<FloraSpecies, SpeciesPrototypes> {
 
   // Bush cluster — multi-lobe organic ground shrub
   const bushFoliage = mergeGeos([
-    makeJitteredLeafCluster(0.44, 0.72, 0, 0.26, 0, 5101, 0.58, 1.04),
-    makeJitteredLeafCluster(0.34, 0.68, 0.34, 0.21, 0.18, 5129, 0.56, 1.0),
-    makeJitteredLeafCluster(0.32, 0.7, -0.32, 0.2, 0.15, 5153, 0.56, 1.0),
-    makeJitteredLeafCluster(0.28, 0.68, 0.06, 0.2, -0.28, 5177, 0.54, 0.98),
+    makeJitteredLeafCluster(0.44, 0.72, 0, 0.26, 0, 5101, 0.74, 1.04),
+    makeJitteredLeafCluster(0.34, 0.68, 0.34, 0.21, 0.18, 5129, 0.73, 1.0),
+    makeJitteredLeafCluster(0.32, 0.7, -0.32, 0.2, 0.15, 5153, 0.73, 1.0),
+    makeJitteredLeafCluster(0.28, 0.68, 0.06, 0.2, -0.28, 5177, 0.72, 0.98),
   ]);
 
   // Clipped organic hedge — wobbly boxwood mass with slight woody base tuck
   const hedgeFoliage = mergeGeos([
-    makeJitteredLeafCluster(0.54, 0.85, -0.45, 0.44, 0, 6101, 0.58, 1.05),
-    makeJitteredLeafCluster(0.56, 0.88, 0.0, 0.46, 0.03, 6129, 0.6, 1.08),
-    makeJitteredLeafCluster(0.54, 0.85, 0.45, 0.44, -0.02, 6153, 0.58, 1.05),
+    makeJitteredLeafCluster(0.54, 0.85, -0.45, 0.44, 0, 6101, 0.74, 1.05),
+    makeJitteredLeafCluster(0.56, 0.88, 0.0, 0.46, 0.03, 6129, 0.76, 1.08),
+    makeJitteredLeafCluster(0.54, 0.85, 0.45, 0.44, -0.02, 6153, 0.74, 1.05),
   ]);
   // Flatten hedge depth cleanly along Z to sit neatly on lot border (local +X/-X runs along wall)
   hedgeFoliage.scale(1.0, 1.0, 0.42);
@@ -371,8 +371,8 @@ export function pickFloraColor(species: FloraSpecies, tx: number, ty: number): n
   const h = Math.abs(Math.imul(tx, 374761393) ^ Math.imul(ty, 668265263)) % 100;
   switch (species) {
     case 'flowering_tree': {
-      // Soft blush cherry, pale cream, or golden yellow ipê — zero neon bubblegum pink!
-      const pal = [0xf2c2cd, 0xecd0d7, 0xf6e6d8, 0xe8c55c, 0xebb4c4];
+      // Soft blush cherry, pale cream, or golden yellow ipê — warm, zero neon mauve/pink!
+      const pal = [0xf8ccd4, 0xfce6dc, 0xf3d4cc, 0xf0cf6b, 0xf6c4cf];
       return pal[h % pal.length]!;
     }
     case 'birch_tree': {
@@ -392,12 +392,12 @@ export function pickFloraColor(species: FloraSpecies, tx: number, ty: number): n
       return pal[h % pal.length]!;
     }
     case 'hedge': {
-      const pal = [0x356a30, 0x3c7434, 0x2f5e2a];
+      const pal = [0x457f3d, 0x4e8a45, 0x3e7437];
       return pal[h % pal.length]!;
     }
     case 'bush_cluster':
     default: {
-      const pal = [0x3d7335, 0x47803b, 0x33622d, 0x4e8640];
+      const pal = [0x4d8a42, 0x58964b, 0x447c3c, 0x629e52];
       return pal[h % pal.length]!;
     }
   }

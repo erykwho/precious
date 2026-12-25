@@ -338,8 +338,8 @@ describe('Epoch 10 PR 10C — shadowDiag, coastal noise, truck clearance, audio 
       bridge: dummyMat,
     } as never);
     const innerRidge = horizon.userData.innerRidgeMesh as THREE.Mesh;
-    // 65 longitude columns * 11 terraced cross-section rows = 715 vertices
-    expect(innerRidge.geometry.getAttribute('position').count).toBe(65 * 11);
+    // 97 longitude columns * 11 terraced cross-section rows = 1067 vertices
+    expect(innerRidge.geometry.getAttribute('position').count).toBe(97 * 11);
     dummyMat.dispose();
   });
 

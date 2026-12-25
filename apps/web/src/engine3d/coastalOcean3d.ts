@@ -72,6 +72,7 @@ export class CoastalOcean3D {
   private lighthouseWindowMat: THREE.MeshStandardMaterial;
   private beamPivot: THREE.Group;
   private pierLightAnchors: PierLightAnchor[] = [];
+  private pierSpillMesh: THREE.InstancedMesh | null = null;
   private boats: MooredBoatRig[] = [];
 
   private trackedGeos: THREE.BufferGeometry[] = [];
@@ -79,7 +80,10 @@ export class CoastalOcean3D {
   private trackedTexs: THREE.Texture[] = [];
   private trackedInstanced: THREE.InstancedMesh[] = [];
 
-  constructor(untexturedVertexColorMat?: THREE.MeshStandardMaterial | null) {
+  constructor(
+    untexturedVertexColorMat?: THREE.MeshStandardMaterial | null,
+    streetLightSpillMat?: THREE.MeshBasicMaterial | null,
+  ) {
     this.group = new THREE.Group();
     this.group.name = 'PortoSolCoastalOcean3D';
 
@@ -157,9 +161,11 @@ export class CoastalOcean3D {
       plankTex,
       signTex,
       untexturedVertexColorMat,
+      streetLightSpillMat,
     );
     this.pierSignMat = pierResult.pierSignMat;
     this.pierLightAnchors = pierResult.pierLightAnchors;
+    this.pierSpillMesh = pierResult.pierSpillMesh;
 
     // 4. Two Gently Bobbing Moored Boats
     this.boats.push(
@@ -436,6 +442,9 @@ export class CoastalOcean3D {
     this.lanternGlassMat.emissiveIntensity = 0.08 + lanternGlow * 1.48;
     if (this.pierSignMat) {
       this.pierSignMat.emissiveIntensity = 0.08 + lanternGlow * 1.15;
+    }
+    if (this.pierSpillMesh) {
+      this.pierSpillMesh.visible = lanternGlow > 0.02;
     }
 
     this.lighthouseCoreMat.emissiveIntensity = 0.14 + lanternGlow * 1.65;

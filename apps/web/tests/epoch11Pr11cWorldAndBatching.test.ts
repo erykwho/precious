@@ -50,8 +50,8 @@ describe('Epoch 11 PR 11C — world craft, shader stability & lossless batching'
 
   it('uses 2x2 road macro-quadrants and tighter vehicle/NPC LOD hysteresis constants', () => {
     expect(ROAD_SECTOR_GRID).toBe(2);
-    expect(VEHICLE_LOD0_ENTER_M).toBe(18);
-    expect(VEHICLE_LOD1_ENTER_M).toBe(24);
+    expect(VEHICLE_LOD0_ENTER_M).toBe(12);
+    expect(VEHICLE_LOD1_ENTER_M).toBe(17);
     expect(NPC_LOD1_ENTER_DESKTOP_M).toBe(7.5);
     expect(NPC_LOD2_ENTER_DESKTOP_M).toBe(10.0);
     expect(NPC_LOD1_ENTER_TIGHT_M).toBe(6.0);
@@ -171,10 +171,12 @@ describe('Epoch 11 PR 11C — world craft, shader stability & lossless batching'
 
   it('lifts storm night floor lighting without washing out clear midday', () => {
     const stormNight = evaluateSkyMood(createSkyMood(), 22, 30, 'storm', 0.9, 0);
-    expect(stormNight.ambientIntensity).toBeGreaterThanOrEqual(0.45);
-    expect(stormNight.hemiIntensity).toBeGreaterThanOrEqual(0.62);
-    expect(stormNight.sunLightIntensity).toBeGreaterThanOrEqual(0.44);
-    expect(stormNight.envIntensity).toBeCloseTo(0.56, 4);
+    expect(stormNight.ambientIntensity).toBeGreaterThanOrEqual(0.31);
+    expect(stormNight.ambientIntensity).toBeLessThanOrEqual(0.34);
+    expect(stormNight.hemiIntensity).toBeLessThanOrEqual(0.44);
+    expect(stormNight.sunLightIntensity).toBeGreaterThanOrEqual(0.32);
+    expect(stormNight.sunLightIntensity).toBeLessThanOrEqual(0.36);
+    expect(stormNight.envIntensity).toBeCloseTo(0.44, 4);
 
     const clearNoon = evaluateSkyMood(createSkyMood(), 12, 0, 'clear', 0, 0);
     expect(clearNoon.envIntensity).toBeCloseTo(0.96, 4);

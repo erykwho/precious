@@ -267,7 +267,7 @@ void main() {
     }
   }
 
-  vec3 baseDark = vec3(0.024, 0.032, 0.044);
+  vec3 baseDark = vec3(0.015, 0.019, 0.026);
   vec3 rippleHighlight = vec3(0.56, 0.70, 0.90) * ripple * 0.22 * smoothstep(0.15, 0.65, mask);
   vec3 col = mix(baseDark, refl, fresnel) + rippleHighlight;
 

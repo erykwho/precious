@@ -698,9 +698,10 @@ export function createWorldMaterialLibrary3D(
   };
 
   // Calibrate IBL fill so matte ground stays rich while metal/glass/wet surfaces gleam
-  for (const m of [grass, grassVerge, park, forest, gravel, gravelShoulder, barkOak, barkBirch, foliageOpaque, foliageBlossom, drywall, woodTrim, cedarTimber, stoneTrim, terracottaPot, concreteDark, alpineStoneBase, brickBase, floorCarpet, floorConcrete, floorWood, floorParquet]) {
+  for (const m of [grass, grassVerge, park, forest, gravel, gravelShoulder, barkOak, barkBirch, foliageOpaque, foliageBlossom, woodTrim, cedarTimber, stoneTrim, terracottaPot, concreteDark, alpineStoneBase, brickBase, floorCarpet, floorConcrete, floorWood, floorParquet]) {
     m.envMapIntensity = 0.36;
   }
+  drywall.envMapIntensity = 0.62;
   for (const m of [darkTrim, whiteTrim, floorTile, floorCheckered]) {
     m.envMapIntensity = 0.52;
   }
@@ -712,8 +713,8 @@ export function createWorldMaterialLibrary3D(
   const baseBridgeColor = bridge.color.clone();
   const baseBridgeDeckColor = bridgeDeck.color.clone();
   const baseCurbColor = curb.color.clone();
-  const wetRoadTint = new THREE.Color(0xdfe8f4);
-  const wetSidewalkTint = new THREE.Color(0xc5d0dc);
+  const wetRoadTint = new THREE.Color(0xc8d4e2);
+  const wetSidewalkTint = new THREE.Color(0xb4c0ce);
   const whiteColor = new THREE.Color(0xffffff);
   let currentWetness = 0;
 
@@ -728,7 +729,7 @@ export function createWorldMaterialLibrary3D(
 
     const roadRough = 1.0 - w * 0.7; // 1.0 (dry) -> 0.30 (soaked)
     const roadNorm = 0.28 - w * 0.1; // 0.28 (dry) -> 0.18 (preserves wet tarmac grain!)
-    const roadEnv = 0.6 + w * 1.45; // 0.60 -> 2.05 (keeps shadowed wet night asphalt slate-blue, never #000!)
+    const roadEnv = 0.6 + w * 1.15; // 0.60 -> 1.75 (keeps shadowed wet night asphalt moody slate-blue, preserving glossy streaks!)
     for (const m of [road, roadRibbon]) {
       m.roughness = roadRough;
       m.normalScale.set(roadNorm, roadNorm);

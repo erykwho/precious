@@ -396,8 +396,8 @@ export function evaluateSkyMood(
     out.mieStrength *= 0.18;
     out.fogDensity = 0.0086;
     if (out.nightFactor > 0.2) {
-      out.ambientIntensity = Math.max(out.ambientIntensity, 0.34 + out.nightFactor * 0.12);
-      out.hemiIntensity = Math.max(out.hemiIntensity, 0.62);
+      out.ambientIntensity = Math.max(out.ambientIntensity, 0.28 + out.nightFactor * 0.04);
+      out.hemiIntensity = Math.min(out.hemiIntensity, 0.44);
     }
   } else if (weatherKind === 'rain') {
     out.cloudCover = 0.86;
@@ -421,12 +421,12 @@ export function evaluateSkyMood(
   } else {
     out.cloudCover = 0.28;
     out.weatherDim = 1.0;
-    out.fogDensity = 0.0016 + out.nightFactor * 0.0026 + out.goldenFactor * 0.00025;
+    out.fogDensity = 0.00115 + out.nightFactor * 0.00305 + out.goldenFactor * 0.00025;
   }
 
   out.sunLightIntensity *= out.weatherDim;
   if (weatherKind === 'storm' && out.nightFactor > 0.4) {
-    out.sunLightIntensity = Math.max(out.sunLightIntensity, 0.44);
+    out.sunLightIntensity = Math.max(out.sunLightIntensity, 0.32);
   }
   // Keep linear sky radiance restrained (< 0.78) so clear daytime sky NEVER triggers bloom washout!
   out.fogColor.copy(out.horizonColor);
@@ -446,7 +446,7 @@ export function evaluateSkyMood(
   out.envIntensity =
     (out.nightFactor > 0.5
       ? weatherKind === 'storm'
-        ? 0.56
+        ? 0.44
         : 0.48
       : out.duskFactor > 0.3 || out.dawnFactor > 0.3 || weatherKind === 'overcast'
         ? 0.68

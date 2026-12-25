@@ -416,6 +416,19 @@ export function buildChunkTerrain3D(
     if (sS && sE && !sN && !sW && sampleRawWorld(rtx + 1, rty + 1) === 'sidewalk') return 'se';
     return null;
   };
+  const isGreenKind = (k: TileKind): boolean => k === 'grass' || k === 'park' || k === 'forest';
+  const getGreenConcaveCorner = (gtx: number, gty: number): 'nw' | 'ne' | 'sw' | 'se' | null => {
+    if (!isGreenKind(sampleRawWorld(gtx, gty))) return null;
+    const sN = sampleRawWorld(gtx, gty - 1) === 'sidewalk';
+    const sS = sampleRawWorld(gtx, gty + 1) === 'sidewalk';
+    const sW = sampleRawWorld(gtx - 1, gty) === 'sidewalk';
+    const sE = sampleRawWorld(gtx + 1, gty) === 'sidewalk';
+    if (sN && sW && !sS && !sE && sampleRawWorld(gtx - 1, gty - 1) === 'sidewalk') return 'nw';
+    if (sN && sE && !sS && !sW && sampleRawWorld(gtx + 1, gty - 1) === 'sidewalk') return 'ne';
+    if (sS && sW && !sN && !sE && sampleRawWorld(gtx - 1, gty + 1) === 'sidewalk') return 'sw';
+    if (sS && sE && !sN && !sW && sampleRawWorld(gtx + 1, gty + 1) === 'sidewalk') return 'se';
+    return null;
+  };
 
   for (let ly = 0; ly < CHUNK_SIZE; ly += 1) {
     for (let lx = 0; lx < CHUNK_SIZE; lx += 1) {
@@ -437,6 +450,9 @@ export function buildChunkTerrain3D(
       // Check orthogonal convex road corners on sidewalk tiles to emit clean 45-deg chamfers
       // (eliminates sawtooth stair-stepping next to diagonal spline roads without touching straight curbs)
       let chamferCorner: 'nw' | 'ne' | 'sw' | 'se' | null = null;
+      let grassChamferCorner: 'nw' | 'ne' | 'sw' | 'se' | null = null;
+      let grassChamferKind: TileKind = 'grass';
+      let grassChamferY = 0.06;
       if (kind === 'sidewalk' && topY > 0.0) {
         const nbInfo = (dx: number, dy: number): { raw: TileKind; y: number } => {
           const nlx = lx + dx;
@@ -472,6 +488,36 @@ export function buildChunkTerrain3D(
         else if (isRoadDropN && isRoadDropE && !isRoadDropS && !isRoadDropW) chamferCorner = 'ne';
         else if (isRoadDropS && isRoadDropW && !isRoadDropN && !isRoadDropE) chamferCorner = 'sw';
         else if (isRoadDropS && isRoadDropE && !isRoadDropN && !isRoadDropW) chamferCorner = 'se';
+
+        if (!chamferCorner) {
+          const isGreenDropN = isGreenKind(rN.raw) && topY - rN.y > 0.03;
+          const isGreenDropS = isGreenKind(rS.raw) && topY - rS.y > 0.03;
+          const isGreenDropW = isGreenKind(rW.raw) && topY - rW.y > 0.03;
+          const isGreenDropE = isGreenKind(rE.raw) && topY - rE.y > 0.03;
+          const pickGreen = (a: { raw: TileKind; y: number }, bnb: { raw: TileKind; y: number }) => {
+            grassChamferKind =
+              a.raw === 'park' || bnb.raw === 'park'
+                ? 'park'
+                : a.raw === 'forest' || bnb.raw === 'forest'
+                  ? 'forest'
+                  : 'grass';
+            grassChamferY = Math.min(a.y, bnb.y);
+          };
+          const clearEdge = (k: TileKind) => k !== 'road' && k !== 'building';
+          if (isGreenDropN && isGreenDropW && !isGreenDropS && !isGreenDropE && clearEdge(rS.raw) && clearEdge(rE.raw)) {
+            grassChamferCorner = 'nw';
+            pickGreen(rN, rW);
+          } else if (isGreenDropN && isGreenDropE && !isGreenDropS && !isGreenDropW && clearEdge(rS.raw) && clearEdge(rW.raw)) {
+            grassChamferCorner = 'ne';
+            pickGreen(rN, rE);
+          } else if (isGreenDropS && isGreenDropW && !isGreenDropN && !isGreenDropE && clearEdge(rN.raw) && clearEdge(rE.raw)) {
+            grassChamferCorner = 'sw';
+            pickGreen(rS, rW);
+          } else if (isGreenDropS && isGreenDropE && !isGreenDropN && !isGreenDropW && clearEdge(rN.raw) && clearEdge(rW.raw)) {
+            grassChamferCorner = 'se';
+            pickGreen(rS, rE);
+          }
+        }
       }
 
       if (chamferCorner) {
@@ -610,6 +656,60 @@ export function buildChunkTerrain3D(
         continue;
       }
 
+      if (grassChamferCorner) {
+        const c = cornerLeg;
+        const greenBuilder = getBuilder(grassChamferKind);
+        const gUv = getWorldUvScale(grassChamferKind);
+        const gY = grassChamferY;
+        const remainingEdges: Array<{
+          dx: number;
+          dy: number;
+          x0: number;
+          z0: number;
+          x1: number;
+          z1: number;
+          nx: number;
+          nz: number;
+        }> = [];
+        if (grassChamferCorner === 'nw') {
+          b.addTopPolygon([[x0 + c, z0], [x0, z0 + c], [x0, z1], [x1, z1], [x1, z0]], topY, swUv);
+          greenBuilder.addTopTriangle(x0, z0, x0, z0 + c, x0 + c, z0, gY, gUv);
+          b.addSideWall(x0 + c, z0, x0, z0 + c, gY, topY, -Math.SQRT1_2, -Math.SQRT1_2, swUv);
+          remainingEdges.push({ dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1 });
+          remainingEdges.push({ dx: 1, dy: 0, x0: x1, z0: z1, x1, z1: z0, nx: 1, nz: 0 });
+        } else if (grassChamferCorner === 'ne') {
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1, z1], [x1, z0 + c], [x1 - c, z0]], topY, swUv);
+          greenBuilder.addTopTriangle(x1, z0, x1 - c, z0, x1, z0 + c, gY, gUv);
+          b.addSideWall(x1, z0 + c, x1 - c, z0, gY, topY, Math.SQRT1_2, -Math.SQRT1_2, swUv);
+          remainingEdges.push({ dx: 0, dy: 1, x0, z0: z1, x1, z1, nx: 0, nz: 1 });
+          remainingEdges.push({ dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0 });
+        } else if (grassChamferCorner === 'sw') {
+          b.addTopPolygon([[x0, z0], [x0, z1 - c], [x0 + c, z1], [x1, z1], [x1, z0]], topY, swUv);
+          greenBuilder.addTopTriangle(x0, z1, x0 + c, z1, x0, z1 - c, gY, gUv);
+          b.addSideWall(x0, z1 - c, x0 + c, z1, gY, topY, -Math.SQRT1_2, Math.SQRT1_2, swUv);
+          remainingEdges.push({ dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1 });
+          remainingEdges.push({ dx: 1, dy: 0, x0: x1, z0: z1, x1, z1: z0, nx: 1, nz: 0 });
+        } else {
+          b.addTopPolygon([[x0, z0], [x0, z1], [x1 - c, z1], [x1, z1 - c], [x1, z0]], topY, swUv);
+          greenBuilder.addTopTriangle(x1, z1, x1, z1 - c, x1 - c, z1, gY, gUv);
+          b.addSideWall(x1 - c, z1, x1, z1 - c, gY, topY, Math.SQRT1_2, Math.SQRT1_2, swUv);
+          remainingEdges.push({ dx: 0, dy: -1, x0: x1, z0, x1: x0, z1: z0, nx: 0, nz: -1 });
+          remainingEdges.push({ dx: -1, dy: 0, x0, z0, x1: x0, z1, nx: -1, nz: 0 });
+        }
+        for (const nb of remainingEdges) {
+          const nlx = lx + nb.dx;
+          const nly = ly + nb.dy;
+          const ny =
+            nlx >= 0 && nlx < CHUNK_SIZE && nly >= 0 && nly < CHUNK_SIZE
+              ? tileYs[nly * CHUNK_SIZE + nlx]!
+              : (TILE_TOP_Y[sampleRawWorld(tx + nb.dx, ty + nb.dy)] ?? 0.06);
+          if (topY - ny > 0.03) {
+            b.addSideWall(nb.x0, nb.z0, nb.x1, nb.z1, Math.max(-0.08, ny), topY, nb.nx, nb.nz, swUv);
+          }
+        }
+        continue;
+      }
+
       b.addTopQuad(cx, cz, half, topY, uvScale);
 
       // Emit concave diagonal corner fillets on road tiles bordering 2 perpendicular sidewalks
@@ -661,6 +761,26 @@ export function buildChunkTerrain3D(
               x1, z1 - f + dOff,
               curbCapY, swUv,
             );
+          }
+        }
+      } else if (isGreenKind(kind) && topY > 0.0) {
+        const greenConcave = getGreenConcaveCorner(tx, ty);
+        if (greenConcave) {
+          const f = cornerLeg;
+          const swY = TILE_TOP_Y.sidewalk ?? 0.14;
+          const swBuilder = getBuilder('sidewalk');
+          if (greenConcave === 'nw') {
+            swBuilder.addTopTriangle(x0, z0, x0, z0 + f, x0 + f, z0, swY, swUv);
+            swBuilder.addSideWall(x0, z0 + f, x0 + f, z0, topY, swY, Math.SQRT1_2, Math.SQRT1_2, swUv);
+          } else if (greenConcave === 'ne') {
+            swBuilder.addTopTriangle(x1, z0, x1 - f, z0, x1, z0 + f, swY, swUv);
+            swBuilder.addSideWall(x1 - f, z0, x1, z0 + f, topY, swY, -Math.SQRT1_2, Math.SQRT1_2, swUv);
+          } else if (greenConcave === 'sw') {
+            swBuilder.addTopTriangle(x0, z1, x0 + f, z1, x0, z1 - f, swY, swUv);
+            swBuilder.addSideWall(x0 + f, z1, x0, z1 - f, topY, swY, Math.SQRT1_2, -Math.SQRT1_2, swUv);
+          } else {
+            swBuilder.addTopTriangle(x1, z1, x1, z1 - f, x1 - f, z1, swY, swUv);
+            swBuilder.addSideWall(x1, z1 - f, x1 - f, z1, topY, swY, -Math.SQRT1_2, -Math.SQRT1_2, swUv);
           }
         }
       }
@@ -790,6 +910,28 @@ export function buildChunkTerrain3D(
               }
               if (cx1 > cx0 && cz1 > cz0) {
                 curbBuilder.addTopRect(cx0, cx1, cz0, cz1, curbCapY, swUv);
+              }
+            } else if (kind === 'sidewalk' && isGreenKind(neighborRaw)) {
+              const gRc = getGreenConcaveCorner(tx + nb.dx, ty + nb.dy);
+              let sx0 = nb.x0;
+              let sz0 = nb.z0;
+              let sx1 = nb.x1;
+              let sz1 = nb.z1;
+              if (nb.dy === -1) {
+                if (gRc === 'sw') sx1 += cornerLeg;
+                if (gRc === 'se') sx0 -= cornerLeg;
+              } else if (nb.dy === 1) {
+                if (gRc === 'nw') sx0 += cornerLeg;
+                if (gRc === 'ne') sx1 -= cornerLeg;
+              } else if (nb.dx === -1) {
+                if (gRc === 'ne') sz0 += cornerLeg;
+                if (gRc === 'se') sz1 -= cornerLeg;
+              } else if (nb.dx === 1) {
+                if (gRc === 'nw') sz1 += cornerLeg;
+                if (gRc === 'sw') sz0 -= cornerLeg;
+              }
+              if (Math.hypot(sx1 - sx0, sz1 - sz0) > 0.02) {
+                b.addSideWall(sx0, sz0, sx1, sz1, Math.max(-0.08, neighborY), topY, nb.nx, nb.nz, uvScale);
               }
             } else {
               b.addSideWall(
@@ -947,7 +1089,7 @@ function buildMountainRidgeRing(params: {
     midColor,
     peakColor,
     seed,
-    segments = 64,
+    segments = 96,
     name,
     bayMask,
     collectFoothillTrees,
@@ -980,8 +1122,8 @@ function buildMountainRidgeRing(params: {
     isPine: boolean;
   }> = [];
   const tmpColor = new THREE.Color();
-  const graniteColor = new THREE.Color(0x6e6a63);
-  const sandstoneColor = new THREE.Color(0x837664);
+  const graniteColor = new THREE.Color(0x4c4a46);
+  const sandstoneColor = new THREE.Color(0x635748);
 
   const pointOnSquircle = (angle: number, expand: number): [number, number] => {
     const ca = Math.cos(angle);
@@ -1019,7 +1161,7 @@ function buildMountainRidgeRing(params: {
         localMask > 0.02 && localMask < 0.80
           ? ridgeFbm2D(ang * 2.2, t * 1.8, seed + 7) * 0.22
           : 0;
-      const cragLift = (isCrestZone ? (sharpCrest - 0.32) * 0.28 : fbm * 0.14) + headlandCrag;
+      const cragLift = (isCrestZone ? (sharpCrest - 0.32) * 0.16 : fbm * 0.14) + headlandCrag;
       const localH = Math.max(0, rawCrestY * Math.max(0, terraced + cragLift));
       const rawY = r === 0 || r === cols - 1 ? -1.0 : -1.0 + localH;
       const cliffMask = localMask <= 0.001 ? 0 : Math.pow(localMask, 0.55);
@@ -1308,8 +1450,9 @@ export function buildHorizonValley3D(lib: MaterialLibrary3D): THREE.Group {
       peakHeight: 96,
       baseColor: new THREE.Color(0x50696e),
       midColor: new THREE.Color(0x68808a),
-      peakColor: new THREE.Color(0x96a8b4),
+      peakColor: new THREE.Color(0x7d92a2),
       seed: 8.9,
+      segments: 128,
       name: 'FarMountainRidge',
       bayMask: coastalBayMask,
     }),

@@ -48,6 +48,15 @@ import {
 } from './icons';
 import type { ReactNode } from 'react';
 
+export function formatStopLabel(place: string, city: string): string {
+  const p = place.trim();
+  const c = city.trim();
+  if (!c) return p;
+  if (!p) return c;
+  if (p.toLowerCase().includes(c.toLowerCase())) return p;
+  return `${p} · ${c}`;
+}
+
 interface HudProps {
   snapshot: GameSnapshot;
   minimapVisible: boolean;
@@ -524,8 +533,8 @@ export function Hud({
                   const pickedUp = Boolean(del.pickedUp);
                   const phaseLabel = pickedUp ? 'Entregar' : 'Coletar';
                   const targetLabel = pickedUp
-                    ? `${del.toName} · ${del.toCityName}`
-                    : `${del.fromName} · ${del.fromCityName}`;
+                    ? formatStopLabel(del.toName, del.toCityName)
+                    : formatStopLabel(del.fromName, del.fromCityName);
                   const integrityPct = Math.max(0, Math.min(100, Math.round(del.cargoIntegrity ?? 100)));
                   const integrityTier = integrityPct < 50 ? 'crit' : integrityPct < 85 ? 'warn' : 'ok';
                   const formattedLoss = cargoJoltBadge

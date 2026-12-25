@@ -14,6 +14,7 @@ import {
 import { makeUmbrellaStripeTexture } from './coastalTextures3d';
 import { MaterialGeometryBatcher, composeBoxMatrix } from './geometryBatch';
 import { createLcgRng } from './mathUtils';
+import { DETAIL_RENDER_LAYER } from './perfScheduler';
 
 export interface PierLightAnchor {
   x: number;
@@ -64,7 +65,12 @@ export function buildWoodenPier(
   plankTex: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null,
   signTex: THREE.CanvasTexture | null,
   untexturedVertexColorMat?: THREE.MeshStandardMaterial | null,
-): { pierSignMat: THREE.MeshStandardMaterial | null; pierLightAnchors: PierLightAnchor[] } {
+  pierSpillMat?: THREE.MeshBasicMaterial | null,
+): {
+  pierSignMat: THREE.MeshStandardMaterial | null;
+  pierLightAnchors: PierLightAnchor[];
+  pierSpillMesh: THREE.InstancedMesh | null;
+} {
   const pierGroup = new THREE.Group();
   pierGroup.name = 'PortoSolPier';
   const cz = PORTO_SOL_PIER_CENTER_Z;
@@ -77,6 +83,7 @@ export function buildWoodenPier(
   const tHeadW = 12.2;
   let pierSignMat: THREE.MeshStandardMaterial | null = null;
   const pierLightAnchors: PierLightAnchor[] = [];
+  let pierSpillMesh: THREE.InstancedMesh | null = null;
   const pierBatcher = new MaterialGeometryBatcher();
   if (untexturedVertexColorMat) {
     pierBatcher.enableUntexturedVertexColorBatching(untexturedVertexColorMat);
@@ -403,8 +410,29 @@ export function buildWoodenPier(
   lanternCapGeo.dispose();
   lanternBulbGeo.dispose();
 
+  // Batched warm spill strip under pier lanterns reusing shared streetLightSpill (0 extra PointLights/shaders!)
+  if (pierSpillMat && lanternXs.length > 0) {
+    const spillGeo = tracker.trackGeo(new THREE.CircleGeometry(3.8, 20));
+    spillGeo.rotateX(-Math.PI / 2);
+    const spillInst = tracker.trackInst(
+      new THREE.InstancedMesh(spillGeo, pierSpillMat, lanternXs.length),
+    );
+    const sm = new THREE.Matrix4();
+    for (let i = 0; i < lanternXs.length; i += 1) {
+      sm.makeTranslation(lanternXs[i]!, deckY + 0.025, cz);
+      spillInst.setMatrixAt(i, sm);
+    }
+    spillInst.instanceMatrix.needsUpdate = true;
+    spillInst.visible = false;
+    spillInst.receiveShadow = false;
+    spillInst.renderOrder = 2;
+    spillInst.layers.set(DETAIL_RENDER_LAYER);
+    pierGroup.add(spillInst);
+    pierSpillMesh = spillInst;
+  }
+
   // Feed pier lamp coordinates into the existing prewarmed streetLightPool (ZERO extra PointLights!)
-  for (const px of [rampEnd + 12.0, mainEnd - 4.0]) {
+  for (const px of [rampEnd + 16.0, mainEnd - 6.0]) {
     pierLightAnchors.push({ x: px, y: deckY + 3.1, z: cz });
   }
 
@@ -479,7 +507,7 @@ export function buildWoodenPier(
   }
 
   parent.add(pierGroup);
-  return { pierSignMat, pierLightAnchors };
+  return { pierSignMat, pierLightAnchors, pierSpillMesh };
 }
 
 export function buildFishingBoat(

@@ -46,6 +46,7 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 | **Época 8 — Pós-Correção** | `main` @ `f5638f1` (PR #101–#106, `v3.11.0–v3.16.0`) | 6.6 | 6.6 | 7.9 | 8.0 | 7.7 | 7.6 | 8.3 | 7.7 | 4.8 | 8.4 | **7.4** | **EPOCH_8_PASS** *(VETO geral)* |
 | **Época 9 — Pós-Correção** | `main` @ `8221332` (PR #107–#115, `v3.17.0–v3.25.0`) | 6.9 | 7.4 | 8.3 | 8.3 | 7.9 | 7.6 | 8.6 | 7.7 | 7.0 | 8.4 | **7.81** | **EPOCH_9_PASS** *(VETO geral)* |
 | **Época 10 — Pós-Correção** | `main` @ `e02f48c` (PR #116–#119, `v3.26.0–v3.29.0`) | 7.7 | 7.9 | 8.7 | 8.5 | 8.0 | 8.0 | 9.0 | 7.8 | 7.6 | 8.9 | **8.21** | **EPOCH_10_PASS** *(VETO geral)* |
+| **Época 11 — Pós-Correção** | `main` @ `d5e0179` (PR #120–#123, `v3.30.0–v3.33.0`) | 8.3 | 8.4 | 8.6 | 8.9 | 8.2 | 8.6 | 9.1 | 8.1 | 8.1 | 9.0 | **8.53** | **EPOCH_11_PASS** *(VETO geral)* |
 
 ---
 
@@ -812,3 +813,69 @@ O trabalho ocorre em **Épocas Iterativas** sequenciais e coordenadas na branch 
 - **Mobile (`390×844 @2x`, `5` PNGs):** `e10r_m01_main_menu.png`, `e10r_m02_foot_iso.png`, `e10r_m05_foot_near_door.png`, `e10r_m06_settings_modal.png`, `e10r_m09_car_cockpit.png`.
 - **Crops e Comparativos (`15` PNGs):** `crop_e10r_d11_hair.png`, `crop_e10r_s6_long_hair_day.png`, `crop_e10r_s6_long_hair_night.png`, `crop_e10r_s6_bob_hair_night.png`, `crop_e10r_s2_truck.png`, `crop_e10r_m05_hands_compare.png`, `crop_e10r_m09_watch_compare.png`, `crop_e10r_d01_serra_verde_compare.png`, `crop_e10r_d23_player_pose.png`, `crop_e10r_d23_pose_compare.png`, `crop_e10r_d20_hands_compare.png`, `crop_e10r_d10_plant_pot.png`, `crop_e10r_minimap_delivery.png`, `crop_e10r_buff_chip.png`, `crop_e10r_s2_curb_spur.png`.
 - **JSONs (`6`):** `metrics_s1_menu_world_stress.json`, `metrics_s2_coast_stress23.json`, `metrics_s3_drive_storm_cockpit.json`, `metrics_s4_mobile_full.json`, `metrics_s5_curb_mirror_gameplay.json`, `metrics_s6_extra.json`.
+
+---
+
+## 14. Época 11 — Pós-Correção (`main` @ `d5e0179`, PR #120–#123, `v3.30.0–v3.33.0`)
+
+- **Veredito da Época 11:** **`EPOCH_11_PASS`** *(Os PRs `#120`–`#123` [`396c231..d5e0179`, `v3.30.0`–`v3.33.0`] entregaram saltos expressivos nas 4 frentes sem nenhuma regressão P0/P1: **(1) pico de shaders e travamento de `Porto Sol Night` eliminados** — recarga limpa `prog: 163 → 138` [`-25` shaders, `calls 291 → 202`] e salto real em sessão Cidade → `23:15` Porto Sol Night **`prog: 173 → 136` [`-37` shaders, `pl=4`, `mainRenderMs 10,627.5ms → 18.7ms` (`-99.8%`!)]**; **(2) loteamento sem perdas em 7 categorias** — `ocean: 173 → 48` [`-72.3%`], `building_interior: 172 → 29..30` [`-82.6%..-83.1%`, alternância de luz `pl 4→5`, `prog 134→134 Δ=0`], `npcs: -25.4%..-94.4%` [Spawn `212→34`, Cockpit `144→8`, Cockpit mir `187→12`, Mob Iso `192→32`, Mob Cockpit `88→12`], `roads: -46%..-56%` dirigindo/cockpit, `Desk Cockpit: 1,111 → 824` e `Pickup 3P: 733 → 569`; **(3) todos os P2 de vitrine da E10r resolvidos** — teto branco corrugado `LOD1`/`LOD0` do `delivery_truck` e vaga limpa `(21, 6)` no Mercado, fim do vazamento de chuva na cabine `d20` e fumaça do capô `96 → 0`, joystick `88×88px` livre em `m05` (`bottom: 278px`), pulseira oval ajustada em `m09`, UVs e soleira metálica no píer, floreiras orgânicas em 3 montes e A\* de NPCs priorizando calçadas em 10/10 cenas; **(4) áudio e gameplay vivos** — rádio `FM 98.7` (`KeyM` D / `48×48px` M, 7 barras EQ congeladas `0.0%` na pausa), **13 marcos** sem emojis brutos, chip `Coletar`/`Entregar` (`100% → 97%`, `curbBumps: 2`, `cargoRattles: 4`), reencontro determinístico `Reencontro da Carteira` e selos `GESTO` em `Relações`!)*
+- **Veredito Geral Steam-Ready:** **`VETO`** *(Média aritmética: `85.3 / 10 =` **`8.53 / 10.0`**, **`+0.32`** vs E10r `8.21`, **`+0.65`** vs E10 `7.88` e **`+0.72`** vs E9i `7.81`; **`2/10`** dimensões `>= 9.0` [`UI/UX Editorial = 9.1`, `Arquitetura = 9.0`], ainda **`0.47` abaixo** da barra `>= 9.0 / 10.0`, além dos 9 itens P2 abaixo e validação externa pendente de GPU física/termometria mobile e audição humana sem `--mute-audio`.)*
+- **Data da auditoria:** `2026-12-24`
+- **Cobertura automatizada:** **`530 / 530` testes verdes** em `packages/core` e `apps/web`.
+- **Pasta de evidências:** `teamwork_tmp/precious_qa/epoch11_after/` (`36` PNGs primários/stress/twins + `16` crops com zoom inspecionados via `view_file` + `8` JSONs + `9` scripts `.py`).
+
+### 14.1 PRs Entregues na Época 11 (`#120`–`#123`, `v3.30.0`–`v3.33.0`)
+
+| PR | Merge SHA | Versão | Resumo Técnico |
+| :--- | :--- | :--- | :--- |
+| **PR #120** | `396c231` | `v3.30.0` | **PR 11A:** registro da Época 10 no `QUALITY_LOG.md`, A\* de NPCs priorizando calçadas/faixas, anatomia/texturas/animação ociosa 3D e `.virtual-joystick` `88×88px` livre em `m05`. |
+| **PR #121** | `d83ab7a` | `v3.31.0` | **PR 11B:** `trafficBypassAndClearance.ts` com dimensões reais, vaga única `(21, 6)` do caminhão no Mercado, impulso determinístico de meio-fio, partículas de pneu por superfície e UV de teto `LOD1`. |
+| **PR #122** | `6b5db06` | `v3.32.0` | **PR 11C:** `pierLightAnchors` no `streetLightPool` (fim do pico de shaders em *Porto Sol Night*), loteamento em 7 categorias (`ocean`, `interior`, `npcs`, `roads`, `streetscape`, `building_dynamic`, `LOD1`), oceano/falésias e arquitetura regional. |
+| **PR #123** | `d5e0179` | `v3.33.0` | **PR 11D:** reencontros comunitários determinísticos (`FOLLOW_UP_EVENT_IDS`, badge `GESTO`), 3 novos marcos (13 totais), rádio procedural `FM 98.7` com 7 barras EQ, chip de entrega com pulso `1.4s`, corte de chuva `uMinCamDist` e polimento do cockpit. |
+
+### 14.2 Evolução da Rubrica na Época 11 (`E10r → E11`)
+
+| # | Dimensão | E10r (`v3.29`) | **E11 (`v3.33`)** | Δ | Evidência Principal (`d5e0179`) |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| 1 | **Personagens 3D e Animação Humana** | 7.7 | **8.3** | **`+0.6`** | A\* em calçadas em 10/10 cenas, joystick livre em `m05`, pulseira oval em `m09`, punhos 16-seg em `d20`, motoristas visíveis e sombras firmes (`crop_e11_npc_closeup.png`). |
+| 2 | **Mundo 3D, Materiais e Escala Urbana** | 7.9 | **8.4** | **`+0.5`** | Teto `LOD1`/`LOD0` branco no caminhão, vaga `(21, 6)` limpa, tábuas/soleira no píer, oceano mais profundo, floreiras em 3 montes, vitrines/ATM/vending e pinheiros de 3 andares. |
+| 3 | **Iluminação, Atmosfera, Clima e Pós-Processamento** | 8.7 | **8.6** | **`-0.1`** | Chuva interna em `d20` eliminada, puffs `96 → 0`, luz interna quente `d10b` e farol limpo. Penalidade: `d15` tempestade noturna clara demais (`asfalto 21.42 → 64.86`, `grama 26.74 → 85.35`). |
+| 4 | **Câmeras (Iso / 3ª / 1ª Pessoa) + Cockpit 3D** | 8.5 | **8.9** | **`+0.4`** | Cockpit sem chuva, punhos 16-seg, `m09` oval, EQ 7 barras congelado na pausa, espelho ao vivo e bloqueio estrito da Iso no carro (D/M). |
+| 5 | **Física, Direção e Colisão de Veículos** | 8.0 | **8.2** | **`+0.2`** | Tranco de meio-fio e perda frágil (`100 → 97%`, `curbBumps: 2`, `cargoRattles: 4`), espaçamento limpo e radar urbano (`+$30`). |
+| 6 | **Profundidade de Gameplay e Loop Viciante** | 8.0 | **8.6** | **`+0.6`** | 13 marcos SVG sem emojis, chip `Coletar`/`Entregar`, modal `Reencontro da Carteira`, selos `GESTO` em `Relações` e rádio `FM 98.7`. |
+| 7 | **UI/UX Editorial e Apresentação Comercial** | 9.0 | **9.1** | **`+0.1`** | `v3.33.0`, `0` emojis brutos, `bf=0` (`6/6`), `60/60 >= 44px`, `5/5` pedais `>= 48px`, `4×48px` utilitários e `bodyOverflowPx: 0`. |
+| 8 | **Áudio e Game Feel** | 7.8 | **8.1** | **`+0.3`** | `FM 98.7` D/M, mute na pausa (`0.14 → 0`), `curbBumps: 2`, `cargoRattles: 4`, `thunderStrikes: 1`, `surfGain: 0.125 → 0`, `hidden → suspended → running` (`--mute-audio` pendente). |
+| 9 | **Performance e Estabilidade** | 7.6 | **8.1** | **`+0.5`** | `Porto Sol Night` `173 → 136` (`10.6s → 18.7ms`), `ocean -72.3%`, `interior -83%`, `npcs -25..-94%`, `roads -46..-56%`, `Desk Cockpit 1,111 → 824`, `Pickup 3P 733 → 569`, `0.0%` pausa exata. |
+| 10 | **Saúde Arquitetural e Cobertura** | 8.9 | **9.0** | **`+0.1`** | Loteamento limpo, `pierLightAnchors`, corte `uMinCamDist` sem shader extra, `SAVE_SCHEMA_VERSION = 1` intacto e `0` erros em execuções limpas. |
+| — | **Média Aritmética** | **8.21** | **8.53** | **`+0.32`** | *Veredito da Época 11: **`EPOCH_11_PASS`** (`11 / 11` Épocas completas; `VETO` geral Steam-Ready).* |
+
+### 14.3 Tabela Quantitativa `window.__preciousPerfDebug()` (`E10r → E11`)
+
+| Cenário | `calls` (`E10r → E11`) | `prog` (`E10r → E11`) | `tFps` / `bf` | Nota Principal |
+| :--- | :--- | :--- | :--- | :--- |
+| **`MainMenu` D / M** | `192 → 185` / `178 → 177` | `133 → 134` | `45/30` / **`0/0`** | `59.5K / 57.1K` tris, `0` erros |
+| **`Desk. Iso` / `Mob. Iso`** | `318 → 281` / `277 → 256` | `135 → 134` / `133 → 135` | `60` / **`0`** | `Mob Iso` `749.97ms` (recorde `-7.4%`) |
+| **`Int. Light OFF / ON`** | `202` / `486 → 203` | **`134 → 134 (Δ=0)`** | `60` / `0` | `building_interior 172 → 29..30 (-83%)` |
+| **`Porto Sol` Day / Night** | `342 → 211` / `291 → 202` | `136 → 139` / `163 →` **`138`** | `60` / `0` | `ocean 173 → 48 (-72.3%)` |
+| **`In-Sess. Porto 23:15`** | `415` (`307/0/108`) | `173 →` **`136 (-37!)`** | `60` / `0` | `mainRenderMs 10,627.5ms →` **`18.7ms (-99.8%)`** |
+| **`Pickup 3P` / `Desk. Cockpit`** | `733 → 569` / `1,111 → 824` | `134 → 137` / `137 → 137` | `60` / `0` | `roads -46..-56%`, `npcs -83..-94%` |
+| **`Storm Iso` Ativo** | `356 → 466` *(tráfego 378)* | `137 → 137` | `60` / `0` | Aglomerado em cruzamento *(atacado na Época 12)* |
+| **Pausa (`5/5` superfícies)** | **`0`** (`0/0/0`), `pass=0` | plano | **`15`** / **`0`** | `0.0%` byte-exato (`0 / 921,600`) |
+
+### 14.4 Ressalvas Honestas e os 9 Itens P2 Atacados na Época 12
+
+- **Ressalvas honestas:** `--mute-audio` em Chromium headless (audição humana pendente) e rasterização SwiftShader CPU (GPU física 60 FPS e termometria/bateria mobile real pendentes), além de validação manual completa de coleta → entrega.
+- **Os 9 itens P2 de `qa_epoch11_after` atacados na Época 12:**
+  1. Recalibração noturna de tempestade `d15` (`~42–48` no asfalto sem farol).
+  2. Pré-aquecimento de shaders para `Stress 2 prog Δ <= 1` e `porto_sol_pier_iso <= 138` (+ `emissiveMap` preservado em lanterna quebrada).
+  3. Redução do cluster de tráfego em `foot_iso_storm` (`378` calls / `122` uniqueMats) via materiais compartilhados e `LOD0/1 = 12/17m`.
+  4. Chanfros diagonais grama–calçada sem degraus e remoção do arco cinza atrás do ponto de ônibus de *Porto Sol*.
+  5. Suavização da trinca repetida em "8" no asfalto (`worldTextures.ts`).
+  6. Espaçamento `m09` entre `>` e `seatbelt` + fim do truncamento `na..` no toast mobile.
+  7. Árvore florida menos facetada e paleta quente, arbustos/cercas vivas mais claros e parede da cozinha `d10b` iluminada (`drywall.envMapIntensity`).
+  8. Deduplicação do sufixo de cidade no chip de entregas (`Porto Sol · Porto Sol`).
+  9. Halo quente nos lampiões do píer, falésias mais escuras com neblina diurna limpa, cordilheiras suavizadas, pólen dourado acima do asfalto e revisão de folga do caminhão no `MERCADO` (`(21, 6)` mantido por estar exatamente dentro de `lot_mercado_esquina` `[4.5, 8.5]`, `3.91m` de `PADARIA` e `1.91m` de `MERCADO`).
+
+### 14.5 Evidências Capturadas (`epoch11_after/`)
+
+- **Desktop / Mobile / Crops (`52` PNGs):** `e11_d01_main_menu.png`, `e11_d05_y_junction_crosswalks.png`, `e11_d10b_interior_light_on.png`, `e11_d11_porto_sol_ocean_day.png`, `e11_d11b_porto_sol_pier_iso.png`, `e11_d12_porto_sol_ocean_night.png`, `e11_d12b_true_porto_night_jump.png`, `e11_s2_truck.png`, `e11_s2_truck_lod1_far.png`, `e11_s5_curb_exact.png`, `e11_d20_night_storm_cockpit.png`, `e11_d20_radio_on.png`, `e11_d15_night_storm_foot_iso.png`, `e11_d22b_milestones_modal.png`, `e11_d23_delivery_active_hud.png`, `e11_d23b_delivery_jolt_pulse.png`, `e11_d24a_followup_modal_clean.png`, `e11_d24_followup_relationships.png`, `e11_m01_main_menu.png`, `e11_m05_foot_near_door.png`, `e11_m09_car_cockpit.png`, `crop_e11_s2_truck.png`, `crop_e11_d20_rain_hands.png`, `crop_e11_d20_radio_eq.png`, `crop_e11_d11_ocean_compare.png`, `crop_e11_d11_pier_ramp.png`, `crop_e11_d15_asphalt_luma.png`, `crop_e11_m05_joystick_hands.png`, `crop_e11_m09_watch_arm.png`, `crop_e11_d23_jolt_chip.png`, `crop_e11_d24_gesto_badge.png`.
