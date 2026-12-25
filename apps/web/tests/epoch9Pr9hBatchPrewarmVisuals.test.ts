@@ -231,8 +231,8 @@ describe('Epoch 9 PR 9H — vertex-color batching, 2-regime lighting, low-poly L
       // Sharp drop vs PR 9G baseline (b00: 132c, b01: 155c/26.9Kt, s00: 118c, s01: 69c/13.4Kt)
       expect(bStats.calls).toBeLessThan(78);
       expect(b01Stats.calls).toBeLessThan(82);
-      // PR 14A L/U/T cutout exterior-wall fix adds wainscot/shutters/corner posts (~22,246 tris, 0 extra calls)
-      expect(b01Stats.tris).toBeLessThan(22_500);
+      // PR 14A L/U/T cutout walls (~22,246 tris) + PR 17A watertight mask-fitted L/U/T hip roofs/fascia/soffits (~23,490 tris, 0 extra calls; still -12.7% vs PR 9G 26.9Kt)
+      expect(b01Stats.tris).toBeLessThan(24_000);
       expect(s00Stats.calls).toBeLessThan(40);
       expect(s01Stats.calls).toBeLessThan(35);
       expect(s01Stats.tris).toBeLessThan(8_000);

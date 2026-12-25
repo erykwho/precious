@@ -545,7 +545,7 @@ export function SettingsModal({
                 <div className="dev-sub-header">
                   <span className="settings-row-label">
                     <IconFlask size={14} />
-                    <span>Estados do Personagem</span>
+                    <span>Estados Vitais</span>
                   </span>
                   <button
                     type="button"

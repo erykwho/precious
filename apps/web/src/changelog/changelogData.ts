@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.38.0';
+export const APP_VERSION = '3.39.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.39.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 16, Cercas e Muros Alinhados, Telhados L/U/T e Desobstrução Urbana',
+    highlights: [
+      'Cercas, muros e cercas vivas alinhados nas 3 cidades: novos auxiliares perimeterFacingToYaw e isPerimeterPropKind corrigem a rotação de 90 graus em cercas de madeira, grades de ferro, muros de tijolo e cercas vivas ao longo das divisas de lote (incluindo o fallback não instanciado e os pilares de terminação), mantendo inalterados os demais props urbanos.',
+      'Telhados, forros e tetos ajustados às plantas não retangulares: as 20 casas em L, U, T e com pátio interno passam a usar telhado quatro águas ajustado exatamente à máscara ocupada (sem beirais flutuando sobre recortes vazios e sem novos shaders), com forro em placas disjuntas, testeira apenas nas bordas expostas, chaminé ancorada na ala principal, sapatas de Serra Verde protegidas e teto interno com luminária centralizada.',
+      'Acesso frontal desobstruído em serviços urbanos: máquinas de vendas, caixas eletrônicos, murais, bombas de combustível e bancos agora reservam o tile frontal caminhável antes da colocação de floreiras, caçambas ou veículos estacionados (liberando as máquinas de vendas das 3 cidades em frente ao jogador).',
+      'Polimento editorial e registro da Época 16: remoção dos ícones brutos de presente nas opções de diálogo e memórias exibidas em Relações, reposicionamento das calhas residenciais na face externa da cantoneira com folga limpa das venezianas, ajuste de Estados Vitais no Modo Dev mobile sem quebra de linha e registro oficial da Época 16 (9,07/10,0) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.38.0',
     date: '24/12/2026',

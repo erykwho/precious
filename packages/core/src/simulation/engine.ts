@@ -1233,7 +1233,7 @@ export class GameEngine {
       activityTarget: preTalkTarget,
       relationship: rel,
       currentDay: this.s.clock.day,
-      giftItemLabel: giftDef ? `${giftDef.icon} ${giftDef.name}` : undefined,
+      giftItemLabel: giftDef ? giftDef.name : undefined,
     };
 
     this.s.activeDialogue = createDialogueSession(
@@ -1315,10 +1315,10 @@ export class GameEngine {
           }
           const summaryText =
             reaction.sentiment === 'loved'
-              ? `Adorou receber ${giftDef.icon} ${giftDef.name}!`
+              ? `Adorou receber ${giftDef.name}!`
               : reaction.sentiment === 'disliked'
-                ? `Ficou sem graça ao receber ${giftDef.icon} ${giftDef.name}.`
-                : `Me presenteou com ${giftDef.icon} ${giftDef.name}.`;
+                ? `Ficou sem graça ao receber ${giftDef.name}.`
+                : `Me presenteou com ${giftDef.name}.`;
           pushNpcMemory(rel, {
             day: this.s.clock.day,
             kind: 'gift',
@@ -1341,9 +1341,7 @@ export class GameEngine {
         if (this.s.dialogueContext) {
           const nextGiftSlot = this.s.inventoryItems.find((s) => s.quantity > 0);
           const nextGiftDef = nextGiftSlot ? FOOD_CATALOG[nextGiftSlot.itemId] : undefined;
-          this.s.dialogueContext.giftItemLabel = nextGiftDef
-            ? `${nextGiftDef.icon} ${nextGiftDef.name}`
-            : undefined;
+          this.s.dialogueContext.giftItemLabel = nextGiftDef ? nextGiftDef.name : undefined;
         }
       } else {
         const rawDelta = computeToneAffinityDelta(entry.persona.profile, chosenTone);

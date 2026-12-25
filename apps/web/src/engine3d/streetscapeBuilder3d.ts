@@ -21,7 +21,7 @@ import { DETAIL_RENDER_LAYER } from './perfScheduler';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
 import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
 
-function facingToYaw(facing: CardinalFacing): number {
+export function facingToYaw(facing: CardinalFacing): number {
   switch (facing) {
     case 'E':
       return 0;
@@ -33,6 +33,24 @@ function facingToYaw(facing: CardinalFacing): number {
     default:
       return Math.PI / 2;
   }
+}
+
+export function isPerimeterPropKind(kind: StreetProp['kind']): boolean {
+  return (
+    kind === 'hedge' ||
+    kind === 'brick_wall' ||
+    kind === 'iron_fence' ||
+    kind === 'wood_fence'
+  );
+}
+
+/**
+ * X-aligned perimeter meshes (hedge, brick_wall, iron_fence, wood_fence) run along the
+ * lot edge perpendicular to their outward cardinal facing (N: π, S: 0, E: π/2, W: -π/2).
+ */
+export function perimeterFacingToYaw(facing: CardinalFacing): number {
+  const yaw = facingToYaw(facing) + Math.PI / 2;
+  return yaw > Math.PI ? yaw - Math.PI * 2 : yaw;
 }
 
 export interface TrafficLightEntry {
@@ -493,7 +511,7 @@ export function buildChunkStreetscape3D(
         x: pos.x,
         y: prop.kind === 'hedge' ? 0.12 : 0.06,
         z: pos.z,
-        yaw: prop.kind === 'hedge' ? facingToYaw(prop.facing) : rng() * Math.PI * 2,
+        yaw: prop.kind === 'hedge' ? perimeterFacingToYaw(prop.facing) : rng() * Math.PI * 2,
         scale: prop.kind === 'hedge' ? 1.0 : 0.85 + rng() * 0.36,
         color: pickFloraColor(prop.kind, prop.tx, prop.ty),
       });
@@ -501,7 +519,7 @@ export function buildChunkStreetscape3D(
     }
 
     if (prop.kind === 'brick_wall') {
-      const yaw = facingToYaw(prop.facing);
+      const yaw = perimeterFacingToYaw(prop.facing);
       dummy.position.set(pos.x, 0.14, pos.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -513,14 +531,15 @@ export function buildChunkStreetscape3D(
     }
     if (prop.kind === 'iron_fence') {
       dummy.position.set(pos.x, 0.14, pos.z);
-      dummy.rotation.set(0, facingToYaw(prop.facing), 0);
+      dummy.rotation.set(0, perimeterFacingToYaw(prop.facing), 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       ironFenceMats.push(dummy.matrix.clone());
       continue;
     }
     if (prop.kind === 'wood_fence' || prop.kind === 'fire_hydrant' || prop.kind === 'mailbox' || prop.kind === 'trash_bin' || prop.kind === 'bollard' || prop.kind === 'traffic_sign') {
-      const yaw = facingToYaw(prop.facing);
+      const yaw =
+        prop.kind === 'wood_fence' ? perimeterFacingToYaw(prop.facing) : facingToYaw(prop.facing);
       dummy.position.set(pos.x, pos.y, pos.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -1456,7 +1475,9 @@ function buildPropMesh(
   waterJets: THREE.Mesh[],
 ): THREE.Object3D | null {
   const g = new THREE.Group();
-  const yaw = facingToYaw(prop.facing);
+  const yaw = isPerimeterPropKind(prop.kind)
+    ? perimeterFacingToYaw(prop.facing)
+    : facingToYaw(prop.facing);
   g.position.set(pos.x, pos.y, pos.z);
   g.rotation.y = yaw;
 

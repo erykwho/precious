@@ -179,6 +179,14 @@ const INTERACTIVE_PROP_KINDS = new Set<StreetPropKind>([
   'water_fountain',
 ]);
 
+const FRONT_CLEARANCE_PROP_KINDS = new Set<StreetPropKind>([
+  'vending_machine',
+  'atm',
+  'notice_board',
+  'fuel_pump',
+  'bench',
+]);
+
 const VEHICLE_COLORS: ReadonlyArray<number> = [
   0x2f527a, // Navy blue
   0x8c2d38, // Burgundy
@@ -403,6 +411,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
 
   const protectedTiles = buildProtectedTiles(buildings, pois);
   const occupiedPropTiles = new TileBitMask();
+  const occupiedSolidPropTiles = new TileBitMask();
+  const interactiveFrontTiles = new TileBitMask();
   const occupiedVehicleTiles = new TileBitMask();
   const crosswalkTiles = new Set<string>();
   const roadMarkedTiles = new TileBitMask();
@@ -410,6 +420,17 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   const groundPavedTiles = new TileBitMask();
   const drivewayTiles = new TileBitMask();
   const drivewayCandidates: Array<{ tx: number; ty: number; facing: CardinalFacing; cityId: CityId }> = [];
+
+  const getFrontTile = (tx: number, ty: number, facing: CardinalFacing): { tx: number; ty: number } => {
+    const d = CARDINALS.find((c) => c.facing === facing) ?? CARDINALS[2]!;
+    return { tx: tx + d.dx, ty: ty + d.dy };
+  };
+  const reserveFrontTile = (tx: number, ty: number, facing: CardinalFacing): void => {
+    const front = getFrontTile(tx, ty, facing);
+    if (inBounds(front.tx, front.ty)) {
+      interactiveFrontTiles.add(front.tx, front.ty);
+    }
+  };
 
   const buildingOccupied = new TileBitMask();
   for (const b of buildings) {
@@ -447,12 +468,21 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       return false;
     }
     const blocksMovement = SOLID_PROP_KINDS.has(kind);
+    if (blocksMovement && interactiveFrontTiles.has(tx, ty)) {
+      return false;
+    }
     if (protectedTiles.has(tx, ty)) {
       if (blocksMovement || !options?.allowProtectedIfNonBlocking) {
         return false;
       }
     }
     occupiedPropTiles.add(tx, ty);
+    if (blocksMovement) {
+      occupiedSolidPropTiles.add(tx, ty);
+    }
+    if (FRONT_CLEARANCE_PROP_KINDS.has(kind)) {
+      reserveFrontTile(tx, ty, facing);
+    }
     propSeq += 1;
     streetProps.push({
       id: `prop:${kind}:${propSeq}`,
@@ -481,6 +511,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
     if (
       protectedTiles.has(tx, ty) ||
+      interactiveFrontTiles.has(tx, ty) ||
       occupiedPropTiles.has(tx, ty) ||
       occupiedVehicleTiles.has(tx, ty) ||
       buildingOccupied.has(tx, ty)
@@ -1207,51 +1238,8 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3g. Commercial exterior props: dumpsters, trash bins, bike racks, planters, bollards
-  for (const b of buildings) {
-    if (isResidentialBuildingKind(b.kind) || b.kind === 'gas_station') {
-      continue;
-    }
-    // Trash bin 2 tiles offset from door
-    if (!tryAddProp('trash_bin', b.doorTile.tx - 2, b.doorTile.ty, 'S', 'Lixeira Comercial')) {
-      tryAddProp('trash_bin', b.doorTile.tx + 2, b.doorTile.ty, 'S', 'Lixeira Comercial');
-    }
-
-    // Dumpster behind/beside building
-    const dumpsterCandidates: ReadonlyArray<[number, number]> = [
-      [b.minTx, b.minTy - 1],
-      [b.maxTx, b.minTy - 1],
-      [b.minTx - 1, b.minTy],
-      [b.maxTx + 1, b.minTy],
-    ];
-    for (const [dx, dy] of dumpsterCandidates) {
-      if (tryAddProp('dumpster', dx, dy, 'N', 'Caçamba de Lixo')) {
-        break;
-      }
-    }
-
-    // Bike rack near commercial front
-    const bikeCandidates: ReadonlyArray<[number, number]> = [
-      [b.minTx, b.doorTile.ty],
-      [b.maxTx, b.doorTile.ty],
-      [b.doorTile.tx + 2, b.doorTile.ty],
-    ];
-    for (const [bx, by] of bikeCandidates) {
-      if (tryAddProp('bike_rack', bx, by, 'S', 'Bicicletário')) {
-        break;
-      }
-    }
-
-    // Planters flanking commercial entrance
-    tryAddProp('planter', b.minTx - 1, b.doorTile.ty, 'S', 'Floreira');
-    tryAddProp('planter', b.maxTx + 1, b.doorTile.ty, 'S', 'Floreira');
-
-    // Bollards along commercial curb edge
-    tryAddProp('bollard', b.minTx, b.doorTile.ty + 1, 'S', 'Balizador');
-    tryAddProp('bollard', b.maxTx, b.doorTile.ty + 1, 'S', 'Balizador');
-  }
-
   // 3h. M4 Urban Services: water fountains (1 per park), vending machines & ATMs (1 per city)
+  // Run BEFORE 3g commercial exterior props so planters/dumpsters never block service front tiles.
   const urbanServicePlacements: ReadonlyArray<{
     kind: StreetPropKind;
     label: string;
@@ -1370,10 +1358,68 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
 
   for (const placement of urbanServicePlacements) {
     for (const [tx, ty] of placement.candidates) {
+      if (FRONT_CLEARANCE_PROP_KINDS.has(placement.kind)) {
+        const front = getFrontTile(tx, ty, placement.facing);
+        const frontTile = getTile(tiles, front.tx, front.ty);
+        if (
+          !inBounds(front.tx, front.ty) ||
+          frontTile === null ||
+          !isTileWalkableBase(frontTile) ||
+          buildingOccupied.has(front.tx, front.ty) ||
+          occupiedVehicleTiles.has(front.tx, front.ty) ||
+          occupiedSolidPropTiles.has(front.tx, front.ty)
+        ) {
+          continue;
+        }
+      }
       if (tryAddProp(placement.kind, tx, ty, placement.facing, placement.label)) {
         break;
       }
     }
+  }
+
+  // 3g. Commercial exterior props: dumpsters, trash bins, bike racks, planters, bollards
+  for (const b of buildings) {
+    if (isResidentialBuildingKind(b.kind) || b.kind === 'gas_station') {
+      continue;
+    }
+    // Trash bin 2 tiles offset from door
+    if (!tryAddProp('trash_bin', b.doorTile.tx - 2, b.doorTile.ty, 'S', 'Lixeira Comercial')) {
+      tryAddProp('trash_bin', b.doorTile.tx + 2, b.doorTile.ty, 'S', 'Lixeira Comercial');
+    }
+
+    // Dumpster behind/beside building
+    const dumpsterCandidates: ReadonlyArray<[number, number]> = [
+      [b.minTx, b.minTy - 1],
+      [b.maxTx, b.minTy - 1],
+      [b.minTx - 1, b.minTy],
+      [b.maxTx + 1, b.minTy],
+    ];
+    for (const [dx, dy] of dumpsterCandidates) {
+      if (tryAddProp('dumpster', dx, dy, 'N', 'Caçamba de Lixo')) {
+        break;
+      }
+    }
+
+    // Bike rack near commercial front
+    const bikeCandidates: ReadonlyArray<[number, number]> = [
+      [b.minTx, b.doorTile.ty],
+      [b.maxTx, b.doorTile.ty],
+      [b.doorTile.tx + 2, b.doorTile.ty],
+    ];
+    for (const [bx, by] of bikeCandidates) {
+      if (tryAddProp('bike_rack', bx, by, 'S', 'Bicicletário')) {
+        break;
+      }
+    }
+
+    // Planters flanking commercial entrance
+    tryAddProp('planter', b.minTx - 1, b.doorTile.ty, 'S', 'Floreira');
+    tryAddProp('planter', b.maxTx + 1, b.doorTile.ty, 'S', 'Floreira');
+
+    // Bollards along commercial curb edge
+    tryAddProp('bollard', b.minTx, b.doorTile.ty + 1, 'S', 'Balizador');
+    tryAddProp('bollard', b.maxTx, b.doorTile.ty + 1, 'S', 'Balizador');
   }
 
   // =========================================================================

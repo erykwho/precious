@@ -22,11 +22,13 @@ import {
   computeBuildingRoofBounds,
   computePorchRoofBackBottomZ,
   computePorchRoofCenterZ,
+  decomposeOccupiedRects,
   disposeBuildingExtraSharedGeos,
   getSharedCeilingDiffuserGeo,
   getSharedUnitBoxGeo,
   getSharedUnitPlaneGeo,
   isUnderExteriorCanopy,
+  pickLargestRect,
   resolveBuildingGeometryData,
   resolveCityMaterials,
 } from './buildingExteriorExtras';
@@ -1122,15 +1124,58 @@ export function buildChunkBuildings3D(
       roughness: 0.94,
       metalness: 0.0,
     });
-    const ceiling = new THREE.Mesh(getSharedUnitPlaneGeo(), ceilMat);
-    ceiling.scale.set(widthM - 0.06, depthM - 0.06, 1);
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(centerWorldX, ceilingY, centerWorldZ);
-    ceiling.receiveShadow = false;
-    ceilingGroup.add(ceiling);
+    const ceilRects = decomposeOccupiedRects(fp.minTx, fp.minTy, fp.maxTx, fp.maxTy, isInBuilding);
+    const isRectBuilding =
+      ceilRects.length === 1 &&
+      Math.abs(ceilRects[0]!.minX - minX) < 1e-4 &&
+      Math.abs(ceilRects[0]!.maxX - maxX) < 1e-4 &&
+      Math.abs(ceilRects[0]!.minZ - minZ) < 1e-4 &&
+      Math.abs(ceilRects[0]!.maxZ - maxZ) < 1e-4;
+
+    if (isRectBuilding) {
+      const ceiling = new THREE.Mesh(getSharedUnitPlaneGeo(), ceilMat);
+      ceiling.scale.set(widthM - 0.06, depthM - 0.06, 1);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.set(centerWorldX, ceilingY, centerWorldZ);
+      ceiling.receiveShadow = false;
+      ceilingGroup.add(ceiling);
+    } else {
+      for (const r of ceilRects) {
+        const rMinTx = Math.round(r.minX / TILE_WORLD_SIZE + 0.5);
+        const rMaxTx = Math.round(r.maxX / TILE_WORLD_SIZE - 0.5);
+        const rMinTy = Math.round(r.minZ / TILE_WORLD_SIZE + 0.5);
+        const rMaxTy = Math.round(r.maxZ / TILE_WORLD_SIZE - 0.5);
+        let extW = true;
+        let extE = true;
+        for (let ty = rMinTy; ty <= rMaxTy; ty += 1) {
+          if (isInBuilding(rMinTx - 1, ty)) extW = false;
+          if (isInBuilding(rMaxTx + 1, ty)) extE = false;
+        }
+        let extN = true;
+        let extS = true;
+        for (let tx = rMinTx; tx <= rMaxTx; tx += 1) {
+          if (isInBuilding(tx, rMinTy - 1)) extN = false;
+          if (isInBuilding(tx, rMaxTy + 1)) extS = false;
+        }
+        const x0 = r.minX + (extW ? 0.03 : 0);
+        const x1 = r.maxX - (extE ? 0.03 : 0);
+        const z0 = r.minZ + (extN ? 0.03 : 0);
+        const z1 = r.maxZ - (extS ? 0.03 : 0);
+        const ceiling = new THREE.Mesh(getSharedUnitPlaneGeo(), ceilMat);
+        ceiling.scale.set(Math.max(0.1, x1 - x0), Math.max(0.1, z1 - z0), 1);
+        ceiling.rotation.x = Math.PI / 2;
+        ceiling.position.set((x0 + x1) * 0.5, ceilingY, (z0 + z1) * 0.5);
+        ceiling.receiveShadow = false;
+        ceilingGroup.add(ceiling);
+      }
+    }
+
+    const lightRect = isRectBuilding ? null : pickLargestRect(ceilRects);
+    const fixtureX = lightRect ? (lightRect.minX + lightRect.maxX) * 0.5 : centerWorldX;
+    const fixtureZ = lightRect ? (lightRect.minZ + lightRect.maxZ) * 0.5 : centerWorldZ;
 
     const fixtureBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.04, 16), lib.brushedMetal);
-    fixtureBezel.position.set(centerWorldX, ceilingY - 0.02, centerWorldZ);
+    fixtureBezel.position.set(fixtureX, ceilingY - 0.02, fixtureZ);
     ceilingGroup.add(fixtureBezel);
 
     const bulbMat = new THREE.MeshStandardMaterial({
@@ -1141,7 +1186,7 @@ export function buildChunkBuildings3D(
     });
     interiorBulbs.push(bulbMat);
     const diffuser = new THREE.Mesh(getSharedCeilingDiffuserGeo(), bulbMat);
-    diffuser.position.set(centerWorldX, ceilingY - 0.04, centerWorldZ);
+    diffuser.position.set(fixtureX, ceilingY - 0.04, fixtureZ);
     ceilingGroup.add(diffuser);
     setObjectLayerRecursive(ceilingGroup, DETAIL_RENDER_LAYER);
     roofGroup.add(ceilingGroup);
