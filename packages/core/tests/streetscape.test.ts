@@ -396,4 +396,56 @@ describe('M1 Streetscape, Road Details, Parks, Parked Vehicles & Micro-Details',
     expect(player.facingY).toBe(1);
     expect(player.facingX).toBe(0);
   });
+
+  it('keeps the cardinal front tile walkable and unobstructed for every vending_machine, atm, notice_board, fuel_pump, and bench', () => {
+    const fixed = getFixedWorld();
+    const map = new WorldMap('pr17a-front-clearance');
+    const checkedKinds = new Set<StreetPropKind>([
+      'vending_machine',
+      'atm',
+      'notice_board',
+      'fuel_pump',
+      'bench',
+    ]);
+    const dirDelta: Record<string, [number, number]> = {
+      N: [0, -1],
+      S: [0, 1],
+      E: [1, 0],
+      W: [-1, 0],
+    };
+
+    const targets = fixed.streetProps.filter((p) => checkedKinds.has(p.kind));
+    expect(targets.length).toBeGreaterThanOrEqual(15);
+
+    for (const prop of targets) {
+      const [dx, dy] = dirDelta[prop.facing]!;
+      const fx = prop.tx + dx;
+      const fy = prop.ty + dy;
+      expect(
+        map.isWalkable(fx, fy),
+        `${prop.kind} ${prop.id} at (${prop.tx},${prop.ty}) facing ${prop.facing} has blocked front tile (${fx},${fy})`,
+      ).toBe(true);
+      expect(
+        map.getParkedVehicleAt(fx, fy),
+        `${prop.kind} ${prop.id} front tile (${fx},${fy}) must not contain a parked vehicle`,
+      ).toBeNull();
+    }
+
+    // Verify all 3 cities' vending machines stay in place with clear south front tiles
+    const expectedVending: ReadonlyArray<[number, number, number, number]> = [
+      [15, 7, 15, 8],
+      [231, 29, 231, 30],
+      [157, 243, 157, 244],
+    ];
+    for (const [vx, vy, fx, fy] of expectedVending) {
+      const vm = fixed.streetProps.find(
+        (p) => p.kind === 'vending_machine' && p.tx === vx && p.ty === vy,
+      );
+      expect(vm, `Expected vending_machine at (${vx},${vy})`).toBeDefined();
+      expect(vm?.facing).toBe('S');
+      expect(map.isWalkable(fx, fy), `Expected (${fx},${fy}) south of (${vx},${vy}) walkable`).toBe(
+        true,
+      );
+    }
+  });
 });

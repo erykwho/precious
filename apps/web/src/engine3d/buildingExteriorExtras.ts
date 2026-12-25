@@ -190,6 +190,520 @@ function makeOpenHipRoofGeometry(
   return geo;
 }
 
+export interface WorldRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface RectBoundarySegments {
+  horizontal: Array<{ x0: number; x1: number; z: number }>;
+  vertical: Array<{ x: number; z0: number; z1: number }>;
+}
+
+function uniqueSortedCoords(values: number[], eps = 1e-5): number[] {
+  const sorted = values.slice().sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const v of sorted) {
+    if (out.length === 0 || v - out[out.length - 1]! > eps) {
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+function buildUnionGrid(rects: ReadonlyArray<WorldRect>): {
+  xs: number[];
+  zs: number[];
+  nx: number;
+  nz: number;
+  filled: Uint8Array;
+} {
+  const xVals: number[] = [];
+  const zVals: number[] = [];
+  for (const r of rects) {
+    xVals.push(r.minX, r.maxX);
+    zVals.push(r.minZ, r.maxZ);
+  }
+  const xs = uniqueSortedCoords(xVals);
+  const zs = uniqueSortedCoords(zVals);
+  const nx = Math.max(0, xs.length - 1);
+  const nz = Math.max(0, zs.length - 1);
+  const filled = new Uint8Array(nx * nz);
+  for (let iz = 0; iz < nz; iz += 1) {
+    const cz = (zs[iz]! + zs[iz + 1]!) * 0.5;
+    for (let ix = 0; ix < nx; ix += 1) {
+      const cx = (xs[ix]! + xs[ix + 1]!) * 0.5;
+      for (let i = 0; i < rects.length; i += 1) {
+        const r = rects[i]!;
+        if (cx > r.minX && cx < r.maxX && cz > r.minZ && cz < r.maxZ) {
+          filled[iz * nx + ix] = 1;
+          break;
+        }
+      }
+    }
+  }
+  return { xs, zs, nx, nz, filled };
+}
+
+function mergeGridCellsToDisjointRects(
+  xs: number[],
+  zs: number[],
+  nx: number,
+  nz: number,
+  filled: Uint8Array,
+): WorldRect[] {
+  const visited = new Uint8Array(nx * nz);
+  const out: WorldRect[] = [];
+  for (let iz = 0; iz < nz; iz += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      const idx = iz * nx + ix;
+      if (!filled[idx] || visited[idx]) continue;
+      let maxIx = ix;
+      while (maxIx + 1 < nx && filled[iz * nx + maxIx + 1] && !visited[iz * nx + maxIx + 1]) {
+        maxIx += 1;
+      }
+      let maxIz = iz;
+      outer: while (maxIz + 1 < nz) {
+        for (let cx = ix; cx <= maxIx; cx += 1) {
+          const ci = (maxIz + 1) * nx + cx;
+          if (!filled[ci] || visited[ci]) break outer;
+        }
+        maxIz += 1;
+      }
+      for (let rz = iz; rz <= maxIz; rz += 1) {
+        for (let rx = ix; rx <= maxIx; rx += 1) {
+          visited[rz * nx + rx] = 1;
+        }
+      }
+      out.push({
+        minX: xs[ix]!,
+        maxX: xs[maxIx + 1]!,
+        minZ: zs[iz]!,
+        maxZ: zs[maxIz + 1]!,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Partitions occupied '#' building tiles into disjoint axis-aligned world-space rectangles.
+ * Returns the single full bbox rect when all tiles are occupied (zero change to rectangular buildings).
+ */
+export function decomposeOccupiedRects(
+  minTx: number,
+  minTy: number,
+  maxTx: number,
+  maxTy: number,
+  isInBuilding: (tx: number, ty: number) => boolean,
+): WorldRect[] {
+  const w = maxTx - minTx + 1;
+  const h = maxTy - minTy + 1;
+  if (w <= 0 || h <= 0) return [];
+
+  const occ = new Uint8Array(w * h);
+  let occCount = 0;
+  for (let ly = 0; ly < h; ly += 1) {
+    for (let lx = 0; lx < w; lx += 1) {
+      if (isInBuilding(minTx + lx, minTy + ly)) {
+        occ[ly * w + lx] = 1;
+        occCount += 1;
+      }
+    }
+  }
+  if (occCount === 0) return [];
+  if (occCount === w * h) {
+    return [
+      {
+        minX: (minTx - 0.5) * TILE_WORLD_SIZE,
+        maxX: (maxTx + 0.5) * TILE_WORLD_SIZE,
+        minZ: (minTy - 0.5) * TILE_WORLD_SIZE,
+        maxZ: (maxTy + 0.5) * TILE_WORLD_SIZE,
+      },
+    ];
+  }
+
+  const remaining = occ.slice();
+  let remCount = occCount;
+  const rects: WorldRect[] = [];
+
+  while (remCount > 0) {
+    let bestArea = 0;
+    let bestX0 = 0;
+    let bestY0 = 0;
+    let bestX1 = 0;
+    let bestY1 = 0;
+
+    for (let y0 = 0; y0 < h; y0 += 1) {
+      for (let x0 = 0; x0 < w; x0 += 1) {
+        if (!remaining[y0 * w + x0]) continue;
+        let maxW = w - x0;
+        for (let y1 = y0; y1 < h; y1 += 1) {
+          let rowW = 0;
+          while (rowW < maxW && remaining[y1 * w + x0 + rowW]) {
+            rowW += 1;
+          }
+          if (rowW === 0) break;
+          maxW = rowW;
+          const area = maxW * (y1 - y0 + 1);
+          if (area > bestArea) {
+            bestArea = area;
+            bestX0 = x0;
+            bestY0 = y0;
+            bestX1 = x0 + maxW - 1;
+            bestY1 = y1;
+          }
+        }
+      }
+    }
+
+    if (bestArea === 0) break;
+    for (let ry = bestY0; ry <= bestY1; ry += 1) {
+      for (let rx = bestX0; rx <= bestX1; rx += 1) {
+        const idx = ry * w + rx;
+        if (remaining[idx]) {
+          remaining[idx] = 0;
+          remCount -= 1;
+        }
+      }
+    }
+    rects.push({
+      minX: (minTx + bestX0 - 0.5) * TILE_WORLD_SIZE,
+      maxX: (minTx + bestX1 + 0.5) * TILE_WORLD_SIZE,
+      minZ: (minTy + bestY0 - 0.5) * TILE_WORLD_SIZE,
+      maxZ: (minTy + bestY1 + 0.5) * TILE_WORLD_SIZE,
+    });
+  }
+
+  return rects;
+}
+
+export function pickLargestRect(rects: ReadonlyArray<WorldRect>): WorldRect | null {
+  let best: WorldRect | null = null;
+  let bestArea = -1;
+  for (const r of rects) {
+    const area = (r.maxX - r.minX) * (r.maxZ - r.minZ);
+    if (area > bestArea) {
+      bestArea = area;
+      best = r;
+    }
+  }
+  return best;
+}
+
+/**
+ * Expands the building mask outward by `overhang` strictly on exposed exterior sides
+ * (plus outer convex corner caps), keeping '.' cutouts and courtyard holes open.
+ * Returns disjoint WorldRects suitable for non-overlapping soffit slabs.
+ */
+export function buildEaveRects(
+  minTx: number,
+  minTy: number,
+  maxTx: number,
+  maxTy: number,
+  isInBuilding: (tx: number, ty: number) => boolean,
+  overhang: number,
+): WorldRect[] {
+  const expanded: WorldRect[] = [];
+  for (let ty = minTy; ty <= maxTy; ty += 1) {
+    for (let tx = minTx; tx <= maxTx; tx += 1) {
+      if (!isInBuilding(tx, ty)) continue;
+      const x0 = (tx - 0.5) * TILE_WORLD_SIZE;
+      const x1 = (tx + 0.5) * TILE_WORLD_SIZE;
+      const z0 = (ty - 0.5) * TILE_WORLD_SIZE;
+      const z1 = (ty + 0.5) * TILE_WORLD_SIZE;
+      const expW = !isInBuilding(tx - 1, ty);
+      const expE = !isInBuilding(tx + 1, ty);
+      const expN = !isInBuilding(tx, ty - 1);
+      const expS = !isInBuilding(tx, ty + 1);
+      expanded.push({
+        minX: x0 - (expW ? overhang : 0),
+        maxX: x1 + (expE ? overhang : 0),
+        minZ: z0 - (expN ? overhang : 0),
+        maxZ: z1 + (expS ? overhang : 0),
+      });
+      // Preserve crisp mitered outer corners where both cardinal neighbors and diagonal are empty
+      if (expW && expN && !isInBuilding(tx - 1, ty - 1)) {
+        expanded.push({ minX: x0 - overhang, maxX: x0, minZ: z0 - overhang, maxZ: z0 });
+      }
+      if (expE && expN && !isInBuilding(tx + 1, ty - 1)) {
+        expanded.push({ minX: x1, maxX: x1 + overhang, minZ: z0 - overhang, maxZ: z0 });
+      }
+      if (expW && expS && !isInBuilding(tx - 1, ty + 1)) {
+        expanded.push({ minX: x0 - overhang, maxX: x0, minZ: z1, maxZ: z1 + overhang });
+      }
+      if (expE && expS && !isInBuilding(tx + 1, ty + 1)) {
+        expanded.push({ minX: x1, maxX: x1 + overhang, minZ: z1, maxZ: z1 + overhang });
+      }
+    }
+  }
+  if (expanded.length === 0) return [];
+  const grid = buildUnionGrid(expanded);
+  return mergeGridCellsToDisjointRects(grid.xs, grid.zs, grid.nx, grid.nz, grid.filled);
+}
+
+/**
+ * Extracts collinearly merged exterior boundary segments of a rectilinear rect union
+ * (including concave L-corner edges and courtyard hole edges).
+ */
+export function extractRectUnionBoundarySegments(
+  rects: ReadonlyArray<WorldRect>,
+): RectBoundarySegments {
+  const horizontal: Array<{ x0: number; x1: number; z: number }> = [];
+  const vertical: Array<{ x: number; z0: number; z1: number }> = [];
+  if (rects.length === 0) return { horizontal, vertical };
+
+  const { xs, zs, nx, nz, filled } = buildUnionGrid(rects);
+  const at = (ix: number, iz: number): boolean =>
+    ix >= 0 && ix < nx && iz >= 0 && iz < nz && filled[iz * nx + ix] === 1;
+
+  for (let iz = 0; iz <= nz; iz += 1) {
+    let runState = 0; // 0 = none, 1 = solid below, -1 = solid above
+    let runStart = 0;
+    const flushH = (endIx: number) => {
+      if (runState !== 0) {
+        horizontal.push({ x0: xs[runStart]!, x1: xs[endIx]!, z: zs[iz]! });
+        runState = 0;
+      }
+    };
+    for (let ix = 0; ix < nx; ix += 1) {
+      const above = at(ix, iz - 1);
+      const below = at(ix, iz);
+      const state = above === below ? 0 : below ? 1 : -1;
+      if (state !== runState) {
+        flushH(ix);
+        if (state !== 0) {
+          runState = state;
+          runStart = ix;
+        }
+      }
+    }
+    flushH(nx);
+  }
+
+  for (let ix = 0; ix <= nx; ix += 1) {
+    let runState = 0;
+    let runStart = 0;
+    const flushV = (endIz: number) => {
+      if (runState !== 0) {
+        vertical.push({ x: xs[ix]!, z0: zs[runStart]!, z1: zs[endIz]! });
+        runState = 0;
+      }
+    };
+    for (let iz = 0; iz < nz; iz += 1) {
+      const left = at(ix - 1, iz);
+      const right = at(ix, iz);
+      const state = left === right ? 0 : right ? 1 : -1;
+      if (state !== runState) {
+        flushV(iz);
+        if (state !== 0) {
+          runState = state;
+          runStart = iz;
+        }
+      }
+    }
+    flushV(nz);
+  }
+
+  return { horizontal, vertical };
+}
+
+function pointToUnionBoundaryDist(
+  x: number,
+  z: number,
+  bounds: RectBoundarySegments,
+): number {
+  let minDistSq = Infinity;
+  for (let i = 0; i < bounds.horizontal.length; i += 1) {
+    const seg = bounds.horizontal[i]!;
+    const cx = x < seg.x0 ? seg.x0 : x > seg.x1 ? seg.x1 : x;
+    const dx = x - cx;
+    const dz = z - seg.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minDistSq) minDistSq = d2;
+  }
+  for (let i = 0; i < bounds.vertical.length; i += 1) {
+    const seg = bounds.vertical[i]!;
+    const cz = z < seg.z0 ? seg.z0 : z > seg.z1 ? seg.z1 : z;
+    const dx = x - seg.x;
+    const dz = z - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minDistSq) minDistSq = d2;
+  }
+  return Number.isFinite(minDistSq) ? Math.sqrt(minDistSq) : 0;
+}
+
+function subdivideAxis(coords: number[], maxStep = 1.0): number[] {
+  if (coords.length < 2) return coords;
+  const out: number[] = [coords[0]!];
+  for (let i = 0; i < coords.length - 1; i += 1) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    const span = b - a;
+    const segs = Math.max(1, Math.ceil(span / maxStep));
+    for (let s = 1; s <= segs; s += 1) {
+      out.push(a + (span * s) / segs);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure helper anchoring residential chimneys cleanly inside the largest occupied wing
+ * for non-rectangular L/U/T layouts (preserving the exact formula on rectangular houses).
+ */
+export function resolveChimneyPosition(params: {
+  occupiedRects: ReadonlyArray<WorldRect>;
+  centerWorldX: number;
+  centerWorldZ: number;
+  widthM: number;
+  depthM: number;
+  isRectangular: boolean;
+}): { x: number; z: number } {
+  const { occupiedRects, centerWorldX, centerWorldZ, widthM, depthM, isRectangular } = params;
+  if (isRectangular) {
+    return {
+      x: centerWorldX + widthM * 0.24,
+      z: centerWorldZ - depthM * 0.16,
+    };
+  }
+  const main = pickLargestRect(occupiedRects);
+  if (!main) {
+    return { x: centerWorldX, z: centerWorldZ };
+  }
+  return {
+    x: (main.minX + main.maxX) * 0.5 + (main.maxX - main.minX) * 0.14,
+    z: (main.minZ + main.maxZ) * 0.5 - (main.maxZ - main.minZ) * 0.12,
+  };
+}
+
+/**
+ * Builds a watertight, open-bottom hip roof in world X/Z space fitted tightly to the
+ * exact rectilinear union of `eaveRects` (zero overhang across L/U/T cutouts or courtyard holes).
+ * Every triangle uses strict upward CCW winding (ny > 0) for FrontSide rendering and clones uv -> uv1.
+ */
+export function makeMaskHipRoofGeometry(
+  eaveRects: ReadonlyArray<WorldRect>,
+  maxRoofH: number,
+  slope = 0.52,
+  uvScale = 0.36,
+): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  if (eaveRects.length === 0) {
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+    geo.setAttribute('uv1', new THREE.Float32BufferAttribute([], 2));
+    return geo;
+  }
+
+  const baseGrid = buildUnionGrid(eaveRects);
+  const boundary = extractRectUnionBoundarySegments(eaveRects);
+  const xs = subdivideAxis(baseGrid.xs, 1.0);
+  const zs = subdivideAxis(baseGrid.zs, 1.0);
+  const nx = xs.length - 1;
+  const nz = zs.length - 1;
+
+  const isCellInside = (x: number, z: number): boolean => {
+    for (let i = 0; i < eaveRects.length; i += 1) {
+      const r = eaveRects[i]!;
+      if (x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const sampleHeight = (x: number, z: number): number => {
+    const eps = 1e-4;
+    if (
+      !isCellInside(x - eps, z - eps) ||
+      !isCellInside(x + eps, z - eps) ||
+      !isCellInside(x - eps, z + eps) ||
+      !isCellInside(x + eps, z + eps)
+    ) {
+      return 0;
+    }
+    return Math.min(maxRoofH, slope * pointToUnionBoundaryDist(x, z, boundary));
+  };
+
+  // Precompute height grid once per vertex
+  const hGrid = new Float32Array((nx + 1) * (nz + 1));
+  for (let iz = 0; iz <= nz; iz += 1) {
+    for (let ix = 0; ix <= nx; ix += 1) {
+      hGrid[iz * (nx + 1) + ix] = sampleHeight(xs[ix]!, zs[iz]!);
+    }
+  }
+
+  const pos: number[] = [];
+  const uv: number[] = [];
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ) => {
+    const ux = b[0] - a[0];
+    const uy = b[1] - a[1];
+    const uz = b[2] - a[2];
+    const vx = c[0] - a[0];
+    const vy = c[1] - a[1];
+    const vz = c[2] - a[2];
+    const fnx = uy * vz - uz * vy;
+    const fnz = ux * vy - uy * vx;
+    const useZ = Math.abs(fnx) >= Math.abs(fnz);
+    pos.push(...a, ...b, ...c);
+    for (const p of [a, b, c]) {
+      if (useZ) {
+        uv.push(p[2] * uvScale, Math.hypot(p[1], p[0]) * uvScale);
+      } else {
+        uv.push(p[0] * uvScale, Math.hypot(p[1], p[2]) * uvScale);
+      }
+    }
+  };
+
+  for (let iz = 0; iz < nz; iz += 1) {
+    const z0 = zs[iz]!;
+    const z1 = zs[iz + 1]!;
+    const cz = (z0 + z1) * 0.5;
+    for (let ix = 0; ix < nx; ix += 1) {
+      const x0 = xs[ix]!;
+      const x1 = xs[ix + 1]!;
+      const cx = (x0 + x1) * 0.5;
+      if (!isCellInside(cx, cz)) continue;
+
+      const y00 = hGrid[iz * (nx + 1) + ix]!;
+      const y10 = hGrid[iz * (nx + 1) + ix + 1]!;
+      const y01 = hGrid[(iz + 1) * (nx + 1) + ix]!;
+      const y11 = hGrid[(iz + 1) * (nx + 1) + ix + 1]!;
+      const yc = sampleHeight(cx, cz);
+
+      const p00: [number, number, number] = [x0, y00, z0];
+      const p10: [number, number, number] = [x1, y10, z0];
+      const p01: [number, number, number] = [x0, y01, z1];
+      const p11: [number, number, number] = [x1, y11, z1];
+
+      // Choose quad diagonal matching true midpoint height for crisp 45° ridges and valleys
+      if (Math.abs((y00 + y11) * 0.5 - yc) <= Math.abs((y10 + y01) * 0.5 - yc)) {
+        pushTri(p00, p01, p11);
+        pushTri(p00, p11, p10);
+      } else {
+        pushTri(p00, p01, p10);
+        pushTri(p01, p11, p10);
+      }
+    }
+  }
+
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const uvArr = new THREE.Float32BufferAttribute(uv, 2);
+  geo.setAttribute('uv', uvArr);
+  geo.setAttribute('uv1', uvArr.clone());
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /**
  * Builds an open-ended pitched alpine gable roof + separate gable-end wall triangles.
  */
@@ -456,12 +970,12 @@ export function resolveResidentialDownspouts(params: {
 }): ResidentialDownspoutSpec[] {
   const { fp, minX, maxX, minZ, wallH, overhang, isInBuilding } = params;
   const pipeRadius = 0.036;
-  const strapW = 0.095;
+  const strapW = 0.08;
   const strapD = 0.095;
-  const wallOuterZ = minZ - WALL_THICK * 0.5;
-  const pipeOffsetFromCornerX = 0.22; // 0.22 - 0.0475 strap half-width = 0.1725m > 0.12m trim edge
-  const pipeZ = wallOuterZ - pipeRadius - 0.008; // snug 8mm standoff gripped by wall straps
-  const strapZ = (wallOuterZ + pipeZ) * 0.5 - 0.004;
+  const trimOuterZ = minZ - 0.12;
+  const pipeOffsetFromCornerX = 0.045; // 0.045 + 0.04 strap half-width = 0.085m < 0.09m shutter edge
+  const pipeZ = trimOuterZ - pipeRadius - 0.008; // -0.164m relative to minZ on outer north trim face
+  const strapZ = (trimOuterZ + pipeZ) * 0.5 - 0.004;
   const pipeHeight = Math.max(0.4, wallH - 0.18);
   const pipeCenterY = FLOOR_Y + pipeHeight * 0.5 + 0.1;
   const upperReach = Math.min(overhang * 0.72, 0.36);
@@ -555,6 +1069,20 @@ export function buildBuildingRoofAndExtras(params: {
   } = params;
 
   if (isRes) {
+    const fixedWorld = getFixedWorld();
+    const isInBuilding = (tx: number, ty: number): boolean => {
+      if (tx < 0 || ty < 0 || tx >= fixedWorld.width || ty >= fixedWorld.height) return false;
+      const idx = ty * fixedWorld.width + tx;
+      return fixedWorld.interiorGrid[idx] === 1 && fixedWorld.buildingGrid[idx]?.id === fp.id;
+    };
+    const occupiedRects = decomposeOccupiedRects(fp.minTx, fp.minTy, fp.maxTx, fp.maxTy, isInBuilding);
+    const isRectangular =
+      occupiedRects.length === 1 &&
+      Math.abs(occupiedRects[0]!.minX - minX) < 1e-4 &&
+      Math.abs(occupiedRects[0]!.maxX - maxX) < 1e-4 &&
+      Math.abs(occupiedRects[0]!.minZ - minZ) < 1e-4 &&
+      Math.abs(occupiedRects[0]!.maxZ - maxZ) < 1e-4;
+
     const overhang = city === 'serra_verde' ? 0.82 : 0.56;
     const rw = widthM + overhang * 2;
     const rd = depthM + overhang * 2;
@@ -563,8 +1091,12 @@ export function buildBuildingRoofAndExtras(params: {
         ? Math.min(3.8, Math.max(2.3, Math.min(widthM, depthM) * 0.38))
         : Math.min(2.7, Math.max(1.65, Math.min(widthM, depthM) * 0.26));
     const roofMat = lib.getRoofMaterial(cityMats.roofKind, cityMats.roofHex);
+    const soffitAndFasciaMat = city === 'serra_verde' ? lib.cedarTimber : trimMat;
+    let nonRectEaveRects: WorldRect[] | null = null;
+    let nonRectBoundary: RectBoundarySegments | null = null;
+    const nonRectSlope = city === 'serra_verde' ? 0.62 : 0.52;
 
-    if (city === 'serra_verde') {
+    if (isRectangular && city === 'serra_verde') {
       const { slopes, gables } = makeOpenGableRoofGeometries(widthM, depthM, roofH, overhang, overhang);
       composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
       roofBatcher.appendGeometry({
@@ -598,7 +1130,8 @@ export function buildBuildingRoofAndExtras(params: {
           lib.cedarTimber,
         );
       }
-    } else {
+      addBatchedBox(roofBatcher, rw, 0.04, rd, centerWorldX, roofMinY - 0.01, centerWorldZ, lib.cedarTimber);
+    } else if (isRectangular) {
       const hipGeo = makeOpenHipRoofGeometry(rw, rd, roofH);
       composeBoxMatrix(matLocal, centerWorldX, roofMinY, centerWorldZ);
       roofBatcher.appendGeometry({
@@ -648,25 +1181,67 @@ export function buildBuildingRoofAndExtras(params: {
           trimMat,
         );
       }
+      addBatchedBox(roofBatcher, rw, 0.04, rd, centerWorldX, roofMinY - 0.01, centerWorldZ, trimMat);
+    } else {
+      // Mask-fitted watertight hip roof, disjoint soffit slabs, and exposed-edge fascia for L/U/T layouts
+      nonRectEaveRects = buildEaveRects(fp.minTx, fp.minTy, fp.maxTx, fp.maxTy, isInBuilding, overhang);
+      nonRectBoundary = extractRectUnionBoundarySegments(nonRectEaveRects);
+      const maskHipGeo = makeMaskHipRoofGeometry(
+        nonRectEaveRects,
+        roofH,
+        nonRectSlope,
+        city === 'serra_verde' ? 0.38 : 0.36,
+      );
+      composeBoxMatrix(matLocal, 0, roofMinY, 0);
+      roofBatcher.appendGeometry({
+        geometry: maskHipGeo,
+        material: roofMat,
+        matrix: matLocal,
+        cutaway: false,
+        castShadow: true,
+        receiveShadow: true,
+        disposeSource: true,
+      });
+
+      const fasciaH = 0.18;
+      for (const seg of nonRectBoundary.horizontal) {
+        addBatchedBox(
+          roofBatcher,
+          seg.x1 - seg.x0 + 0.08,
+          fasciaH,
+          0.1,
+          (seg.x0 + seg.x1) * 0.5,
+          roofMinY + 0.01,
+          seg.z,
+          soffitAndFasciaMat,
+        );
+      }
+      for (const seg of nonRectBoundary.vertical) {
+        addBatchedBox(
+          roofBatcher,
+          0.1,
+          fasciaH,
+          seg.z1 - seg.z0 + 0.08,
+          seg.x,
+          roofMinY + 0.01,
+          (seg.z0 + seg.z1) * 0.5,
+          soffitAndFasciaMat,
+        );
+      }
+      for (const r of nonRectEaveRects) {
+        addBatchedBox(
+          roofBatcher,
+          r.maxX - r.minX,
+          0.04,
+          r.maxZ - r.minZ,
+          (r.minX + r.maxX) * 0.5,
+          roofMinY - 0.01,
+          (r.minZ + r.maxZ) * 0.5,
+          soffitAndFasciaMat,
+        );
+      }
     }
 
-    addBatchedBox(
-      roofBatcher,
-      rw,
-      0.04,
-      rd,
-      centerWorldX,
-      roofMinY - 0.01,
-      centerWorldZ,
-      city === 'serra_verde' ? lib.cedarTimber : trimMat,
-    );
-
-    const fixedWorld = getFixedWorld();
-    const isInBuilding = (tx: number, ty: number): boolean => {
-      if (tx < 0 || ty < 0 || tx >= fixedWorld.width || ty >= fixedWorld.height) return false;
-      const idx = ty * fixedWorld.width + tx;
-      return fixedWorld.interiorGrid[idx] === 1 && fixedWorld.buildingGrid[idx]?.id === fp.id;
-    };
     const pipeMat = lib.getColorMaterial(0x9aa3ad, 0.42, 0.30);
     const downspouts = resolveResidentialDownspouts({
       fp,
@@ -727,11 +1302,23 @@ export function buildBuildingRoofAndExtras(params: {
 
     if (fp.exterior?.rooftopFeatures?.includes('chimney') || fp.kind === 'player_home' || city === 'serra_verde') {
       const chMat = city === 'serra_verde' ? lib.alpineStoneBase : lib.brickBase;
-      const chX = centerWorldX + widthM * 0.24;
-      const chY = roofMinY + roofH * 0.72;
-      const chZ = centerWorldZ - depthM * 0.16;
-      addBatchedBox(roofBatcher, 0.72, 1.55, 0.72, chX, chY, chZ, chMat, { castShadow: true });
-      addBatchedBox(roofBatcher, 0.88, 0.12, 0.88, chX, chY + 0.8, chZ, lib.stoneTrim);
+      const chPos = resolveChimneyPosition({
+        occupiedRects,
+        centerWorldX,
+        centerWorldZ,
+        widthM,
+        depthM,
+        isRectangular,
+      });
+      const chY = isRectangular
+        ? roofMinY + roofH * 0.72
+        : roofMinY +
+          (nonRectBoundary
+            ? Math.min(roofH, nonRectSlope * pointToUnionBoundaryDist(chPos.x, chPos.z, nonRectBoundary))
+            : roofH * 0.65) +
+          0.35;
+      addBatchedBox(roofBatcher, 0.72, 1.55, 0.72, chPos.x, chY, chPos.z, chMat, { castShadow: true });
+      addBatchedBox(roofBatcher, 0.88, 0.12, 0.88, chPos.x, chY + 0.8, chPos.z, lib.stoneTrim);
     }
 
     if (fp.kind === 'player_home' || fp.exterior?.hasPorch) {
@@ -775,15 +1362,16 @@ export function buildBuildingRoofAndExtras(params: {
       }
     }
 
-    // Serra Verde mossy stone corner plinth accents (batched, 0 extra calls)
+    // Serra Verde mossy stone corner plinth accents (batched, 0 extra calls; skip cutout corners)
     if (city === 'serra_verde') {
       const mossStoneMat = lib.getColorMaterial(0x4d5d42, 0.94);
-      for (const [cx, cz] of [
-        [minX - 0.03, minZ - 0.03],
-        [maxX + 0.03, minZ - 0.03],
-        [minX - 0.03, maxZ + 0.03],
-        [maxX + 0.03, maxZ + 0.03],
+      for (const [cx, cz, cornerTx, cornerTy] of [
+        [minX - 0.03, minZ - 0.03, fp.minTx, fp.minTy],
+        [maxX + 0.03, minZ - 0.03, fp.maxTx, fp.minTy],
+        [minX - 0.03, maxZ + 0.03, fp.minTx, fp.maxTy],
+        [maxX + 0.03, maxZ + 0.03, fp.maxTx, fp.maxTy],
       ] as const) {
+        if (!isInBuilding(cornerTx, cornerTy)) continue;
         addBatchedBox(rootBatcher, 0.34, 0.34, 0.34, cx, FLOOR_Y + 0.17, cz, mossStoneMat, {
           cutaway: cz > centerWorldZ || cx > centerWorldX,
           receiveShadow: true,

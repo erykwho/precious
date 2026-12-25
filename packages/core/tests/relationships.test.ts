@@ -123,4 +123,53 @@ describe('INV-BIZ-13: NPC Memory & Relationships', () => {
     expect(impression.length).toBeGreaterThan(10);
     expect(impression).not.toMatch(/[+-]\d+/);
   });
+
+  it('keeps initial giftItemLabel, post-gift giftItemLabel, and gift memory summaries emoji-free', () => {
+    const emojiRe = /[\p{Extended_Pictographic}]/u;
+    const base = new GameEngine({ seed: 'rel-gift-no-emoji', enableRandomEvents: false });
+    const engine = GameEngine.deserialize(
+      {
+        ...base.serialize(),
+        inventoryItems: [
+          { itemId: 'cereal_bar', quantity: 1 },
+          { itemId: 'apple', quantity: 1 },
+        ],
+      },
+      { enableRandomEvents: false },
+    );
+    expect(engine.getSnapshot().inventory.totalItems).toBe(2);
+
+    startDialogueWithFirstNpc(engine);
+    const beforeGift = engine.getSnapshot().activeDialogue!;
+    const giftOptBefore = beforeGift.options.find((o) => o.id === 'give_gift');
+    expect(giftOptBefore).toBeDefined();
+    expect(giftOptBefore!.label).toContain('Barra de Cereal');
+    expect(emojiRe.test(giftOptBefore!.label)).toBe(false);
+
+    engine.selectDialogueOption('give_gift');
+    const afterGift = engine.getSnapshot();
+    const giftMemory = afterGift.relationships[0]!.memories.find((m) => m.kind === 'gift');
+    expect(giftMemory).toBeDefined();
+    expect(giftMemory!.summary).toContain('Barra de Cereal');
+    expect(emojiRe.test(giftMemory!.summary)).toBe(false);
+
+    // Line 1344 refreshes dialogueContext.giftItemLabel in-place (gift topic is 1×/session)
+    const internalCtx = (
+      engine as unknown as { s: { dialogueContext: { giftItemLabel?: string } | null } }
+    ).s.dialogueContext;
+    expect(internalCtx?.giftItemLabel).toBe('Maçã');
+    expect(emojiRe.test(internalCtx?.giftItemLabel ?? '')).toBe(false);
+
+    // Next dialogue session displays the next item cleanly without emojis
+    const npcId = afterGift.activeDialogue!.npcId;
+    engine.selectDialogueOption('farewell');
+    engine.interactWithNpc(npcId);
+    for (let i = 0; i < 200 && !engine.getSnapshot().activeDialogue; i += 1) {
+      engine.step(0.1);
+    }
+    const giftOptNext = engine.getSnapshot().activeDialogue!.options.find((o) => o.id === 'give_gift');
+    expect(giftOptNext).toBeDefined();
+    expect(giftOptNext!.label).toContain('Maçã');
+    expect(emojiRe.test(giftOptNext!.label)).toBe(false);
+  });
 });

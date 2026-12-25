@@ -116,12 +116,11 @@ describe('Epoch 16 PR 16A — surgical prewarm, external downspouts, character p
       for (const ds of downspouts) {
         // Must sit on an occupied corner tile
         expect(isInBuilding(ds.cornerTx, ds.cornerTy)).toBe(true);
-        // Cylinder & strap X bounds must clear the ±0.12m corner trim post completely
-        const innerDistX = Math.abs(ds.pipeX - ds.cornerX) - ds.strapW * 0.5;
-        expect(innerDistX).toBeGreaterThan(0.12);
-        // Pipe must sit outside the exterior north wall outer face (minZ - 0.09)
-        const wallOuterZ = minZ - 0.09;
-        expect(ds.pipeZ + ds.pipeRadius).toBeLessThan(wallOuterZ);
+        // Pipe & strap sit flush on outer north face of ±0.12m corner trim and clear 0.09m shutter edge
+        const outerDistX = Math.abs(ds.pipeX - ds.cornerX) + ds.strapW * 0.5;
+        expect(outerDistX).toBeLessThan(0.09);
+        const trimOuterZ = minZ - 0.12;
+        expect(ds.pipeZ + ds.pipeRadius).toBeLessThan(trimOuterZ);
         // Kick-out spout projects outward away from foundation
         expect(ds.kickOutZ).toBeLessThan(ds.pipeZ);
       }
@@ -172,11 +171,12 @@ describe('Epoch 16 PR 16A — surgical prewarm, external downspouts, character p
     }
   });
 
-  it('bumps APP_VERSION to 3.38.0 with emoji-free Pt-BR changelog and fixes v3.37.0 wording nit', () => {
-    expect(APP_VERSION).toBe('3.38.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.38.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const topText = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('keeps v3.38.0 changelog entry intact while APP_VERSION advances to 3.39.0', () => {
+    expect(APP_VERSION).toBe('3.39.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.39.0');
+    const e16Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.38.0');
+    expect(e16Entry?.date).toBe('24/12/2026');
+    const topText = `${e16Entry?.title ?? ''} ${(e16Entry?.highlights ?? []).join(' ')}`;
     expect(topText).toContain('Época 15');
     expect(/\p{Extended_Pictographic}|[\u2600-\u27BF]|\uFE0F|\u200D/u.test(topText)).toBe(false);
 
