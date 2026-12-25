@@ -63,8 +63,10 @@ import { updateVehicleRig3D } from './vehicleBuilder3d';
 import { tileToWorld3D, world3DToTile } from './worldCoords';
 
 const MAX_APPEARANCE_CACHE_SIZE = 256;
-const NPC_LOD1_ENTER_M = 10.0;
-const NPC_LOD2_ENTER_M = 14.0;
+export const NPC_LOD1_ENTER_DESKTOP_M = 7.5;
+export const NPC_LOD2_ENTER_DESKTOP_M = 10.0;
+export const NPC_LOD1_ENTER_TIGHT_M = 6.0;
+export const NPC_LOD2_ENTER_TIGHT_M = 8.5;
 
 export interface NpcAppearanceCacheEntry {
   age: number;
@@ -606,6 +608,8 @@ export function syncActiveNpcs3D(params: {
   camPos: THREE.Vector3;
   isShowcase: boolean;
   isRaining: boolean;
+  isMobile?: boolean;
+  isFpCockpit?: boolean;
   simTime: number;
   getGroundElevation: (
     tx: number,
@@ -625,9 +629,14 @@ export function syncActiveNpcs3D(params: {
     camPos,
     isShowcase,
     isRaining,
+    isMobile = false,
+    isFpCockpit = false,
     simTime,
     getGroundElevation,
   } = params;
+  const useTightLod = isMobile || isFpCockpit;
+  const lod1EnterM = useTightLod ? NPC_LOD1_ENTER_TIGHT_M : NPC_LOD1_ENTER_DESKTOP_M;
+  const lod2EnterM = useTightLod ? NPC_LOD2_ENTER_TIGHT_M : NPC_LOD2_ENTER_DESKTOP_M;
 
   let culledRigs = 0;
   activeNpcIdsScratch.clear();
@@ -644,8 +653,9 @@ export function syncActiveNpcs3D(params: {
     activeNpcIdsScratch.add(npc.id);
     const npcWorld = tileToWorld3D(npc.x, npc.y, 0);
     const camDx = npcWorld.x - camPos.x;
+    const camDy = npcWorld.y - camPos.y;
     const camDz = npcWorld.z - camPos.z;
-    const camDistSq = camDx * camDx + camDz * camDz;
+    const camDistSq = camDx * camDx + camDy * camDy + camDz * camDz;
     const existingRig = npcRigs.get(npc.id);
 
     rigSphereScratch.center.set(npcWorld.x, 0.9, npcWorld.z);
@@ -673,12 +683,12 @@ export function syncActiveNpcs3D(params: {
 
     let rig = existingRig;
     const desiredLod: 1 | 2 = rig
-      ? rig.lod === 1 && camDist > NPC_LOD2_ENTER_M
+      ? rig.lod === 1 && camDist > lod2EnterM
         ? 2
-        : rig.lod === 2 && camDist < NPC_LOD1_ENTER_M
+        : rig.lod === 2 && camDist < lod1EnterM
           ? 1
           : rig.lod
-      : camDist < 12.0
+      : camDist < lod2EnterM
         ? 1
         : 2;
 

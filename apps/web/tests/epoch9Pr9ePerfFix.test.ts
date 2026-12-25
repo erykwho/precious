@@ -219,11 +219,11 @@ describe('Epoch 9 PR 9E — cockpit, mirror, LOD1, scheduler & un-dropped stall 
       expect(traffic.lod1Group.visible).toBe(false);
       disposeVehicleRig3D(traffic);
 
-      // Hysteresis 26m / 32m + never downgrade player or damaged (< 98 HP) cars
-      expect(resolveVehicleLod(0, 30, false, 100)).toBe(0);
-      expect(resolveVehicleLod(0, 33, false, 100)).toBe(1);
-      expect(resolveVehicleLod(1, 29, false, 100)).toBe(1);
-      expect(resolveVehicleLod(1, 25, false, 100)).toBe(0);
+      // Hysteresis 18m / 24m + never downgrade player or damaged (< 98 HP) cars
+      expect(resolveVehicleLod(0, 22, false, 100)).toBe(0);
+      expect(resolveVehicleLod(0, 25, false, 100)).toBe(1);
+      expect(resolveVehicleLod(1, 21, false, 100)).toBe(1);
+      expect(resolveVehicleLod(1, 17, false, 100)).toBe(0);
       expect(resolveVehicleLod(0, 50, true, 100)).toBe(0);
       expect(resolveVehicleLod(0, 50, false, 97)).toBe(0);
     } finally {

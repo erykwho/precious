@@ -160,6 +160,24 @@ function makeFlutedPineTier(
   return geo;
 }
 
+/**
+ * Shared 3-tier staggered fluted drooping pine silhouette for distant and foothill forests (0 extra draw calls).
+ */
+export function buildFastPineGeo(variant: 'distant' | 'foothill' = 'distant'): THREE.BufferGeometry {
+  if (variant === 'foothill') {
+    return mergeGeos([
+      makeFlutedPineTier(1.65, 2.3, 1.9, 0.0, 0.44, 0.88),
+      makeFlutedPineTier(1.22, 2.15, 3.25, 0.65, 0.52, 0.96),
+      makeFlutedPineTier(0.82, 2.05, 4.55, 1.28, 0.6, 1.06),
+    ]);
+  }
+  return mergeGeos([
+    makeFlutedPineTier(1.52, 2.15, 1.85, 0.0, 0.46, 0.89),
+    makeFlutedPineTier(1.12, 2.0, 3.1, 0.72, 0.54, 0.98),
+    makeFlutedPineTier(0.75, 1.95, 4.35, 1.38, 0.62, 1.08),
+  ]);
+}
+
 function makeLimb(
   rTop: number,
   rBot: number,
@@ -443,10 +461,7 @@ export function buildDistantTreeLine3D(
     group.add(inst);
   };
 
-  const fastPine = mergeGeos([
-    makeFlutedPineTier(1.4, 2.5, 2.2, 0.0, 0.52, 0.95),
-    makeFlutedPineTier(0.95, 2.3, 3.8, 0.8, 0.62, 1.05),
-  ]);
+  const fastPine = buildFastPineGeo('distant');
   const fastOak = mergeGeos([
     makeJitteredLeafCluster(1.65, 0.78, 0, 3.2, 0, 7701, 0.58, 1.06),
   ]);
@@ -507,10 +522,7 @@ export function buildFoothillTreeClusters3D(
 
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  const fastPine = mergeGeos([
-    makeFlutedPineTier(1.5, 2.7, 2.2, 0.0, 0.48, 0.94),
-    makeFlutedPineTier(1.0, 2.5, 4.0, 0.7, 0.58, 1.04),
-  ]);
+  const fastPine = buildFastPineGeo('foothill');
   const fastOak = mergeGeos([
     makeJitteredLeafCluster(1.8, 0.82, 0, 3.1, 0, 8113, 0.54, 1.04),
   ]);

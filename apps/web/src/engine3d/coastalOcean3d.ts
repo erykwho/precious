@@ -27,6 +27,7 @@ import {
 import {
   CoastalPropTracker,
   MooredBoatRig,
+  PierLightAnchor,
   buildFishingBoat,
   buildHeadlandBouldersAndProps,
   buildLighthouse,
@@ -70,7 +71,7 @@ export class CoastalOcean3D {
   private lighthouseCoreMat: THREE.MeshStandardMaterial;
   private lighthouseWindowMat: THREE.MeshStandardMaterial;
   private beamPivot: THREE.Group;
-  private pierLights: THREE.PointLight[] = [];
+  private pierLightAnchors: PierLightAnchor[] = [];
   private boats: MooredBoatRig[] = [];
 
   private trackedGeos: THREE.BufferGeometry[] = [];
@@ -78,7 +79,7 @@ export class CoastalOcean3D {
   private trackedTexs: THREE.Texture[] = [];
   private trackedInstanced: THREE.InstancedMesh[] = [];
 
-  constructor() {
+  constructor(untexturedVertexColorMat?: THREE.MeshStandardMaterial | null) {
     this.group = new THREE.Group();
     this.group.name = 'PortoSolCoastalOcean3D';
 
@@ -149,9 +150,16 @@ export class CoastalOcean3D {
         metalness: 0.05,
       }),
     );
-    const pierResult = buildWoodenPier(this.group, tracker, this.lanternGlassMat, plankTex, signTex);
+    const pierResult = buildWoodenPier(
+      this.group,
+      tracker,
+      this.lanternGlassMat,
+      plankTex,
+      signTex,
+      untexturedVertexColorMat,
+    );
     this.pierSignMat = pierResult.pierSignMat;
-    this.pierLights = pierResult.pierLights;
+    this.pierLightAnchors = pierResult.pierLightAnchors;
 
     // 4. Two Gently Bobbing Moored Boats
     this.boats.push(
@@ -200,10 +208,11 @@ export class CoastalOcean3D {
       this.lighthouseWindowMat,
       this.beamMaterial,
       lighthouseTex,
+      untexturedVertexColorMat,
     );
 
     // 6. Coastal Boulders, Driftwood, Dune Grass & Beach Umbrellas
-    buildHeadlandBouldersAndProps(this.group, tracker);
+    buildHeadlandBouldersAndProps(this.group, tracker, untexturedVertexColorMat);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -379,6 +388,10 @@ export class CoastalOcean3D {
     }));
   }
 
+  public getPierLightAnchors(): ReadonlyArray<PierLightAnchor> {
+    return this.pierLightAnchors;
+  }
+
   /**
    * Advances ocean waves, moored boats, and lighthouse beam ONLY when `!paused` (`INV-SIM-01`),
    * and synchronizes sky reflections, fog, lantern glow, and storm chop cleanly.
@@ -424,10 +437,6 @@ export class CoastalOcean3D {
     if (this.pierSignMat) {
       this.pierSignMat.emissiveIntensity = 0.08 + lanternGlow * 1.15;
     }
-    for (const pl of this.pierLights) {
-      pl.visible = lanternGlow > 0.08;
-      pl.intensity = lanternGlow * 3.6;
-    }
 
     this.lighthouseCoreMat.emissiveIntensity = 0.14 + lanternGlow * 1.65;
     this.lighthouseWindowMat.emissiveIntensity = 0.04 + lanternGlow * 1.15;
@@ -468,7 +477,7 @@ export class CoastalOcean3D {
       t.dispose();
     }
     this.trackedTexs.length = 0;
-    this.pierLights.length = 0;
+    this.pierLightAnchors.length = 0;
     this.boats.length = 0;
   }
 }

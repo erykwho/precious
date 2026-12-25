@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.31.0';
+export const APP_VERSION = '3.32.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.32.0',
+    date: '24/12/2026',
+    title: 'Loteamento Sem Perdas, Oceano e Falésias de Porto Sol, Noite Chuvosa e Arquitetura Regional',
+    highlights: [
+      'Estabilidade de shaders no píer e leitura do asfalto em tempestade noturna: as luzes pontuais exclusivas do píer de Porto Sol agora alimentam o pool pré-aquecido de iluminação pública (zero recompilação tardia de shaders à noite), enquanto a tempestade noturna recebe elevação suave de ambiente, hemisfério, lua e reflexo úmido (wetRoadTint e poças) preservando intacta a luz diurna.',
+      'Redução massiva de draw calls sem perda visual: vias agrupadas em macro-quadrantes 2×2, píer/farol/praia e mobiliário interno consolidados em lote por material, NPCs distantes LOD2 fundidos em malha única com cores de vértice (histerese 3D 7,5/10,0 m no desktop e 6,0/8,5 m no celular ou cockpit), tráfego saudável LOD1 em 18/24 m, semáforos compartilhados por eixo (6 materiais totais), janelas/arandelas agrupadas por chunk e corte de cortinas ocultas em prédios fechados.',
+      'Oceano, píer e falésias de Porto Sol mais ricos: água com contraste Beer-Lambert mais profundo, menor lavagem do horizonte ao meio-dia, dispersão subsuperficial nas cristas e maior opacidade junto à areia; rampa e plataforma T do píer com UVs de tábuas uniformes e soleira metálica parafusada; encostas mais íngremes com ruído de rocha e afloramentos estratificados integrados ao InstancedMesh existente.',
+      'Vegetação, vitrines e identidade das 3 cidades: floreiras urbanas e caixas de janela de Vila Aurora com arbustos orgânicos em camadas e buquês de três botões, oclusão de contato vertical (0,28 m) nos acabamentos externos, venezianas ripadas em Porto Sol, cantos de pedra com musgo em Serra Verde, fundo aquecido de prateleiras nas vitrines comerciais e pinheiros distantes expandidos para 3 andares.',
+    ],
+  },
   {
     version: '3.31.0',
     date: '24/12/2026',

@@ -274,6 +274,12 @@ export class ThreeWorldRenderer {
     z: number;
     dSq: number;
   }> = [];
+  private readonly streetLightMergedScratch: Array<{
+    x: number;
+    y: number;
+    z: number;
+    dSq: number;
+  }> = [];
   private readonly interiorLightCandidatesScratch: Array<{
     anchor: InteriorLightAnchor;
     dSq: number;
@@ -1001,7 +1007,31 @@ export class ThreeWorldRenderer {
               on: snapshot.car.headlightsOn,
             }
           : undefined,
-      nearestStreetLights: this.streetLightCandidatesScratch.slice(0, 6),
+      nearestStreetLights: (() => {
+        const merged = this.streetLightMergedScratch;
+        merged.length = 0;
+        for (let i = 0; i < this.streetLightCandidatesScratch.length; i += 1) {
+          merged.push(this.streetLightCandidatesScratch[i]!);
+        }
+        const pierAnchors = this.coastalOcean?.getPierLightAnchors();
+        let addedPier = false;
+        if (pierAnchors && pierAnchors.length > 0) {
+          for (let i = 0; i < pierAnchors.length; i += 1) {
+            const pa = pierAnchors[i]!;
+            const dx = pa.x - focus.x;
+            const dz = pa.z - focus.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < 64 * 64) {
+              merged.push({ x: pa.x, y: pa.y, z: pa.z, dSq });
+              addedPier = true;
+            }
+          }
+        }
+        if (addedPier) {
+          merged.sort((a, b) => a.dSq - b.dSq);
+        }
+        return merged.slice(0, 6);
+      })(),
       activeInteriorLights: this.activeInteriorLightsScratch,
     });
 
@@ -1113,6 +1143,8 @@ export class ThreeWorldRenderer {
       camPos: this.camera.position,
       isShowcase,
       isRaining,
+      isMobile: this.isMobileViewport,
+      isFpCockpit: isFpCar,
       simTime: this.simTime,
       getGroundElevation: this.getGroundElevation,
     });

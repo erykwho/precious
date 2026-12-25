@@ -123,7 +123,7 @@ export function mountWorldScene3D(
   scene.add(horizonGroup);
   const roadSystem = buildRoadRibbons3D(matLib);
   scene.add(roadSystem.group);
-  const coastalOcean = new CoastalOcean3D();
+  const coastalOcean = new CoastalOcean3D(matLib.untexturedVertexColor);
   scene.add(coastalOcean.group);
 
   // Dedicated viewmodel pass prevents 1P hands/weapons from clipping through closed doors/walls

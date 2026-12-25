@@ -96,8 +96,8 @@ export const DETAIL_RENDER_LAYER = 1;
 export const MIRROR_CAM_FAR_M = 70;
 
 /** Vehicle LOD hysteresis thresholds (meters) — never downgrade player or damaged (<98% HP) rigs. */
-export const VEHICLE_LOD0_ENTER_M = 26;
-export const VEHICLE_LOD1_ENTER_M = 32;
+export const VEHICLE_LOD0_ENTER_M = 18;
+export const VEHICLE_LOD1_ENTER_M = 24;
 export const VEHICLE_LOD_MIN_HEALTH_FOR_PROXY = 98;
 
 /** Frame delta recording bounds (prevents silent dropping of multi-second stalls). */

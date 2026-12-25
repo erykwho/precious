@@ -141,6 +141,33 @@ export function buildChunkBuildings3D(
   const chunkWindowBatcher = new MaterialGeometryBatcher();
   const chunkWindowGlassByKey = new Map<string, THREE.MeshStandardMaterial>();
   const chunkWindowNightMeta: WindowNightMeta[] = [];
+  const chunkSconceLensBatcher = new MaterialGeometryBatcher();
+  const chunkSconceSpillBatcher = new MaterialGeometryBatcher();
+  let chunkSconceMat: THREE.MeshStandardMaterial | null = null;
+  let chunkSconceSpillMat: THREE.MeshBasicMaterial | null = null;
+  const ensureChunkSconceMats = () => {
+    if (!chunkSconceMat) {
+      chunkSconceMat = new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xffc864,
+        emissiveIntensity: 0.1,
+      });
+    }
+    if (!chunkSconceSpillMat) {
+      const spillAssets = getWarmSpillAssets();
+      chunkSconceSpillMat = new THREE.MeshBasicMaterial({
+        map: spillAssets.tex,
+        color: 0xffc868,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+    }
+    return { sconceMat: chunkSconceMat, spillMat: chunkSconceSpillMat };
+  };
   const buildingWallRefs: Array<{
     fullWalls: THREE.Object3D[];
     extMat: THREE.Material;
@@ -215,34 +242,8 @@ export function buildChunkBuildings3D(
     );
     const baseboardMat = lib.getColorMaterial(city === 'serra_verde' ? 0x5c3c24 : 0xdad2c4, 0.65);
 
-    // Share at most 1 sconce emissive material + 1 sconce ground spill material per building
-    let sharedBuildingSconceMat: THREE.MeshStandardMaterial | null = null;
-    let sharedBuildingSconceSpillMat: THREE.MeshBasicMaterial | null = null;
-    const ensureBuildingSconceMats = () => {
-      if (!sharedBuildingSconceMat) {
-        sharedBuildingSconceMat = new THREE.MeshStandardMaterial({
-          color: 0xfef3c7,
-          emissive: 0xffc864,
-          emissiveIntensity: 0.1,
-        });
-        sconceMats.push(sharedBuildingSconceMat);
-      }
-      if (!sharedBuildingSconceSpillMat) {
-        const spillAssets = getWarmSpillAssets();
-        sharedBuildingSconceSpillMat = new THREE.MeshBasicMaterial({
-          map: spillAssets.tex,
-          color: 0xffc868,
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -3,
-        });
-        sconceSpillMats.push(sharedBuildingSconceSpillMat);
-      }
-      return { sconceMat: sharedBuildingSconceMat, spillMat: sharedBuildingSconceSpillMat };
-    };
+    // Share 1 sconce emissive material + 1 sconce ground spill material per chunk (instead of per building)
+    const ensureBuildingSconceMats = () => ensureChunkSconceMats();
 
     const minX = (fp.minTx - 0.5) * TILE_WORLD_SIZE;
     const maxX = (fp.maxTx + 0.5) * TILE_WORLD_SIZE;
@@ -326,6 +327,7 @@ export function buildChunkBuildings3D(
         cutaway?: boolean;
         castShadow?: boolean;
         receiveShadow?: boolean;
+        baseAoHeight?: number;
       } = {},
     ) => {
       composeBoxMatrix(matLocal, x, y, z, opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
@@ -341,6 +343,7 @@ export function buildChunkBuildings3D(
         cutaway: opts.cutaway ?? false,
         castShadow: opts.castShadow ?? false,
         receiveShadow: opts.receiveShadow ?? false,
+        baseAoHeight: opts.baseAoHeight,
       });
     };
 
@@ -357,6 +360,7 @@ export function buildChunkBuildings3D(
       cutaway: boolean,
       castShadow = false,
       receiveShadow = false,
+      baseAoHeight?: number,
     ) => {
       composeBoxMatrix(matLocal, lx, ly, lz);
       matCombined.multiplyMatrices(parentMat, matLocal);
@@ -369,6 +373,7 @@ export function buildChunkBuildings3D(
         cutaway,
         castShadow,
         receiveShadow,
+        baseAoHeight,
       });
     };
 
@@ -531,21 +536,13 @@ export function buildChunkBuildings3D(
           isCommercialStorefront,
           litAtNight,
           warmBucket,
-          batchGlass && !(canEnterBuilding && isExteriorSouthOrEast),
+          batchGlass,
         );
 
         const winCenterY = FLOOR_Y + winBot + winH * 0.5;
         composeBoxMatrix(matParent, ex, winCenterY, ez, 0, baseRotY, 0);
 
-        const glassGroup = new THREE.Group();
-        glassGroup.position.set(ex, winCenterY, ez);
-        glassGroup.rotation.y = baseRotY;
-
-        const glass = new THREE.Mesh(getSharedUnitBoxGeo(), glassMat);
-        glass.scale.set(winW, winH, 0.04);
-        glass.position.z = -outSign * 0.03;
         if (batchGlass) {
-          glass.visible = false;
           addLocalBoxToParent(
             isExteriorSouthOrEast ? rootBatcher : chunkWindowBatcher,
             matParent,
@@ -561,7 +558,6 @@ export function buildChunkBuildings3D(
             false,
           );
         }
-        glassGroup.add(glass);
 
         appendWindowFrameAndFlowerBox({
           rootBatcher,
@@ -592,21 +588,36 @@ export function buildChunkBuildings3D(
           addLocalBoxToParent,
         });
 
-        const curtains: THREE.Mesh[] = [];
-        const curtainMat = lib.getColorMaterial(0xe6dccb, 0.94);
-        for (const sideDir of [-1, 1]) {
-          const c = new THREE.Mesh(getSharedUnitBoxGeo(), curtainMat);
-          c.position.set(sideDir * (winW * 0.38), -0.02, -outSign * (WALL_THICK * 0.5 + 0.04));
-          c.scale.set(winW * 0.48 * 0.35, winH + 0.1, 0.03);
-          c.userData.baseCurtainW = winW * 0.48;
-          c.visible = false;
-          glassGroup.add(c);
-          curtains.push(c);
-        }
+        // Skip allocating hidden glassGroup, glass Mesh, and 2 hidden curtain Meshes on non-enterable batched buildings
+        if (canEnterBuilding || !batchGlass) {
+          const glassGroup = new THREE.Group();
+          glassGroup.position.set(ex, winCenterY, ez);
+          glassGroup.rotation.y = baseRotY;
 
-        root.add(glassGroup);
-        if (isExteriorSouthOrEast) cutawayWalls.push(glassGroup);
-        windows.push({ key: eKey, curtains, glass, basePosZ: glass.position.z });
+          const glass = new THREE.Mesh(getSharedUnitBoxGeo(), glassMat);
+          glass.scale.set(winW, winH, 0.04);
+          glass.position.z = -outSign * 0.03;
+          if (batchGlass) {
+            glass.visible = false;
+          }
+          glassGroup.add(glass);
+
+          const curtains: THREE.Mesh[] = [];
+          const curtainMat = lib.getColorMaterial(0xe6dccb, 0.94);
+          for (const sideDir of [-1, 1]) {
+            const c = new THREE.Mesh(getSharedUnitBoxGeo(), curtainMat);
+            c.position.set(sideDir * (winW * 0.38), -0.02, -outSign * (WALL_THICK * 0.5 + 0.04));
+            c.scale.set(winW * 0.48 * 0.35, winH + 0.1, 0.03);
+            c.userData.baseCurtainW = winW * 0.48;
+            c.visible = false;
+            glassGroup.add(c);
+            curtains.push(c);
+          }
+
+          root.add(glassGroup);
+          if (isExteriorSouthOrEast) cutawayWalls.push(glassGroup);
+          windows.push({ key: eKey, curtains, glass, basePosZ: glass.position.z });
+        }
       } else if (edge === 'door_closed' || edge === 'door_open' || edge === 'door_locked') {
         const doorW = DOOR_WIDTH;
         const doorH = 2.18;
@@ -653,6 +664,9 @@ export function buildChunkBuildings3D(
             0,
             frameMat,
             isExteriorSouthOrEast,
+            false,
+            false,
+            0.28,
           );
         }
         addLocalBoxToParent(
@@ -699,27 +713,53 @@ export function buildChunkBuildings3D(
           );
 
           const { sconceMat, spillMat } = ensureBuildingSconceMats();
-          const sconceGroup = new THREE.Group();
-          sconceGroup.position.set(ex, FLOOR_Y, ez);
-          sconceGroup.rotation.y = baseRotY;
-
-          const lens = new THREE.Mesh(getSharedUnitBoxGeo(), sconceMat);
-          lens.scale.set(0.1, 0.15, 0.1);
-          lens.position.set(sx, 1.85, sz);
-          sconceGroup.add(lens);
-
           const spillAssets = getWarmSpillAssets();
-          const spill = new THREE.Mesh(spillAssets.geo, spillMat);
-          spill.scale.set(2.6, 1, 2.6);
-          spill.position.set(sx, 0.06, sz + 0.55);
-          spill.visible = false;
-          spill.renderOrder = 2;
-          spill.layers.set(DETAIL_RENDER_LAYER);
-          sconceGroup.add(spill);
-          sconceSpillMeshes.push(spill);
+          if (isExteriorSouthOrEast && canEnterBuilding) {
+            const sconceGroup = new THREE.Group();
+            sconceGroup.position.set(ex, FLOOR_Y, ez);
+            sconceGroup.rotation.y = baseRotY;
 
-          root.add(sconceGroup);
-          if (isExteriorSouthOrEast && canEnterBuilding) cutawayWalls.push(sconceGroup);
+            const lens = new THREE.Mesh(getSharedUnitBoxGeo(), sconceMat);
+            lens.scale.set(0.1, 0.15, 0.1);
+            lens.position.set(sx, 1.85, sz);
+            sconceGroup.add(lens);
+
+            const spill = new THREE.Mesh(spillAssets.geo, spillMat);
+            spill.scale.set(2.6, 1, 2.6);
+            spill.position.set(sx, 0.06, sz + 0.55);
+            spill.visible = false;
+            spill.renderOrder = 2;
+            spill.layers.set(DETAIL_RENDER_LAYER);
+            sconceGroup.add(spill);
+            sconceSpillMeshes.push(spill);
+
+            root.add(sconceGroup);
+            cutawayWalls.push(sconceGroup);
+          } else {
+            // Batch sconce lens & ground spill across the entire chunk (1 draw call each!)
+            composeBoxMatrix(matLocal, sx, 1.85, sz);
+            matCombined.multiplyMatrices(matParent, matLocal);
+            chunkSconceLensBatcher.appendBoxFaces({
+              w: 0.1,
+              h: 0.15,
+              d: 0.1,
+              matrix: matCombined,
+              materials: sconceMat,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+            });
+            composeBoxMatrix(matLocal, sx, 0.06, sz + 0.55, 0, 0, 0, 2.6, 1, 2.6);
+            matCombined.multiplyMatrices(matParent, matLocal);
+            chunkSconceSpillBatcher.appendGeometry({
+              geometry: spillAssets.geo,
+              material: spillMat,
+              matrix: matCombined,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+            });
+          }
         }
 
         const flipHingeRight =
@@ -915,15 +955,42 @@ export function buildChunkBuildings3D(
               cutaway: ty === fp.maxTy + 1 || tx === fp.maxTx + 1,
               castShadow: true,
               receiveShadow: true,
+              baseAoHeight: 0.28,
             },
           );
         }
       }
     }
 
-    // Add ALL furniture belonging to this building into interiorGroup (layer 1: culled from mirror & closed houses!)
+    // Batch built furniture meshes per room/building through MaterialGeometryBatcher (API untouched, never disposes userData.shared geos!)
+    const furnBatcher = new MaterialGeometryBatcher();
+    furnBatcher.enableUntexturedVertexColorBatching(lib.untexturedVertexColor);
     for (const furn of geomData.furniture) {
-      interiorGroup.add(buildFurnitureMesh3D(furn, lib));
+      const fg = buildFurnitureMesh3D(furn, lib);
+      fg.updateMatrixWorld(true);
+      const keepMeshes: THREE.Object3D[] = [];
+      fg.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj instanceof THREE.InstancedMesh || Array.isArray(obj.material)) {
+          keepMeshes.push(obj);
+          return;
+        }
+        furnBatcher.appendGeometry({
+          geometry: obj.geometry,
+          material: obj.material,
+          matrix: obj.matrixWorld,
+          cutaway: false,
+          castShadow: obj.castShadow,
+          receiveShadow: obj.receiveShadow,
+          disposeSource: true,
+        });
+      });
+      for (const km of keepMeshes) {
+        interiorGroup.add(km);
+      }
+    }
+    for (const fl of furnBatcher.flush()) {
+      interiorGroup.add(fl.mesh);
     }
     setObjectLayerRecursive(interiorGroup, DETAIL_RENDER_LAYER);
     root.add(interiorGroup);
@@ -1086,10 +1153,18 @@ export function buildChunkBuildings3D(
     });
   }
 
-  // Flush chunk-scoped static exterior batch (all non-cutaway walls/trims/frames + locked roofs + static windows) into results[0].root
+  // Flush chunk-scoped static exterior batch (all non-cutaway walls/trims/frames + locked roofs + static windows + sconces) into results[0].root
   const chunkFlushed = chunkStaticBatcher.flush();
   const chunkWinFlushed = chunkWindowBatcher.flush();
-  if ((chunkFlushed.length > 0 || chunkWinFlushed.length > 0) && results.length > 0) {
+  const chunkSconceLensFlushed = chunkSconceLensBatcher.flush();
+  const chunkSconceSpillFlushed = chunkSconceSpillBatcher.flush();
+  if (
+    (chunkFlushed.length > 0 ||
+      chunkWinFlushed.length > 0 ||
+      chunkSconceLensFlushed.length > 0 ||
+      chunkSconceSpillFlushed.length > 0) &&
+    results.length > 0
+  ) {
     const chunkStaticGroup = new THREE.Group();
     chunkStaticGroup.name = 'ChunkStaticBuildings';
     for (let i = 0; i < chunkFlushed.length; i += 1) {
@@ -1105,6 +1180,23 @@ export function buildChunkBuildings3D(
     for (let i = 0; i < chunkWinFlushed.length; i += 1) {
       chunkStaticGroup.add(chunkWinFlushed[i]!.mesh);
     }
+    for (let i = 0; i < chunkSconceLensFlushed.length; i += 1) {
+      chunkStaticGroup.add(chunkSconceLensFlushed[i]!.mesh);
+    }
+    for (let i = 0; i < chunkSconceSpillFlushed.length; i += 1) {
+      const spillMesh = chunkSconceSpillFlushed[i]!.mesh;
+      spillMesh.visible = false;
+      spillMesh.renderOrder = 2;
+      spillMesh.layers.set(DETAIL_RENDER_LAYER);
+      chunkStaticGroup.add(spillMesh);
+      results[0]!.sconceSpillMeshes.push(spillMesh);
+    }
+    if (chunkSconceMat) {
+      results[0]!.sconceMats.push(chunkSconceMat);
+    }
+    if (chunkSconceSpillMat) {
+      results[0]!.sconceSpillMats.push(chunkSconceSpillMat);
+    }
     for (let i = 0; i < chunkWindowNightMeta.length; i += 1) {
       results[0]!.windowNightMeta.push(chunkWindowNightMeta[i]!);
     }
@@ -1112,6 +1204,9 @@ export function buildChunkBuildings3D(
       results[0]!.windowGlassMats.push(mat);
     }
     results[0]!.root.add(chunkStaticGroup);
+  } else if (results.length > 0 && (chunkSconceMat || chunkSconceSpillMat)) {
+    if (chunkSconceMat) results[0]!.sconceMats.push(chunkSconceMat);
+    if (chunkSconceSpillMat) results[0]!.sconceSpillMats.push(chunkSconceSpillMat);
   }
 
   return results;

@@ -106,6 +106,11 @@ export interface WorldMaterialLibrary3D extends MaterialLibrary3D {
   getAtmScreenMaterial: () => THREE.MeshStandardMaterial;
   getVendingFrontMaterial: () => THREE.MeshStandardMaterial;
   getFuelPumpScreenMaterial: () => THREE.MeshStandardMaterial;
+  getTrafficLightMaterials: (axis: 'ew' | 'ns') => {
+    redMat: THREE.MeshStandardMaterial;
+    yellowMat: THREE.MeshStandardMaterial;
+    greenMat: THREE.MeshStandardMaterial;
+  };
   getWindowGlassMaterial: (
     isCommercialStorefront: boolean,
     litAtNight: boolean,
@@ -707,7 +712,7 @@ export function createWorldMaterialLibrary3D(
   const baseBridgeColor = bridge.color.clone();
   const baseBridgeDeckColor = bridgeDeck.color.clone();
   const baseCurbColor = curb.color.clone();
-  const wetRoadTint = new THREE.Color(0xd2dce8);
+  const wetRoadTint = new THREE.Color(0xdfe8f4);
   const wetSidewalkTint = new THREE.Color(0xc5d0dc);
   const whiteColor = new THREE.Color(0xffffff);
   let currentWetness = 0;
@@ -723,7 +728,7 @@ export function createWorldMaterialLibrary3D(
 
     const roadRough = 1.0 - w * 0.7; // 1.0 (dry) -> 0.30 (soaked)
     const roadNorm = 0.28 - w * 0.1; // 0.28 (dry) -> 0.18 (preserves wet tarmac grain!)
-    const roadEnv = 0.6 + w * 1.15; // 0.60 -> 1.75 (keeps shadowed wet night asphalt slate-blue, never #000!)
+    const roadEnv = 0.6 + w * 1.45; // 0.60 -> 2.05 (keeps shadowed wet night asphalt slate-blue, never #000!)
     for (const m of [road, roadRibbon]) {
       m.roughness = roadRough;
       m.normalScale.set(roadNorm, roadNorm);
@@ -912,6 +917,17 @@ export function createWorldMaterialLibrary3D(
           roughness: 0.2,
         });
       }),
+    getTrafficLightMaterials: (axis: 'ew' | 'ns') => ({
+      redMat: getCachedStreetMat(`tl:${axis}:r`, () =>
+        new THREE.MeshStandardMaterial({ color: 0x3b0d0d, emissive: 0xef4444, emissiveIntensity: 0 }),
+      ),
+      yellowMat: getCachedStreetMat(`tl:${axis}:y`, () =>
+        new THREE.MeshStandardMaterial({ color: 0x3b2f0b, emissive: 0xf59e0b, emissiveIntensity: 0 }),
+      ),
+      greenMat: getCachedStreetMat(`tl:${axis}:g`, () =>
+        new THREE.MeshStandardMaterial({ color: 0x0b3b1e, emissive: 0x22c55e, emissiveIntensity: 0 }),
+      ),
+    }),
     getWindowGlassMaterial: (isCommercialStorefront, litAtNight, warmBucket) =>
       getCachedStreetMat(
         `win_glass:${isCommercialStorefront ? 'C' : 'R'}:${litAtNight ? 1 : 0}:${warmBucket}`,

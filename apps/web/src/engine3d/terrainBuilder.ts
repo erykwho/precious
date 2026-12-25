@@ -1015,14 +1015,19 @@ function buildMountainRidgeRing(params: {
       const sharpCrest = ridged > 0 ? ridged * ridged : 0;
       const isCrestZone = r >= 3 && r <= 7;
       const terraced = prof + Math.sin(prof * Math.PI * 3.0) * 0.04;
-      const cragLift = isCrestZone ? (sharpCrest - 0.32) * 0.28 : fbm * 0.14;
+      const headlandCrag =
+        localMask > 0.02 && localMask < 0.80
+          ? ridgeFbm2D(ang * 2.2, t * 1.8, seed + 7) * 0.22
+          : 0;
+      const cragLift = (isCrestZone ? (sharpCrest - 0.32) * 0.28 : fbm * 0.14) + headlandCrag;
       const localH = Math.max(0, rawCrestY * Math.max(0, terraced + cragLift));
       const rawY = r === 0 || r === cols - 1 ? -1.0 : -1.0 + localH;
-      const py = localMask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * localMask;
+      const cliffMask = localMask <= 0.001 ? 0 : Math.pow(localMask, 0.55);
+      const py = localMask <= 0.001 ? -2.3 : -2.3 + (rawY + 2.3) * cliffMask;
 
       positions.push(px, py, pz);
       const headlandMix =
-        localMask > 0.02 && localMask < 0.78 ? Math.sin(((localMask - 0.02) / 0.76) * Math.PI) * 0.65 : 0;
+        localMask > 0.02 && localMask < 0.78 ? Math.sin(((localMask - 0.02) / 0.76) * Math.PI) * 0.85 : 0;
       rockMixArr.push(headlandMix);
       hFracArr.push(Math.min(1, Math.max(0, localH / Math.max(1, peakHeight))));
       strataArr.push(0.5 + 0.5 * Math.sin(py * 0.31 + fbm * 2.6));
