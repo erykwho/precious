@@ -311,6 +311,8 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(matLib.getFacadeMaterial('stucco', 0xe6dccb));
       addPrewarmMat(matLib.getFacadeMaterial('brick', 0xb66e56));
       addPrewarmMat(matLib.getFacadeMaterial('clapboard', 0xc9d3dc));
+      addPrewarmMat(matLib.getFacadeMaterial('coastal_slate', 0x64748b));
+      addPrewarmMat(matLib.getFacadeMaterial('alpine_stone', 0x9ca3af));
       addPrewarmMat(matLib.getRoofMaterial('terracotta', 0xb55d42));
       addPrewarmMat(matLib.getRoofMaterial('shingle', 0x4b5563));
       addPrewarmMat(matLib.getRoofMaterial('cedar', 0x6b4f3a));

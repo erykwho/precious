@@ -222,7 +222,18 @@ export function buildChunkBuildings3D(
     const windows: BuiltWindowRef[] = [];
 
     const extWallMat = lib.getFacadeMaterial(cityMats.facadeKind, cityMats.facadeHex);
-    const intWallMat = lib.drywall;
+    let interiorWallMat: THREE.MeshStandardMaterial | undefined;
+    const intWallMat =
+      fp.kind === 'player_home'
+        ? (() => {
+            const cloned = lib.drywall.clone();
+            cloned.userData = { ...lib.drywall.userData, shared: false };
+            cloned.emissive.setHex(0xffe4bd);
+            cloned.emissiveIntensity = 0;
+            interiorWallMat = cloned;
+            return cloned;
+          })()
+        : lib.drywall;
     const trimMat = lib.getColorMaterial(cityMats.trimHex, 0.72, 0.04);
     const frameMat = city === 'serra_verde' ? lib.cedarTimber : lib.woodTrim;
     const doorHex =
@@ -233,9 +244,17 @@ export function buildChunkBuildings3D(
         : fp.style?.doorStyle === 'glass'
           ? 0x334155
           : 0x694225;
+    const darkenHex = (hex: number, factor: number): number => {
+      const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 255) * factor)));
+      const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 255) * factor)));
+      const b = Math.max(0, Math.min(255, Math.round((hex & 255) * factor)));
+      return (r << 16) | (g << 8) | b;
+    };
     const doorMat = lib.getColorMaterial(doorHex, 0.56, 0.05);
-    const doorPanelMat = lib.getColorMaterial(doorHex, 0.64, 0.04);
+    const doorPanelMat = lib.getColorMaterial(darkenHex(doorHex, 0.78), 0.66, 0.04);
+    const doorMoldingMat = lib.getColorMaterial(darkenHex(doorHex, 0.68), 0.62, 0.04);
     const brassMat = lib.getColorMaterial(0xc89a3d, 0.42, 0.30);
+    const keyholeMat = lib.getColorMaterial(0x1f242c, 0.5, 0.4);
     const shutterMat = lib.getColorMaterial(
       city === 'serra_verde' ? 0x3d4d3a : city === 'porto_sol' ? 0x3b5875 : 0x2f5f4f,
       0.74,
@@ -782,7 +801,7 @@ export function buildChunkBuildings3D(
           } else {
             for (const py of [0.58, 1.48]) {
               for (const px of [doorW * 0.3, doorW * 0.7]) {
-                addLocalBoxToParent(lockedBatcher, matParent, 0.32, 0.56, 0.095, hDir * px, py, 0, doorPanelMat, isExteriorSouthOrEast, false, false);
+                addLocalBoxToParent(lockedBatcher, matParent, 0.32, 0.56, 0.092, hDir * px, py, 0, doorPanelMat, isExteriorSouthOrEast, false, false);
               }
             }
           }
@@ -802,7 +821,7 @@ export function buildChunkBuildings3D(
           }
           for (const sSide of [-1, 1]) {
             addLocalBoxToParent(lockedBatcher, matParent, 0.05, 0.16, 0.016, hDir * (doorW - 0.13), 1.0, sSide * 0.048, brassMat, isExteriorSouthOrEast, false, false);
-            addLocalBoxToParent(lockedBatcher, matParent, 0.11, 0.024, 0.03, hDir * (doorW - 0.17), 1.02, sSide * 0.072, brassMat, isExteriorSouthOrEast, false, false);
+            addLocalBoxToParent(lockedBatcher, matParent, 0.11, 0.024, 0.028, hDir * (doorW - 0.17), 1.02, sSide * 0.072, brassMat, isExteriorSouthOrEast, false, false);
           }
           addLocalBoxToParent(lockedBatcher, matParent, 0.12, 0.16, 0.04, hDir * (doorW - 0.13), 1.18, 0.068, lib.getColorMaterial(0xb91c1c, 0.42), isExteriorSouthOrEast, false, false);
           return;
@@ -842,19 +861,73 @@ export function buildChunkBuildings3D(
             receiveShadow: false,
           });
         } else {
+          // Recessed darker inner wood panels + raised bevel frame, brass kickplate & peephole on exterior doors (0 extra calls!)
           for (const py of [0.58, 1.48]) {
             for (const px of [doorW * 0.3, doorW * 0.7]) {
+              if (!isInterior && fp.kind === 'player_home') {
+                composeBoxMatrix(matLocal, hDir * px, py, 0);
+                doorBatcher.appendBoxFaces({
+                  w: 0.36,
+                  h: 0.60,
+                  d: 0.084,
+                  matrix: matLocal,
+                  materials: doorMoldingMat,
+                  cutaway: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                });
+              }
               composeBoxMatrix(matLocal, hDir * px, py, 0);
               doorBatcher.appendBoxFaces({
-                w: 0.32,
-                h: 0.56,
-                d: 0.095,
+                w: 0.30,
+                h: 0.54,
+                d: 0.092,
                 matrix: matLocal,
                 materials: doorPanelMat,
                 cutaway: false,
                 castShadow: false,
                 receiveShadow: false,
               });
+            }
+          }
+          // Brass kickplate & peephole ring on exterior doors (full double-sided hardware on player_home)
+          if (!isInterior) {
+            composeBoxMatrix(matLocal, hDir * doorW * 0.5, 0.11, 0);
+            doorBatcher.appendBoxFaces({
+              w: doorW - 0.1,
+              h: 0.16,
+              d: 0.086,
+              matrix: matLocal,
+              materials: brassMat,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+            });
+            if (fp.kind === 'player_home') {
+              for (const sSide of [-1, 1] as const) {
+                const peepRingGeo = new THREE.TorusGeometry(0.015, 0.0045, 5, 10);
+                composeBoxMatrix(matLocal, hDir * doorW * 0.5, 1.54, sSide * 0.041);
+                doorBatcher.appendGeometry({
+                  geometry: peepRingGeo,
+                  material: brassMat,
+                  matrix: matLocal,
+                  cutaway: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                  disposeSource: true,
+                });
+                const peepLensGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.008, 8);
+                composeBoxMatrix(matLocal, hDir * doorW * 0.5, 1.54, sSide * 0.041, Math.PI * 0.5, 0, 0);
+                doorBatcher.appendGeometry({
+                  geometry: peepLensGeo,
+                  material: keyholeMat,
+                  matrix: matLocal,
+                  cutaway: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                  disposeSource: true,
+                });
+              }
             }
           }
         }
@@ -872,10 +945,11 @@ export function buildChunkBuildings3D(
           });
         }
         for (const sSide of [-1, 1]) {
-          composeBoxMatrix(matLocal, hDir * (doorW - 0.13), 1.0, sSide * 0.048);
+          // Escutcheon backplate + keyhole boss + cylindrical lever handle grip
+          composeBoxMatrix(matLocal, hDir * (doorW - 0.13), 0.99, sSide * 0.048);
           doorBatcher.appendBoxFaces({
-            w: 0.05,
-            h: 0.16,
+            w: 0.052,
+            h: 0.18,
             d: 0.016,
             matrix: matLocal,
             materials: brassMat,
@@ -883,17 +957,55 @@ export function buildChunkBuildings3D(
             castShadow: false,
             receiveShadow: false,
           });
-          composeBoxMatrix(matLocal, hDir * (doorW - 0.17), 1.02, sSide * 0.072);
-          doorBatcher.appendBoxFaces({
-            w: 0.11,
-            h: 0.024,
-            d: 0.03,
-            matrix: matLocal,
-            materials: brassMat,
-            cutaway: false,
-            castShadow: false,
-            receiveShadow: false,
-          });
+          if (!isInterior && fp.kind === 'player_home') {
+            const keyBossGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.018, 6);
+            composeBoxMatrix(matLocal, hDir * (doorW - 0.13), 0.935, sSide * 0.052, Math.PI * 0.5, 0, 0);
+            doorBatcher.appendGeometry({
+              geometry: keyBossGeo,
+              material: brassMat,
+              matrix: matLocal,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+              disposeSource: true,
+            });
+            composeBoxMatrix(matLocal, hDir * (doorW - 0.13), 0.935, sSide * 0.062);
+            doorBatcher.appendBoxFaces({
+              w: 0.006,
+              h: 0.018,
+              d: 0.006,
+              matrix: matLocal,
+              materials: keyholeMat,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+            });
+          }
+          if (!isInterior) {
+            const leverGeo = new THREE.CylinderGeometry(0.013, 0.012, 0.115, 6);
+            composeBoxMatrix(matLocal, hDir * (doorW - 0.175), 1.02, sSide * 0.072, 0, 0, Math.PI * 0.5);
+            doorBatcher.appendGeometry({
+              geometry: leverGeo,
+              material: brassMat,
+              matrix: matLocal,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+              disposeSource: true,
+            });
+          } else {
+            composeBoxMatrix(matLocal, hDir * (doorW - 0.17), 1.02, sSide * 0.072);
+            doorBatcher.appendBoxFaces({
+              w: 0.11,
+              h: 0.024,
+              d: 0.028,
+              matrix: matLocal,
+              materials: brassMat,
+              cutaway: false,
+              castShadow: false,
+              receiveShadow: false,
+            });
+          }
         }
         for (const flushed of doorBatcher.flush()) {
           pivot.add(flushed.mesh);
@@ -1046,9 +1158,12 @@ export function buildChunkBuildings3D(
       fp.kind === 'bakery' ||
       fp.kind === 'bookstore'
     ) {
-      const lightOffsetZ = fp.kind === 'player_home' ? 1.15 : 0;
+      // Position player_home anchor strictly east of kitchen dividing wall (x = 13.0m) so dot(N, L) > 0
+      const lightOffsetX = fp.kind === 'player_home' ? 2.0 : 0;
+      const lightOffsetZ = fp.kind === 'player_home' ? 0.85 : 0;
+      const spillOffsetX = fp.kind === 'player_home' ? 1.0 : 0;
       interiorLightAnchor = {
-        x: centerWorldX,
+        x: centerWorldX + lightOffsetX,
         y: ceilingY - 0.72,
         z: centerWorldZ + lightOffsetZ,
         distance: Math.max(widthM, depthM) * 1.9,
@@ -1064,9 +1179,11 @@ export function buildChunkBuildings3D(
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
       });
       const spill = new THREE.Mesh(spillAssets.geo, spillMat);
-      spill.position.set(centerWorldX, FLOOR_Y + 0.015, centerWorldZ + lightOffsetZ);
+      spill.position.set(centerWorldX + spillOffsetX, FLOOR_Y + 0.015, centerWorldZ + lightOffsetZ);
       spill.scale.set(widthM * 0.92, 1, depthM * 0.78);
       spill.visible = false;
       spill.layers.set(DETAIL_RENDER_LAYER);
@@ -1137,6 +1254,7 @@ export function buildChunkBuildings3D(
       interiorLightSpillMesh,
       interiorBulbs,
       ceilMat,
+      interiorWallMat,
       windowGlassMats,
       windowNightMeta,
       sconceMats,

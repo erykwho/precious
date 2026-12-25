@@ -84,6 +84,8 @@ export interface VehicleRig3D {
   damageDentState: VehicleDamageDentState;
   shadowCasterMeshes: THREE.Object3D[];
   shadowCastingEnabled: boolean;
+  dampedPitch?: number;
+  dampedRoll?: number;
   ownedVehicleAssets?: VehicleAssetLibrary3D;
 }
 
@@ -843,6 +845,9 @@ export function updateVehicleRig3D(
     turnSignal?: 'none' | 'left' | 'right';
     isCrashed?: boolean;
     simTime?: number;
+    dt?: number;
+    paused?: boolean;
+    speed?: number;
     sharedAssets?: VehicleAssetLibrary3D | null;
   },
 ): void {
@@ -901,9 +906,25 @@ export function updateVehicleRig3D(
   }
 
   // Fixed outward body roll & damage lean sign (-roll lean outward, damaged side sags down!)
+  // Subtle damped brake-dive & curb-hop visual response (zero core physics fork; strictly frozen on pause!)
+  const speedAbs = Math.abs(params.speed ?? 0);
+  const brakeDiveRad =
+    params.brakeLightsOn && speedAbs > 0.45
+      ? -Math.min(0.022, (speedAbs / 5.5) * 0.022)
+      : 0;
+  const targetPitchRad = params.pitch * 0.04 + tirePitchBias + brakeDiveRad;
+  const targetRollRad = computeVehicleBodyRollRad(params.roll, leftHp, rightHp) + tireRollBias;
+  if (params.dt === undefined) {
+    rig.dampedPitch = targetPitchRad;
+    rig.dampedRoll = targetRollRad;
+  } else if (!params.paused && params.dt > 0) {
+    const k = Math.min(1, params.dt * 12);
+    rig.dampedPitch = (rig.dampedPitch ?? targetPitchRad) + (targetPitchRad - (rig.dampedPitch ?? targetPitchRad)) * k;
+    rig.dampedRoll = (rig.dampedRoll ?? targetRollRad) + (targetRollRad - (rig.dampedRoll ?? targetRollRad)) * k;
+  }
   rig.body.position.y = -Math.min(0.068, bodySquatY);
-  rig.body.rotation.z = params.pitch * 0.04 + tirePitchBias;
-  rig.body.rotation.x = computeVehicleBodyRollRad(params.roll, leftHp, rightHp) + tireRollBias;
+  rig.body.rotation.z = rig.dampedPitch ?? targetPitchRad;
+  rig.body.rotation.x = rig.dampedRoll ?? targetRollRad;
 
   // Steering & wheel spin
   for (const pivot of rig.frontSteerPivots) {

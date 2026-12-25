@@ -5,6 +5,7 @@ import {
   generateAlpineStoneSet,
   generateAsphaltSet,
   generateBarkSet,
+  generateBlossomMap,
   generateBrickSet,
   generateBrushedMetalSet,
   generateCarpetSet,
@@ -499,11 +500,17 @@ export function createWorldMaterialLibrary3D(
   );
   attachFoliageWindSway(foliageOpaque, windTimeUniform, 0.11);
 
+  const blossomMap = hasDom ? generateBlossomMap(aniso) : null;
+  if (blossomMap) textures.push(blossomMap);
+  const blossomSet = foliageSet
+    ? { ...foliageSet, map: blossomMap ?? foliageSet.map }
+    : undefined;
   const foliageBlossom = trackMat(
-    makeStandardFromSet(foliageSet, {
+    makeStandardFromSet(blossomSet, {
       color: 0xffffff,
       normalScale: 0.45,
       roughness: 0.8,
+      aoIntensity: 0.25,
       vertexColors: true,
     }),
   );

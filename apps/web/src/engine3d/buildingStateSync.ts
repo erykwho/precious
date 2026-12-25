@@ -50,6 +50,7 @@ export interface BuiltBuilding3D {
   interiorLightSpillMesh: THREE.Mesh | null;
   interiorBulbs: THREE.MeshStandardMaterial[];
   ceilMat: THREE.MeshStandardMaterial;
+  interiorWallMat?: THREE.MeshStandardMaterial;
   windowGlassMats: THREE.MeshStandardMaterial[];
   windowNightMeta: WindowNightMeta[];
   sconceMats: THREE.MeshStandardMaterial[];
@@ -128,6 +129,9 @@ export function updateBuildingsState(
       b.interiorLightSpillMesh.visible = anyRoomLit;
     }
     b.ceilMat.emissiveIntensity = anyRoomLit ? 0.56 : 0.22;
+    if (b.interiorWallMat) {
+      b.interiorWallMat.emissiveIntensity = anyRoomLit ? 0.16 : 0.0;
+    }
     for (const bm of b.interiorBulbs) {
       bm.emissiveIntensity = anyRoomLit ? 2.4 : 0.02;
     }

@@ -8,6 +8,7 @@ import {
   GameSpeed,
   WeatherKind,
   formatClockTime,
+  formatContractStop,
 } from '@precious/core';
 import { CameraCompass } from './CameraCompass';
 import { CharacterPortrait } from './CharacterPortrait';
@@ -49,12 +50,7 @@ import {
 import type { ReactNode } from 'react';
 
 export function formatStopLabel(place: string, city: string): string {
-  const p = place.trim();
-  const c = city.trim();
-  if (!c) return p;
-  if (!p) return c;
-  if (p.toLowerCase().includes(c.toLowerCase())) return p;
-  return `${p} · ${c}`;
+  return formatContractStop(place, city, 'dot');
 }
 
 interface HudProps {

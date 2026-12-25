@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.34.0';
+export const APP_VERSION = '3.35.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.35.0',
+    date: '24/12/2026',
+    title: 'Fechamento da Época 12, Cozinha Iluminada, Cerejeiras Vibrantes e Polimento Final',
+    highlights: [
+      'Iluminação da cozinha, cerejeiras e praia de Porto Sol: ponto de luz de player_home reposicionado a leste da parede divisória (x = 13,0 m) com rebote quente suave no drywall ao acender cômodos; árvores floridas com mapa claro blossomMap (sem tom malva sombreado) e paleta cerejeira vibrante sem novos shaders; e praia esquerda enriquecida com seixos costeiros, troncos à deriva e tufos de vegetação sem draw calls extras.',
+      'Estabilidade de shaders em Porto Sol e desempenho de NPCs: material compartilhado fountainJetMat entre todas as fontes, pré-aquecimento ampliado (coastal_slate, alpine_stone e LEDs de cobertura do posto), histerese desktop de NPCs ajustada para 6,5/9,0 m e costura viária alinhada por UVs de mundo (0,2) com coroa plana em cruzamentos urbanos.',
+      'Colisão veicular, calçadas, portas e faíscas do motor: floreira externa mais esbelta com folga veicular de 0,09 tile em paredes externas (sem afetar acesso a pé às portas), chanfros diagonais grama-calçada ampliados com aparo de arestas côncavas, porta de madeira com painéis rebaixados, molduras, chapa metálica, olho mágico, espelho de fechadura e maçaneta cilíndrica sem chamadas extras, e faíscas do capô mais finas com desvanecimento próximo no cockpit.',
+      'Interface, texto e vida sutil: botão desabilitado de reparo opaco e de alto contraste reposicionado fora do para-choque e da placa no desktop, deduplicação unificada formatContractStop em logs, contratos e HUD, piscada dupla ocasional e olhar suave de NPCs próximos (congelados na pausa), resposta amortecida de chassi em frenagem e meio-fio, e registro da Época 12 (8,72/10,0 e 12/12 épocas) no QUALITY_LOG.md.',
+    ],
+  },
   {
     version: '3.34.0',
     date: '24/12/2026',

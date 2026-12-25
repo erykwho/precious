@@ -52,8 +52,8 @@ describe('Epoch 11 PR 11C — world craft, shader stability & lossless batching'
     expect(ROAD_SECTOR_GRID).toBe(2);
     expect(VEHICLE_LOD0_ENTER_M).toBe(12);
     expect(VEHICLE_LOD1_ENTER_M).toBe(17);
-    expect(NPC_LOD1_ENTER_DESKTOP_M).toBe(7.5);
-    expect(NPC_LOD2_ENTER_DESKTOP_M).toBe(10.0);
+    expect(NPC_LOD1_ENTER_DESKTOP_M).toBe(6.5);
+    expect(NPC_LOD2_ENTER_DESKTOP_M).toBe(9.0);
     expect(NPC_LOD1_ENTER_TIGHT_M).toBe(6.0);
     expect(NPC_LOD2_ENTER_TIGHT_M).toBe(8.5);
   });

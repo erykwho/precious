@@ -7,6 +7,7 @@ import {
   computeDeliveryDeadlineMinute,
   computeDeliveryFragileBonus,
   computeDeliveryIntegrityFactor,
+  formatContractStop,
 } from '../progression/contracts.js';
 import {
   LifeMilestoneState,
@@ -254,7 +255,7 @@ export function acceptDeliveryContract(s: EngineMutableState, contractId: string
     cargoIntegrity: 100,
   };
   pushLog(s, 
-    `Entrega aceita: ${contract.cargoLabel}. Retire em ${contract.fromName} (${contract.fromCityName}) e leve até ${contract.toName} (${contract.toCityName}) por $${contract.payout}.`,
+    `Entrega aceita: ${contract.cargoLabel}. Retire em ${formatContractStop(contract.fromName, contract.fromCityName)} e leve até ${formatContractStop(contract.toName, contract.toCityName)} por $${contract.payout}.`,
   );
   return true;
 }

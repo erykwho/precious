@@ -1180,13 +1180,13 @@ export function appendWindowFrameAndFlowerBox(params: {
   }
 
   if (!isInterior && isRes && city === 'vila_aurora' && inA && !inB && tx % 2 === 0) {
-    const boxZ = outSign * (WALL_THICK * 0.5 + 0.1);
+    const boxZ = outSign * (WALL_THICK * 0.5 + 0.06);
     addLocalBoxToParent(
       rootBatcher,
       matParent,
       winW * 0.86,
       0.18,
-      0.22,
+      0.14,
       0,
       -winH * 0.5 - 0.1,
       boxZ,
@@ -1198,7 +1198,7 @@ export function appendWindowFrameAndFlowerBox(params: {
       matParent,
       winW * 0.78,
       0.05,
-      0.16,
+      0.1,
       0,
       -winH * 0.5 - 0.015,
       boxZ,

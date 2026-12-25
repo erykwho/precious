@@ -35,6 +35,7 @@ export const VEHICLE_COLLIDER_RADIUS = 0.46;
 export const VEHICLE_AXLE_OFFSET = 0.605;
 export const VEHICLE_INV_INERTIA = 1.65;
 export const PROP_BREAK_MIN_SPEED = 3.0;
+export const VEHICLE_EXTERIOR_WALL_BUFFER = 0.09; // 0.18m exterior wall clearance keeping fenders clear of flowerboxes
 export const WORLD_VEHICLE_MIN_COORD = 0.5;
 export const WORLD_VEHICLE_MAX_COORD = WORLD_SIZE_TILES - 1.5;
 
@@ -736,13 +737,39 @@ export function resolveVehicleWorldCollision(
               isInteriorFloorTile(tileKind ?? 'grass') ||
               fixed.interiorGrid[idx] === 1
             ) {
-              tileCollider = {
-                shape: 'aabb',
-                minX: tx - 0.5,
-                maxX: tx + 0.5,
-                minY: ty - 0.5,
-                maxY: ty + 0.5,
-              };
+              if (tileKind === 'water') {
+                tileCollider = {
+                  shape: 'aabb',
+                  minX: tx - 0.5,
+                  maxX: tx + 0.5,
+                  minY: ty - 0.5,
+                  maxY: ty + 0.5,
+                };
+              } else {
+                const isSolidBuildingCell = (cxT: number, cyT: number): boolean => {
+                  if (!isInsideFixedWorld(cxT, cyT)) return false;
+                  const nIdx = cyT * WORLD_SIZE_TILES + cxT;
+                  const nKind = fixed.tiles[nIdx];
+                  return (
+                    nKind === 'building' ||
+                    isInteriorFloorTile(nKind ?? 'grass') ||
+                    fixed.interiorGrid[nIdx] === 1
+                  );
+                };
+                // 0.09-tile (0.18m) exterior wall buffer keeps vehicle fenders clear of facade trim & flowerboxes
+                // while leaving on-foot door navigation untouched.
+                const bufW = isSolidBuildingCell(tx - 1, ty) ? 0 : VEHICLE_EXTERIOR_WALL_BUFFER;
+                const bufE = isSolidBuildingCell(tx + 1, ty) ? 0 : VEHICLE_EXTERIOR_WALL_BUFFER;
+                const bufN = isSolidBuildingCell(tx, ty - 1) ? 0 : VEHICLE_EXTERIOR_WALL_BUFFER;
+                const bufS = isSolidBuildingCell(tx, ty + 1) ? 0 : VEHICLE_EXTERIOR_WALL_BUFFER;
+                tileCollider = {
+                  shape: 'aabb',
+                  minX: tx - 0.5 - bufW,
+                  maxX: tx + 0.5 + bufE,
+                  minY: ty - 0.5 - bufN,
+                  maxY: ty + 0.5 + bufS,
+                };
+              }
             } else {
               const parked = fixed.parkedVehicleGrid[idx];
               if (parked) {
