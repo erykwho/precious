@@ -3,11 +3,15 @@ import type { BuiltBuilding3D } from './buildingBuilder';
 import type { CharacterAssetLibrary3D } from './characterAssets';
 import type { CoastalOcean3D } from './coastalOcean3d';
 import type { CarCockpitRig3D } from './cockpitRig3d';
+import { getSharedFurnitureMaterials } from './furnitureBuilder3d';
 import type { LightingAtmosphere3D } from './lightingAtmosphere3d';
 import type { SceneBreakdownEntry, ShadowMapDiagInfo } from './perfScheduler';
 import type { PostProcessing3D } from './postProcessing3d';
 import type { RearMirrorPassState } from './rearMirrorPass3d';
-import type { BuiltChunkStreetscape } from './streetscapeBuilder3d';
+import {
+  getSharedFountainJetMaterial,
+  type BuiltChunkStreetscape,
+} from './streetscapeBuilder3d';
 import type { VehicleAssetLibrary3D } from './vehicleAssets3d';
 import type { VehicleRig3D } from './vehicleBuilder3d';
 import type { WorldMaterialLibrary3D } from './worldMaterials';
@@ -349,6 +353,11 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(matLib.getAtmScreenMaterial());
       addPrewarmMat(matLib.getVendingFrontMaterial());
       addPrewarmMat(matLib.getFuelPumpScreenMaterial());
+      addPrewarmMat(getSharedFountainJetMaterial(), { receiveShadow: false });
+      const sharedFurnMats = getSharedFurnitureMaterials(matLib);
+      addPrewarmMat(sharedFurnMats.pastryGlass, { receiveShadow: false });
+      // Covers POS screens and damaged headlights (map + emissive without emissiveMap)
+      addPrewarmMat(sharedFurnMats.posScreen, { receiveShadow: false });
     }
 
     if (vehicleAssets) {
@@ -402,6 +411,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       addPrewarmMat(charAssets.shadowDiscMat);
       addPrewarmMat(charAssets.getSkinMat(0xcf9670));
       addPrewarmMat(charAssets.getHairMat(0x2c221b, false));
+      addPrewarmMat(charAssets.getHairMat(0x2c221b, true), { receiveShadow: false });
       addPrewarmMat(charAssets.getStubbleMat(0x2c221b));
       addPrewarmMat(charAssets.getBrowMat(0x2c221b));
       addPrewarmMat(charAssets.getLipMat(0xcf9670));

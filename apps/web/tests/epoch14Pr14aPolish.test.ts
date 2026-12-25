@@ -121,7 +121,7 @@ describe('Epoch 14 PR 14A — quality log, HUD moon, shader prewarm, cutout wall
     expect(prewarmSrc).not.toContain('tempAwningMat');
     expect(prewarmSrc).not.toContain('tempSignFaceMat');
     expect(prewarmSrc).not.toContain('tempCeilMat');
-    expect(prewarmSrc).not.toContain('getSharedFountainJetMaterial()');
+    expect(prewarmSrc).toContain('getSharedFountainJetMaterial()');
     expect(prewarmSrc).not.toContain('renderer.shadowMap.render([lighting.sunLight], scene, camera)');
     expect(prewarmSrc).toContain('tempStreetSignMat');
     expect(prewarmSrc).toContain('addPrewarmMat(matLib.getTrafficSignMaterial(true))');
@@ -134,7 +134,7 @@ describe('Epoch 14 PR 14A — quality log, HUD moon, shader prewarm, cutout wall
     expect(coastSrc).toContain('ConeGeometry(8.5, beamLen, 32, 1, true)');
 
     const cockpitSrc = await readWebFile('src/engine3d/cockpitRig3d.ts');
-    expect(cockpitSrc).toContain('new THREE.Vector3(-0.42, 0.42, -0.26)');
+    expect(cockpitSrc).toContain('new THREE.Vector3(-0.44, 0.36, -0.30)');
 
     const hudCss = await readWebFile('src/styles/tokens-and-hud.css');
     expect(hudCss).toMatch(/\.weather-clear-night\s*\{[^}]*color:\s*#c8d8f0;/);
@@ -166,9 +166,9 @@ describe('Epoch 14 PR 14A — quality log, HUD moon, shader prewarm, cutout wall
     expect(beeSrc).toContain('fixed.interiorGrid[idx] === 1 && fixed.buildingGrid[idx]?.id === fp.id');
   });
 
-  it('keeps v3.36.0 changelog entry intact while APP_VERSION advances to 3.37.0', () => {
-    expect(APP_VERSION).toBe('3.37.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.37.0');
+  it('keeps v3.36.0 changelog entry intact while APP_VERSION advances to 3.38.0', () => {
+    expect(APP_VERSION).toBe('3.38.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.38.0');
     const e14Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.36.0');
     expect(e14Entry?.date).toBe('24/12/2026');
     const text = `${e14Entry?.title ?? ''} ${(e14Entry?.highlights ?? []).join(' ')}`;

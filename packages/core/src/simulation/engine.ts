@@ -1336,7 +1336,7 @@ export class GameEngine {
             entry.npc.y,
             1.6,
           );
-          pushLog(this.s, `Você presenteou ${entry.persona.name} com ${giftDef.icon} ${giftDef.name}.`);
+          pushLog(this.s, `Você presenteou ${entry.persona.name} com ${giftDef.name}.`);
         }
         if (this.s.dialogueContext) {
           const nextGiftSlot = this.s.inventoryItems.find((s) => s.quantity > 0);

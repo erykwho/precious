@@ -1200,7 +1200,7 @@ export function executeWorldInteraction(
       if (loot.itemId) {
         const item = FOOD_CATALOG[loot.itemId];
         addItemToSlots(s.inventoryItems, loot.itemId, 1);
-        pushLog(s, `${loot.message} (+1 ${item.icon} ${item.name})`);
+        pushLog(s, `${loot.message} (+1 ${item.name})`);
       } else if (loot.money && loot.money > 0) {
         s.player.needs.money += loot.money;
         pushLog(s, loot.message);
@@ -1390,7 +1390,7 @@ export function executeWorldInteraction(
       s.player.needs.money = Math.max(0, s.player.needs.money - VENDING_PRICE);
       addItemToSlots(s.inventoryItems, itemId, 1);
       emitWorldFeedback(s, 'money', '💸', `-$${VENDING_PRICE}`);
-      pushLog(s, `Comprou ${item.icon} ${item.name} na máquina de vendas (-$${VENDING_PRICE}).`);
+      pushLog(s, `Comprou ${item.name} na máquina de vendas (-$${VENDING_PRICE}).`);
       return true;
     }
 

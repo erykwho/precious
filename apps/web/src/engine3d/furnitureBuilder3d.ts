@@ -16,7 +16,7 @@ interface CachedFurnitureMaterials {
 
 const libMaterialCache = new WeakMap<WorldMaterialLibrary3D, CachedFurnitureMaterials>();
 
-function getSharedFurnitureMaterials(lib: WorldMaterialLibrary3D): CachedFurnitureMaterials {
+export function getSharedFurnitureMaterials(lib: WorldMaterialLibrary3D): CachedFurnitureMaterials {
   let cached = libMaterialCache.get(lib);
   if (!cached) {
     const mk = (m: THREE.MeshStandardMaterial) => {
