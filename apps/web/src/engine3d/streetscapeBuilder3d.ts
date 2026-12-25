@@ -1700,6 +1700,7 @@ function buildPropMesh(
         const f = new THREE.Mesh(pPlane(1.28, 0.72), wMat);
         f.position.set(sd * 0.086, 1.52, 0);
         f.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
+        f.receiveShadow = true;
         g.add(f);
       }
       const cap = new THREE.Mesh(pCone(0.95, 0.36, 4), lib.cedarTimber);
@@ -1726,9 +1727,11 @@ function buildPropMesh(
       const front = new THREE.Mesh(pPlane(1.16, 0.76), nMat);
       front.position.set(0.075, 1.48, 0);
       front.rotation.y = Math.PI / 2;
+      front.receiveShadow = true;
       const back = new THREE.Mesh(pPlane(1.16, 0.76), nMat);
       back.position.set(-0.075, 1.48, 0);
       back.rotation.y = -Math.PI / 2;
+      back.receiveShadow = true;
       g.add(front, back);
       addM(g, pBox(0.42, 0.1, 1.44), lib.cedarTimber, 0, 2.02, 0, true);
       return g;

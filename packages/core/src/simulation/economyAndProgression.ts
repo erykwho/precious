@@ -174,7 +174,10 @@ export function checkDeliveryCompletion(
     if (nearOrigin) {
       d.pickedUp = true;
       emitWorldFeedback(s, 'info', '📦', 'Carga coletada', s.player.x, s.player.y, 1.8);
-      pushLog(s, `Carga coletada em ${d.fromName}! Agora siga para ${d.toName} (${d.toCityName}).`);
+      pushLog(
+        s,
+        `Carga coletada em ${d.fromName}! Agora siga para ${formatContractStop(d.toName, d.toCityName)}.`,
+      );
     }
     return;
   }

@@ -236,6 +236,10 @@ export class LightingAtmosphere3D {
     this.particles.clear();
   }
 
+  public clearSmokeNear(x: number, z: number, radiusM = 3.0): void {
+    this.particles.clearSmokeNear(x, z, radiusM);
+  }
+
   public update(params: {
     scene: THREE.Scene;
     viewmodelScene?: THREE.Scene | null;

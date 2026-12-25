@@ -622,14 +622,11 @@ export class VehicleAssetLibrary3D {
     const key = `${bucket}:${colorHex}`;
     const hit = this.sharedBodyPaintMats.get(key);
     if (hit) return hit;
+    const finish = resolveExteriorPaintFinish(colorHex, bodyStyle);
     const mat = this.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        roughness: isCommercial ? 0.5 : isLuxuryOrSport ? 0.36 : 0.44,
-        metalness: isCommercial ? 0.2 : isLuxuryOrSport ? 0.36 : 0.28,
-        clearcoat: isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38,
-        clearcoatRoughness: isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42,
-        envMapIntensity: 0.72,
+        ...finish,
       }),
     );
     this.sharedBodyPaintMats.set(key, mat);
@@ -736,6 +733,50 @@ export class VehicleAssetLibrary3D {
     this.sharedBumperMats.clear();
     this.plateMatByText.clear();
   }
+}
+
+export interface ExteriorPaintFinish {
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  envMapIntensity: number;
+}
+
+/**
+ * Resolves exterior body paint PBR parameters while softening specular clearcoat glare on bright
+ * paints (sRGB luminance >= 0.55) to curb daylight bloom washout with zero new shader variants.
+ */
+export function resolveExteriorPaintFinish(
+  colorHex: number,
+  bodyStyle: VehicleSpec['bodyStyle'],
+): ExteriorPaintFinish {
+  const isCommercial = bodyStyle === 'truck' || bodyStyle === 'van';
+  const isLuxuryOrSport = bodyStyle === 'coupe' || bodyStyle === 'executive';
+  const baseRoughness = isCommercial ? 0.5 : isLuxuryOrSport ? 0.36 : 0.44;
+  const metalness = isCommercial ? 0.2 : isLuxuryOrSport ? 0.36 : 0.28;
+  const baseClearcoat = isCommercial ? 0.18 : isLuxuryOrSport ? 0.48 : 0.38;
+  const baseClearcoatRoughness = isCommercial ? 0.52 : isLuxuryOrSport ? 0.36 : 0.42;
+  const r = (colorHex >> 16) & 0xff;
+  const g = (colorHex >> 8) & 0xff;
+  const b = colorHex & 0xff;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  if (lum >= 0.55) {
+    return {
+      roughness: baseRoughness + 0.08,
+      metalness,
+      clearcoat: baseClearcoat * 0.6,
+      clearcoatRoughness: Math.max(baseClearcoatRoughness, 0.54),
+      envMapIntensity: 0.5,
+    };
+  }
+  return {
+    roughness: baseRoughness,
+    metalness,
+    clearcoat: baseClearcoat,
+    clearcoatRoughness: baseClearcoatRoughness,
+    envMapIntensity: 0.72,
+  };
 }
 
 export function createVehicleAssetLibrary3D(): VehicleAssetLibrary3D {

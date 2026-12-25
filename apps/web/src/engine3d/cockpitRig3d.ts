@@ -1784,7 +1784,7 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
 
   const _armWristPos = new THREE.Vector3();
   const _armElbowPos = new THREE.Vector3();
-  const _portraitRightShoulder = new THREE.Vector3(-0.38, 0.48, -0.22);
+  const _portraitRightShoulder = new THREE.Vector3(-0.42, 0.42, -0.26);
   const _activeShoulder = new THREE.Vector3();
   const _forearmDir = new THREE.Vector3();
   const _elbowToWristDir = new THREE.Vector3();
@@ -1808,8 +1808,8 @@ export function createCarCockpitRig3D(): CarCockpitRig3D {
     if (portraitRight) {
       // Tuck portrait right forearm cleanly below the wheel rim (clears FM 98.7, right rail & mobile pedals)
       _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.46);
-      _armElbowPos.y -= 0.055;
-      _armElbowPos.z += 0.012;
+      _armElbowPos.y -= 0.075;
+      _armElbowPos.z -= 0.012;
     } else {
       _armElbowPos.lerpVectors(_armWristPos, _activeShoulder, 0.54);
       _armElbowPos.y -= 0.045;

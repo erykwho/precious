@@ -226,8 +226,8 @@ describe('Epoch 12 PR 12A — Quality Log & 9 P2 Fixes', () => {
       expect(flowerPalette.has(pickFloraColor('flowering_tree', i, i * 3))).toBe(true);
     }
 
-    expect(APP_VERSION).toBe('3.36.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.36.0');
+    expect(APP_VERSION).toBe('3.37.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.37.0');
     expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
     const e12Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.35.0');
     const text = `${e12Entry?.title ?? ''} ${(e12Entry?.highlights ?? []).join(' ')}`;

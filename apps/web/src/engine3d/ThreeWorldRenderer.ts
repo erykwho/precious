@@ -677,6 +677,7 @@ export class ThreeWorldRenderer {
     this.effectTimers.tireSmokeTimer = 0;
     this.effectTimers.trafficSmokeTimer = 0;
     this.effectTimers.lastCurbBumpSeq = 0;
+    this.effectTimers.lastEngineSeverityHp = undefined;
     this.prevPlayerCarPose.active = false;
     this.skidPool?.clear();
     if (this.scene && this.playerRig) {
