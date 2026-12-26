@@ -34,6 +34,7 @@ from e2e.harness import (
     EphemeralViteServer,
     PlaywrightSession,
     TestResult,
+    install_signal_cleanup_handlers,
     write_json_report,
 )
 from e2e.tiers import CaseSpec, RunContext, execute_case, get_all_cases
@@ -239,13 +240,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--check-ci", action="store_true", help="Execute pnpm typecheck/lint/test/build during CI-gated cases")
     parser.add_argument("--allow-baseline-gaps", action="store_true", help="Exit 0 when ERROR==0 even if FAIL/NOT_YET_IMPLEMENTED exist")
     parser.add_argument("--list", action="store_true", help="Print test catalog & counts and exit 0")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    try:
+        args.parsed_tiers = _parse_tier_selection(args.tier)
+        args.parsed_features = _parse_feature_selection(args.feature)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.sim_seconds is not None and args.sim_seconds <= 0:
+        parser.error(f"--sim-seconds must be > 0 (got {args.sim_seconds})")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
+    install_signal_cleanup_handlers()
     args = parse_args(argv)
-    tiers = _parse_tier_selection(args.tier)
-    features = _parse_feature_selection(args.feature)
+    tiers = args.parsed_tiers
+    features = args.parsed_features
     all_cases = get_all_cases()
     selected = _filter_cases(all_cases, tiers, features)
 
@@ -263,58 +273,58 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.monotonic()
     results: list[TestResult] = []
     live_qa_report: dict[str, Any] | None = None
-    server: EphemeralViteServer | None = None
-    base_url = args.base_url
+    server_factory = None if args.base_url else (lambda: EphemeralViteServer(log_path=out_dir / "vite_e2e.log"))
 
+    session = PlaywrightSession(headless=True)
+    rctx = RunContext(
+        session=session,
+        base_url=args.base_url,
+        server_factory=server_factory,
+        out_dir=out_dir,
+        quick=args.quick,
+        sim_seconds=sim_seconds,
+        record_video=args.record_video,
+        check_ci=args.check_ci,
+    )
     try:
-        if not base_url:
-            server = EphemeralViteServer(log_path=out_dir / "vite_e2e.log")
-            base_url = server.start()
-
-        with PlaywrightSession(headless=True) as session:
-            rctx = RunContext(
-                session=session,
-                base_url=base_url,
-                out_dir=out_dir,
-                quick=args.quick,
-                sim_seconds=sim_seconds,
-                record_video=args.record_video,
-                check_ci=args.check_ci,
-            )
-            try:
-                group_order = {"desktop": 0, "mobile": 1, "isolated": 2}
-                exec_plan = sorted(selected, key=lambda c: group_order.get(c.group, 0))
-                by_id: dict[str, TestResult] = {}
-                for idx, spec in enumerate(exec_plan, start=1):
-                    res = execute_case(spec, rctx)
-                    by_id[spec.id] = res
-                    if idx % 20 == 0 or spec.group == "isolated" or spec.tier == 4 or res.status in ("FAIL", "ERROR"):
-                        print(
-                            f"[E2E] {idx}/{len(exec_plan)} {spec.id} ({spec.group}) -> {res.status} ({res.duration_ms}ms)",
-                            file=sys.stderr,
-                            flush=True,
-                        )
-                results = [by_id[spec.id] for spec in selected]
-            finally:
-                rctx.close()
+        try:
+            group_order = {"desktop": 0, "mobile": 1, "isolated": 2}
+            exec_plan = sorted(selected, key=lambda c: group_order.get(c.group, 0))
+            by_id: dict[str, TestResult] = {}
+            for idx, spec in enumerate(exec_plan, start=1):
+                print(
+                    f"[E2E] ({idx}/{len(exec_plan)}) START {spec.id} ({spec.group})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                res = execute_case(spec, rctx)
+                by_id[spec.id] = res
+                print(
+                    f"[E2E] ({idx}/{len(exec_plan)}) DONE  {spec.id} -> {res.status} ({res.duration_ms}ms)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            results = [by_id[spec.id] for spec in selected]
+        finally:
+            rctx.close()
+            session.close()
 
         if args.live_qa:
             live_qa_report = run_adversarial_live_qa(
                 epoch=args.epoch,
                 out_dir=out_dir / "live_qa",
-                base_url=base_url,
+                base_url=rctx.ensure_base_url(),
                 sim_seconds=sim_seconds,
                 record_video=args.record_video,
                 check_ci=args.check_ci,
             )
     finally:
-        if server is not None:
-            server.stop()
+        rctx.stop_server()
 
     elapsed_s = time.monotonic() - t0
     report = _build_summary(
         epoch=args.epoch,
-        base_url=base_url or "",
+        base_url=rctx.current_base_url,
         out_dir=out_dir,
         results=results,
         live_qa_report=live_qa_report,

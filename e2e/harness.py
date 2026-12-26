@@ -10,6 +10,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import atexit
+import ctypes
 import dataclasses
 import json
 import math
@@ -53,6 +55,16 @@ MOBILE_VIEWPORT = {"width": 390, "height": 844}
 VALID_STATUSES = {"PASS", "FAIL", "NOT_YET_IMPLEMENTED", "ERROR"}
 ALL_FEATURES = [f"F{i}" for i in range(1, 25)]
 ALL_KILL_SWITCHES = ["KS-A", "KS-B", "KS-C", "KS-D", "KS-E", "KS-F", "KS-G", "KS-H"]
+EXPECTED_QA_KILL_SWITCH_KEYS: tuple[str, ...] = (
+    "ksA_frozenNpcLimbs",
+    "ksB_trafficCrabbingOrSidewalk",
+    "ksC_pedestriansJaywalking",
+    "ksD_emptyOpenEstablishments",
+    "ksE_camera3pInteriorBlocked",
+    "ksF_fpZombieHands",
+    "ksG_cutawayFloatingSignOrAwning",
+    "ksH_ciGateFailed",
+)
 
 FEATURE_NAMES: dict[str, str] = {
     "F1": "Repo & CI Hygiene",
@@ -195,6 +207,343 @@ class ConsoleLogCollector:
 
 
 # ---------------------------------------------------------------------------
+# Strict Telemetry Type Helpers & Markdown Parsers
+# ---------------------------------------------------------------------------
+
+
+def strict_bool(d: Any, key: str) -> bool | None:
+    """Returns exact bool value for d[key], or None if absent or non-bool."""
+    if not isinstance(d, dict):
+        return None
+    v = d.get(key)
+    return v if isinstance(v, bool) else None
+
+
+def strict_int(d: Any, key: str) -> int | None:
+    """Returns exact int value (excluding bool) for d[key], or None if absent/invalid."""
+    if not isinstance(d, dict):
+        return None
+    v = d.get(key)
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def strict_num(d: Any, key: str) -> float | None:
+    """Returns finite float value (excluding bool) for d[key], or None if absent/invalid."""
+    if not isinstance(d, dict):
+        return None
+    v = d.get(key)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        fv = float(v)
+        if math.isfinite(fv):
+            return fv
+    return None
+
+
+_FORBIDDEN_LICENSE_RE = re.compile(
+    r"\b(CC-BY-NC-SA|CC-BY-NC-ND|CC-BY-NC|CC-BY-SA|Non-Commercial|Mixamo|QAL|All Rights Reserved|GPL-3(?:\.0)?|AGPL-3(?:\.0)?|Proprietary)\b",
+    re.I,
+)
+_ALLOWED_SPDX_RE = re.compile(
+    r"\b(CC0-1\.0|CC0|Public Domain|MIT|Apache-2\.0)\b",
+    re.I,
+)
+_MD_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+
+
+def _split_md_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [c.strip() for c in stripped.split("|")]
+
+
+def _is_md_separator(cells: Sequence[str]) -> bool:
+    non_empty = [c for c in cells if c]
+    return bool(non_empty) and all(_MD_SEP_CELL_RE.fullmatch(c) is not None for c in non_empty)
+
+
+def parse_asset_license_rows(md_text: str) -> dict[str, Any]:
+    """Parses ONLY contiguous data rows under the Section 3 Asset Manifest table.
+
+    Never scans policy/blacklist prose outside the manifest table, and skips separator
+    and empty-manifest placeholder rows.
+    """
+    lines = md_text.splitlines()
+    header_idx: int | None = None
+    license_col_idx: int = 4
+    headers: list[str] = []
+
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = _split_md_row(s)
+        low_cells = [c.lower() for c in cells]
+        has_asset_path = any("asset path" in c for c in low_cells)
+        has_license = any("license" in c or "licença" in c for c in low_cells)
+        if has_asset_path and has_license:
+            header_idx = i
+            headers = cells
+            for col_i, c in enumerate(low_cells):
+                if "license" in c or "licença" in c:
+                    license_col_idx = col_i
+                    break
+            break
+
+    if header_idx is None:
+        return {
+            "table_found": False,
+            "headers": [],
+            "rows": [],
+            "forbidden_hits": [],
+            "unknown_license_rows": [],
+        }
+
+    rows: list[dict[str, Any]] = []
+    forbidden_hits: list[dict[str, Any]] = []
+    unknown_license_rows: list[dict[str, Any]] = []
+
+    for offset, line in enumerate(lines[header_idx + 1 :], start=header_idx + 2):
+        s = line.strip()
+        if not s.startswith("|"):
+            break
+        cells = _split_md_row(s)
+        if _is_md_separator(cells):
+            continue
+        asset_cell = cells[0] if cells else ""
+        license_cell = cells[license_col_idx] if license_col_idx < len(cells) else ""
+        low_asset = asset_cell.lower()
+        low_lic = license_cell.strip().lower()
+        # Skip explicit empty-manifest placeholder row
+        if (
+            ("nenhum asset" in low_asset or "no external asset" in low_asset or low_asset.startswith("*(") or low_asset in ("—", "-"))
+            and low_lic in ("", "—", "-", "n/a")
+        ):
+            continue
+        row_text = " | ".join(cells)
+        forb = _FORBIDDEN_LICENSE_RE.findall(row_text)
+        allowed = bool(_ALLOWED_SPDX_RE.search(license_cell))
+        row_info = {
+            "line": offset,
+            "asset_path": asset_cell,
+            "license": license_cell,
+            "cells": cells,
+            "forbidden": forb,
+            "allowed_spdx": allowed,
+        }
+        rows.append(row_info)
+        if forb:
+            forbidden_hits.append({"line": offset, "asset_path": asset_cell, "forbidden": forb})
+        if not allowed:
+            unknown_license_rows.append({"line": offset, "asset_path": asset_cell, "license": license_cell})
+
+    return {
+        "table_found": True,
+        "headers": headers,
+        "rows": rows,
+        "forbidden_hits": forbidden_hits,
+        "unknown_license_rows": unknown_license_rows,
+    }
+
+
+def _parse_score_cell(cell: str) -> float | None:
+    cleaned = cell.replace("**", "").replace("`", "").strip()
+    if not cleaned or cleaned in ("—", "-", "N/A"):
+        return None
+    if re.search(r"\b(NaN|undefined|null)\b", cleaned, re.I):
+        return None
+    m = re.search(r"(-?\d+(?:\.\d+)?)", cleaned)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+        return val if math.isfinite(val) else None
+    except ValueError:
+        return None
+
+
+def parse_rubric_v2_scores(md_text: str) -> dict[str, Any]:
+    """Parses real Rubric v2 scores from docs/QUALITY_LOG.md.
+
+    Supports:
+      1. Section 3 Evolution Table: | Época | Build | D1 ... | ... | D12 ... | Média | Mín | ... |
+      2. Section 4.2 Detailed Per-Epoch Table: | D1 | Dimensão | **3.5** | ... |
+      3. Inline `X.Y / 10` score annotations.
+    """
+    lines = md_text.splitlines()
+    evo_rows: list[dict[str, Any]] = []
+    invalid_cells: list[dict[str, Any]] = []
+
+    # 1. Section 3 Evolution Table(s)
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith("|") and re.search(r"\bD1\b", s) and re.search(r"\bD12\b", s):
+            hdr = _split_md_row(s)
+            d_cols: dict[int, int] = {}
+            mean_col: int | None = None
+            min_col: int | None = None
+            for col_i, h in enumerate(hdr):
+                clean_h = h.replace("**", "").strip()
+                md = re.match(r"^D([1-9]|1[0-2])\b", clean_h)
+                if md:
+                    d_cols[int(md.group(1))] = col_i
+                elif re.search(r"m[eé]dia|mean", clean_h, re.I):
+                    mean_col = col_i
+                elif re.search(r"^m[ií]n\b|min", clean_h, re.I):
+                    min_col = col_i
+            if len(d_cols) == 12:
+                j = i + 1
+                while j < len(lines) and lines[j].strip().startswith("|"):
+                    cells = _split_md_row(lines[j])
+                    if not _is_md_separator(cells):
+                        scores: list[float] = []
+                        row_valid = True
+                        for dim in range(1, 13):
+                            c_idx = d_cols[dim]
+                            raw_c = cells[c_idx] if c_idx < len(cells) else ""
+                            val = _parse_score_cell(raw_c)
+                            if val is None:
+                                row_valid = False
+                                invalid_cells.append({"line": j + 1, "dim": f"D{dim}", "raw": raw_c})
+                            else:
+                                scores.append(val)
+                        mean_val = _parse_score_cell(cells[mean_col]) if (mean_col is not None and mean_col < len(cells)) else None
+                        min_val = _parse_score_cell(cells[min_col]) if (min_col is not None and min_col < len(cells)) else None
+                        if row_valid and len(scores) == 12:
+                            evo_rows.append(
+                                {
+                                    "line": j + 1,
+                                    "epoch": cells[0].replace("**", "").strip() if cells else "",
+                                    "scores": scores,
+                                    "mean": mean_val,
+                                    "min": min_val,
+                                }
+                            )
+                    j += 1
+                i = j
+                continue
+        i += 1
+
+    # 2. Section 4.2 Detailed Per-Epoch D1..D12 rows (taking latest per D1..D12)
+    detailed_map: dict[int, float] = {}
+    all_detailed_scores: list[float] = []
+    for line in lines:
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = _split_md_row(s)
+        if len(cells) < 3 or _is_md_separator(cells):
+            continue
+        m_dim = re.fullmatch(r"\*{0,2}D([1-9]|1[0-2])\*{0,2}", cells[0].strip())
+        if m_dim:
+            dim = int(m_dim.group(1))
+            val = _parse_score_cell(cells[2])
+            if val is not None:
+                detailed_map[dim] = val
+                all_detailed_scores.append(val)
+
+    detailed_12 = [detailed_map[d] for d in range(1, 13)] if len(detailed_map) == 12 else []
+
+    # 3. Inline `X.Y / 10` scores
+    inline_scores = [float(m) for m in re.findall(r"(?<![A-Za-z0-9_])(-?\d+(?:\.\d+)?)\s*/\s*10(?:\.0)?\b", md_text)]
+
+    latest_12: list[float] = []
+    if evo_rows:
+        latest_12 = list(evo_rows[-1]["scores"])
+    elif len(detailed_12) == 12:
+        latest_12 = list(detailed_12)
+    elif len(inline_scores) >= 12:
+        latest_12 = list(inline_scores[-12:])
+
+    baseline_12: list[float] = list(evo_rows[0]["scores"]) if evo_rows else list(latest_12)
+
+    all_scores: list[float] = []
+    for row in evo_rows:
+        all_scores.extend(row["scores"])
+        if row["mean"] is not None:
+            all_scores.append(row["mean"])
+        if row["min"] is not None:
+            all_scores.append(row["min"])
+    all_scores.extend(all_detailed_scores)
+    all_scores.extend(inline_scores)
+
+    return {
+        "evo_rows": evo_rows,
+        "detailed_12": detailed_12,
+        "inline_scores": inline_scores,
+        "latest_12": latest_12,
+        "baseline_12": baseline_12,
+        "all_scores": all_scores,
+        "invalid_cells": invalid_cells,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Process / Session Cleanup Registry (Zero Orphan Vite or Chromium Processes)
+# ---------------------------------------------------------------------------
+
+_ACTIVE_SERVERS: list["EphemeralViteServer"] = []
+_ACTIVE_SESSIONS: list["PlaywrightSession"] = []
+_SIGNALS_INSTALLED = False
+
+
+def _linux_child_preexec() -> None:
+    """Starts a new session (for os.killpg) and binds Linux PR_SET_PDEATHSIG=SIGTERM."""
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        PR_SET_PDEATHSIG = 1
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    except Exception:
+        pass
+
+
+def cleanup_active_resources() -> None:
+    """Best-effort teardown of all active Playwright sessions and EphemeralViteServer instances."""
+    for sess in list(_ACTIVE_SESSIONS):
+        try:
+            sess.close()
+        except Exception:
+            pass
+    for srv in list(_ACTIVE_SERVERS):
+        try:
+            srv.stop()
+        except Exception:
+            pass
+
+
+def install_signal_cleanup_handlers() -> None:
+    """Installs idempotent atexit + SIGTERM/SIGINT handlers to prevent orphan subprocesses."""
+    global _SIGNALS_INSTALLED
+    if _SIGNALS_INSTALLED:
+        return
+    _SIGNALS_INSTALLED = True
+    atexit.register(cleanup_active_resources)
+
+    def _handle_term(signum: int, _frame: Any) -> None:
+        # Stop Vite child process groups immediately; avoid calling Playwright's
+        # synchronous greenlet RPC from inside a signal handler (can deadlock).
+        for srv in list(_ACTIVE_SERVERS):
+            try:
+                srv.stop()
+            except Exception:
+                pass
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handle_term)
+        except (ValueError, OSError):
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Ephemeral Vite Dev Server
 # ---------------------------------------------------------------------------
 
@@ -267,6 +616,7 @@ class EphemeralViteServer:
     def start(self) -> str:
         if self.proc is not None and self.proc.poll() is None:
             return self.base_url
+        install_signal_cleanup_handlers()
         self._ensure_core_built()
         cmd = resolve_cmd([
             "pnpm",
@@ -291,13 +641,16 @@ class EphemeralViteServer:
             stdout_dst = subprocess.DEVNULL
             stderr_dst = subprocess.DEVNULL
 
+        if self not in _ACTIVE_SERVERS:
+            _ACTIVE_SERVERS.append(self)
+
         self.proc = subprocess.Popen(
             cmd,
             cwd=str(self.repo_root),
             stdout=stdout_dst,
             stderr=stderr_dst,
             text=True,
-            start_new_session=True,
+            preexec_fn=_linux_child_preexec,
         )
 
         deadline = time.monotonic() + self.startup_timeout_s
@@ -307,7 +660,8 @@ class EphemeralViteServer:
                 log_tail = ""
                 if self.log_path and self.log_path.exists():
                     log_tail = self.log_path.read_text(encoding="utf-8", errors="replace")[-1200:]
-                raise RuntimeError(f"Vite exited prematurely with code {self.proc.returncode}:\n{log_tail}")
+                self.stop()
+                raise RuntimeError(f"Vite exited prematurely with code {self.proc.returncode if self.proc else '?'}:\n{log_tail}")
             try:
                 with urllib.request.urlopen(self.base_url + "/", timeout=1.5) as resp:
                     if resp.status == 200:
@@ -322,6 +676,8 @@ class EphemeralViteServer:
         raise TimeoutError(f"Timed out waiting for Vite at {self.base_url}: {last_err}")
 
     def stop(self) -> None:
+        if self in _ACTIVE_SERVERS:
+            _ACTIVE_SERVERS.remove(self)
         if self.proc is not None:
             try:
                 pgid = os.getpgid(self.proc.pid)
@@ -372,6 +728,9 @@ class PlaywrightSession:
 
     def start(self) -> Browser:
         if self._browser is None:
+            install_signal_cleanup_handlers()
+            if self not in _ACTIVE_SESSIONS:
+                _ACTIVE_SESSIONS.append(self)
             self._pw = sync_playwright().start()
             self._browser = self._pw.chromium.launch(
                 headless=self.headless,
@@ -471,6 +830,8 @@ class PlaywrightSession:
             pass
 
     def close(self) -> None:
+        if self in _ACTIVE_SESSIONS:
+            _ACTIVE_SESSIONS.remove(self)
         for ctx in list(self._contexts):
             self.close_context(ctx)
         if self._browser is not None:
@@ -487,7 +848,7 @@ class PlaywrightSession:
             self._pw = None
 
     def __enter__(self) -> "PlaywrightSession":
-        self.start()
+        # Lazy: browser launches on first new_desktop_context()/new_mobile_context() call.
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -505,62 +866,168 @@ def safe_screenshot(
     timeout_ms: int = 90000,
     *,
     freeze_for_readback: bool = True,
+    settle_timeout_ms: int = 10000,
 ) -> Path:
     """Captures a real full-quality PNG screenshot cleanly under CPU SwiftShader.
 
-    When freeze_for_readback=True and the simulation is actively running in gameplay,
-    briefly toggles Precious's official Pause (0x) control so ThreeWorldRenderer's
-    INV-SIM-01 stationary-skip drains the SwiftShader GPU queue (~0.7s vs 45-90s stall)
-    without altering any rendered 3D pixels or graphics quality, then restores prior speed.
+    When freeze_for_readback=True and gameplay is actively running (on either Desktop or
+    Mobile), atomically pauses via __preciousDevActions.setPaused(true) / setSpeed(0) or the
+    visible Pause button, waits until ThreeWorldRenderer's INV-SIM-01 stationary-skip drops
+    calls === 0 so SwiftShader stops rendering before PNG readback (~0.7s vs 45-89s stall),
+    takes the full-quality screenshot without ever downgrading graphicsQuality, then restores
+    the exact prior speed (1x/2x/5x/20x).
     """
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    prior_speed_label: str | None = None
+    pause_state: dict[str, Any] = {"did_pause": False, "prior_speed": 0, "via": None}
+
     if freeze_for_readback:
         try:
-            active_btn = page.locator(".speed-pill button.speed-seg.active")
-            if active_btn.count() > 0 and active_btn.first.is_visible():
-                lbl = active_btn.first.get_attribute("aria-label")
-                if lbl and lbl != "Pausar":
-                    prior_speed_label = lbl
-                    pause_btn = page.locator('.speed-pill button[aria-label="Pausar"]')
-                    if pause_btn.count() > 0:
-                        for idx in range(pause_btn.count()):
-                            if pause_btn.nth(idx).is_visible():
-                                pause_btn.nth(idx).dispatch_event("click")
-                                break
-                        time.sleep(0.32)
+            pause_state = page.evaluate(
+                """() => {
+                    const isElVis = (el) => {
+                        if (!el) return false;
+                        const st = window.getComputedStyle(el);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.01) {
+                            return false;
+                        }
+                        const r = el.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0;
+                    };
+                    const parseSpeedFromBtn = (btn) => {
+                        if (!btn) return null;
+                        const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+                        const txt = (btn.textContent || '').trim().toLowerCase();
+                        if (aria.includes('pausar') || txt === '0x') return 0;
+                        const m = (aria + ' ' + txt).match(/\\b(1|2|5|20)x\\b/);
+                        return m ? parseInt(m[1], 10) : null;
+                    };
+
+                    // Determine current running speed (never unpause if already 0 or on MainMenu)
+                    let priorSpeed = null;
+                    if (typeof window.__preciousQaDebug === 'function') {
+                        try {
+                            const qa = window.__preciousQaDebug();
+                            if (qa && qa.clock && typeof qa.clock.speed === 'number') {
+                                priorSpeed = qa.clock.speed;
+                            }
+                        } catch (_) {}
+                    }
+                    const visActive = Array.from(document.querySelectorAll('.speed-pill button.speed-seg.active')).find(isElVis);
+                    if (priorSpeed === null) {
+                        priorSpeed = parseSpeedFromBtn(visActive);
+                    }
+                    // If MainMenu is visible or no active gameplay speed > 0, do not touch speed
+                    const menuEl = document.querySelector('.main-menu-overlay');
+                    if (isElVis(menuEl) || priorSpeed === null || priorSpeed <= 0) {
+                        return { did_pause: false, prior_speed: priorSpeed || 0, via: null };
+                    }
+
+                    const dev = window.__preciousDevActions;
+                    if (dev && typeof dev.setPaused === 'function') {
+                        if (dev.setPaused(true)) {
+                            return { did_pause: true, prior_speed: priorSpeed, via: 'dev_paused' };
+                        }
+                    }
+                    if (dev && typeof dev.setSpeed === 'function') {
+                        if (dev.setSpeed(0)) {
+                            return { did_pause: true, prior_speed: priorSpeed, via: 'dev_speed' };
+                        }
+                    }
+                    const visPause = Array.from(document.querySelectorAll('.speed-pill button[aria-label="Pausar"]')).find(isElVis);
+                    if (visPause) {
+                        visPause.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                        return { did_pause: true, prior_speed: priorSpeed, via: 'ui_click' };
+                    }
+                    return { did_pause: false, prior_speed: priorSpeed, via: null };
+                }"""
+            )
+            if pause_state.get("did_pause"):
+                try:
+                    page.wait_for_function(
+                        """() => {
+                            if (typeof window.__preciousPerfDebug !== 'function') return true;
+                            const p = window.__preciousPerfDebug();
+                            return p ? (p.calls === 0 || p.renderPassesPerFrame === 0) : true;
+                        }""",
+                        timeout=settle_timeout_ms,
+                        polling=150,
+                    )
+                except Exception:
+                    pass
+                time.sleep(0.08)
         except Exception:
-            prior_speed_label = None
+            pause_state = {"did_pause": False, "prior_speed": 0, "via": None}
+
     try:
         page.screenshot(path=str(out), animations="disabled", timeout=timeout_ms)
     finally:
-        if prior_speed_label:
+        if pause_state.get("did_pause") and int(pause_state.get("prior_speed") or 0) > 0:
+            prior = int(pause_state["prior_speed"])
+            via = pause_state.get("via")
             try:
-                restore_btn = page.locator(f'.speed-pill button[aria-label="{prior_speed_label}"]')
-                if restore_btn.count() > 0:
-                    for idx in range(restore_btn.count()):
-                        if restore_btn.nth(idx).is_visible():
-                            restore_btn.nth(idx).dispatch_event("click")
-                            break
+                if via == "dev_paused":
+                    restored = page.evaluate(
+                        """(s) => {
+                            const dev = window.__preciousDevActions;
+                            if (dev && typeof dev.setPaused === 'function') {
+                                return Boolean(dev.setPaused(false));
+                            }
+                            if (dev && typeof dev.setSpeed === 'function') {
+                                return Boolean(dev.setSpeed(s));
+                            }
+                            return false;
+                        }""",
+                        prior,
+                    )
+                    if not restored:
+                        set_speed(page, prior)
+                elif via == "dev_speed":
+                    restored = page.evaluate(
+                        """(s) => {
+                            const dev = window.__preciousDevActions;
+                            return Boolean(dev && typeof dev.setSpeed === 'function' && dev.setSpeed(s));
+                        }""",
+                        prior,
+                    )
+                    if not restored:
+                        set_speed(page, prior)
+                else:
+                    set_speed(page, prior)
             except Exception:
                 pass
     return out
 
 
-def wait_raf(page: Page, count: int = 3, timeout_ms: int = 25000) -> None:
-    """Wait for N real browser requestAnimationFrame ticks."""
-    page.evaluate(
-        """(n) => new Promise((resolve) => {
-            let rem = Math.max(1, n | 0);
-            const tick = () => {
-                rem -= 1;
-                if (rem <= 0) resolve(true);
-                else requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-        })""",
-        count,
+def wait_raf(page: Page, count: int = 3, timeout_ms: int = 25000) -> bool:
+    """Wait for N real browser requestAnimationFrame ticks, strictly bounded by timeout_ms."""
+    return bool(
+        page.evaluate(
+            """([n, maxMs]) => new Promise((resolve) => {
+                let rem = Math.max(1, n | 0);
+                let done = false;
+                let rafId = 0;
+                const timer = setTimeout(() => {
+                    if (done) return;
+                    done = true;
+                    if (rafId) cancelAnimationFrame(rafId);
+                    resolve(false);
+                }, Math.max(50, maxMs | 0));
+                const tick = () => {
+                    if (done) return;
+                    rem -= 1;
+                    if (rem <= 0) {
+                        done = true;
+                        clearTimeout(timer);
+                        resolve(true);
+                    } else {
+                        rafId = requestAnimationFrame(tick);
+                    }
+                };
+                rafId = requestAnimationFrame(tick);
+            })""",
+            [count, timeout_ms],
+        )
     )
 
 
@@ -780,8 +1247,7 @@ def read_hud_state(page: Page) -> dict[str, Any]:
                 const el = document.querySelector(sel);
                 return el ? el.getAttribute(attr) : null;
             };
-            const isVis = (sel) => {
-                const el = document.querySelector(sel);
+            const isElVis = (el) => {
                 if (!el) return false;
                 const style = window.getComputedStyle(el);
                 if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') <= 0.01) {
@@ -790,20 +1256,29 @@ def read_hud_state(page: Page) -> dict[str, Any]:
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
             };
+            const isVis = (sel) => isElVis(document.querySelector(sel));
             const parsePct = (title) => {
                 if (!title) return null;
                 const m = title.match(/(\\d+(?:\\.\\d+)?)%/);
                 return m ? parseFloat(m[1]) : null;
             };
             const camBtn = document.querySelector('button.camera-mode-btn');
-            const camText = camBtn ? (camBtn.textContent || '').trim() : null;
+            let camText = null;
+            if (camBtn) {
+                const labelSpan = Array.from(camBtn.querySelectorAll('span')).find(
+                    (s) => !s.classList.contains('ui-icon-slot') && !s.classList.contains('camera-mode-key')
+                );
+                camText = labelSpan ? (labelSpan.textContent || '').trim() : (camBtn.textContent || '').trim();
+            }
             const camAria = camBtn ? camBtn.getAttribute('aria-label') : null;
             const inCar = Boolean(
                 (camBtn && camBtn.classList.contains('in-car')) ||
                 isVis('.desktop-driving-telemetry') ||
                 isVis('.driving-controls')
             );
-            const activeSpeedBtn = document.querySelector('.speed-pill button.speed-seg.active');
+            const activeSpeedBtn =
+                Array.from(document.querySelectorAll('.speed-pill button.speed-seg.active')).find(isElVis) ||
+                document.querySelector('.speed-pill button.speed-seg.active');
             const moodles = Array.from(document.querySelectorAll('.moodle-circle')).map(el => ({
                 aria: el.getAttribute('aria-label'),
                 cls: el.className,
@@ -886,19 +1361,20 @@ def enable_dev_mode(page: Page, keep_settings_open: bool = False) -> bool:
 
 def dev_set_time(page: Page, hour: int, minute: int = 0) -> dict[str, Any]:
     """Sets simulation clock using __preciousDevActions if present, else Dev Panel presets."""
-    used = page.evaluate(
+    res = page.evaluate(
         """([h, m]) => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.setTime === 'function') {
-                window.__preciousDevActions.setTime(h, m);
-                return true;
+                return { present: true, ok: Boolean(window.__preciousDevActions.setTime(h, m)) };
             }
-            return false;
+            return { present: false, ok: false };
         }""",
         [hour, minute],
     )
-    if used:
-        wait_raf(page, 2)
-        return {"via": "dev_actions", "applied": True, "exact": True}
+    if res.get("present"):
+        ok = bool(res.get("ok"))
+        if ok:
+            wait_raf(page, 2)
+        return {"via": "dev_actions", "applied": ok, "exact": ok}
 
     enabled = enable_dev_mode(page, keep_settings_open=True)
     if not enabled:
@@ -942,19 +1418,20 @@ def dev_set_time(page: Page, hour: int, minute: int = 0) -> dict[str, Any]:
 
 
 def dev_set_weather(page: Page, kind: str, intensity: float | None = None) -> dict[str, Any]:
-    used = page.evaluate(
+    res = page.evaluate(
         """([k, inten]) => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.setWeather === 'function') {
-                window.__preciousDevActions.setWeather(k, inten === null ? undefined : inten);
-                return true;
+                return { present: true, ok: Boolean(window.__preciousDevActions.setWeather(k, inten === null ? undefined : inten)) };
             }
-            return false;
+            return { present: false, ok: false };
         }""",
         [kind, intensity],
     )
-    if used:
-        wait_raf(page, 2)
-        return {"via": "dev_actions", "applied": True}
+    if res.get("present"):
+        ok = bool(res.get("ok"))
+        if ok:
+            wait_raf(page, 2)
+        return {"via": "dev_actions", "applied": ok}
 
     label = WEATHER_LABELS.get(kind)
     if not label:
@@ -974,19 +1451,20 @@ def dev_set_weather(page: Page, kind: str, intensity: float | None = None) -> di
 
 
 def dev_teleport(page: Page, target: Any) -> dict[str, Any]:
-    used = page.evaluate(
+    res = page.evaluate(
         """(t) => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.teleport === 'function') {
-                window.__preciousDevActions.teleport(t);
-                return true;
+                return { present: true, ok: Boolean(window.__preciousDevActions.teleport(t)) };
             }
-            return false;
+            return { present: false, ok: false };
         }""",
         target,
     )
-    if used:
-        wait_raf(page, 2)
-        return {"via": "dev_actions", "applied": True}
+    if res.get("present"):
+        ok = bool(res.get("ok"))
+        if ok:
+            wait_raf(page, 2)
+        return {"via": "dev_actions", "applied": ok}
 
     if not isinstance(target, str) or target not in DEV_TELEPORT_LABELS:
         return {"via": "ui_fallback", "applied": False, "reason": f"Unsupported UI fallback teleport target: {target!r}"}
@@ -1020,21 +1498,29 @@ def _cam_label_to_mode(label: str | None) -> str | None:
 
 def set_camera_mode(page: Page, target_mode: str) -> dict[str, Any]:
     """Switches camera to target_mode ('isometric' | 'third_person' | 'first_person')."""
-    used = page.evaluate(
+    res = page.evaluate(
         """(m) => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.setCameraMode === 'function') {
-                window.__preciousDevActions.setCameraMode(m);
-                return true;
+                const eff = window.__preciousDevActions.setCameraMode(m);
+                return { present: true, effective: typeof eff === 'string' ? eff : null };
             }
-            return false;
+            return { present: false, effective: null };
         }""",
         target_mode,
     )
-    if used:
+    if res.get("present"):
         wait_raf(page, 2)
         hud = read_hud_state(page)
-        actual = _cam_label_to_mode(hud.get("camera_text"))
-        return {"via": "dev_actions", "requested": target_mode, "actual": actual, "matched": actual == target_mode}
+        hud_mode = _cam_label_to_mode(hud.get("camera_text"))
+        effective = res.get("effective")
+        actual = effective if effective is not None else hud_mode
+        return {
+            "via": "dev_actions",
+            "requested": target_mode,
+            "effective": effective,
+            "actual": actual,
+            "matched": actual == target_mode,
+        }
 
     btn = page.locator("button.camera-mode-btn")
     for _ in range(4):
@@ -1055,15 +1541,15 @@ def set_camera_mode(page: Page, target_mode: str) -> dict[str, Any]:
 
 def toggle_car(page: Page) -> dict[str, Any]:
     before = read_hud_state(page).get("in_car", False)
-    used = page.evaluate(
+    res = page.evaluate(
         """() => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.enterOrExitCar === 'function') {
-                window.__preciousDevActions.enterOrExitCar();
-                return true;
+                return { present: true, ok: Boolean(window.__preciousDevActions.enterOrExitCar()) };
             }
-            return false;
+            return { present: false, ok: false };
         }"""
     )
+    used = bool(res.get("present"))
     if not used:
         car_btn = page.locator('button.dock-btn[aria-label="Entrar no carro"], button.dock-btn[aria-label="Sair do carro"]')
         if car_btn.count() > 0 and car_btn.first.is_visible():
@@ -1074,25 +1560,38 @@ def toggle_car(page: Page) -> dict[str, Any]:
         wait_raf(page, 1)
         after = read_hud_state(page).get("in_car", False)
         if after != before:
-            return {"via": "dev_actions" if used else "ui_toggle", "before": before, "after": after, "toggled": True}
+            return {
+                "via": "dev_actions" if used else "ui_toggle",
+                "dev_ok": res.get("ok") if used else None,
+                "before": before,
+                "after": after,
+                "toggled": True,
+            }
     after = read_hud_state(page).get("in_car", False)
-    return {"via": "dev_actions" if used else "ui_toggle", "before": before, "after": after, "toggled": after != before}
+    return {
+        "via": "dev_actions" if used else "ui_toggle",
+        "dev_ok": res.get("ok") if used else None,
+        "before": before,
+        "after": after,
+        "toggled": after != before,
+    }
 
 
 def set_speed(page: Page, speed: int) -> dict[str, Any]:
-    used = page.evaluate(
+    res = page.evaluate(
         """(s) => {
             if (window.__preciousDevActions && typeof window.__preciousDevActions.setSpeed === 'function') {
-                window.__preciousDevActions.setSpeed(s);
-                return true;
+                return { present: true, ok: Boolean(window.__preciousDevActions.setSpeed(s)) };
             }
-            return false;
+            return { present: false, ok: false };
         }""",
         speed,
     )
-    if used:
-        wait_raf(page, 1)
-        return {"via": "dev_actions", "speed": speed, "applied": True}
+    if res.get("present"):
+        ok = bool(res.get("ok"))
+        if ok:
+            wait_raf(page, 1)
+        return {"via": "dev_actions", "speed": speed, "applied": ok}
 
     label_map = {0: "Pausar", 1: "Velocidade 1x", 2: "Velocidade 2x", 5: "Velocidade 5x", 20: "Velocidade 20x"}
     target_label = label_map.get(speed)
@@ -1103,25 +1602,35 @@ def set_speed(page: Page, speed: int) -> dict[str, Any]:
     if desktop_btn.count() > 0 and desktop_btn.first.is_visible():
         robust_click(desktop_btn.first, timeout_ms=1500)
         wait_raf(page, 1)
-        return {"via": "ui_desktop", "speed": speed, "applied": True}
+        hud = read_hud_state(page)
+        lbl = (hud.get("active_speed_label") or "").lower()
+        matched = ("pausar" in lbl) if speed == 0 else (f"{speed}x" in lbl)
+        return {"via": "ui_desktop", "speed": speed, "applied": matched, "active_speed_label": hud.get("active_speed_label")}
 
     if speed in (0, 1):
         mob_btn = page.locator(f'.speed-pill-mobile button[aria-label="{target_label}"]')
         if mob_btn.count() > 0 and mob_btn.first.is_visible():
             robust_click(mob_btn.first, timeout_ms=1500)
             wait_raf(page, 1)
-            return {"via": "ui_mobile", "speed": speed, "applied": True}
+            hud = read_hud_state(page)
+            lbl = (hud.get("active_speed_label") or "").lower()
+            matched = ("pausar" in lbl) if speed == 0 else ("1x" in lbl)
+            return {"via": "ui_mobile", "speed": speed, "applied": matched, "active_speed_label": hud.get("active_speed_label")}
+        return {"via": "ui_mobile", "speed": speed, "applied": False}
     else:
         for _ in range(4):
             hud = read_hud_state(page)
             lbl = (hud.get("active_speed_label") or "").lower()
             if f"{speed}x" in lbl:
-                return {"via": "ui_mobile", "speed": speed, "applied": True}
+                return {"via": "ui_mobile", "speed": speed, "applied": True, "active_speed_label": hud.get("active_speed_label")}
             fast_btn = page.locator(".speed-pill-mobile button.speed-seg").nth(2)
             if fast_btn.count() > 0 and fast_btn.first.is_visible():
                 robust_click(fast_btn.first, timeout_ms=1500)
                 wait_raf(page, 1)
-    return {"via": "ui_mobile", "speed": speed, "applied": True}
+        hud = read_hud_state(page)
+        lbl = (hud.get("active_speed_label") or "").lower()
+        matched = f"{speed}x" in lbl
+        return {"via": "ui_mobile", "speed": speed, "applied": matched, "active_speed_label": hud.get("active_speed_label")}
 
 
 def audit_touch_targets(page: Page, min_px: float = 44.0) -> dict[str, Any]:
@@ -1496,8 +2005,9 @@ def timed_result(
     try:
         status, reason, metrics, artifacts = fn()
         if status not in VALID_STATUSES:
+            raw_status = status
             status = "ERROR"
-            reason = f"Invalid returned status: {status}"
+            reason = f"Invalid returned status: {raw_status!r}"
     except Exception as exc:
         status = "ERROR"
         reason = f"{type(exc).__name__}: {exc}"

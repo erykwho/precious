@@ -17,6 +17,7 @@ from playwright.sync_api import BrowserContext, Page
 from e2e.harness import (
     REPO_ROOT,
     ConsoleLogCollector,
+    EphemeralViteServer,
     PlaywrightSession,
     TestResult,
     close_modal_escape,
@@ -30,6 +31,7 @@ from e2e.harness import (
     probe_capabilities,
     read_hud_state,
     read_text_safe,
+    robust_click,
     run_all_ci_gates,
     scan_core_purity_static,
     start_new_life,
@@ -58,7 +60,8 @@ class RunContext:
         self,
         *,
         session: PlaywrightSession,
-        base_url: str,
+        base_url: str | None = None,
+        server_factory: Callable[[], EphemeralViteServer] | None = None,
         out_dir: Path,
         repo_root: Path = REPO_ROOT,
         quick: bool = False,
@@ -67,7 +70,9 @@ class RunContext:
         check_ci: bool = False,
     ) -> None:
         self.session = session
-        self.base_url = base_url
+        self._base_url: str | None = base_url
+        self._server_factory = server_factory
+        self._server: EphemeralViteServer | None = None
         self.out_dir = out_dir
         self.repo_root = repo_root
         self.quick = quick
@@ -87,6 +92,32 @@ class RunContext:
         self._saved_mob_logs: list[dict[str, Any]] = []
 
         self.cache: dict[str, Any] = {}
+
+    @property
+    def current_base_url(self) -> str:
+        """Returns the current base URL without triggering lazy server startup."""
+        return self._base_url or ""
+
+    def ensure_base_url(self) -> str:
+        """Lazily starts the ephemeral Vite server on first browser/HTTP access."""
+        if self._base_url:
+            return self._base_url
+        if self._server_factory is None:
+            raise RuntimeError("RunContext has neither base_url nor server_factory configured.")
+        self._server = self._server_factory()
+        self._base_url = self._server.start()
+        return self._base_url
+
+    @property
+    def base_url(self) -> str:
+        return self.ensure_base_url()
+
+    def stop_server(self) -> None:
+        if self._server is not None:
+            try:
+                self._server.stop()
+            finally:
+                self._server = None
 
     def _close_desktop(self) -> None:
         if self._desk_logs is not None:
@@ -199,21 +230,21 @@ class RunContext:
             phantom_saved = get_saved_life(p)
 
             # Empty Memorial modal
-            p.get_by_role("button", name=re.compile(r"Memorial", re.I)).first.click()
+            robust_click(p.get_by_role("button", name=re.compile(r"Memorial", re.I)).first)
             mem_modal = p.locator('div.modal-backdrop[aria-label="Memorial de Vidas"]')
             mem_modal.first.wait_for(state="visible", timeout=15000)
             mem_ok = mem_modal.first.is_visible()
             close_modal_escape(p)
 
             # Changelog modal
-            p.locator("button.main-menu-version-btn").first.click()
+            robust_click(p.locator("button.main-menu-version-btn").first)
             chg_modal = p.locator('div.modal-backdrop[aria-label="Histórico de mudanças e versão"]')
             chg_modal.first.wait_for(state="visible", timeout=15000)
             chg_ok = chg_modal.first.is_visible()
             close_modal_escape(p)
 
             # Open New Life preview card
-            p.get_by_role("button", name=re.compile(r"Nova Vida", re.I)).first.click()
+            robust_click(p.get_by_role("button", name=re.compile(r"Nova Vida", re.I)).first)
             p.locator(".new-life-preview-card").wait_for(state="visible", timeout=30000)
 
             portrait_info = p.evaluate(
@@ -247,7 +278,7 @@ class RunContext:
             reroll = p.locator('button.new-life-reroll-btn[aria-label="Sortear nova aparência e seed"]')
             reroll_seeds: set[str] = set()
             for _ in range(10):
-                reroll.click()
+                robust_click(reroll.first)
                 reroll_seeds.add(inp.input_value())
             reroll_chips = p.locator(".new-life-trait-chips .trait-chip").all_inner_texts()
 
@@ -288,15 +319,15 @@ class RunContext:
             modal = p.locator('div.modal-backdrop[aria-label="Central de Carreira, Entregas e Melhorias"]')
             modal.first.wait_for(state="visible", timeout=15000)
             for tab in modal.first.locator('[role="tab"]').all():
-                tab.click()
+                robust_click(tab)
                 wait_raf(p, 1)
             close_modal_escape(p)
 
             # Grant +$10k and return to Main Menu to persist immediately
             enable_dev_mode(p, keep_settings_open=True)
-            p.locator("button.dev-chip-money", has_text="+$10k").first.click()
+            robust_click(p.locator("button.dev-chip-money", has_text="+$10k").first)
             wait_raf(p, 2)
-            p.get_by_role("button", name="Menu Principal").first.click()
+            robust_click(p.get_by_role("button", name="Menu Principal").first)
             p.locator(".main-menu-overlay").wait_for(state="visible", timeout=30000)
 
             # Real page reload & verify Continue Life + saved state
@@ -416,7 +447,7 @@ class RunContext:
             goto_menu(p, self.base_url)
             cont = p.locator("button.main-menu-continue-card")
             if cont.count() > 0 and cont.first.is_visible():
-                cont.first.click()
+                robust_click(cont.first)
                 p.locator("header.hud-top").wait_for(state="visible", timeout=90000)
                 wait_raf(p, 3)
             else:
@@ -426,10 +457,17 @@ class RunContext:
         self.cache["sanitized_save_probe"] = data
         return data
 
-    def capabilities(self) -> dict[str, Any]:
+    def capabilities(self, page: Page | None = None) -> dict[str, Any]:
         if "capabilities" not in self.cache:
-            page, _ = self.desktop_page()
-            self.cache["capabilities"] = probe_capabilities(page)
+            if page is not None:
+                target = page
+            elif self._mob_page is not None and not self._mob_page.is_closed():
+                target = self._mob_page
+            elif self._desk_page is not None and not self._desk_page.is_closed():
+                target = self._desk_page
+            else:
+                target, _ = self.desktop_page()
+            self.cache["capabilities"] = probe_capabilities(target)
         return self.cache["capabilities"]
 
     def repo_text(self, rel_path: str) -> str:

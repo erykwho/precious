@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from e2e.harness import (
+    EXPECTED_QA_KILL_SWITCH_KEYS,
+    analyze_frame_entropy,
     audit_touch_targets,
     close_modal_escape,
     compute_image_diff_ratio,
@@ -34,12 +36,18 @@ from e2e.harness import (
     get_saved_life,
     goto_menu,
     open_settings,
+    parse_asset_license_rows,
+    parse_rubric_v2_scores,
     read_hud_state,
     read_text_safe,
+    robust_click,
     safe_screenshot,
     set_camera_mode,
     set_speed,
     start_new_life,
+    strict_bool,
+    strict_int,
+    strict_num,
     toggle_car,
     wait_raf,
 )
@@ -246,7 +254,11 @@ def _t2_f02_05(ctx: RunContext):
 @_reg("T2-F03-01", "F3", "No out-of-bounds (< 0.0 or > 10.0) scores in docs/QUALITY_LOG.md", [])
 def _t2_f03_01(ctx: RunContext):
     txt = ctx.repo_text("docs/QUALITY_LOG.md")
-    nums = [float(m) for m in re.findall(r"\b(\d+\.\d+)\s*/\s*10", txt)]
+    parsed = parse_rubric_v2_scores(txt)
+    nums = parsed["all_scores"]
+    is_v2 = "Rubrica v2" in txt or "Rubric v2" in txt
+    if is_v2 and len(nums) < 12:
+        return "FAIL", f"Rubric v2 QUALITY_LOG.md yielded fewer than 12 parsed scores ({len(nums)}).", {"count": len(nums)}, []
     bad = [n for n in nums if n < 0.0 or n > 10.0]
     if bad:
         return "FAIL", f"Out-of-bounds quality scores in QUALITY_LOG.md: {bad}", {"bad": bad}, []
@@ -278,7 +290,10 @@ def _t2_f03_04(ctx: RunContext):
     txt = ctx.repo_text("docs/QUALITY_LOG.md")
     if "NaN" in txt or "undefined" in txt:
         return "FAIL", "Found NaN/undefined token in docs/QUALITY_LOG.md.", {}, []
-    return "PASS", "docs/QUALITY_LOG.md free of NaN/undefined tokens.", {}, []
+    parsed = parse_rubric_v2_scores(txt)
+    if parsed["invalid_cells"]:
+        return "FAIL", f"Missing or unparseable Rubric v2 evolution table cells: {parsed['invalid_cells'][:10]}", {"invalid_cells": parsed["invalid_cells"][:10]}, []
+    return "PASS", f"docs/QUALITY_LOG.md free of NaN/undefined tokens and missing table cells (evo_rows={len(parsed['evo_rows'])}).", {"evo_rows": len(parsed["evo_rows"])}, []
 
 
 @_reg("T2-F03-05", "F3", "Rubric v1 archive preserved intact without truncation once created", [])
@@ -303,10 +318,14 @@ def _t2_f04_01(ctx: RunContext):
     if not p.exists():
         return "NOT_YET_IMPLEMENTED", "M1 pending: docs/ASSET_LICENSES.md absent.", {}, []
     txt = read_text_safe(p)
-    forbidden = re.findall(r"\b(CC-BY-NC|Non-Commercial|Mixamo|QAL|All Rights Reserved|GPL-3)\b", txt, re.I)
-    if forbidden:
-        return "FAIL", f"Forbidden license references found in ASSET_LICENSES.md: {forbidden}", {"forbidden": forbidden}, []
-    return "PASS", "Zero forbidden licenses found in docs/ASSET_LICENSES.md.", {}, []
+    parsed = parse_asset_license_rows(txt)
+    if not parsed["table_found"]:
+        return "FAIL", "docs/ASSET_LICENSES.md missing Asset Manifest table (Asset Path / License).", {}, []
+    if parsed["forbidden_hits"]:
+        return "FAIL", f"Forbidden licenses found in Asset Manifest table: {parsed['forbidden_hits'][:10]}", {"forbidden": parsed["forbidden_hits"][:10]}, []
+    if parsed["unknown_license_rows"]:
+        return "FAIL", f"Manifest rows missing approved SPDX license (CC0/Public Domain/MIT/Apache-2.0): {parsed['unknown_license_rows'][:10]}", {"unknown": parsed["unknown_license_rows"][:10]}, []
+    return "PASS", f"0 forbidden licenses across {len(parsed['rows'])} manifest asset rows.", {"manifest_rows": len(parsed["rows"])}, []
 
 
 @_reg("T2-F04-02", "F4", "Missing/nonexistent /assets/ URL returns clean HTTP 404 without crashing app", [])
@@ -450,7 +469,9 @@ def _t2_f06_01(ctx: RunContext):
     qa = get_qa_debug(page)
     if not qa or not isinstance(qa.get("characters"), dict):
         return "NOT_YET_IMPLEMENTED", "M1 pending: qaDebug.characters absent at max Iso zoom.", {}, []
-    frozen = int(qa["characters"].get("frozenLod2NpcCount") or 0)
+    frozen = strict_int(qa["characters"], "frozenLod2NpcCount")
+    if frozen is None:
+        return "NOT_YET_IMPLEMENTED", "qaDebug.characters.frozenLod2NpcCount missing at max Iso zoom.", qa["characters"], []
     if frozen > 0:
         return "FAIL", f"KS-A VIOLATION at max Iso zoom: frozenLod2NpcCount={frozen}.", qa["characters"], []
     return "PASS", "Max Iso zoom keeps frozenLod2NpcCount === 0.", {}, []
@@ -550,7 +571,7 @@ def _t2_f07_01(ctx: RunContext):
     # Restore
     enable_dev_mode(page, keep_settings_open=True)
     try:
-        page.locator("button.dev-restore-btn").first.click()
+        robust_click(page.locator("button.dev-restore-btn").first)
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -623,7 +644,11 @@ def _t2_f08_01(ctx: RunContext):
     errs = {}
     for city in ("vila_aurora", "porto_sol", "serra_verde"):
         dev_teleport(page, city)
-        e = float(((get_qa_debug(page) or {}).get("pedestrians") or {}).get("crosswalkAlignmentMaxErrM") or 0)
+        wait_raf(page, 2)
+        qa_c = get_qa_debug(page)
+        e = strict_num((qa_c or {}).get("pedestrians"), "crosswalkAlignmentMaxErrM")
+        if e is None:
+            return "NOT_YET_IMPLEMENTED", f"crosswalkAlignmentMaxErrM missing in {city}.", errs, []
         errs[city] = e
         if e > 0.5:
             return "FAIL", f"Crosswalk misalignment in {city}: {e:.2f}m > 0.5m.", errs, []
@@ -702,28 +727,54 @@ def _t2_f09_01(ctx: RunContext):
     if not qa or not isinstance(qa.get("pedestrians"), dict):
         return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.pedestrians absent under storm weather.", {}, []
     p = qa["pedestrians"]
-    comp = int(p.get("onSidewalkOrPlaza") or 0) + int(p.get("inInterior") or 0) + int(p.get("onCrosswalk") or 0)
-    road = int(p.get("onRoadOutsideCrosswalk") or 0)
-    tot = comp + road
-    if tot > 0 and comp / tot < 0.95:
+    on_sw = strict_int(p, "onSidewalkOrPlaza")
+    in_int = strict_int(p, "inInterior")
+    on_cw = strict_int(p, "onCrosswalk")
+    road = strict_int(p, "onRoadOutsideCrosswalk")
+    if None in (on_sw, in_int, on_cw, road):
+        return "NOT_YET_IMPLEMENTED", "Incomplete qaDebug.pedestrians counts under storm weather.", p, []
+    comp = int(on_sw) + int(in_int) + int(on_cw)
+    tot = comp + int(road)
+    if tot <= 0:
+        return "FAIL", "0 pedestrians observed under storm weather; cannot certify >= 95% compliance.", p, []
+    if comp / tot < 0.95:
         return "FAIL", f"Storm pedestrian compliance {comp/tot*100:.1f}% < 95%.", p, []
-    return "PASS", "Storm pedestrian compliance >= 95%.", p, []
+    return "PASS", f"Storm pedestrian compliance {comp/tot*100:.1f}% >= 95% ({comp}/{tot}).", p, []
 
 
 @_reg("T2-F09-02", "F9", "20x speed pedestrian simulation preserves zero NaN & sidewalk bounds", ["KS-C"])
 def _t2_f09_02(ctx: RunContext):
     page, logs = ctx.desktop_page()
+    dev_teleport(page, "vila_aurora")
     before = len(logs.errors) + len(logs.pageerrors)
     set_speed(page, 20)
-    time.sleep(0.5)
-    wait_raf(page, 3)
-    qa = get_qa_debug(page)
-    set_speed(page, 1)
+    try:
+        time.sleep(0.5)
+        wait_raf(page, 3)
+        qa = get_qa_debug(page)
+    finally:
+        set_speed(page, 1)
     if len(logs.errors) + len(logs.pageerrors) > before:
         return "FAIL", "Errors at 20x pedestrian simulation.", logs.summary(), []
-    if not qa:
+    if not qa or not isinstance(qa.get("pedestrians"), dict):
         return "NOT_YET_IMPLEMENTED", "20x simulation ran cleanly; M2 qaDebug.pedestrians absent.", {}, []
-    return "PASS", "20x pedestrian simulation stable.", qa.get("pedestrians") or {}, []
+    p = qa["pedestrians"]
+    raw_p = json.dumps(p)
+    if "NaN" in raw_p or "Infinity" in raw_p:
+        return "FAIL", "Non-finite NaN/Infinity detected in qaDebug.pedestrians at 20x speed.", p, []
+    on_sw = strict_int(p, "onSidewalkOrPlaza")
+    in_int = strict_int(p, "inInterior")
+    on_cw = strict_int(p, "onCrosswalk")
+    road = strict_int(p, "onRoadOutsideCrosswalk")
+    if None in (on_sw, in_int, on_cw, road):
+        return "NOT_YET_IMPLEMENTED", "Incomplete qaDebug.pedestrians counts at 20x speed.", p, []
+    comp = int(on_sw) + int(in_int) + int(on_cw)
+    tot = comp + int(road)
+    if tot <= 0:
+        return "FAIL", "0 pedestrians observed at 20x speed.", p, []
+    if comp / tot < 0.95:
+        return "FAIL", f"20x speed pedestrian compliance {comp/tot*100:.1f}% < 95%.", p, []
+    return "PASS", f"20x pedestrian simulation stable & compliant ({comp/tot*100:.1f}% across {tot}).", p, []
 
 
 @_reg("T2-F09-03", "F9", "High-density plaza crowd does not trigger console errors or NaN", ["KS-C"])
@@ -743,14 +794,33 @@ def _t2_f09_04(ctx: RunContext):
     page, _ = ctx.desktop_page()
     _ensure_on_foot(page)
     dev_teleport(page, "vila_aurora")
-    page.keyboard.down("KeyD")
-    time.sleep(0.4)
     wait_raf(page, 2)
-    page.keyboard.up("KeyD")
-    qa = get_qa_debug(page)
-    if not qa or not isinstance(qa.get("pedestrians"), dict):
-        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.pedestrians absent.", {}, []
-    return "PASS", "Sidewalk walk separation checked.", qa["pedestrians"], []
+    qa_before = get_qa_debug(page)
+    page.keyboard.down("KeyD")
+    try:
+        time.sleep(0.4)
+        wait_raf(page, 2)
+        qa_after = get_qa_debug(page)
+    finally:
+        page.keyboard.up("KeyD")
+    pb = (qa_before or {}).get("pedestrians") if isinstance(qa_before, dict) else None
+    pa = (qa_after or {}).get("pedestrians") if isinstance(qa_after, dict) else None
+    road_b = strict_int(pb, "onRoadOutsideCrosswalk")
+    on_sw = strict_int(pa, "onSidewalkOrPlaza")
+    in_int = strict_int(pa, "inInterior")
+    on_cw = strict_int(pa, "onCrosswalk")
+    road_a = strict_int(pa, "onRoadOutsideCrosswalk")
+    if None in (road_b, on_sw, in_int, on_cw, road_a):
+        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.pedestrians counts absent.", {}, []
+    comp_a = int(on_sw) + int(in_int) + int(on_cw)
+    tot_a = comp_a + int(road_a)
+    if tot_a <= 0:
+        return "FAIL", "0 pedestrians observed during sidewalk walk.", pa, []
+    if int(road_a) > int(road_b):
+        return "FAIL", f"Walking on sidewalk increased NPCs on asphalt ({road_b} -> {road_a}).", {"before": pb, "after": pa}, []
+    if comp_a / tot_a < 0.95:
+        return "FAIL", f"Post-walk pedestrian compliance {comp_a/tot_a*100:.1f}% < 95%.", pa, []
+    return "PASS", f"Sidewalk walk preserved pedestrian compliance ({comp_a/tot_a*100:.1f}%, road {road_b}->{road_a}).", pa, []
 
 
 @_reg("T2-F09-05", "F9", "Honking car horn near crosswalk triggers horn audio with 0 errors", [])
@@ -778,13 +848,22 @@ def _t2_f09_05(ctx: RunContext):
 @_reg("T2-F10-01", "F10", "Zero-speed stop-line queue has zero sideways velocity drift", ["KS-B"])
 def _t2_f10_01(ctx: RunContext):
     page, _ = ctx.desktop_page()
+    dev_teleport(page, "vila_aurora")
+    wait_raf(page, 3)
     qa = get_qa_debug(page)
-    if not qa or not isinstance(qa.get("traffic"), dict):
-        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic absent.", {}, []
-    bad = [v for v in (qa["traffic"].get("vehicles") or []) if float(v.get("speed") or 0) < 0.05 and float(v.get("lateralSpeed") or 0) > 0.05]
+    if not qa or not isinstance(qa.get("traffic"), dict) or not isinstance(qa["traffic"].get("vehicles"), list):
+        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic.vehicles absent.", {}, []
+    vehicles = [v for v in qa["traffic"]["vehicles"] if isinstance(v, dict)]
+    if not vehicles:
+        return "FAIL", "0 vehicles observed in Vila Aurora; cannot certify zero sideways drift.", qa["traffic"], []
+    bad = [
+        v for v in vehicles
+        if strict_bool(v, "movingSidewaysWhileStopped") is True
+        or ((strict_num(v, "speed") or 0.0) < 0.05 and abs(strict_num(v, "lateralSpeed") or 0.0) > 0.05)
+    ]
     if bad:
-        return "FAIL", f"Stopped vehicles had non-zero lateralSpeed: {bad[:3]}", {"bad": bad[:3]}, []
-    return "PASS", "Zero stopped vehicles with lateral drift.", {}, []
+        return "FAIL", f"Stopped vehicles had non-zero lateralSpeed: {len(bad)}/{len(vehicles)}.", {"bad": bad[:3]}, []
+    return "PASS", f"Zero stopped vehicles with lateral drift across {len(vehicles)} vehicles.", {"vehicles": len(vehicles)}, []
 
 
 @_reg("T2-F10-02", "F10", "20x speed traffic simulation produces zero crabbing or sidewalk climbs", ["KS-B"])
@@ -792,55 +871,86 @@ def _t2_f10_02(ctx: RunContext):
     page, _ = ctx.desktop_page()
     dev_teleport(page, "vila_aurora")
     set_speed(page, 20)
-    time.sleep(0.5)
-    wait_raf(page, 3)
-    qa = get_qa_debug(page)
-    set_speed(page, 1)
-    if not qa or not isinstance(qa.get("traffic"), dict):
-        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic absent at 20x speed.", {}, []
-    bad = [v for v in (qa["traffic"].get("vehicles") or []) if v.get("onSidewalk") or v.get("movingSidewaysWhileStopped")]
+    try:
+        time.sleep(0.5)
+        wait_raf(page, 3)
+        qa = get_qa_debug(page)
+    finally:
+        set_speed(page, 1)
+    if not qa or not isinstance(qa.get("traffic"), dict) or not isinstance(qa["traffic"].get("vehicles"), list):
+        return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic.vehicles absent at 20x speed.", {}, []
+    vehicles = [v for v in qa["traffic"]["vehicles"] if isinstance(v, dict)]
+    if not vehicles:
+        return "FAIL", "0 vehicles observed at 20x speed.", qa["traffic"], []
+    bad = [
+        v for v in vehicles
+        if strict_bool(v, "onSidewalk") is True
+        or strict_bool(v, "movingSidewaysWhileStopped") is True
+        or ((strict_num(v, "speed") or 0.0) > 0.2 and (strict_num(v, "lateralRatio") or 0.0) > 0.25)
+    ]
     if bad:
-        return "FAIL", f"20x speed traffic violations: {bad[:3]}", {"bad": bad[:3]}, []
-    return "PASS", "20x speed traffic kinematics clean.", {}, []
+        return "FAIL", f"20x speed traffic violations: {len(bad)}/{len(vehicles)}.", {"bad": bad[:3]}, []
+    return "PASS", f"20x speed traffic kinematics clean across {len(vehicles)} vehicles.", {"vehicles": len(vehicles)}, []
 
 
 @_reg("T2-F10-03", "F10", "All traffic vehicle coordinates stay strictly within world bounds [0, 288)", ["KS-B"])
 def _t2_f10_03(ctx: RunContext):
     page, _ = ctx.desktop_page()
+    dev_teleport(page, "vila_aurora")
+    wait_raf(page, 2)
     qa = get_qa_debug(page)
-    if not qa or not isinstance(qa.get("traffic"), dict):
+    if not qa or not isinstance(qa.get("traffic"), dict) or not isinstance(qa["traffic"].get("vehicles"), list):
         return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic.vehicles coordinates absent.", {}, []
-    oob = [v for v in (qa["traffic"].get("vehicles") or []) if not (0 <= float(v.get("x", 0)) < 288 and 0 <= float(v.get("y", 0)) < 288)]
+    vehicles = [v for v in qa["traffic"]["vehicles"] if isinstance(v, dict)]
+    if not vehicles:
+        return "FAIL", "0 vehicles observed in Vila Aurora; cannot certify bounds.", qa["traffic"], []
+    oob = []
+    for v in vehicles:
+        vx, vy = strict_num(v, "x"), strict_num(v, "y")
+        if vx is None or vy is None or not (0.0 <= vx < 288.0 and 0.0 <= vy < 288.0):
+            oob.append(v)
     if oob:
-        return "FAIL", f"Out-of-bounds traffic vehicles: {oob[:3]}", {"oob": oob[:3]}, []
-    return "PASS", "All traffic vehicles inside [0, 288) world bounds.", {}, []
+        return "FAIL", f"Out-of-bounds/non-finite traffic vehicles: {len(oob)}/{len(vehicles)}.", {"oob": oob[:3]}, []
+    return "PASS", f"All {len(vehicles)} traffic vehicles inside [0, 288) world bounds.", {"vehicles": len(vehicles)}, []
 
 
 @_reg("T2-F10-04", "F10", "Traffic vehicle count stays bounded (<= 24 active) without leak", ["KS-B"])
 def _t2_f10_04(ctx: RunContext):
     page, _ = ctx.desktop_page()
+    dev_teleport(page, "vila_aurora")
+    wait_raf(page, 2)
     qa = get_qa_debug(page)
     if not qa or not isinstance(qa.get("traffic"), dict):
         return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic.activeCount absent.", {}, []
-    cnt = int(qa["traffic"].get("activeCount") or 0)
+    cnt = strict_int(qa["traffic"], "activeCount")
+    if cnt is None:
+        return "NOT_YET_IMPLEMENTED", "qaDebug.traffic.activeCount missing or non-integer.", qa["traffic"], []
+    if cnt <= 0:
+        return "FAIL", f"Traffic activeCount={cnt} <= 0 in Vila Aurora.", {"activeCount": cnt}, []
     if cnt > 24:
-        return "FAIL", f"Traffic activeCount={cnt} exceeded safe cap.", {"activeCount": cnt}, []
-    return "PASS", f"Traffic activeCount={cnt} bounded.", {"activeCount": cnt}, []
+        return "FAIL", f"Traffic activeCount={cnt} exceeded safe cap (<= 24).", {"activeCount": cnt}, []
+    return "PASS", f"Traffic activeCount={cnt} bounded in (0, 24].", {"activeCount": cnt}, []
 
 
 @_reg("T2-F10-05", "F10", "Storm weather traffic maintains 0% sidewalk climbs", ["KS-B"])
 def _t2_f10_05(ctx: RunContext):
     page, _ = ctx.desktop_page()
+    dev_teleport(page, "vila_aurora")
     dev_set_weather(page, "storm")
-    wait_raf(page, 3)
-    qa = get_qa_debug(page)
-    dev_set_weather(page, "clear")
-    if not qa or not isinstance(qa.get("traffic"), dict):
+    try:
+        wait_raf(page, 3)
+        qa = get_qa_debug(page)
+    finally:
+        dev_set_weather(page, "clear")
+    if not qa or not isinstance(qa.get("traffic"), dict) or not isinstance(qa["traffic"].get("vehicles"), list):
         return "NOT_YET_IMPLEMENTED", "M2 pending: qaDebug.traffic absent under storm weather.", {}, []
-    sw = [v for v in (qa["traffic"].get("vehicles") or []) if v.get("onSidewalk")]
+    vehicles = [v for v in qa["traffic"]["vehicles"] if isinstance(v, dict)]
+    if not vehicles:
+        return "FAIL", "0 vehicles observed under storm weather.", qa["traffic"], []
+    sw = [v for v in vehicles if strict_bool(v, "onSidewalk") is True]
     if sw:
-        return "FAIL", f"Storm traffic sidewalk climb: {sw[:3]}", {"sw": sw[:3]}, []
-    return "PASS", "Storm traffic has 0% sidewalk climbs.", {}, []
+        return "FAIL", f"Storm traffic sidewalk climb: {len(sw)}/{len(vehicles)}.", {"sw": sw[:3]}, []
+    return "PASS", f"Storm traffic has 0% sidewalk climbs across {len(vehicles)} vehicles.", {"vehicles": len(vehicles)}, []
 
 
 # ===========================================================================
@@ -928,10 +1038,10 @@ def _t2_f11_04(ctx: RunContext):
             return "FAIL", "Infinite fuel toggle missing from Dev Panel.", {}, []
         btn = row.first.locator("button")
         before_txt = btn.first.inner_text()
-        btn.first.click()
+        robust_click(btn.first)
         wait_raf(page, 1)
         after_txt = btn.first.inner_text()
-        btn.first.click()  # restore
+        robust_click(btn.first)  # restore
         if before_txt == after_txt:
             return "FAIL", f"Infinite fuel toggle did not change ({before_txt}).", {}, []
         return "PASS", f"Infinite fuel toggled cleanly ({before_txt} -> {after_txt}).", {}, []
@@ -1145,7 +1255,10 @@ def _t2_f14_03(ctx: RunContext):
     dev_set_weather(page, "clear")
     if not qa or not isinstance(qa.get("interiors"), dict):
         return "NOT_YET_IMPLEMENTED", "M3 pending: qaDebug.interiors absent under storm weather.", {}, []
-    empty = int(qa["interiors"].get("openCommercialEmptyCount") or 0)
+    empty = strict_int(qa["interiors"], "openCommercialEmptyCount")
+    by_b = qa["interiors"].get("byBuilding")
+    if empty is None or not isinstance(by_b, dict) or len(by_b) == 0:
+        return "NOT_YET_IMPLEMENTED", "Incomplete qaDebug.interiors fields under storm weather.", qa["interiors"], []
     if empty > 0:
         return "FAIL", f"Storm emptied {empty} open commercial venues.", qa["interiors"], []
     return "PASS", "Open venues remained staffed during storm.", qa["interiors"], []
@@ -1157,16 +1270,21 @@ def _t2_f14_04(ctx: RunContext):
     qa = get_qa_debug(page)
     if not qa or not isinstance(qa.get("interiors"), dict):
         return "NOT_YET_IMPLEMENTED", "M3 pending: qaDebug.interiors absent.", {}, []
-    by_b = qa["interiors"].get("byBuilding") or {}
-    neg = [
-        bid
-        for bid, v in by_b.items()
-        if isinstance(v, dict)
-        and (int(v.get("workers") or 0) < 0 or int(v.get("customers") or 0) < 0 or int(v.get("residents") or 0) < 0)
-    ]
+    by_b = qa["interiors"].get("byBuilding")
+    if not isinstance(by_b, dict) or len(by_b) == 0:
+        return "NOT_YET_IMPLEMENTED", "qaDebug.interiors.byBuilding empty or missing.", qa["interiors"], []
+    neg = []
+    for bid, v in by_b.items():
+        if not isinstance(v, dict):
+            continue
+        w, c, r = strict_int(v, "workers"), strict_int(v, "customers"), strict_int(v, "residents")
+        if None in (w, c, r):
+            return "NOT_YET_IMPLEMENTED", f"Incomplete occupancy integers on {bid}.", {bid: v}, []
+        if int(w) < 0 or int(c) < 0 or int(r) < 0:
+            neg.append(bid)
     if neg:
         return "FAIL", f"Negative interior occupancy counts: {neg}", {"neg": neg}, []
-    return "PASS", "All interior occupancy counts non-negative.", {"buildings": len(by_b)}, []
+    return "PASS", f"All {len(by_b)} interior occupancy records non-negative.", {"buildings": len(by_b)}, []
 
 
 @_reg("T2-F14-05", "F14", "Morning open-hour boundary (08:30) keeps openCommercialEmptyCount === 0", ["KS-D"])
@@ -1177,7 +1295,10 @@ def _t2_f14_05(ctx: RunContext):
     qa = get_qa_debug(page)
     if not qa or not isinstance(qa.get("interiors"), dict):
         return "NOT_YET_IMPLEMENTED", "M3 pending: qaDebug.interiors absent at 08:30.", {}, []
-    empty = int(qa["interiors"].get("openCommercialEmptyCount") or 0)
+    empty = strict_int(qa["interiors"], "openCommercialEmptyCount")
+    by_b = qa["interiors"].get("byBuilding")
+    if empty is None or not isinstance(by_b, dict) or len(by_b) == 0:
+        return "NOT_YET_IMPLEMENTED", "Incomplete qaDebug.interiors fields at 08:30.", qa["interiors"], []
     if empty > 0:
         return "FAIL", f"KS-D violation at 08:30: openCommercialEmptyCount={empty}.", qa["interiors"], []
     return "PASS", "08:30 open-hour boundary staffed (0 empty venues).", {}, []
@@ -1193,7 +1314,7 @@ def _t2_f15_01(ctx: RunContext):
     page, logs = ctx.desktop_page()
     before = len(logs.errors) + len(logs.pageerrors)
     open_settings(page)
-    page.get_by_role("button", name=re.compile(r"Relações", re.I)).first.click()
+    robust_click(page.get_by_role("button", name=re.compile(r"Relações", re.I)).first)
     modal = page.locator('div.modal-backdrop[aria-label="Relações e Memórias de NPCs"]')
     modal.first.wait_for(state="visible", timeout=8000)
     close_modal_escape(page, 2)
@@ -1222,10 +1343,10 @@ def _t2_f15_03(ctx: RunContext):
 def _t2_f15_04(ctx: RunContext):
     page, _ = ctx.desktop_page()
     open_settings(page)
-    page.get_by_role("button", name="Iniciar Nova Vida").first.click()
+    robust_click(page.get_by_role("button", name="Iniciar Nova Vida").first)
     confirm = page.locator('div.modal-backdrop[aria-label="Confirmar Nova Vida"]')
     confirm.first.wait_for(state="visible", timeout=8000)
-    confirm.first.get_by_role("button", name="Cancelar").first.click()
+    robust_click(confirm.first.get_by_role("button", name="Cancelar").first)
     wait_raf(page, 2)
     close_modal_escape(page)
     if read_hud_state(page).get("menu_open"):
@@ -1257,18 +1378,18 @@ def _t2_f16_01(ctx: RunContext):
     page, _ = ctx.desktop_page()
     _ensure_on_foot(page)
     set_camera_mode(page, "isometric")
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator("button.compass-btn").first)
     page.locator("div.orbit-pad").first.wait_for(state="visible", timeout=5000)
     up_btn = page.locator('button.orbit-btn[aria-label="Inclinar câmera para cima (ângulo mais baixo)"]')
     dn_btn = page.locator('button.orbit-btn[aria-label="Inclinar câmera para baixo (visão mais aérea)"]')
     for _ in range(12):
-        up_btn.first.click()
+        robust_click(up_btn.first)
     r_low = page.locator(".orbit-readout").first.inner_text()
     for _ in range(16):
-        dn_btn.first.click()
+        robust_click(dn_btn.first)
     r_high = page.locator(".orbit-readout").first.inner_text()
-    page.locator('button.orbit-btn-center[aria-label="Redefinir visão isométrica padrão"]').first.click()
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator('button.orbit-btn-center[aria-label="Redefinir visão isométrica padrão"]').first)
+    robust_click(page.locator("button.compass-btn").first)
     m_low = re.search(r"Incl\.\s*(\d+)°", r_low)
     m_high = re.search(r"Incl\.\s*(\d+)°", r_high)
     p_low = int(m_low.group(1)) if m_low else -1
@@ -1283,14 +1404,14 @@ def _t2_f16_02(ctx: RunContext):
     page, _ = ctx.desktop_page()
     _ensure_on_foot(page)
     set_camera_mode(page, "isometric")
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator("button.compass-btn").first)
     page.locator("div.orbit-pad").first.wait_for(state="visible", timeout=5000)
-    page.locator('button.orbit-preset-btn[aria-label="Visão de topo (80 graus)"]').first.click()
+    robust_click(page.locator('button.orbit-preset-btn[aria-label="Visão de topo (80 graus)"]').first)
     wait_raf(page, 2)
     page.keyboard.press("Digit0")
     wait_raf(page, 2)
     r_reset = page.locator(".orbit-readout").first.inner_text()
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator("button.compass-btn").first)
     if "35°" not in r_reset:
         return "FAIL", f"Digit0 did not reset pitch to 35°: {r_reset}", {"readout": r_reset}, []
     return "PASS", f"Digit0 reset Iso camera to default ({r_reset}).", {"readout": r_reset}, []
@@ -1300,10 +1421,10 @@ def _t2_f16_02(ctx: RunContext):
 def _t2_f16_03(ctx: RunContext):
     page, _ = ctx.mobile_page()
     set_camera_mode(page, "isometric")
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator("button.compass-btn").first)
     page.locator("div.orbit-pad").first.wait_for(state="visible", timeout=5000)
     audit = audit_touch_targets(page, min_px=44.0)
-    page.locator("button.compass-btn").first.click()
+    robust_click(page.locator("button.compass-btn").first)
     if not audit["passed"]:
         return "FAIL", f"Mobile Iso compass touch audit failed: {audit}", audit, []
     return "PASS", "Mobile Iso compass buttons >= 44px with 0 overlaps.", audit, []
@@ -1332,9 +1453,9 @@ def _t2_f16_05(ctx: RunContext):
     _ensure_on_foot(page)
     set_camera_mode(page, "isometric")
     for _ in range(3):
-        page.locator('button.dock-btn[aria-label="Ativar modo de navegação pelo mapa"]').first.click()
+        robust_click(page.locator('button.dock-btn[aria-label="Ativar modo de navegação pelo mapa"]').first)
         wait_raf(page, 1)
-        page.locator('button.dock-btn[aria-label="Desativar modo de navegação pelo mapa"]').first.click()
+        robust_click(page.locator('button.dock-btn[aria-label="Desativar modo de navegação pelo mapa"]').first)
         wait_raf(page, 1)
     if page.locator("button.map-mode-pill").count() > 0:
         return "FAIL", "map-mode-pill left orphaned after toggling Map Nav off.", {}, []
@@ -1399,13 +1520,14 @@ def _t2_f17_04(ctx: RunContext):
     for dx in (160, 160, -160):
         page.mouse.move(640, 360)
         page.mouse.down()
-        page.mouse.move(640 + dx, 360, steps=5)
+        page.mouse.move(640 + dx, 360, steps=2)
         page.mouse.up()
         wait_raf(page, 2)
     qa = get_qa_debug(page)
-    if not qa or not isinstance(qa.get("camera"), dict) or "wallClipDetected" not in qa["camera"]:
-        return "NOT_YET_IMPLEMENTED", "M4 pending: qaDebug.camera.wallClipDetected absent.", {}, []
-    if qa["camera"]["wallClipDetected"]:
+    wc = strict_bool((qa or {}).get("camera"), "wallClipDetected")
+    if wc is None:
+        return "NOT_YET_IMPLEMENTED", "M4 pending: qaDebug.camera.wallClipDetected absent or non-bool.", {}, []
+    if wc is True:
         return "FAIL", "KS-E VIOLATION: 3P wallClipDetected during indoor corner rotation.", qa["camera"], []
     return "PASS", "Indoor 3P 360° rotation had wallClipDetected === false.", {}, []
 
@@ -1549,7 +1671,7 @@ def _t2_f19_04(ctx: RunContext):
     crit = page.locator(".moodle-circle.moodle-critical").count()
     enable_dev_mode(page, keep_settings_open=True)
     try:
-        page.locator("button.dev-restore-btn").first.click()
+        robust_click(page.locator("button.dev-restore-btn").first)
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -1564,7 +1686,7 @@ def _t2_f19_05(ctx: RunContext):
     enable_dev_mode(page, keep_settings_open=True)
     try:
         for _ in range(3):
-            page.locator("button.dev-restore-btn").first.click()
+            robust_click(page.locator("button.dev-restore-btn").first)
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -1586,7 +1708,7 @@ def _t2_f20_01(ctx: RunContext):
     d1 = read_hud_state(page).get("day")
     enable_dev_mode(page, keep_settings_open=True)
     try:
-        page.locator(".dev-panel").get_by_role("button", name="+1h", exact=True).first.click()
+        robust_click(page.locator(".dev-panel").get_by_role("button", name="+1h", exact=True).first)
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -1666,7 +1788,7 @@ def _t2_f21_01(ctx: RunContext):
         start_new_life(p, seed="bva-quota-err", dismiss_onboarding_card=True)
         p.evaluate("() => window.__armQuotaFail()")
         enable_dev_mode(p, keep_settings_open=True)
-        p.locator("button.dev-chip-money", has_text="+$10k").first.click()
+        robust_click(p.locator("button.dev-chip-money", has_text="+$10k").first)
         close_modal_escape(p)
         wait_raf(p, 3)
         hud = read_hud_state(p)
@@ -1680,7 +1802,7 @@ def _t2_f21_02(ctx: RunContext):
     page, _ = ctx.desktop_page()
     enable_dev_mode(page, keep_settings_open=True)
     try:
-        page.locator("button.dev-chip-money", has_text="+$1M").first.click()
+        robust_click(page.locator("button.dev-chip-money", has_text="+$1M").first)
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -1734,7 +1856,7 @@ def _t2_f22_01(ctx: RunContext):
         grp = page.locator('[role="group"][aria-label="Qualidade Gráfica e Bloom"]')
         for _ in range(2):
             for lbl in ("Baixa", "Média", "Alta"):
-                grp.get_by_role("button", name=lbl, exact=True).click()
+                robust_click(grp.get_by_role("button", name=lbl, exact=True).first)
                 wait_raf(page, 1)
     finally:
         close_modal_escape(page)
@@ -1783,12 +1905,12 @@ def _t2_f22_04(ctx: RunContext):
 def _t2_f22_05(ctx: RunContext):
     page, _ = ctx.desktop_page()
     hide = page.locator('button.minimap-hide-btn[aria-label="Esconder mini mapa"]')
-    hide.first.click()
+    robust_click(hide.first)
     wait_raf(page, 1)
     restore = page.locator('button.minimap-restore-btn[aria-label="Mostrar mini mapa"]')
     ok = restore.count() > 0 and restore.first.is_visible()
     if ok:
-        restore.first.click()
+        robust_click(restore.first)
         wait_raf(page, 1)
     if not ok:
         return "FAIL", "MiniMap restore button did not appear after hiding.", {}, []
@@ -1827,10 +1949,10 @@ def _t2_f23_03(ctx: RunContext):
     try:
         row = page.locator(".settings-row", has_text="Áudio Ambiente")
         btn = row.first.locator("button")
-        btn.first.click()
+        robust_click(btn.first)
         wait_raf(page, 2)
         aud_muted = get_audio_debug(page) or {}
-        btn.first.click()  # unmute
+        robust_click(btn.first)  # unmute
         wait_raf(page, 2)
     finally:
         close_modal_escape(page)
@@ -1863,7 +1985,7 @@ def _t2_f23_05(ctx: RunContext):
         p.keyboard.press("Escape")
         wait_raf(p, 1)
         still_vis = card.first.is_visible()
-        p.get_by_role("button", name="Entendi — Começar").first.click()
+        robust_click(p.get_by_role("button", name="Entendi — Começar").first)
         card.first.wait_for(state="detached", timeout=15000)
         if not still_vis:
             return "FAIL", "OnboardingCard was erroneously dismissed by Escape.", {}, []
@@ -1901,10 +2023,10 @@ def _t2_f24_02(ctx: RunContext):
     page.keyboard.press("KeyJ")
     wait_raf(page, 2)
     close_modal_escape(page)
-    page.locator('button.hud-portrait-btn').first.click()
+    robust_click(page.locator("button.hud-portrait-btn").first)
     wait_raf(page, 2)
     close_modal_escape(page)
-    page.locator('button.minimap-card').first.click()
+    robust_click(page.locator("button.minimap-card").first)
     wait_raf(page, 2)
     close_modal_escape(page)
     leftover = page.locator("div.modal-backdrop").count()
@@ -1945,7 +2067,19 @@ def _t2_f24_05(ctx: RunContext):
     qa = get_qa_debug(page)
     if not qa or not isinstance(qa.get("killSwitches"), dict):
         return "NOT_YET_IMPLEMENTED", "M1 pending: qaDebug.killSwitches map absent.", {}, []
-    active = [k for k, v in qa["killSwitches"].items() if v is True]
+    ks_map = qa["killSwitches"]
+    missing = [k for k in EXPECTED_QA_KILL_SWITCH_KEYS if k not in ks_map]
+    if missing:
+        return "NOT_YET_IMPLEMENTED", f"qaDebug.killSwitches missing expected keys: {missing}", {"missing": missing, "present": sorted(ks_map.keys())}, []
+    non_bool = {k: ks_map[k] for k in EXPECTED_QA_KILL_SWITCH_KEYS if not isinstance(ks_map[k], bool)}
+    if non_bool:
+        return "FAIL", f"Non-boolean Kill-Switch values: {non_bool}", ks_map, []
+    active = [k for k in EXPECTED_QA_KILL_SWITCH_KEYS if ks_map[k] is True]
     if active:
-        return "FAIL", f"Active Kill-Switches detected in live build: {active}", qa["killSwitches"], []
-    return "PASS", "All live Kill-Switches report false (inactive).", qa["killSwitches"], []
+        return "FAIL", f"Active Kill-Switches detected in live build: {active}", ks_map, []
+    if ctx.check_ci:
+        ci = ctx.ci_gates()
+        if not ci["all_passed"]:
+            return "FAIL", "Browser KS-A..G inactive, but live CI gates failed (KS-H active).", {"ks": ks_map, "ci": ci}, []
+        return "PASS", "All 8 Kill-Switches KS-A..KS-H verified inactive (live telemetry + CI gates).", ks_map, []
+    return "NOT_YET_IMPLEMENTED", "Browser KS-A..G report false, but KS-H requires --check-ci to certify CI gates.", ks_map, []

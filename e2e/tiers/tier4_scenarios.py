@@ -33,6 +33,7 @@ from e2e.harness import (
     get_audio_debug,
     get_memorial,
     goto_menu,
+    probe_capabilities,
     read_hud_state,
     safe_screenshot,
     set_camera_mode,
@@ -201,14 +202,19 @@ def _t4_s05(ctx: RunContext):
 @_reg("T4-S06", "F10", "S06: Continuous Traffic & Pedestrian Telemetry Audit (60s / scaled via --sim-seconds)", ["KS-B", "KS-C"])
 def _t4_s06(ctx: RunContext):
     sim_s = min(ctx.sim_seconds, 10.0) if ctx.quick else ctx.sim_seconds
+    base_url = ctx.ensure_base_url()
+    if ctx.record_video:
+        # Strict single-WebGL-tab discipline: close warm tab before opening video-recording context
+        ctx.close()
+    desk_pair = None if ctx.record_video else ctx.desktop_page()
     rep = run_protocol_2_continuous_traffic_pedestrians(
         ctx.session,
-        ctx.base_url,
+        base_url,
         ctx.out_dir / "tier4_live_qa",
         sim_seconds=sim_s,
         record_video=ctx.record_video,
         seed="t4-s06-traffic",
-        desk_pair=None if ctx.record_video else ctx.desktop_page(),
+        desk_pair=desk_pair,
     )
     artifacts = [a for a in (rep.get("video_path"), rep.get("video_contact_sheet")) if a]
     ks_b, ks_c = rep["ks_b"], rep["ks_c"]
@@ -226,7 +232,7 @@ def _t4_s06(ctx: RunContext):
     return "PASS", "Continuous traffic & pedestrian telemetry passed KS-B & KS-C.", metrics, artifacts
 
 
-@_reg("T4-S07", "F3", "S07: Telemetry Capabilities & Rubric v2 Honest Epoch Audit", ["KS-A", "KS-B", "KS-C", "KS-D", "KS-E", "KS-F", "KS-G"])
+@_reg("T4-S07", "F3", "S07: Telemetry Capabilities & Rubric v2 Honest Epoch Audit", [])
 def _t4_s07(ctx: RunContext):
     caps = ctx.capabilities()
     qlog = ctx.repo_text("docs/QUALITY_LOG.md")
@@ -303,7 +309,7 @@ def _t4_s09(ctx: RunContext):
         return "FAIL", "Mobile joystick or driving controls missing.", {"hud_3p": hud_3p, "hud_car": hud_car}, artifacts
     if aud.get("contextState") != "running":
         return "FAIL", f"Mobile AudioContext not running: {aud.get('contextState')}.", aud, artifacts
-    if not ctx.capabilities().get("has_analyser_signal"):
+    if not probe_capabilities(page_m).get("has_analyser_signal"):
         return "NOT_YET_IMPLEMENTED", "Mobile 390x844 ergonomics & running audio PASSED; M1 AnalyserNode RMS tap absent.", {"audioState": aud.get("contextState")}, artifacts
     return "PASS", "Mobile 390x844 ergonomics + live Web Audio AnalyserNode signal passed.", {"audioState": aud.get("contextState")}, artifacts
 
@@ -315,13 +321,30 @@ def _t4_s10(ctx: RunContext):
     d_logs = rep["desktop_logs"]
     if perf["pause_freeze_diff"]["changed_pixel_ratio"] > 0.0:
         return "FAIL", f"Pause freeze pixel diff non-zero: {perf['pause_freeze_diff']}.", perf, []
-    if d_logs["console_error_count"] + d_logs["pageerror_count"] > 0:
-        return "FAIL", "Console or page errors detected in S10.", d_logs, []
-    if ctx.check_ci:
-        ci = rep.get("ci") or ctx.ci_gates()
-        if not ci["all_passed"]:
-            return "FAIL", "CI gate failure (KS-H active).", ci, []
+    total_log_issues = (
+        int(d_logs.get("console_error_count") or 0)
+        + int(d_logs.get("pageerror_count") or 0)
+        + int(d_logs.get("console_warning_count") or 0)
+        + int(d_logs.get("http_error_count") or 0)
+    )
+    if total_log_issues > 0:
+        return "FAIL", f"Console/page/HTTP issues detected in S10 (total={total_log_issues}).", d_logs, []
     purity = ctx.core_purity_scan()
     if purity["total_violations"] > 0:
         return "FAIL", "Core purity violation detected.", purity, []
-    return "PASS", "Pause freeze 0.0%, console 0 errors, core purity 0 violations, and CI verified.", {"perf": perf, "purity": purity}, []
+    if not ctx.check_ci:
+        return (
+            "NOT_YET_IMPLEMENTED",
+            "Pause freeze 0.0%, console 0/0, and core purity passed, but live CI gates were not executed (--check-ci omitted); re-run with --check-ci to certify KS-H.",
+            {"perf": perf, "purity": purity, "ci_executed": False},
+            [],
+        )
+    ci = rep.get("ci") or ctx.ci_gates()
+    if not ci["all_passed"]:
+        return "FAIL", "CI gate failure (KS-H active).", ci, []
+    return (
+        "PASS",
+        "Pause freeze 0.0%, console 0 errors / 0 warnings, core purity 0 violations, and all 4 CI gates verified.",
+        {"perf": perf, "purity": purity, "ci": ci},
+        [],
+    )

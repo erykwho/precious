@@ -43,18 +43,33 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py --list
 
 ### 2. Run Standalone Adversarial Live QA (Multi-Frame Animation, 60s Traffic/Pedestrians, 4-Hour Interiors, Cameras, Mobile, Audio, Perf)
 ```bash
+# Full 4-protocol run + CI gate (KS-A..KS-H)
 PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/adversarial_live_qa.py \
   --epoch epoch1_live_qa \
   --sim-seconds 60 \
+  --frames 6 \
   --record-video \
+  --check-ci \
+  --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch1_live_qa
+
+# Split-protocol execution (auto-merges into the same live_qa_report.json & preserves metadata)
+PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/adversarial_live_qa.py \
+  --epoch epoch1_live_qa --protocols 1 --frames 5 \
+  --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch1_live_qa
+PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/adversarial_live_qa.py \
+  --epoch epoch1_live_qa --protocols 2 --sim-seconds 60 --record-video \
+  --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch1_live_qa
+PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/adversarial_live_qa.py \
+  --epoch epoch1_live_qa --protocols 3,4 --check-ci \
   --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch1_live_qa
 ```
 
-### 3. Run All 4 E2E Tiers (`274` Structured Cases)
+### 3. Run All 4 E2E Tiers (`274` Structured Cases) + Optional `--live-qa`
 ```bash
-# Strict completion-gate mode (exits non-zero if any FAIL, NOT_YET_IMPLEMENTED, or ERROR)
+# Strict completion-gate mode (exits non-zero if any FAIL, NOT_YET_IMPLEMENTED, NOT_RUN, or ERROR)
 PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py \
   --tier all \
+  --live-qa \
   --epoch final_audit \
   --check-ci \
   --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/final_audit
@@ -68,8 +83,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py \
   --out-dir /home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/baseline_diag
 ```
 
-### 4. Filter by Tier or Feature Against an Existing Server
+### 4. Filter by Tier or Feature (Lazy Vite/Chromium Boot)
 ```bash
+# Static-only subset (e.g. F1, F3) completes in ~1s without booting Vite or Chromium
+PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py --tier 1 --feature F1,F3 --epoch repo_check
+
+# Browser subset against an existing server
 PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py \
   --tier 1,2 \
   --feature F17,F18,F23 \
@@ -79,13 +98,19 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B e2e/run_e2e.py \
 
 ---
 
-## Status Semantics
+## Status Semantics & Commercial-Grade Thresholds
 
-Every case returns one of four explicit statuses:
+Every case returns one of four explicit statuses (and Kill-Switches additionally distinguish `NOT_RUN` / `ACTIVE`):
 - `PASS` — Requirement empirically verified on the live build.
-- `FAIL` — Requirement or Kill-Switch empirically violated (quantitative metrics included).
+- `FAIL` / `ACTIVE` — Requirement or Kill-Switch empirically violated (quantitative metrics included).
 - `NOT_YET_IMPLEMENTED` — Target M1+..M7 capability or telemetry hook is demonstrably absent on the tested epoch (non-passing for completion gates; never faked as `PASS`).
+- `NOT_RUN` — Protocol or CI gate (`KS-H` when `--check-ci` is omitted) was not executed; blocks `overall_status == "PASS"` until actually run.
 - `ERROR` — Unexpected runtime or harness crash (always causes non-zero exit).
+
+### Commercial-Grade E2E Thresholds
+- **Traffic crabbing (`KS-B`):** Enforces strict commercial target `lateralRatio <= 0.25` for moving vehicles (`speed > 0.2`), alongside `0%` `movingSidewaysWhileStopped`, `0%` `onSidewalk`, and `0` deadlocks (`stuckSeconds <= 8.0s`). *(Stricter than M1A's initial baseline diagnostic flag `0.35` in `qaDiagnostics3d.ts`.)*
+- **Crosswalk core↔3D alignment (`KS-C`):** Enforces strict commercial target `crosswalkAlignmentMaxErrM <= 0.5m` alongside `>= 95%` pedestrian compliance on sidewalks/plazas/interiors/crosswalks. *(Stricter than M1A's initial baseline diagnostic flag `1.5m` in `qaDiagnostics3d.ts`.)*
+- **Anti-SwiftShader-Stall Readback (`safe_screenshot`):** Under CPU SwiftShader, `safe_screenshot()` briefly invokes official Pause (`0x`) and waits for `calls === 0` before PNG readback, then restores the exact prior speed (`1x`/`2x`/`5x`/`20x`) without ever downgrading `graphicsQuality`. Contact sheets therefore show the paused `||` pill in the top-right corner during capture readback.
 
 ---
 
