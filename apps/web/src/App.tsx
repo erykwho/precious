@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Chunk,
+  type DevTeleportTarget,
   GameEngine,
   GameSnapshot,
   GameSpeed,
   LifeMilestoneState,
   LifeSummary,
+  type WeatherKind,
   deriveCarGearLabel,
+  getFixedWorld,
 } from '@precious/core';
 import { shouldPlayPointerHover } from './audio/interactionAudio';
 import { type AudioEngineMetrics, ProceduralSoundEngine } from './audio/soundEngine';
 import { ThreeWorldRenderer } from './engine3d/ThreeWorldRenderer';
 import { type PerfDebugInfo } from './engine3d/perfScheduler';
+import { type PreciousQaDebugSnapshot } from './engine3d/qaDiagnostics3d';
 import type { CameraMode } from './engine3d/types';
 import { ISO_DEFAULT_PITCH, ISO_DEFAULT_YAW } from './engine3d/worldCoords';
 import { useDevQaHandlers } from './hooks/useDevQaHandlers';
@@ -45,10 +49,23 @@ import { OnboardingCard } from './ui/OnboardingCard';
 import { VirtualJoystick } from './ui/VirtualJoystick';
 import { IconSwords, MilestoneIcon } from './ui/icons';
 
+export interface PreciousDevActions {
+  setTime: (hour: number, minute?: number) => boolean;
+  setWeather: (kind: WeatherKind, intensity?: number) => boolean;
+  teleport: (target: DevTeleportTarget | string | { tx: number; ty: number }) => boolean;
+  setSpeed: (mult: GameSpeed) => boolean;
+  setCameraMode: (mode: CameraMode) => CameraMode | null;
+  enterOrExitCar: () => boolean;
+  setPaused: (paused: boolean) => boolean;
+  startNewLife: (customSeed?: string) => boolean;
+}
+
 declare global {
   interface Window {
     __preciousAudioDebug?: () => AudioEngineMetrics;
     __preciousPerfDebug?: (opts?: { breakdown?: boolean }) => PerfDebugInfo | null;
+    __preciousQaDebug?: () => PreciousQaDebugSnapshot | null;
+    __preciousDevActions?: PreciousDevActions;
   }
 }
 
@@ -188,6 +205,11 @@ export function App() {
       if (!info) return null;
       return { ...info, targetFps: targetFpsRef.current };
     };
+    const readQaMetrics = (): PreciousQaDebugSnapshot | null => {
+      const renderer = rendererRef.current;
+      if (!renderer) return null;
+      return renderer.getQaDebugSnapshot(audio.getSignalMetrics());
+    };
     Object.defineProperty(window, '__preciousAudioDebug', {
       value: readDebugMetrics,
       writable: false,
@@ -195,6 +217,11 @@ export function App() {
     });
     Object.defineProperty(window, '__preciousPerfDebug', {
       value: readPerfMetrics,
+      writable: false,
+      configurable: true,
+    });
+    Object.defineProperty(window, '__preciousQaDebug', {
+      value: readQaMetrics,
       writable: false,
       configurable: true,
     });
@@ -246,6 +273,7 @@ export function App() {
       document.removeEventListener('pointerover', onPointerOver);
       delete window.__preciousAudioDebug;
       delete window.__preciousPerfDebug;
+      delete window.__preciousQaDebug;
       audio.destroy();
       soundEngineRef.current = null;
     };
@@ -660,6 +688,209 @@ export function App() {
       soundEngineRef.current?.suspend();
     }
   }, [menuOpen]);
+
+  const qaParamEnabled = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('qa') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const devActionsEnabled = Boolean(import.meta.env.DEV || devMode || qaParamEnabled);
+  const lastNonZeroSpeedRef = useRef<GameSpeed>(1);
+
+  useEffect(() => {
+    if (!devActionsEnabled) {
+      delete window.__preciousDevActions;
+      return;
+    }
+
+    const teleportToCoords = (tx: number, ty: number): boolean => {
+      const engine = engineRef.current;
+      if (!engine || !engine.isAlive()) return false;
+      const rtx = Math.round(tx);
+      const rty = Math.round(ty);
+      if (!Number.isFinite(rtx) || !Number.isFinite(rty)) return false;
+      const saved = engine.serialize();
+      saved.tileX = rtx;
+      saved.tileY = rty;
+      saved.playerX = tx;
+      saved.playerY = ty;
+      saved.inCar = false;
+      const hydrated = GameEngine.deserialize(saved);
+      if (!hydrated) return false;
+      engineRef.current = hydrated;
+      cachedChunksKeyRef.current = '';
+      cachedVisibleChunksRef.current = null;
+      snapshotCacheDirtyRef.current = true;
+      const nextSnap = hydrated.getSnapshot();
+      publishSnapshot(nextSnap);
+      rendererRef.current?.recenterOnPlayer();
+      kickLoopRef.current?.();
+      return true;
+    };
+
+    const devActions: PreciousDevActions = {
+      setTime: (hour, minute = 0) => {
+        const engine = engineRef.current;
+        if (!engine) return false;
+        const ok = engine.devSetTimeOfDay(hour, minute);
+        if (ok) {
+          snapshotCacheDirtyRef.current = true;
+          publishSnapshot(engine.getSnapshot());
+          kickLoopRef.current?.();
+        }
+        return ok;
+      },
+      setWeather: (kind, intensity) => {
+        const engine = engineRef.current;
+        if (!engine) return false;
+        const ok = engine.devSetWeather(kind, intensity);
+        if (ok) {
+          snapshotCacheDirtyRef.current = true;
+          publishSnapshot(engine.getSnapshot());
+          kickLoopRef.current?.();
+        }
+        return ok;
+      },
+      teleport: (target) => {
+        const engine = engineRef.current;
+        if (!engine || !engine.isAlive()) return false;
+        if (typeof target === 'object' && target !== null) {
+          return teleportToCoords(target.tx, target.ty);
+        }
+        if (typeof target === 'string') {
+          const namedTargets: ReadonlyArray<string> = [
+            'home_interior',
+            'home_outside',
+            'vila_aurora',
+            'porto_sol',
+            'serra_verde',
+            'car',
+          ];
+          if (namedTargets.includes(target)) {
+            const ok = engine.devTeleport(target as DevTeleportTarget);
+            if (ok) {
+              cachedChunksKeyRef.current = '';
+              cachedVisibleChunksRef.current = null;
+              snapshotCacheDirtyRef.current = true;
+              publishSnapshot(engine.getSnapshot());
+              rendererRef.current?.recenterOnPlayer();
+              kickLoopRef.current?.();
+            }
+            return ok;
+          }
+          // Lookup by exact building ID or first matching BuildingKind
+          const fixed = getFixedWorld();
+          const building =
+            fixed.buildings.find((b) => b.id === target) ??
+            fixed.buildings.find((b) => b.kind === target);
+          if (building) {
+            const cx = Math.floor((building.minTx + building.maxTx) / 2);
+            const cy = Math.floor((building.minTy + building.maxTy) / 2);
+            // Find an escapable interior tile inside the building (preferring center)
+            let best: { tx: number; ty: number; d: number } | null = null;
+            for (let ty = building.minTy; ty <= building.maxTy; ty += 1) {
+              for (let tx = building.minTx; tx <= building.maxTx; tx += 1) {
+                if (engine.world.isInteriorTile(tx, ty) && engine.world.isTileEscapable(tx, ty)) {
+                  const d = Math.hypot(tx - cx, ty - cy);
+                  if (!best || d < best.d) {
+                    best = { tx, ty, d };
+                  }
+                }
+              }
+            }
+            if (best) {
+              return teleportToCoords(best.tx, best.ty);
+            }
+            return teleportToCoords(building.doorTile.tx, building.doorTile.ty);
+          }
+        }
+        return false;
+      },
+      setSpeed: (mult) => {
+        const engine = engineRef.current;
+        if (!engine) return false;
+        if (mult > 0) {
+          lastNonZeroSpeedRef.current = mult;
+        }
+        engine.setSpeed(mult);
+        snapshotCacheDirtyRef.current = true;
+        publishSnapshot(engine.getSnapshot());
+        kickLoopRef.current?.();
+        return true;
+      },
+      setCameraMode: (mode) => {
+        const renderer = rendererRef.current;
+        if (!renderer) return null;
+        const liveSnap = engineRef.current?.getSnapshot() ?? null;
+        const liveInCar = liveSnap ? liveSnap.car.inCar : undefined;
+        if (liveSnap) {
+          renderer.syncSnapshotState(liveSnap);
+        }
+        const effective = renderer.setCameraMode(mode, liveInCar);
+        setCameraMode(effective);
+        kickLoopRef.current?.();
+        return effective;
+      },
+      enterOrExitCar: () => {
+        const engine = engineRef.current;
+        if (!engine || !engine.isAlive()) return false;
+        const syncAfterCarToggle = () => {
+          snapshotCacheDirtyRef.current = true;
+          const nextSnap = engine.getSnapshot();
+          publishSnapshot(nextSnap);
+          const renderer = rendererRef.current;
+          if (renderer) {
+            renderer.syncSnapshotState(nextSnap);
+            setCameraMode(renderer.getCameraMode());
+          }
+          kickLoopRef.current?.();
+        };
+        if (engine.isInCar()) {
+          const ok = engine.exitCar();
+          if (ok) {
+            syncAfterCarToggle();
+          }
+          return ok;
+        }
+        let ok = engine.enterCar();
+        if (!ok || !engine.isInCar()) {
+          engine.devTeleport('car');
+          ok = engine.enterCar();
+        }
+        if (ok && engine.isInCar()) {
+          syncAfterCarToggle();
+        }
+        return engine.isInCar();
+      },
+      setPaused: (paused) => {
+        const engine = engineRef.current;
+        if (!engine) return false;
+        const nextSpeed: GameSpeed = paused ? 0 : lastNonZeroSpeedRef.current || 1;
+        engine.setSpeed(nextSpeed);
+        snapshotCacheDirtyRef.current = true;
+        publishSnapshot(engine.getSnapshot());
+        kickLoopRef.current?.();
+        return true;
+      },
+      startNewLife: (customSeed) => {
+        startNewLife(customSeed);
+        return true;
+      },
+    };
+
+    Object.defineProperty(window, '__preciousDevActions', {
+      value: devActions,
+      writable: false,
+      configurable: true,
+    });
+    return () => {
+      delete window.__preciousDevActions;
+    };
+  }, [devActionsEnabled, publishSnapshot, startNewLife]);
 
   // Unified Escape key handler: closes the topmost dismissible modal/sheet (excludes EventModal/DeathModal)
   useEffect(() => {

@@ -9,7 +9,7 @@ import {
   VehicleTierId,
   getFixedWorld,
 } from '@precious/core';
-import { type AudioSceneContext } from '../audio/types';
+import { type AudioSceneContext, type AudioSignalMetrics } from '../audio/types';
 import {
   BuiltBuilding3D,
   InteriorLightAnchor,
@@ -126,6 +126,11 @@ import {
   resetCollisionDedupState,
   triggerImpactEffect3D,
 } from './rendererDiagnostics3d';
+import {
+  type PreciousQaDebugSnapshot,
+  QaTelemetryTracker,
+  buildQaDebugSnapshot,
+} from './qaDiagnostics3d';
 
 export { disposeGroup };
 
@@ -262,6 +267,7 @@ export class ThreeWorldRenderer {
     mirrorMs: 0,
     mainRenderMs: 0,
   };
+  private readonly qaTracker = new QaTelemetryTracker();
 
   // Reusable per-frame scratch buffers to avoid young-gen GC churn
   private readonly neededChunkKeysScratch = new Set<string>();
@@ -419,8 +425,9 @@ export class ThreeWorldRenderer {
     this.callbacks.onContextRestored?.();
   };
 
-  public getCameraMode(): CameraMode {
-    return this.cameraController.getEffectiveMode(this.lastSnapshot?.car.inCar ?? false);
+  public getCameraMode(inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
+    return this.cameraController.getEffectiveMode(inCar);
   }
 
   /**
@@ -456,18 +463,41 @@ export class ThreeWorldRenderer {
     };
   }
 
-  public cycleCameraMode(): CameraMode {
-    const inCar = this.lastSnapshot?.car.inCar ?? false;
+  public cycleCameraMode(inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
     const next = this.cameraController.cycleMode(inCar);
+    this.lastEmittedMode = next;
+    this.lastEmittedInCar = inCar;
     this.callbacks.onCameraModeChange?.(next, inCar);
     return next;
   }
 
-  public setCameraMode(mode: CameraMode): CameraMode {
-    const inCar = this.lastSnapshot?.car.inCar ?? false;
+  public setCameraMode(mode: CameraMode, inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
     const next = this.cameraController.setMode(mode, inCar);
+    this.lastEmittedMode = next;
+    this.lastEmittedInCar = inCar;
     this.callbacks.onCameraModeChange?.(next, inCar);
     return next;
+  }
+
+  /**
+   * Synchronizes the renderer's cached snapshot and effective camera mode immediately
+   * after programmatic state changes (e.g. entering/exiting the vehicle), avoiding a
+   * 1-rAF stale `inCar` race without distorting frame-timing metrics.
+   */
+  public syncSnapshotState(snapshot: GameSnapshot): CameraMode {
+    this.lastSnapshot = snapshot;
+    const effectiveMode = this.cameraController.getEffectiveMode(snapshot.car.inCar);
+    if (
+      effectiveMode !== this.lastEmittedMode ||
+      snapshot.car.inCar !== this.lastEmittedInCar
+    ) {
+      this.lastEmittedMode = effectiveMode;
+      this.lastEmittedInCar = snapshot.car.inCar;
+      this.callbacks.onCameraModeChange?.(effectiveMode, snapshot.car.inCar);
+    }
+    return effectiveMode;
   }
 
   public getCameraAngles(): { yaw: number; pitch: number } {
@@ -604,6 +634,33 @@ export class ThreeWorldRenderer {
     });
   }
 
+  public getQaDebugSnapshot(audioSignal: AudioSignalMetrics): PreciousQaDebugSnapshot | null {
+    if (!this.lastSnapshot || !this.camera) return null;
+    const mode = this.getCameraMode();
+    const isoAngles = this.cameraController.getIsoAngles();
+    const cameraYawRad =
+      mode === 'isometric' ? isoAngles.yaw : this.cameraController.getLookYaw();
+    const cameraPitchRad =
+      mode === 'isometric' ? isoAngles.pitch : this.cameraController.getLookPitch();
+    return buildQaDebugSnapshot({
+      snapshot: this.lastSnapshot,
+      simTimeSec: this.simTime,
+      cameraMode: mode,
+      cameraPosition: this.camera.position,
+      cameraYawRad,
+      cameraPitchRad,
+      occludersFadedCount: 0,
+      fpAimTarget: null,
+      playerRig: this.playerRig,
+      playerFpHands: this.playerFpHands,
+      npcRigs: this.npcRigs,
+      buildings: this.allBuildingsScratch,
+      roadSystem: this.roadSystem,
+      audioSignal,
+      tracker: this.qaTracker,
+    });
+  }
+
   private ensureMirrorTarget(): boolean {
     return ensureRearMirrorTarget(this.mirrorState, this.renderer, this.graphicsQuality);
   }
@@ -672,6 +729,7 @@ export class ThreeWorldRenderer {
    */
   public resetLifeVisuals(): void {
     resetCollisionDedupState(this.collisionState);
+    this.qaTracker.reset();
     this.lastSnapshotSeed = '';
     this.effectTimers.smokeTimer = 0;
     this.effectTimers.tireSmokeTimer = 0;
@@ -1183,6 +1241,10 @@ export class ThreeWorldRenderer {
       getTileKindAt: this.getTileKindAt,
     });
 
+    if (!isShowcase && !paused) {
+      this.qaTracker.recordFrame(snapshot, this.simTime);
+    }
+
     updateBuildingsState(this.allBuildingsScratch, {
       activeBuildingId: isShowcase ? null : snapshot.player.currentBuildingId,
       isIsometric: !isShowcase && effectiveMode === 'isometric',
@@ -1542,5 +1604,6 @@ export class ThreeWorldRenderer {
     this.prevFrameRecorded = false;
     this.shadowRate.clear();
     this.mirrorRate.clear();
+    this.qaTracker.reset();
   }
 }

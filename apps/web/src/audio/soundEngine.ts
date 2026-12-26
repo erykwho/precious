@@ -15,6 +15,7 @@ import { resolveAcousticSurfaceContext, resolveFootstepSurface } from './surface
 import {
   type AcousticSpace,
   type AudioEngineMetrics,
+  type AudioSignalMetrics,
   type AudioSyncContext,
   type CarActionSoundKind,
   type FootstepSurface,
@@ -40,6 +41,7 @@ export { resolveFootstepSurface };
 export type {
   AcousticSpace,
   AudioEngineMetrics,
+  AudioSignalMetrics,
   AudioSyncContext,
   CarActionSoundKind,
   FootstepSurface,
@@ -56,6 +58,8 @@ export type {
 export class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterAnalyser: AnalyserNode | null = null;
+  private analyserTimeData: Float32Array<ArrayBuffer> | null = null;
   private preCompBus: GainNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
   private worldPauseGateGain: GainNode | null = null;
@@ -229,14 +233,26 @@ export class ProceduralSoundEngine {
         uiGain.gain.value = this.volumes.ui;
 
         // Route BEFORE masterGain so user volume never alters compression pumping:
-        // worldPauseGateGain + uiGain -> preCompBus (0.85) -> masterCompressor -> masterGain -> destination
+        // worldPauseGateGain + uiGain -> preCompBus (0.85) -> masterCompressor -> masterGain -> [masterAnalyser] -> destination
         ambienceGain.connect(worldPauseGateGain);
         sfxGain.connect(worldPauseGateGain);
         worldPauseGateGain.connect(preCompBus);
         uiGain.connect(preCompBus);
         preCompBus.connect(compressor);
         compressor.connect(masterGain);
-        masterGain.connect(ctx.destination);
+        if (typeof ctx.createAnalyser === 'function') {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          analyser.smoothingTimeConstant = 0.25;
+          masterGain.connect(analyser);
+          analyser.connect(ctx.destination);
+          this.masterAnalyser = analyser;
+          this.analyserTimeData = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
+        } else {
+          masterGain.connect(ctx.destination);
+          this.masterAnalyser = null;
+          this.analyserTimeData = null;
+        }
 
         const noises = generateNoiseBuffers(ctx, 1337, 2);
         this.ambienceEngine = new SpatialAmbienceEngine(
@@ -754,6 +770,75 @@ export class ProceduralSoundEngine {
   }
 
   /**
+   * Reads real-time master RMS and peak amplitude from the live Web Audio AnalyserNode tap.
+   * Safe in headless Node/Vitest where AudioContext is unavailable.
+   */
+  public getSignalMetrics(): AudioSignalMetrics {
+    const contextState: AudioContextState | 'uninitialized' = this.ctx
+      ? this.ctx.state
+      : 'uninitialized';
+    let masterRms = 0;
+    let masterPeak = 0;
+
+    if (
+      this.ctx &&
+      this.ctx.state === 'running' &&
+      this.masterAnalyser &&
+      this.analyserTimeData &&
+      typeof this.masterAnalyser.getFloatTimeDomainData === 'function'
+    ) {
+      this.masterAnalyser.getFloatTimeDomainData(this.analyserTimeData);
+      let sumSq = 0;
+      let peak = 0;
+      const buf = this.analyserTimeData;
+      for (let i = 0; i < buf.length; i += 1) {
+        const sample = buf[i]!;
+        if (!Number.isFinite(sample)) continue;
+        const abs = Math.abs(sample);
+        if (abs > peak) peak = abs;
+        sumSq += sample * sample;
+      }
+      masterRms = Number(Math.sqrt(sumSq / Math.max(1, buf.length)).toFixed(6));
+      masterPeak = Number(peak.toFixed(6));
+    }
+
+    const activeLoops: string[] = [];
+    if (this.ctx && this.ctx.state === 'running' && this.enabled && !this.lastIsPaused) {
+      const amb = this.ambienceEngine?.getMetrics();
+      if (amb) {
+        if (amb.rainOutdoorGain > 0.005) activeLoops.push('rain_outdoor');
+        if (amb.rainCabinGain > 0.005) activeLoops.push('rain_cabin');
+        if (amb.rainIndoorGain > 0.005) activeLoops.push('rain_indoor');
+        if (amb.breezeGain > 0.005) activeLoops.push('breeze');
+        if (amb.surfGain > 0.005) activeLoops.push('surf');
+        if (amb.waterGain > 0.005) activeLoops.push('water');
+        if (amb.hydrantGain > 0.005) activeLoops.push('hydrant');
+      }
+      const eng = this.vehicleSynth?.getEngineMetrics();
+      if (eng && eng.running && eng.gainTarget > 0.005) {
+        activeLoops.push('vehicle_engine');
+      }
+      const skids = this.vehicleSynth?.getSkidMetrics();
+      if (skids) {
+        if (skids.dryGainTarget > 0.005) activeLoops.push('skid_dry');
+        if (skids.wetGainTarget > 0.005) activeLoops.push('skid_wet');
+        if (skids.gravelGainTarget > 0.005) activeLoops.push('skid_gravel');
+      }
+      const radio = this.radioSynth?.getMetrics();
+      if (radio && radio.active && radio.gainTarget > 0.005) {
+        activeLoops.push('radio_aurora');
+      }
+    }
+
+    return {
+      contextState,
+      masterRms,
+      masterPeak,
+      activeLoops,
+    };
+  }
+
+  /**
    * Read-only diagnostic snapshot enabling deterministic unit tests and headless Chromium QA.
    */
   public getAudioDebugMetrics(): AudioEngineMetrics {
@@ -827,6 +912,7 @@ export class ProceduralSoundEngine {
         chordIndex: 0,
         chordsPlayed: 0,
       },
+      signal: this.getSignalMetrics(),
       events: { ...this.counters },
       cooldowns: {
         crashCooldownRemaining: this.impactAndFoley?.getCrashCooldownRemaining() ?? 0,
@@ -854,6 +940,7 @@ export class ProceduralSoundEngine {
       this.preCompBus,
       this.masterCompressor,
       this.masterGain,
+      this.masterAnalyser,
     ]) {
       try {
         node?.disconnect();
@@ -868,6 +955,8 @@ export class ProceduralSoundEngine {
     }
     this.preCompBus = null;
     this.masterGain = null;
+    this.masterAnalyser = null;
+    this.analyserTimeData = null;
     this.masterCompressor = null;
     this.worldPauseGateGain = null;
     this.ambienceGain = null;

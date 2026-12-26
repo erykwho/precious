@@ -53,6 +53,22 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/.*\.(glb|webp|hdr|ktx2|wasm)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'precious-3d-assets-v1',
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 30 * 86400,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],

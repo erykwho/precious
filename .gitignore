@@ -23,3 +23,7 @@ coverage/
 Thumbs.db
 .vscode/
 .idea/
+
+# Agent metadata & temporary QA artifacts
+.agents/
+teamwork_tmp/
