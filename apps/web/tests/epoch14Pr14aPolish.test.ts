@@ -166,9 +166,9 @@ describe('Epoch 14 PR 14A — quality log, HUD moon, shader prewarm, cutout wall
     expect(beeSrc).toContain('fixed.interiorGrid[idx] === 1 && fixed.buildingGrid[idx]?.id === fp.id');
   });
 
-  it('keeps v3.36.0 changelog entry intact while APP_VERSION advances to 3.41.0', () => {
-    expect(APP_VERSION).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
+  it('keeps v3.36.0 changelog entry intact while APP_VERSION advances to 3.43.0', () => {
+    expect(APP_VERSION).toBe('3.43.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.43.0');
     const e14Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.36.0');
     expect(e14Entry?.date).toBe('24/12/2026');
     const text = `${e14Entry?.title ?? ''} ${(e14Entry?.highlights ?? []).join(' ')}`;

@@ -35,11 +35,15 @@ const ALL_INTERACTION_KINDS: ReadonlyArray<WorldInteractionKind> = [
 ];
 
 describe('Epoch 5B–7B editorial UI, SVG icons & changelog', () => {
-  it('bumps APP_VERSION to 3.41.0 with matching top ChangelogEntry', () => {
-    expect(APP_VERSION).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
+  it('bumps APP_VERSION to 3.43.0 with matching top ChangelogEntry entries (3.43.0 and 3.42.0)', () => {
+    expect(APP_VERSION).toBe('3.43.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.43.0');
+    expect(CHANGELOG_ENTRIES[0]?.date).toBe('26/12/2026');
     expect(CHANGELOG_ENTRIES[0]?.highlights.length).toBeGreaterThanOrEqual(4);
+    expect(CHANGELOG_ENTRIES[1]?.version).toBe('3.42.0');
+    expect(CHANGELOG_ENTRIES[1]?.date).toBe('26/12/2026');
+    expect(CHANGELOG_ENTRIES[1]?.highlights.length).toBeGreaterThanOrEqual(4);
+    expect(CHANGELOG_ENTRIES[2]?.version).toBe('3.41.0');
   });
 
   it('contains zero raw OS emoji glyphs across the entire changelog history', () => {

@@ -122,11 +122,12 @@ describe('Epoch 19 PR 19A — SV plinth clamp, gable corner filler/frieze & v3.4
     }
   });
 
-  it('bumps APP_VERSION to 3.41.0 with concise accented emoji-free Epoch 18 changelog entry', () => {
-    expect(APP_VERSION).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('24/12/2026');
-    const topText = `${CHANGELOG_ENTRIES[0]?.title ?? ''} ${(CHANGELOG_ENTRIES[0]?.highlights ?? []).join(' ')}`;
+  it('keeps v3.41.0 changelog entry intact while APP_VERSION advances to 3.43.0', () => {
+    expect(APP_VERSION).toBe('3.43.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.43.0');
+    const v341 = CHANGELOG_ENTRIES.find((e) => e.version === '3.41.0');
+    expect(v341?.date).toBe('24/12/2026');
+    const topText = `${v341?.title ?? ''} ${(v341?.highlights ?? []).join(' ')}`;
     expect(topText).toContain('Época 18');
     expect(/\p{Extended_Pictographic}|[\u2600-\u27BF]|\uFE0F|\u200D/u.test(topText)).toBe(false);
   });
