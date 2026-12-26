@@ -137,11 +137,11 @@ interface TrafficKinematicsMemo {
   y: number;
   heading: number;
   prevSpeed: number;
+  /** Previous-frame speed register shifted into `prevSpeed` on the next `dt > 1e-4` tick. */
   currSpeed: number;
   simTimeSec: number;
   vx: number;
   vy: number;
-  deltaLat: number;
   deltaLatMid: number;
   deltaPos: number;
   stuckSeconds: number;
@@ -551,7 +551,6 @@ export class QaTelemetryTracker {
           simTimeSec,
           vx: Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed,
           vy: Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed,
-          deltaLat: 0,
           deltaLatMid: 0,
           deltaPos: 0,
           stuckSeconds: 0,
@@ -568,7 +567,6 @@ export class QaTelemetryTracker {
         prev.simTimeSec = simTimeSec;
         prev.vx = Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed;
         prev.vy = Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed;
-        prev.deltaLat = 0;
         prev.deltaLatMid = 0;
         prev.deltaPos = 0;
         prev.stuckSeconds = 0;
@@ -590,7 +588,6 @@ export class QaTelemetryTracker {
         prev.simTimeSec = simTimeSec;
         prev.vx = vx;
         prev.vy = vy;
-        prev.deltaLat = deltaLatMid;
         prev.deltaLatMid = deltaLatMid;
         prev.deltaPos = deltaPos;
         prev.stuckSeconds = isStuck ? prev.stuckSeconds + dt : 0;
@@ -821,6 +818,7 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const deltaLatMid = memo ? memo.deltaLatMid : 0;
     const deltaPos = memo ? memo.deltaPos : 0;
     const fdLateralRatio = deltaPos > 0.005 ? Math.abs(deltaLatMid) / deltaPos : 0;
+    const rawFdLateralRatio = deltaPos > 1e-4 ? Math.abs(deltaLatMid) / deltaPos : 0;
     const fdLateralSpeed =
       memo && memo.deltaPos > 1e-6 && memo.vx * memo.vx + memo.vy * memo.vy > 1e-8
         ? (Math.hypot(memo.vx, memo.vy) / speedScale) * (deltaLatMid / memo.deltaPos)
@@ -829,11 +827,18 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const lateralRatio = Math.max(fdLateralRatio, coreLateralRatio);
     const lateralSpeed =
       Math.abs(fdLateralSpeed) > Math.abs(coreLateralSpeed) ? fdLateralSpeed : coreLateralSpeed;
-    const fdActuallySideways = deltaPos > 1e-4 && Math.abs(deltaLatMid) / deltaPos > 0.35;
+    const prevSpeed = memo ? memo.prevSpeed : v.speed;
+    const wasStoppedAt1x = speedScale === 1 && Math.abs(prevSpeed) < 0.05;
+    // Strict stopped-crabbing guard:
+    // - At 1x speed when already stopped on the previous frame (|prevSpeed| < 0.05), ZERO ratio escape hatch:
+    //   any lateral speed > 0.05 or midpoint lateral displacement > 0.01 triggers movingSidewaysWhileStopped.
+    // - Only genuine forward braking-to-stop transitions (speedScale > 1 or |prevSpeed| >= 0.05) with tight
+    //   Ackermann curve alignment (rawFdLateralRatio <= 0.15) are exempted from finite-difference false positives.
+    const isGenuineBrakingToStop = !wasStoppedAt1x && rawFdLateralRatio <= 0.15;
     const movingSidewaysWhileStopped =
       Math.abs(v.speed) < 0.05 &&
       (Math.abs(coreLateralSpeed) > 0.05 ||
-        (fdActuallySideways &&
+        (!isGenuineBrakingToStop &&
           (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLatMid) > 0.01)));
     const tileKind = getFixedTileAt(v.x, v.y);
 

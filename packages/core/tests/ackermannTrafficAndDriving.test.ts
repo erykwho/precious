@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   GameEngine,
+  TRAFFIC_DEADLOCK_OFFSCREEN_DIST,
+  TRAFFIC_DEADLOCK_SECONDS,
+  TRAFFIC_DESPAWN_DIST,
   TrafficManager,
   VEHICLE_MAX_STEER_RAD,
   WorldMap,
@@ -73,7 +76,75 @@ describe('Epoch 2 M2B (F10) — 2D Ackermann/Pure-Pursuit Traffic, Intersection 
     expect(stoppedFrames).toBeGreaterThan(25);
   });
 
-  it('maintains zero crabbing (lateralRatio <= 0.15), zero sidewalk OBB climbs, stuckSeconds <= 8.0, and bitwise determinism across 60s at 1x, 2x, and 20x across all 3 cities', () => {
+  it('enforces TRAFFIC_DEADLOCK_SECONDS >= 12.0 off-screen-only (dist > 26) and NEVER silently vaporizes a blocked vehicle in view at 7.6-15s', () => {
+    expect(TRAFFIC_DEADLOCK_SECONDS).toBeGreaterThanOrEqual(12.0);
+    expect(TRAFFIC_DEADLOCK_OFFSCREEN_DIST).toBeGreaterThanOrEqual(26);
+
+    const world = new WorldMap('anti-vaporizer-seed');
+    const fixed = world.getFixedWorldData();
+    const census = buildCityPopulationCensus(hashSeed('anti-vaporizer-seed'), fixed.buildings);
+    const tm = new TrafficManager('anti-vaporizer-tm');
+
+    const id = tm.spawnVehicleOnSpline(0, 1, 24, census.residents, 12, CLEAR_WEATHER, 0, 3.0)!;
+    expect(id).toBeTruthy();
+
+    const startSnap = tm.getSnapshots().find((v) => v.id === id)!;
+    const blockX = startSnap.x + Math.cos(startSnap.heading) * 5.0;
+    const blockY = startSnap.y + Math.sin(startSnap.heading) * 5.0;
+    // Player stands ~14.4 tiles away (strictly inside the 26-tile visible frustum guard)
+    const nearPlayerX = startSnap.x + 12;
+    const nearPlayerY = startSnap.y + 8;
+
+    // Step 15.0 simulated seconds (300 x 0.05s): spans well past both old 7.6s/7.9s vaporizer AND 12.0s threshold!
+    let sawPast8s = false;
+    for (let k = 0; k < 300; k += 1) {
+      tm.step(world, 0.05, {
+        elapsedMinutes: 600 + k * 0.02,
+        hour: 12,
+        weather: CLEAR_WEATHER,
+        playerX: nearPlayerX,
+        playerY: nearPlayerY,
+        playerInCar: false,
+        carX: nearPlayerX + 10,
+        carY: nearPlayerY + 10,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [{ x: blockX, y: blockY }],
+        residents: census.residents,
+      });
+      const cur = tm.getSnapshots().find((v) => v.id === id);
+      // MUST NEVER vanish while within 26 tiles of player (no 7.6s/7.9s vaporizer!)
+      expect(cur).toBeDefined();
+      if (cur && cur.stuckSeconds > 8.5) {
+        sawPast8s = true;
+      }
+    }
+
+    const stillVisible = tm.getSnapshots().find((v) => v.id === id)!;
+    expect(stillVisible).toBeDefined();
+    expect(sawPast8s).toBe(true);
+    expect(stillVisible.stuckSeconds).toBeGreaterThan(TRAFFIC_DEADLOCK_SECONDS);
+    expect(stillVisible.speed).toBe(0);
+
+    // Once player moves strictly off-screen (35 tiles > 26, still < 60 despawn ring), off-screen cleanup recycles cleanly
+    tm.step(world, 0.05, {
+      elapsedMinutes: 606.1,
+      hour: 12,
+      weather: CLEAR_WEATHER,
+      playerX: stillVisible.x + 35,
+      playerY: stillVisible.y,
+      playerInCar: false,
+      carX: stillVisible.x + 40,
+      carY: stillVisible.y,
+      carHeading: 0,
+      carSpeed: 0,
+      pedestrians: [{ x: blockX, y: blockY }],
+      residents: census.residents,
+    });
+    expect(tm.getSnapshots().find((v) => v.id === id)).toBeUndefined();
+  });
+
+  it('maintains zero crabbing (lateralRatio <= 0.15), zero sidewalk OBB climbs, stuckSeconds <= 8.0, zero stuck-despawns, and bitwise determinism across 60s at 1x, 2x, and 20x across all 3 cities', () => {
     const world = new WorldMap('ackermann-60s-3city');
     const fixed = world.getFixedWorldData();
     const census = buildCityPopulationCensus(hashSeed('ackermann-60s-3city'), fixed.buildings);
@@ -96,6 +167,7 @@ describe('Epoch 2 M2B (F10) — 2D Ackermann/Pure-Pursuit Traffic, Intersection 
       let stoppedSideways = 0;
       let sidewalkCorners = 0;
       let maxStuck = 0;
+      let stuckDespawns = 0;
       let totalMovingObs = 0;
 
       for (const city of cityCenters) {
@@ -180,6 +252,17 @@ describe('Epoch 2 M2B (F10) — 2D Ackermann/Pure-Pursuit Traffic, Intersection 
             }
             nextA.set(v.id, v);
           }
+
+          for (const [prevId, prevVeh] of prevA) {
+            if (!nextA.has(prevId)) {
+              const distFromPlayer = Math.hypot(prevVeh.x - city.x, prevVeh.y - city.y);
+              // Any vehicle removed while stuck (> 7.0s) inside the 60-tile proximity despawn ring is a stuck-despawn!
+              if (prevVeh.stuckSeconds > 7.0 && distFromPlayer <= TRAFFIC_DESPAWN_DIST - 1.0) {
+                stuckDespawns += 1;
+              }
+            }
+          }
+
           prevA = nextA;
         }
       }
@@ -188,9 +271,10 @@ describe('Epoch 2 M2B (F10) — 2D Ackermann/Pure-Pursuit Traffic, Intersection 
       expect(stoppedSideways).toBe(0);
       expect(maxLateralRatio).toBeLessThanOrEqual(0.15);
       expect(sidewalkCorners).toBe(0);
+      expect(stuckDespawns).toBe(0);
       expect(maxStuck).toBeLessThanOrEqual(8.0);
     }
-  }, 15_000);
+  }, 25_000);
 
   it('activates amber turn signals during turns & overtakes, clears afterward, and freezes on dt === 0', () => {
     const world = new WorldMap('ackermann-signals');
@@ -498,6 +582,86 @@ describe('Epoch 2 M2B (F10) — 2D Ackermann/Pure-Pursuit Traffic, Intersection 
       prevB = cur;
     }
     expect(blockedStoppedSideways).toBe(0);
+  });
+
+  it('smoothly pulls out via Ackermann pure-pursuit after coming to a dead stop behind a curb-parked car once oncoming traffic clears', () => {
+    const world = new WorldMap('ackermann-deadstop-parked-overtake');
+    const fixed = world.getFixedWorldData();
+    const network = getRoadLaneNetwork();
+    // Locate curb-parked sedan (44, 31) on vila_aurora_loop
+    const pv = fixed.parkedVehicles.find((p) => p.tx === 44 && p.ty === 31)!;
+    expect(pv).toBeDefined();
+    const loopSpline = network.find((sp) => sp.id === 'vila_aurora_loop')!;
+    expect(loopSpline).toBeDefined();
+
+    let pvS = 0;
+    let bestD = Infinity;
+    for (const sm of loopSpline.samples) {
+      const d = Math.hypot(sm.x - pv.tx, sm.y - pv.ty);
+      if (d < bestD) {
+        bestD = d;
+        pvS = sm.s;
+      }
+    }
+
+    for (const kind of ['sedan', 'delivery_truck'] as const) {
+      const tm = new TrafficManager(`deadstop-pullout-${kind}`);
+      // Spawn test vehicle approaching (44, 31) in dir=-1 and an oncoming car in dir=+1 to force a dead stop
+      const idTest = tm.spawnVehicleOnSpline(loopSpline.index, -1, pvS + 7.5, [], 12, CLEAR_WEATHER, 0, 3.5, kind)!;
+      tm.spawnVehicleOnSpline(loopSpline.index, 1, pvS - 9.0, [], 12, CLEAR_WEATHER, 16, 3.0, 'sedan');
+
+      let sawCompleteStop = false;
+      let passedParked = false;
+      let stoppedSideways = 0;
+      let maxLatRatio = 0;
+      let sidewalkClips = 0;
+      let maxStuck = 0;
+      let prev = tm.getSnapshots().find((v) => v.id === idTest)!;
+
+      for (let k = 0; k < 260; k += 1) {
+        tm.step(world, 0.05, {
+          elapsedMinutes: 600 + k * 0.01,
+          hour: 12,
+          weather: CLEAR_WEATHER,
+          playerX: pv.tx + 20,
+          playerY: pv.ty + 20,
+          playerInCar: false,
+          carX: 280,
+          carY: 280,
+          carHeading: 0,
+          carSpeed: 0,
+          pedestrians: [],
+          residents: [],
+        });
+        const cur = tm.getSnapshots().find((v) => v.id === idTest);
+        if (!cur) break;
+        if (cur.speed === 0) sawCompleteStop = true;
+        if (cur.stuckSeconds > maxStuck) maxStuck = cur.stuckSeconds;
+        if (cur.x < pv.tx - 3.5) passedParked = true;
+        if (!isVehicleObbOnDrivableRoad(world, cur.x, cur.y, cur.heading, cur.kind)) {
+          sidewalkClips += 1;
+        }
+        const dx = cur.x - prev.x;
+        const dy = cur.y - prev.y;
+        const dist = Math.hypot(dx, dy);
+        const midH = wrapVehicleAngle(prev.heading + 0.5 * wrapVehicleAngle(cur.heading - prev.heading));
+        const deltaLatMid = Math.abs(-Math.sin(midH) * dx + Math.cos(midH) * dy);
+        if (cur.speed < 0.05 && prev.speed < 0.05) {
+          if (deltaLatMid > 0.01 || Math.abs(cur.lateralSpeed) > 0.01) stoppedSideways += 1;
+        } else if (dist > 0.005) {
+          const ratio = Math.max(deltaLatMid / dist, Math.abs(cur.lateralSpeed) / Math.max(cur.speed, 0.1));
+          if (ratio > maxLatRatio) maxLatRatio = ratio;
+        }
+        prev = cur;
+      }
+
+      expect(sawCompleteStop).toBe(true);
+      expect(passedParked).toBe(true);
+      expect(stoppedSideways).toBe(0);
+      expect(maxLatRatio).toBeLessThanOrEqual(0.15);
+      expect(sidewalkClips).toBe(0);
+      expect(maxStuck).toBeLessThanOrEqual(8.0);
+    }
   });
 
   it('enforces kind-matched spawn OBB and immediate time-of-day cadence via devSetTimeOfDay (08:30 rush > 22:30 night)', () => {

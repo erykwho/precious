@@ -716,4 +716,128 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(qaCrab.traffic.vehicles[0]!.lateralRatio).toBeGreaterThan(0.5);
     expect(qaCrab.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
   });
+
+  it('enforces strict movingSidewaysWhileStopped at 1x (no 0.35 escape hatch) and limits braking exemption to speedScale>1/prevSpeed>=0.05 with ratio<=0.15', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-strict-stopped-guard' });
+    const baseSnap = engine.getSnapshot();
+
+    const makeCarSnap = (
+      speedScale: 1 | 20,
+      id: string,
+      x: number,
+      y: number,
+      heading: number,
+      speed: number,
+    ) => ({
+      ...baseSnap,
+      speed: speedScale,
+      trafficVehicles: [
+        {
+          id,
+          kind: 'sedan' as const,
+          color: 0x336699,
+          driverPersonaId: 'npc_0001',
+          driverName: 'Tester',
+          driverAppearance: {
+            skinHex: baseSnap.player.appearance.skinHex,
+            hairHex: baseSnap.player.appearance.hairHex,
+            shirtHex: baseSnap.player.appearance.shirtHex,
+            pantsHex: baseSnap.player.appearance.pantsHex,
+            accentHex: baseSnap.player.appearance.accentHex,
+          },
+          x,
+          y,
+          heading,
+          speed,
+          vx: Math.cos(heading) * speed,
+          vy: Math.sin(heading) * speed,
+          lateralSpeed: 0,
+          steeringAngle: 0,
+          wheelSpinPhase: 0,
+          pitch: 0,
+          roll: 0,
+          brakeLightsOn: speed < 0.05,
+          headlightsOn: false,
+          turnSignal: 'none' as const,
+          stuckSeconds: 0,
+          health: 100,
+        },
+      ],
+    });
+
+    const evalQa = (snapshot: ReturnType<typeof makeCarSnap>, simTimeSec: number, tracker: QaTelemetryTracker) =>
+      buildQaDebugSnapshot({
+        snapshot,
+        simTimeSec,
+        cameraMode: 'isometric',
+        cameraPosition: new THREE.Vector3(40, 20, 40),
+        cameraYawRad: 0.78,
+        cameraPitchRad: 0.61,
+        playerRig: null,
+        playerFpHands: null,
+        npcRigs: new Map(),
+        buildings: [],
+        roadSystem: null,
+        audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+        tracker,
+      });
+
+    // 1. Stopped car (prevSpeed = 0, speed = 0) at 1x slid diagonally (dx = 0.20, dy = 0.06,
+    //    |deltaLatMid| = 0.06, ratio = 0.2873 <= 0.35): MUST STILL trigger movingSidewaysWhileStopped & KS-B!
+    const tracker1 = new QaTelemetryTracker();
+    const diag0 = makeCarSnap(1, 'stopped_diag_1x', 20, 14, 0, 0);
+    const diag1 = makeCarSnap(1, 'stopped_diag_1x', 20.2, 14.06, 0, 0);
+    tracker1.recordFrame(diag0, 1.0);
+    tracker1.recordFrame(diag1, 1.5);
+    const qaDiag = evalQa(diag1, 1.5, tracker1);
+    const vDiag = qaDiag.traffic.vehicles[0]!;
+    expect(vDiag.onSidewalk).toBe(false);
+    expect(vDiag.lateralRatio).toBeLessThan(0.35);
+    expect(vDiag.movingSidewaysWhileStopped).toBe(true);
+    expect(qaDiag.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
+
+    // 1b. Even a shallow stopped diagonal slide at 1x (dx = 0.50, dy = 0.02, ratio = 0.04 <= 0.15)
+    //     has ZERO ratio escape hatch when speedScale === 1 && |prevSpeed| < 0.05!
+    const tracker1b = new QaTelemetryTracker();
+    const shallow0 = makeCarSnap(1, 'stopped_shallow_1x', 20, 14, 0, 0);
+    const shallow1 = makeCarSnap(1, 'stopped_shallow_1x', 20.5, 14.02, 0, 0);
+    tracker1b.recordFrame(shallow0, 1.0);
+    tracker1b.recordFrame(shallow1, 1.5);
+    const qaShallow = evalQa(shallow1, 1.5, tracker1b);
+    expect(qaShallow.traffic.vehicles[0]!.onSidewalk).toBe(false);
+    expect(qaShallow.traffic.vehicles[0]!.lateralRatio).toBeLessThan(0.15);
+    expect(qaShallow.traffic.vehicles[0]!.movingSidewaysWhileStopped).toBe(true);
+    expect(qaShallow.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
+
+    // 2. Moving car braking cleanly to 0 at 20x along a smooth Ackermann curve
+    //    (dx = 2.5, dy = 0.30, dH = 0.08 -> thetaMid = 0.04, deltaLatMid = 0.1998, ratio = 0.0793 <= 0.15):
+    //    MUST NOT false-positive!
+    const tracker2 = new QaTelemetryTracker();
+    const smoothBrake0 = makeCarSnap(20, 'smooth_brake_20x', 20, 14, 0, 4.0);
+    const smoothBrake1 = makeCarSnap(20, 'smooth_brake_20x', 22.5, 14.3, 0.08, 0);
+    tracker2.recordFrame(smoothBrake0, 1.0);
+    tracker2.recordFrame(smoothBrake1, 1.05);
+    const qaSmoothBrake = evalQa(smoothBrake1, 1.05, tracker2);
+    const vSmooth = qaSmoothBrake.traffic.vehicles[0]!;
+    expect(vSmooth.onSidewalk).toBe(false);
+    expect(vSmooth.lateralRatio).toBeGreaterThan(0.05);
+    expect(vSmooth.lateralRatio).toBeLessThanOrEqual(0.15);
+    expect(vSmooth.movingSidewaysWhileStopped).toBe(false);
+    expect(qaSmoothBrake.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(false);
+
+    // 3. Moving car braking to 0 at 20x while crabbing (dx = 1.0, dy = 0.30, h = 0 -> ratio = 0.2873 > 0.15):
+    //    MUST trigger movingSidewaysWhileStopped & KS-B (old 0.35 threshold missed this)!
+    const tracker3 = new QaTelemetryTracker();
+    const crabBrake0 = makeCarSnap(20, 'crab_brake_20x', 20, 14, 0, 4.0);
+    const crabBrake1 = makeCarSnap(20, 'crab_brake_20x', 21.0, 14.3, 0, 0);
+    tracker3.recordFrame(crabBrake0, 2.0);
+    tracker3.recordFrame(crabBrake1, 2.05);
+    const qaCrabBrake = evalQa(crabBrake1, 2.05, tracker3);
+    const vCrabBrake = qaCrabBrake.traffic.vehicles[0]!;
+    expect(vCrabBrake.onSidewalk).toBe(false);
+    expect(vCrabBrake.lateralRatio).toBeGreaterThan(0.15);
+    expect(vCrabBrake.lateralRatio).toBeLessThan(0.35);
+    expect(vCrabBrake.movingSidewaysWhileStopped).toBe(true);
+    expect(qaCrabBrake.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
+  });
 });
