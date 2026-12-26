@@ -70,6 +70,7 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |
 | **Época 1 — Baseline Honesto** | `v3.41.0` pré-correções (M1A) | 3.5 | 2.5 | 2.2 | 3.2 | 6.0 | 4.2 | 4.8 | 6.8 | 7.4 | 6.6 | 7.4 | 8.2 | **5.23** | **2.2** | **`KS-A`, `KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** | **BASELINE_VETO (7 KS ativos)** |
 | **Época 1 — Pós-M1B** | `feat/epoch1-cc0-skinned-characters-and-portraits` (M1B) | 8.3 | 8.5 | 2.2 | 3.2 | 6.0 | 4.2 | 5.3 | 6.8 | 7.9 | 6.6 | 8.0 | 8.7 | **6.31** | **2.2** | **`KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** (`KS-A` & `KS-H` **RESOLVIDOS**) | **M1B_PASS (KS-A encerrado; 6 KS de M2–M4 pendentes)** |
+| **Época 2 — Pós-M2A/M2B** | `v3.44.0` (`feat/epoch2-ackermann-traffic-and-gta-driving`) | 8.3 | 8.6 | 2.2 | 8.5 | 6.0 | 4.6 | 5.6 | 6.8 | 7.9 | 6.8 | 8.2 | 9.0 | **6.88** | **2.2** | **`KS-D`, `KS-F`, `KS-G`** (`KS-A`, `KS-B`, `KS-C`, `KS-H` **RESOLVIDOS**) | **EPOCH_2_PASS (KS-B & KS-C encerrados; M3/M4 pendentes)** |
 
 ---
 
@@ -184,5 +185,58 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
   - `P1-3` (`characterAnimator3d.ts`, `characterBuilder3d.ts`): solver em espaço de personagem para `UpperArmR`/`LowerArmR`/`HandR` + flexão de dedos ao segurar guarda-chuva (cotovelo flexionado para frente/cima com pegada no cabo e haste vertical, eliminando o desvio lateral de 90°).
   - `P1-4` (`portraitRenderer.ts`, `portraitStudio3d.ts`): rastreamento por instância (`subscribedStudio`) com invalidação de cache, re-inscrição pós-`disposeSharedPortraitStudio3D()` em React `<StrictMode>` e descarte dos clones de `preloadCharacterAssets()`.
   - `P2` (`buzz` / `bald` feminino): `CharacterHair` oculto para `buzz` com calota craniana ajustada (`buildQuaterniusBuzzCapGeometry`), fechando o crânio sem furos em `buzz` e `bald`.
+
+---
+
+## 6. Época 2 — Pós-M2A + M2B (`v3.44.0` — Faixas Unificadas, Pedestres em Calçadas, Tráfego Ackermann & Direção Progressiva)
+
+- **Data da auditoria:** `2026-12-26`
+- **Veredito:** **`EPOCH_2_PASS`** (**`KS-A`, `KS-B`, `KS-C` e `KS-H` RESOLVIDOS / PASS**; Kill-Switches de escopo M3–M4 permanecem abertos de forma honesta: `KS-D` em M3 e `KS-F`/`KS-G` em M4)
+- **Média aritmética (12 dimensões):** `82.5 / 12 =` **`6.88 / 10.0`** (`+0.57` sobre Pós-M1B `6.31`, `+1.65` sobre Baseline `5.23`) | **Nota mínima:** **`2.2 / 10.0` (D3 — escopo M3)**
+- **Ambiente ao vivo:** Vite `v6.4.6` (`http://127.0.0.1/?qa=1`), Python `3.12.16` + Playwright `1.65.2` + Chromium `1255` (`ANGLE / SwiftShader Vulkan 1.3.0`, WebGL 2.0), Desktop `1280×720` (`dpr=1`) + Mobile `390×844` (`dpr=2`, touch).
+- **Artefatos de evidência (fora do git):** `/home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/v2_epoch2_after/` (`live_qa_report.json`, `contact_sheets/anim_desktop_iso.png`, `contact_sheets/anim_desktop_3p.png`, `contact_sheets/anim_mobile_iso.png`, `contact_sheets/cameras_and_cutaway.png`, `contact_sheets/mobile_ergonomics.png`, `e2e_f8_f11/`, `e2e_t2_f10/e2e_report.json`, `e2e_t2_f10_f11/e2e_report.json`).
+
+### 6.1 Evidências Dinâmicas Medidas Ao Vivo (Antes vs. Depois — `KS-B` & `KS-C` Encerrados)
+
+1. **Simulação Contínua de 60s de Tráfego & Pedestres (`live_qa_report.json` P2 — 60,73s reais, 53 amostras QA):**
+   - **Tráfego (`626` observações de veículos):**
+     - Caranguejo lateral (`lateralRatio > 0.35`): **`0 / 626` (`0,00%`)** (vs. `219 / 1.223 = 17,91%` no Baseline!).
+     - Deslizamento lateral parado (`movingSidewaysWhileStopped`): **`0 / 626` (`0,00%`)** (vs. `122` no Baseline!).
+     - Invasões de calçada (centro + 4 cantos OBB por modelo): **`0 / 626` (`0,00%`)**.
+     - Travamentos/deadlocks (`stuckSeconds > 8.0s`): **`0 / 626`** (`max_stuck_seconds = 7,50s`).
+     - Razão lateral máxima medida ao vivo: **`max_lateral_ratio = 0,0567`** (redução de **1.455×** frente aos `82,5` do Baseline!).
+     - **→ `KS-B` ENCERRADO (PASS)!**
+   - **Pedestres & Faixas Canônicas (`1.166` observações):**
+     - Conformidade em calçada/praça/interior/faixa: **`1.166 / 1.166` (`100,0%` >= `95%`)**, **`0` jaywalking** (vs. `92,35%` e `21` no asfalto no Baseline!).
+     - Erro máximo de alinhamento Core↔3D das faixas de pedestres: **`0,000 m`** (vs. `53,4742 m` no Baseline!).
+     - **→ `KS-C` ENCERRADO (PASS)!**
+2. **Suíte Opaque-Box E2E Tiers 1 & 2 (`F8, F9, F10, F11`):**
+   - **Tier 1 (`T1-F08..T1-F11`):** **`20 / 20 PASS`** (`100%`).
+   - **Tier 2 (`T2-F08..T2-F11`):** **`19 / 20 PASS`**: `F8` `5/5 PASS`, `F9` `5/5 PASS`, `F10` **`5/5 PASS`** (incluindo `T2-F10-02` em velocidade **`20x` com `0` violações** após corrigir deslocamento `prevSpeed <- currSpeed` e guarda `fdActuallySideways` em `qaDiagnostics3d.ts` descoberto ao vivo!), `F11` `4/5 PASS` (`T2-F11-05` mobile `carHealth=0%` PASS; `T2-F11-04` esbarrou apenas em seletor pré-existente de harness `.settings-row button` vs `<input type="checkbox">` no `SettingsModal`, fora do escopo M2B).
+3. **Regressão Zero em `KS-A`, Performance, Áudio, Pausa & Console (`live_qa_report.json` P1 + P4):**
+   - **Animação (`KS-A` PASS):** `0` NPCs congelados em Desktop Iso (`anim_desktop_iso.png`), Desktop 3P (`anim_desktop_3p.png`) e Mobile Iso (`anim_mobile_iso.png`); `12/12` NPCs em movimento articulando (`30` únicos amostrados, `player_max_limb_delta = 6,1215 rad`).
+   - **Estabilidade de Memória GPU em 60s:** `geometries = 347` min / `347` max (**`0` vazamentos**), `textures = 180..183`, `programs_max = 144`, `active_calls = 307` (`202` main), `paused_calls = 0` com **`pause_freeze_diff = 0,0` (`exact_file_match: true`)**.
+   - **Áudio Real (`AnalyserNode`):** `contextState: "running"`, `masterRms: 0,007982`, `masterPeak: 0,014501` ativo (`breeze`, `vehicle_engine`) e **`0,0` exato na pausa**.
+   - **Console & Rede:** **`0` console errors, `0` warnings, `0` pageErrors, `0` HTTP errors** (Desktop e Mobile).
+   - **Achado Honesto de Ergonomia Mobile P2 (`mobile_ergonomics.png`):** Desktop (`17/17`) e Mobile Iso/3P (`13/13`) passaram com `0` sobreposições; em `Mobile Driving Pedals` (`390×844`), `car_touch_audit` registrou `1` sobreposição pré-existente de `24×24px` entre `Colocar cinto de segurança` e `Esconder mini mapa` (catalogada para limpeza de HUD em M4/M6).
+   - **CI Gates (`KS-H` PASS):** `pnpm typecheck`, `pnpm lint`, `pnpm test` (`105/105` arquivos, `634/634` testes — `58` core [`338`] + `47` web [`296`]) e `pnpm build` (`PWA 32 entries`) **100% verdes**.
+
+### 6.2 Tabela Detalhada da Rubrica v2 — Época 2 Pós-M2A/M2B (`v3.44.0`)
+
+| # | Dimensão | Pós-M1B | Pós-M2B | Δ | Cap KS | Diagnóstico Empírico Pós-M2B |
+| :--- | :--- | ---: | ---: | ---: | :---: | :--- |
+| D1 | Anatomia Humana 3D, Expressão e Retratos | 8.3 | **8.3** | `0.0` | — | Mantido sem regressão (8 arquétipos `CC0-1.0` + `PortraitStudio3D`). |
+| D2 | Animação Esquelética e Locomoção | 8.5 | **8.6** | `+0.1` | — (`KS-A` **PASS**) | `0` NPCs congelados, `12/12` articulando (`6,12 rad`), espera natural na guia de faixas de pedestres. |
+| D3 | Vida Urbana dos NPCs (Casas, Rotinas, Trabalhadores) | 2.2 | **2.2** | `0.0` | `KS-D` (`<=6.5`) | Escopo M3 (próxima entrega). |
+| D4 | Tráfego Realista, Pedestres em Calçadas/Faixas e Física | 3.2 | **8.5** | `+5.3` | — (`KS-B`, `KS-C` **PASS**) | `0/626` caranguejo (`maxLateralRatio 0,0567`), `0` parados de lado, `0` calçadas, `0` deadlocks, `100%` pedestres (`1.166/1.166`), `0,000m` erro de faixas, 16 semáforos, controlador de cruzamentos, cadência por horário, setas `LOD0`/`LOD1` e direção *GTA* progressiva. Modelos PBR CC0 de carros entram na M6. |
+| D5 | Profundidade de Gameplay, Simulação de Vida e Economia | 6.0 | **6.0** | `0.0` | — | Escopo M5. |
+| D6 | Câmeras e Controles (Iso / 3P *GTA* / 1P FPS & Cockpit) | 4.2 | **4.6** | `+0.4` | `KS-F`, `KS-G` (`<=6.5`) | Direção manual progressiva em teclado/toque (micro-correções `80ms`, guinada rodoviária controlada `~80°/s`, contra-esterço); `KS-F` (mãos 1P) e `KS-G` (cutaway `1/4`) permanecem abertos para M4. |
+| D7 | Mundo 3D, Arquitetura, Interiores, Flora e Assets CC0/PBR | 5.3 | **5.6** | `+0.3` | — | Faixas 3D unificadas (`0,000m`), coroamento de rodovia, 16 postes semafóricos e setas âmbar `LOD1`; assets CC0 de mundo/veículos/flora entram na M6. |
+| D8 | Iluminação, Atmosfera, Clima e Pós-Processamento | 6.8 | **6.8** | `0.0` | — | Estável; HDRIs/PBR CC0 entram na M6. |
+| D9 | UI/UX Editorial, Ergonomia Desktop e Mobile-First | 7.9 | **7.9** | `0.0` | — | Desktop (`17/17`) e Mobile Iso/3P (`13/13`) limpos; overlap `24×24px` em `Mobile Driving Pedals` (cinto × fechar minimapa) anotado para M4/M6. |
+| D10 | Áudio, Soundscape e Game Feel | 6.6 | **6.8** | `+0.2` | — | `AnalyserNode` ativo (`RMS 0,007982`, `0,0` pausado) e game feel de direção significativamente mais suave; ambiências de interiores e `PannerNode` 3D entram na M6. |
+| D11 | Performance, Otimização de Assets, Streaming e Estabilidade | 8.0 | **8.2** | `+0.2` | — | `0` vazamentos de geometria em 60s (`347/347`), `144` programas máx., `307` calls ativos (`0` na pausa), `0` console/page/HTTP errors, tráfego Ackermann a `0,13ms/step`. |
+| D12 | Arquitetura, Pureza do Core, Testes e Higiene | 8.7 | **9.0** | `+0.3` | — (`KS-H` **PASS**) | `packages/core` 100% puro e determinístico; `105/105` suítes (`634` testes) verdes; `39/40` E2E Tier 1/2 `F8–F11` verdes; `INVARIANTS.md`, `changelogData.ts` (`v3.44.0`) e `QUALITY_LOG.md` atualizados. |
+
 
 

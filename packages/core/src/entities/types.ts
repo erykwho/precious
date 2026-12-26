@@ -252,6 +252,8 @@ export interface CarState {
   wheelSpinPhase: number;
   surface: VehicleSurface;
   controlMode: VehicleControlMode;
+  /** Transient progressive steering ramp state in [-1, 1] for smooth manual WASD/touch steering (NOT persisted) */
+  steerInputRamp?: number;
   // M5 Dynamic vehicle state
   headlightsOn: boolean;
   hornTimer: number;
@@ -397,18 +399,22 @@ export interface TrafficVehicleSnapshot {
   y: number;
   heading: number;
   speed: number;
+  vx: number;
+  vy: number;
+  lateralSpeed: number;
   steeringAngle: number;
   wheelSpinPhase: number;
   pitch: number;
   roll: number;
   headlightsOn: boolean;
   brakeLightsOn: boolean;
-  /** Epoch 6+ optional traffic damage, wreck & turn-signal telemetry */
+  turnSignal: 'none' | 'left' | 'right';
+  stuckSeconds: number;
+  /** Epoch 6+ optional traffic damage & wreck telemetry */
   health?: number;
   damageZones?: CarDamageZones;
   isCrashed?: boolean;
   hazardLightsOn?: boolean;
-  turnSignal?: 'none' | 'left' | 'right';
   skidIntensity?: number;
 }
 

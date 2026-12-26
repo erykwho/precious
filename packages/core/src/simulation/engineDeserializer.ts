@@ -555,6 +555,7 @@ export function hydrateEngineStateFromSave(
   s.car.tileX = safeCar.tx;
   s.car.tileY = safeCar.ty;
   s.car.hornTimer = 0;
+  s.car.steerInputRamp = 0;
   s.car.seatbeltFastened = Boolean(saved.carSeatbeltFastened);
   s.car.damageZones = sanitizeCarDamageZones(saved.carDamageZones, s.carHealth);
   syncCarLightDamageFlags(s.car);

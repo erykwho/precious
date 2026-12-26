@@ -228,4 +228,107 @@ describe('engine3d — Epoch 6 PR 6B Procedural Vehicle Damage, Dents & Roll Sig
       assets.dispose();
     }
   });
+
+  it('toggles LOD1 amber turn-signal meshes cleanly on dynamic vehicles, omits them on staticParked cars, and freezes on pause (INV-SIM-01)', () => {
+    const assets = createVehicleAssetLibrary3D();
+    const dynamicRig = createVehicleRig3D('compact_sedan', 0x2563eb, assets, { isTraffic: true });
+    const parkedRig = createVehicleRig3D('compact_sedan', 0x2563eb, assets, { staticParked: true });
+    try {
+      expect(parkedRig.lod1TurnLeftMesh).toBeUndefined();
+      expect(parkedRig.lod1TurnRightMesh).toBeUndefined();
+      expect(dynamicRig.lod1TurnLeftMesh).toBeDefined();
+      expect(dynamicRig.lod1TurnRightMesh).toBeDefined();
+      // Hidden by default -> 0 extra draw calls when not signaling
+      expect(dynamicRig.lod1TurnLeftMesh!.visible).toBe(false);
+      expect(dynamicRig.lod1TurnRightMesh!.visible).toBe(false);
+      expect(dynamicRig.lod1TurnLeftMesh!.material).toBe(assets.sharedTurnSignalOnMat);
+
+      // Left turn signal ON phase (simTime = 0.0 -> blinkOn = true)
+      updateVehicleRig3D(dynamicRig, {
+        x: 10,
+        y: 12,
+        heading: 0,
+        steeringAngle: 0.2,
+        wheelSpinPhase: 0,
+        pitch: 0,
+        roll: 0,
+        headlightsOn: false,
+        brakeLightsOn: false,
+        reverseLightsOn: false,
+        hasDriver: true,
+        turnSignal: 'left',
+        simTime: 0.0,
+        paused: false,
+        sharedAssets: assets,
+      });
+      expect(dynamicRig.lod1TurnLeftMesh!.visible).toBe(true);
+      expect(dynamicRig.lod1TurnRightMesh!.visible).toBe(false);
+
+      // Pause freeze: identical simTime keeps LOD1 blinker state frozen bit-for-bit
+      updateVehicleRig3D(dynamicRig, {
+        x: 10,
+        y: 12,
+        heading: 0,
+        steeringAngle: 0.2,
+        wheelSpinPhase: 0,
+        pitch: 0,
+        roll: 0,
+        headlightsOn: false,
+        brakeLightsOn: false,
+        reverseLightsOn: false,
+        hasDriver: true,
+        turnSignal: 'left',
+        simTime: 0.0,
+        paused: true,
+        sharedAssets: assets,
+      });
+      expect(dynamicRig.lod1TurnLeftMesh!.visible).toBe(true);
+
+      // OFF phase (simTime = 0.5 -> Math.floor(1.2) % 2 === 1 -> blinkOn = false)
+      updateVehicleRig3D(dynamicRig, {
+        x: 10,
+        y: 12,
+        heading: 0,
+        steeringAngle: 0.2,
+        wheelSpinPhase: 0,
+        pitch: 0,
+        roll: 0,
+        headlightsOn: false,
+        brakeLightsOn: false,
+        reverseLightsOn: false,
+        hasDriver: true,
+        turnSignal: 'left',
+        simTime: 0.5,
+        paused: false,
+        sharedAssets: assets,
+      });
+      expect(dynamicRig.lod1TurnLeftMesh!.visible).toBe(false);
+      expect(dynamicRig.lod1TurnRightMesh!.visible).toBe(false);
+
+      // Right turn signal ON phase
+      updateVehicleRig3D(dynamicRig, {
+        x: 10,
+        y: 12,
+        heading: 0,
+        steeringAngle: -0.2,
+        wheelSpinPhase: 0,
+        pitch: 0,
+        roll: 0,
+        headlightsOn: false,
+        brakeLightsOn: false,
+        reverseLightsOn: false,
+        hasDriver: true,
+        turnSignal: 'right',
+        simTime: 0.9,
+        paused: false,
+        sharedAssets: assets,
+      });
+      expect(dynamicRig.lod1TurnLeftMesh!.visible).toBe(false);
+      expect(dynamicRig.lod1TurnRightMesh!.visible).toBe(true);
+    } finally {
+      disposeVehicleRig3D(dynamicRig);
+      disposeVehicleRig3D(parkedRig);
+      assets.dispose();
+    }
+  });
 });

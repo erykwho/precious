@@ -2041,6 +2041,12 @@ export class NpcManager {
         0,
         allowCrosswalk,
       );
+      if (
+        target.activity === 'plaza_social' &&
+        world.getTile(Math.round(res.x), Math.round(res.y)) !== 'park'
+      ) {
+        return false;
+      }
       target.x = res.x;
       target.y = res.y;
       target.tileX = Math.round(target.x);

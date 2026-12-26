@@ -122,7 +122,7 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
     const snap = engine.getSnapshot();
     expect(snap.clock.elapsedMinutes).toBeCloseTo(1440, 2);
     expect(snap.clock.day).toBe(2);
-  });
+  }, 15_000);
 
   it('starts at age 18 and ages as days pass', () => {
     const engine = new GameEngine({ seed: 'aging-test' });

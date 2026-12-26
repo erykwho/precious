@@ -190,12 +190,17 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
           y,
           heading,
           speed,
+          vx: Math.cos(heading) * speed,
+          vy: Math.sin(heading) * speed,
+          lateralSpeed: 0,
           steeringAngle: 0,
           wheelSpinPhase: 0,
           pitch: 0,
           roll: 0,
           brakeLightsOn: speed < 0.05,
           headlightsOn: false,
+          turnSignal: 'none' as const,
+          stuckSeconds: 0,
           health: 100,
         },
       ],
@@ -512,12 +517,17 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
           y,
           heading,
           speed,
+          vx: Math.cos(heading) * speed,
+          vy: Math.sin(heading) * speed,
+          lateralSpeed: 0,
           steeringAngle: 0,
           wheelSpinPhase: 0,
           pitch: 0,
           roll: 0,
           brakeLightsOn: speed < 0.05,
           headlightsOn: false,
+          turnSignal: 'none' as const,
+          stuckSeconds: 0,
           health: 100,
         },
       ],
@@ -574,5 +584,136 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     });
     expect(qaAfterReset.traffic.vehicles[0]!.lateralSpeed).toBeCloseTo(0.5, 3);
     expect(qaAfterReset.traffic.vehicles[0]!.movingSidewaysWhileStopped).toBe(true);
+  });
+
+  it('keeps midpoint-heading lateralRatio scale-invariant at 20x speed while still catching genuine moving crabbing', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-20x-midpoint' });
+    const baseSnap = engine.getSnapshot();
+    const tracker = new QaTelemetryTracker();
+
+    const make20xSnap = (
+      x: number,
+      y: number,
+      heading: number,
+      speed: number,
+      latSpeed = 0,
+    ) => ({
+      ...baseSnap,
+      speed: 20 as const,
+      trafficVehicles: [
+        {
+          id: 'traffic_20x_1',
+          kind: 'sedan' as const,
+          color: 0x336699,
+          driverPersonaId: 'npc_0001',
+          driverName: 'Tester',
+          driverAppearance: {
+            skinHex: baseSnap.player.appearance.skinHex,
+            hairHex: baseSnap.player.appearance.hairHex,
+            shirtHex: baseSnap.player.appearance.shirtHex,
+            pantsHex: baseSnap.player.appearance.pantsHex,
+            accentHex: baseSnap.player.appearance.accentHex,
+          },
+          x,
+          y,
+          heading,
+          speed,
+          vx: Math.cos(heading) * speed - Math.sin(heading) * latSpeed,
+          vy: Math.sin(heading) * speed + Math.cos(heading) * latSpeed,
+          lateralSpeed: latSpeed,
+          steeringAngle: 0.35,
+          wheelSpinPhase: 0,
+          pitch: 0,
+          roll: 0,
+          brakeLightsOn: false,
+          headlightsOn: false,
+          turnSignal: 'right' as const,
+          stuckSeconds: 0,
+          health: 100,
+        },
+      ],
+    });
+
+    // 1. Pure circular Ackermann arc at 20x speed (dTheta = 0.5 rad over 0.05s real = 1.0s sim):
+    // chord aligns identically with midpoint heading -> lateralRatio === 0 (zero 20x false positive!)
+    const R = 3.0;
+    const h0 = 0;
+    const h1 = 0.5;
+    const cx = 20;
+    const cy = 14 + R;
+    const x0 = cx + R * Math.sin(h0);
+    const y0 = cy - R * Math.cos(h0);
+    const x1 = cx + R * Math.sin(h1);
+    const y1 = cy - R * Math.cos(h1);
+
+    const s0 = make20xSnap(x0, y0, h0, 4.0, 0);
+    const s1 = make20xSnap(x1, y1, h1, 4.0, 0);
+    tracker.recordFrame(s0, 1.0);
+    tracker.recordFrame(s1, 1.05);
+
+    const qaArc = buildQaDebugSnapshot({
+      snapshot: s1,
+      simTimeSec: 1.05,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(40, 20, 40),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      tracker,
+    });
+    expect(qaArc.traffic.vehicles[0]!.lateralRatio).toBeLessThan(0.01);
+    expect(qaArc.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(false);
+
+    // 1b. Braking to a stop at 20x speed (prevSpeed = 4.0 -> currSpeed = 0 after 2.5 tiles forward with 0.03 residual arc)
+    const brake0 = make20xSnap(20, 14, 0, 4.0, 0);
+    const brake1 = make20xSnap(22.5, 14.03, 0, 0, 0);
+    tracker.recordFrame(brake0, 1.5);
+    tracker.recordFrame(brake1, 1.55);
+    const qaBrake = buildQaDebugSnapshot({
+      snapshot: brake1,
+      simTimeSec: 1.55,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(40, 20, 40),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      tracker,
+    });
+    expect(qaBrake.traffic.vehicles[0]!.movingSidewaysWhileStopped).toBe(false);
+    expect(qaBrake.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(false);
+
+    // 2. Genuine moving crabbing (heading locked at 0 while sliding diagonally +0.8 in Y and +1.0 in X)
+    const crab0 = make20xSnap(20, 14, 0, 4.0, 0);
+    const crab1 = make20xSnap(21.0, 14.8, 0, 4.0, 0);
+    tracker.recordFrame(crab0, 2.0);
+    tracker.recordFrame(crab1, 2.05);
+
+    const qaCrab = buildQaDebugSnapshot({
+      snapshot: crab1,
+      simTimeSec: 2.05,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(40, 20, 40),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      tracker,
+    });
+    expect(qaCrab.traffic.vehicles[0]!.lateralRatio).toBeGreaterThan(0.5);
+    expect(qaCrab.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
   });
 });

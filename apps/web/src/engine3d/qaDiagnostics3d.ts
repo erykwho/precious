@@ -5,8 +5,10 @@ import {
   type TileKind,
   getCanonicalCrosswalks,
   getFixedWorld,
+  getVehicleDimensions,
   isInteriorFloorTile,
   isResidentialBuildingKind,
+  wrapVehicleAngle,
 } from '@precious/core';
 import type { AudioSignalMetrics } from '../audio/types';
 import type { BuiltBuilding3D } from './buildingBuilder';
@@ -133,10 +135,15 @@ export interface PreciousQaDebugSnapshot {
 interface TrafficKinematicsMemo {
   x: number;
   y: number;
+  heading: number;
+  prevSpeed: number;
+  currSpeed: number;
   simTimeSec: number;
   vx: number;
   vy: number;
   deltaLat: number;
+  deltaLatMid: number;
+  deltaPos: number;
   stuckSeconds: number;
 }
 
@@ -538,10 +545,15 @@ export class QaTelemetryTracker {
         this.trafficMemos.set(v.id, {
           x: v.x,
           y: v.y,
+          heading: v.heading,
+          prevSpeed: v.speed,
+          currSpeed: v.speed,
           simTimeSec,
-          vx: Math.cos(v.heading) * v.speed,
-          vy: Math.sin(v.heading) * v.speed,
+          vx: Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed,
+          vy: Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed,
           deltaLat: 0,
+          deltaLatMid: 0,
+          deltaPos: 0,
           stuckSeconds: 0,
         });
         continue;
@@ -550,25 +562,37 @@ export class QaTelemetryTracker {
       if (dt < 0) {
         prev.x = v.x;
         prev.y = v.y;
+        prev.heading = v.heading;
+        prev.prevSpeed = v.speed;
+        prev.currSpeed = v.speed;
         prev.simTimeSec = simTimeSec;
-        prev.vx = Math.cos(v.heading) * v.speed;
-        prev.vy = Math.sin(v.heading) * v.speed;
+        prev.vx = Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed;
+        prev.vy = Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed;
         prev.deltaLat = 0;
+        prev.deltaLatMid = 0;
+        prev.deltaPos = 0;
         prev.stuckSeconds = 0;
       } else if (dt > 1e-4) {
         const dx = v.x - prev.x;
         const dy = v.y - prev.y;
         const vx = dx / dt;
         const vy = dy / dt;
-        const deltaLat = -Math.sin(v.heading) * dx + Math.cos(v.heading) * dy;
+        const dHeading = wrapVehicleAngle(v.heading - prev.heading);
+        const thetaMid = wrapVehicleAngle(prev.heading + 0.5 * dHeading);
+        const deltaLatMid = -Math.sin(thetaMid) * dx + Math.cos(thetaMid) * dy;
         const deltaPos = Math.hypot(dx, dy);
         const isStuck = Math.abs(v.speed) < 0.05 && deltaPos < 0.02;
         prev.x = v.x;
         prev.y = v.y;
+        prev.heading = v.heading;
+        prev.prevSpeed = prev.currSpeed;
+        prev.currSpeed = v.speed;
         prev.simTimeSec = simTimeSec;
         prev.vx = vx;
         prev.vy = vy;
-        prev.deltaLat = deltaLat;
+        prev.deltaLat = deltaLatMid;
+        prev.deltaLatMid = deltaLatMid;
+        prev.deltaPos = deltaPos;
         prev.stuckSeconds = isStuck ? prev.stuckSeconds + dt : 0;
       }
     }
@@ -770,24 +794,55 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
   npcSamples.sort((a, b) => a.distM - b.distM);
   const animatedNpcSamples = npcSamples.slice(0, 12);
 
-  // Traffic kinematics & sidewalk check
+  // Traffic kinematics & sidewalk check (midpoint-heading scale-invariant across 1x..20x + kind-accurate hull)
   const trafficVehicles: PreciousQaTrafficVehicleSample[] = [];
+  const speedScale = Math.max(1, Number.isFinite(snapshot.speed) && snapshot.speed > 0 ? snapshot.speed : 1);
   for (const v of snapshot.trafficVehicles) {
     const memo = tracker?.getTrafficMemo(v.id);
-    const vx = memo ? memo.vx : Math.cos(v.heading) * v.speed;
-    const vy = memo ? memo.vy : Math.sin(v.heading) * v.speed;
-    const lateralSpeed = -Math.sin(v.heading) * vx + Math.cos(v.heading) * vy;
-    const lateralRatio = Math.abs(lateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
-    const deltaLat = memo ? memo.deltaLat : 0;
+    const hasCoreVel =
+      typeof v.vx === 'number' &&
+      Number.isFinite(v.vx) &&
+      typeof v.vy === 'number' &&
+      Number.isFinite(v.vy);
+    const vx = hasCoreVel
+      ? v.vx
+      : memo
+        ? memo.vx / speedScale
+        : Math.cos(v.heading) * v.speed;
+    const vy = hasCoreVel
+      ? v.vy
+      : memo
+        ? memo.vy / speedScale
+        : Math.sin(v.heading) * v.speed;
+    const coreLateralSpeed =
+      typeof v.lateralSpeed === 'number' && Number.isFinite(v.lateralSpeed)
+        ? v.lateralSpeed
+        : -Math.sin(v.heading) * vx + Math.cos(v.heading) * vy;
+    const deltaLatMid = memo ? memo.deltaLatMid : 0;
+    const deltaPos = memo ? memo.deltaPos : 0;
+    const fdLateralRatio = deltaPos > 0.005 ? Math.abs(deltaLatMid) / deltaPos : 0;
+    const fdLateralSpeed =
+      memo && memo.deltaPos > 1e-6 && memo.vx * memo.vx + memo.vy * memo.vy > 1e-8
+        ? (Math.hypot(memo.vx, memo.vy) / speedScale) * (deltaLatMid / memo.deltaPos)
+        : 0;
+    const coreLateralRatio = Math.abs(coreLateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
+    const lateralRatio = Math.max(fdLateralRatio, coreLateralRatio);
+    const lateralSpeed =
+      Math.abs(fdLateralSpeed) > Math.abs(coreLateralSpeed) ? fdLateralSpeed : coreLateralSpeed;
+    const fdActuallySideways = deltaPos > 1e-4 && Math.abs(deltaLatMid) / deltaPos > 0.35;
     const movingSidewaysWhileStopped =
-      Math.abs(v.speed) < 0.05 && (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLat) > 0.01);
+      Math.abs(v.speed) < 0.05 &&
+      (Math.abs(coreLateralSpeed) > 0.05 ||
+        (fdActuallySideways &&
+          (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLatMid) > 0.01)));
     const tileKind = getFixedTileAt(v.x, v.y);
 
-    // Check vehicle center + 4 footprint corners against sidewalk tiles
+    // Check vehicle center + 4 kind-accurate hull corners against sidewalk tiles
+    const dims = getVehicleDimensions(v.kind);
     const cosH = Math.cos(v.heading);
     const sinH = Math.sin(v.heading);
-    const halfL = 0.85;
-    const halfW = 0.42;
+    const halfL = Math.max(dims.axleOffset + dims.radius * 0.65, 0.85);
+    const halfW = Math.max(dims.radius, 0.42);
     let onSidewalk = tileKind === 'sidewalk';
     if (!onSidewalk) {
       const corners: ReadonlyArray<[number, number]> = [
@@ -804,6 +859,9 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
       }
     }
 
+    const coreStuck = typeof v.stuckSeconds === 'number' && Number.isFinite(v.stuckSeconds) ? v.stuckSeconds : 0;
+    const stuckSeconds = Math.max(coreStuck, memo?.stuckSeconds ?? 0);
+
     trafficVehicles.push({
       id: v.id,
       x: ROUND_4(v.x),
@@ -817,7 +875,7 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
       movingSidewaysWhileStopped,
       tileKind,
       onSidewalk,
-      stuckSeconds: ROUND_4(memo?.stuckSeconds ?? 0),
+      stuckSeconds: ROUND_4(stuckSeconds),
     });
   }
 

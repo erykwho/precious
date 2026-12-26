@@ -782,12 +782,17 @@ describe('Epoch 7 layered procedural Web Audio engine', () => {
       y: 11,
       heading: 0,
       speed: 5.0,
+      vx: 5.0,
+      vy: 0,
+      lateralSpeed: 0,
       steeringAngle: 0,
       wheelSpinPhase: 0,
       pitch: 0,
       roll: 0,
       headlightsOn: false,
       brakeLightsOn: false,
+      turnSignal: 'none' as const,
+      stuckSeconds: 0,
     };
 
     // Frame 1: approaching (dx=-4) -> Frame 2: closest (dx=-1) -> Frame 3: receding (dx=+3)
