@@ -768,6 +768,7 @@ export function syncActiveNpcs3D(params: {
     if (
       npcPosture !== 'lying' &&
       npc.socialCue !== 'avoid' &&
+      npc.activity !== 'waiting_crosswalk' &&
       (npc.activity === 'talking' || (pDist > 0.25 && pDist <= 6.5))
     ) {
       const toPlayer = Math.atan2(pDy, pDx);

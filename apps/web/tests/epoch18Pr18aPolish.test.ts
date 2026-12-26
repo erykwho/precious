@@ -279,9 +279,9 @@ describe('Epoch 18 PR 18A — SV gables, arched window headers, courtyard hip ro
     expect(layoutsWithHoles).toEqual(['layout_12', 'layout_13']);
   });
 
-  it('keeps v3.40.0 changelog entry intact while APP_VERSION advances to 3.41.0', () => {
-    expect(APP_VERSION).toBe('3.41.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.41.0');
+  it('keeps v3.40.0 changelog entry intact while APP_VERSION advances to 3.43.0', () => {
+    expect(APP_VERSION).toBe('3.43.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.43.0');
     const v340 = CHANGELOG_ENTRIES.find((e) => e.version === '3.40.0');
     expect(v340?.date).toBe('24/12/2026');
     const topText = `${v340?.title ?? ''} ${(v340?.highlights ?? []).join(' ')}`;

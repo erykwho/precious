@@ -42,6 +42,7 @@ import {
 import { hashCoords, hashSeed } from '../rng/prng.js';
 import type { WeatherState } from '../weather/weatherSystem.js';
 import type { WorldMap } from '../world/chunkGenerator.js';
+import type { StopLine } from '../world/crosswalks.js';
 import {
   FIXED_ROAD_SPLINES,
   RoadSplineSpec,
@@ -669,6 +670,7 @@ export class TrafficManager {
   private readonly dynamicCollidersScratch: DynamicVehicleCollider[] = [];
   private readonly proxyCarScratch: CarState = createDefaultCarState(0, 0, 0, true, 'road');
   private trafficLights: ReadonlyArray<StreetProp> | null = null;
+  private stopLines: ReadonlyArray<StopLine> | null = null;
   private parkedVehicles: ReadonlyArray<ParkedVehicle> | null = null;
   private spawnCounter = 0;
   private spawnCooldownSec = 0;
@@ -902,6 +904,14 @@ export class TrafficManager {
     return this.trafficLights;
   }
 
+  private ensureStopLines(world: WorldMap): ReadonlyArray<StopLine> {
+    if (this.stopLines) {
+      return this.stopLines;
+    }
+    this.stopLines = world.getFixedWorldData().stopLines;
+    return this.stopLines;
+  }
+
   private ensureParkedVehicles(world: WorldMap): ReadonlyArray<ParkedVehicle> {
     if (this.parkedVehicles) {
       return this.parkedVehicles;
@@ -951,6 +961,7 @@ export class TrafficManager {
     }
     const network = getRoadLaneNetwork();
     const lights = this.ensureTrafficLights(world);
+    const stopLines = this.ensureStopLines(world);
     const parkedList = this.ensureParkedVehicles(world);
     const isNight = ctx.hour >= 19.5 || ctx.hour < 6.0;
     const headlightsOn =
@@ -1452,27 +1463,62 @@ export class TrafficManager {
         }
       }
 
-      // 3e. Pre-indexed traffic lights ahead
+      // 3e. Pre-indexed canonical stop-lines & traffic lights ahead (never brake mid-turn inside intersection)
       const axis: 'ew' | 'ns' = Math.abs(fx) >= Math.abs(fy) ? 'ew' : 'ns';
       const lightPhase = getTrafficLightPhase(ctx.elapsedMinutes, axis);
-      if (lightPhase !== 'green') {
+      if (!v.turnArcActive && lightPhase !== 'green') {
         const lightLookahead = scanDist + 2.0;
-        const lightBox = lightLookahead + 4.0;
-        for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
-          const light = lights[lIdx]!;
-          const dx = light.tx - v.x;
-          const dy = light.ty - v.y;
+        const lightBox = Math.max(lightLookahead + 4.0, 10.0);
+        let matchedStopLine = false;
+        let passedRecentStopLine = false;
+        for (let slIdx = 0; slIdx < stopLines.length; slIdx += 1) {
+          const sl = stopLines[slIdx]!;
+          if (sl.signalAxis !== axis) {
+            continue;
+          }
+          // Only stop for approaching-side stop lines pointing into the intersection along travel dir
+          if (sl.approachDirX * fx + sl.approachDirY * fy <= 0.5) {
+            continue;
+          }
+          const dx = sl.centerX - v.x;
+          const dy = sl.centerY - v.y;
           if (Math.abs(dx) > lightBox || Math.abs(dy) > lightBox) {
             continue;
           }
           const forward = dx * fx + dy * fy;
-          if (forward >= 1.2 && forward <= lightLookahead) {
-            const lateral = Math.abs(dx * rx + dy * ry);
-            if (lateral <= 3.8) {
-              const stopGap = Math.max(0, forward - 2.0);
+          const lateral = Math.abs(dx * rx + dy * ry);
+          if (lateral <= 2.6) {
+            if (forward >= 0.45 && forward <= lightLookahead) {
+              const stopGap = Math.max(0, forward - (selfDims.axleOffset + selfDims.radius + 0.15));
               if (stopGap <= mustStopDist) {
                 mustStopDist = stopGap;
                 yieldToAheadSpeed = 0;
+              }
+              matchedStopLine = true;
+            } else if (forward >= -9.0 && forward < 0.45) {
+              // Vehicle already lawfully crossed its approaching stop line and entered the junction;
+              // commit to clearing the intersection cleanly instead of stopping at the far-side pole.
+              passedRecentStopLine = true;
+            }
+          }
+        }
+        if (!matchedStopLine && !passedRecentStopLine) {
+          for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
+            const light = lights[lIdx]!;
+            const dx = light.tx - v.x;
+            const dy = light.ty - v.y;
+            if (Math.abs(dx) > lightBox || Math.abs(dy) > lightBox) {
+              continue;
+            }
+            const forward = dx * fx + dy * fy;
+            if (forward >= 1.2 && forward <= lightLookahead) {
+              const lateral = Math.abs(dx * rx + dy * ry);
+              if (lateral <= 3.8) {
+                const stopGap = Math.max(0, forward - 2.0);
+                if (stopGap <= mustStopDist) {
+                  mustStopDist = stopGap;
+                  yieldToAheadSpeed = 0;
+                }
               }
             }
           }

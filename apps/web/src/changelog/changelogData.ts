@@ -5,9 +5,31 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.41.0';
+export const APP_VERSION = '3.43.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.43.0',
+    date: '26/12/2026',
+    title: 'Faixas de Pedestres Unificadas, 16 Polos Semafóricos e Pedestres Disciplinados nas Calçadas',
+    highlights: [
+      'Faixas de pedestres e linhas de retenção unificadas entre @precious/core e renderizador 3D: geração determinística de 64 travessias canônicas 4-conectadas nos cruzamentos urbanos e travessias de meio de quadra, com elevação calibrada por classe viária contra z-fighting e alinhamento de 0,0 m entre simulação e visual.',
+      'Ampliação dos semáforos urbanos para 16 polos nas 3 cidades: 32 conjuntos semafóricos ortogonais instalados estritamente em guias retas de calçada, sem obstruir rampas de acesso nem cantos chanfrados e preservando a desobstrução dos pontos de ônibus.',
+      'Liberação segura de veículos após a linha de retenção: carros do tráfego param de forma ordenada atrás das linhas de retenção canônicas no sinal vermelho ou amarelo, enquanto veículos que já ultrapassaram a linha ao fechar o sinal seguem para concluir o cruzamento sem travar no poste oposto.',
+      'Pedestres disciplinados nas calçadas e espera no meio-fio: penalidade alta para asfalto fora da faixa no pathfinding (com exceção restrita a fuga ou emergência), suavização sem raspar esquinas, guarda de meio-fio na separação local para nunca empurrar pedestres à pista, pausa com olhar esquerda-direita no meio-fio e travessia prioritária nas faixas.',
+    ],
+  },
+  {
+    version: '3.42.0',
+    date: '26/12/2026',
+    title: 'Personagens 3D Humanoides com SkinnedMesh, Animação Esquelética Contínua, Retratos 3D e Rubrica v2',
+    highlights: [
+      'Personagens 3D humanoides realistas com SkinnedMesh e assets CC0 curados: substituição completa das primitivas rígidas por malha esquelética consolidada de até 3 draw calls com paleta PBR fosca, proporções naturais, variedade de corpos, roupas e cabelos e pés aterrados em y = 0,00 m.',
+      'Árvore de animação esquelética completa em todas as câmeras e distâncias jogáveis: fim definitivo dos NPCs congelados em LOD2, retargeting de 20 clipes CC0 no AnimationMixer, acoplamento à velocidade real no solo contra deslizamento dos pés e congelamento estrito na pausa.',
+      'Retratos 3D expressivos em tempo real no PortraitStudio3D: renderização dedicada em WebGLRenderer offscreen compartilhado com lente telefoto de 32 graus ancorada na cabeça, iluminação de três pontos com contorno por humor, cache LRU de 96 entradas e fallback imediato em Canvas 2D.',
+      'Pipeline de assets CC0 com cache PWA offline e reinício honesto da Rubrica v2: manifesto ASSET_LICENSES.md, estratégia CacheFirst para modelos e texturas 3D em modo offline, fallback determinístico em testes headless e telemetria de QA em tempo real com diagnóstico de áudio e kill-switches.',
+    ],
+  },
   {
     version: '3.41.0',
     date: '24/12/2026',

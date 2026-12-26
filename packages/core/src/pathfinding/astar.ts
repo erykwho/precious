@@ -152,6 +152,8 @@ export function hasClearWalkableLine(
   }
 
   const steps = Math.max(2, Math.ceil(dist / 0.15));
+  const normX = -(endY - startY) / dist;
+  const normY = (endX - startX) / dist;
   let prevTx = Math.round(startX);
   let prevTy = Math.round(startY);
   if (!isWalkable(prevTx, prevTy)) {
@@ -164,6 +166,17 @@ export function hasClearWalkableLine(
     const sy = startY + (endY - startY) * t;
     const currTx = Math.round(sx);
     const currTy = Math.round(sy);
+
+    // Lateral ±0.22-tile clearance against non-smoothable tiles prevents diagonal curb-grazing onto asphalt
+    if (isSmoothableTile && i < steps) {
+      const lx = Math.round(sx + normX * 0.22);
+      const ly = Math.round(sy + normY * 0.22);
+      const rx = Math.round(sx - normX * 0.22);
+      const ry = Math.round(sy - normY * 0.22);
+      if (!isSmoothableTile(lx, ly) || !isSmoothableTile(rx, ry)) {
+        return false;
+      }
+    }
 
     if (currTx === prevTx && currTy === prevTy) {
       continue;

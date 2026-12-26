@@ -3,6 +3,7 @@ import type { InjuryKind } from '../health/injuries.js';
 import { findPath, smoothPath } from '../pathfinding/astar.js';
 import { numericCoordKey } from '../pathfinding/minHeap.js';
 import {
+  type PersonCollisionResult,
   WORLD_PERSON_MAX_COORD,
   WORLD_PERSON_MIN_COORD,
   resolvePersonWorldCollision,
@@ -22,7 +23,9 @@ import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { FacingDirection, vectorToFacingDirection } from '../vision/visibility.js';
 import { WeatherState } from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
-import { getCityAtTile } from '../world/fixedWorld.js';
+import type { CrosswalkZone } from '../world/crosswalks.js';
+import { getCanonicalCrosswalks, getCityAtTile } from '../world/fixedWorld.js';
+import { getTrafficLightPhase } from '../world/streetscape.js';
 import {
   BuildingFootprint,
   BuildingKind,
@@ -31,6 +34,7 @@ import {
   StreetProp,
   StreetPropKind,
   TileCoord,
+  TrafficLightAxis,
   isInteriorFloorTile,
 } from '../world/types.js';
 import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
@@ -57,11 +61,13 @@ export const NPC_HARD_SEP_MAX_PUSH = 0.35;
 
 export const NPC_STEP_COST_PREFERRED = 1.0;
 export const NPC_STEP_COST_GRASS = 1.35;
-export const NPC_STEP_COST_ROAD = 6.5;
+export const NPC_STEP_COST_ROAD = 50.0;
+export const NPC_STEP_COST_ROAD_EMERGENCY = 2.0;
 
 /**
- * Pure deterministic step cost favoring sidewalks, parks, interiors, and zebra crosswalks
- * while strongly penalizing non-crosswalk asphalt lanes (keeping A* heuristic admissible >= 1.0).
+ * Pure deterministic step cost favoring sidewalks, parks, interiors, and canonical crosswalks
+ * while heavily penalizing non-crosswalk asphalt lanes (keeping A* heuristic admissible >= 1.0).
+ * Emergency override (`allowRoadEmergency = true`) is reserved strictly for fleeing/fighting states.
  */
 export function getNpcStepCost(
   world: WorldMap,
@@ -70,6 +76,7 @@ export function getNpcStepCost(
   toTx: number,
   toTy: number,
   crosswalkKeys?: ReadonlySet<number>,
+  allowRoadEmergency = false,
 ): number {
   const tile = world.getTile(toTx, toTy);
   if (
@@ -84,12 +91,383 @@ export function getNpcStepCost(
     const isCrosswalk = crosswalkKeys
       ? crosswalkKeys.has(numericCoordKey(toTx, toTy))
       : world.getDecalsAt(toTx, toTy).some((d) => d.kind === 'zebra_crosswalk');
-    return isCrosswalk ? NPC_STEP_COST_PREFERRED : NPC_STEP_COST_ROAD;
+    return isCrosswalk
+      ? NPC_STEP_COST_PREFERRED
+      : allowRoadEmergency
+        ? NPC_STEP_COST_ROAD_EMERGENCY
+        : NPC_STEP_COST_ROAD;
   }
   if (tile === 'grass' || tile === 'forest') {
     return NPC_STEP_COST_GRASS;
   }
   return NPC_STEP_COST_PREFERRED;
+}
+
+/**
+ * Pure helper returning true iff `(tx, ty)` is a drivable road/bridge tile outside any canonical crosswalk.
+ */
+export function isNonCrosswalkRoadTile(
+  world: WorldMap,
+  tx: number,
+  ty: number,
+  crosswalkKeys?: ReadonlySet<number>,
+): boolean {
+  const tile = world.getTile(tx, ty);
+  if (tile !== 'road' && tile !== 'bridge') {
+    return false;
+  }
+  const isCrosswalk = crosswalkKeys
+    ? crosswalkKeys.has(numericCoordKey(tx, ty))
+    : world.getDecalsAt(tx, ty).some((d) => d.kind === 'zebra_crosswalk');
+  return !isCrosswalk;
+}
+
+function isForbiddenPedestrianTile(
+  world: WorldMap,
+  tx: number,
+  ty: number,
+  crosswalkKeys: ReadonlySet<number>,
+  allowCrosswalk: boolean,
+): boolean {
+  const tile = world.getTile(tx, ty);
+  if (tile !== 'road' && tile !== 'bridge') {
+    return false;
+  }
+  if (!allowCrosswalk) {
+    return true;
+  }
+  return !crosswalkKeys.has(numericCoordKey(tx, ty));
+}
+
+/**
+ * Deterministically finds the closest walkable sidewalk (or park/grass fallback) tile around `(x, y)`
+ * so a pedestrian accidentally displaced onto asphalt always retreats directly to the nearest curb.
+ */
+export function findNearestSidewalkDirection(
+  world: WorldMap,
+  x: number,
+  y: number,
+  maxRadius = 6,
+): { dirX: number; dirY: number; targetTile: TileCoord } | null {
+  const cx = Math.round(x);
+  const cy = Math.round(y);
+  let bestSidewalk: { tx: number; ty: number; distSq: number } | null = null;
+  let bestFallback: { tx: number; ty: number; distSq: number } | null = null;
+
+  for (let r = 1; r <= maxRadius; r += 1) {
+    for (let oy = -r; oy <= r; oy += 1) {
+      for (let ox = -r; ox <= r; ox += 1) {
+        if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) {
+          continue;
+        }
+        const tx = cx + ox;
+        const ty = cy + oy;
+        const tile = world.getTile(tx, ty);
+        if (tile !== 'sidewalk' && tile !== 'park' && tile !== 'grass') {
+          continue;
+        }
+        if (!world.isWalkable(tx, ty) || world.isInteriorTile(tx, ty)) {
+          continue;
+        }
+        const dx = tx - x;
+        const dy = ty - y;
+        const distSq = dx * dx + dy * dy;
+        if (tile === 'sidewalk') {
+          if (
+            bestSidewalk === null ||
+            distSq < bestSidewalk.distSq ||
+            (distSq === bestSidewalk.distSq &&
+              (ty < bestSidewalk.ty || (ty === bestSidewalk.ty && tx < bestSidewalk.tx)))
+          ) {
+            bestSidewalk = { tx, ty, distSq };
+          }
+        } else if (
+          bestFallback === null ||
+          distSq < bestFallback.distSq ||
+          (distSq === bestFallback.distSq &&
+            (ty < bestFallback.ty || (ty === bestFallback.ty && tx < bestFallback.tx)))
+        ) {
+          bestFallback = { tx, ty, distSq };
+        }
+      }
+    }
+    if (bestSidewalk !== null) {
+      break;
+    }
+  }
+
+  const chosen = bestSidewalk ?? bestFallback;
+  if (!chosen) {
+    return null;
+  }
+  const dx = chosen.tx - x;
+  const dy = chosen.ty - y;
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-6) {
+    return { dirX: 0, dirY: 0, targetTile: { tx: chosen.tx, ty: chosen.ty } };
+  }
+  return {
+    dirX: dx / len,
+    dirY: dy / len,
+    targetTile: { tx: chosen.tx, ty: chosen.ty },
+  };
+}
+
+function clampToCurbEdgeMargin(
+  world: WorldMap,
+  crosswalkKeys: ReadonlySet<number>,
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  allowCrosswalk: boolean,
+): { x: number; y: number; vx: number; vy: number } {
+  let rx = x;
+  let ry = y;
+  let rvx = vx;
+  let rvy = vy;
+  const tx = Math.round(rx);
+  const ty = Math.round(ry);
+  const CURB_LIMIT = 0.45;
+  if (isForbiddenPedestrianTile(world, tx + 1, ty, crosswalkKeys, allowCrosswalk) && rx > tx + CURB_LIMIT) {
+    rx = tx + CURB_LIMIT;
+    if (rvx > 0) rvx = 0;
+  }
+  if (isForbiddenPedestrianTile(world, tx - 1, ty, crosswalkKeys, allowCrosswalk) && rx < tx - CURB_LIMIT) {
+    rx = tx - CURB_LIMIT;
+    if (rvx < 0) rvx = 0;
+  }
+  if (isForbiddenPedestrianTile(world, tx, ty + 1, crosswalkKeys, allowCrosswalk) && ry > ty + CURB_LIMIT) {
+    ry = ty + CURB_LIMIT;
+    if (rvy > 0) rvy = 0;
+  }
+  if (isForbiddenPedestrianTile(world, tx, ty - 1, crosswalkKeys, allowCrosswalk) && ry < ty - CURB_LIMIT) {
+    ry = ty - CURB_LIMIT;
+    if (rvy < 0) rvy = 0;
+  }
+  return { x: rx, y: ry, vx: rvx, vy: rvy };
+}
+
+function resolvePedestrianCollisionWithCurbGuard(
+  world: WorldMap,
+  crosswalkKeys: ReadonlySet<number>,
+  prevX: number,
+  prevY: number,
+  nextX: number,
+  nextY: number,
+  vx: number,
+  vy: number,
+  allowCrosswalk: boolean,
+): PersonCollisionResult {
+  const col = resolvePersonWorldCollision(world, nextX, nextY, vx, vy);
+  const prevTx = Math.round(prevX);
+  const prevTy = Math.round(prevY);
+
+  // If already on a forbidden tile (e.g., exiting combat or bumped onto asphalt), never trap on road
+  if (isForbiddenPedestrianTile(world, prevTx, prevTy, crosswalkKeys, allowCrosswalk)) {
+    return col;
+  }
+
+  const candTx = Math.round(col.x);
+  const candTy = Math.round(col.y);
+  if (!isForbiddenPedestrianTile(world, candTx, candTy, crosswalkKeys, allowCrosswalk)) {
+    const clamped = clampToCurbEdgeMargin(
+      world,
+      crosswalkKeys,
+      col.x,
+      col.y,
+      col.vx,
+      col.vy,
+      allowCrosswalk,
+    );
+    return {
+      ...clamped,
+      collided: col.collided,
+      normalX: col.normalX,
+      normalY: col.normalY,
+    };
+  }
+
+  // Project onto safe sidewalk tangential slide along offending axis/axes
+  const CURB_LIMIT = 0.45;
+  const safeX = candTx !== prevTx ? prevTx + Math.sign(candTx - prevTx) * CURB_LIMIT : col.x;
+  const safeY = candTy !== prevTy ? prevTy + Math.sign(candTy - prevTy) * CURB_LIMIT : col.y;
+
+  const candidates: Array<{ cx: number; cy: number; cvx: number; cvy: number; distSq: number }> = [];
+  if (!isForbiddenPedestrianTile(world, Math.round(col.x), Math.round(safeY), crosswalkKeys, allowCrosswalk)) {
+    const dy = safeY - col.y;
+    candidates.push({ cx: col.x, cy: safeY, cvx: col.vx, cvy: 0, distSq: dy * dy });
+  }
+  if (!isForbiddenPedestrianTile(world, Math.round(safeX), Math.round(col.y), crosswalkKeys, allowCrosswalk)) {
+    const dx = safeX - col.x;
+    candidates.push({ cx: safeX, cy: col.y, cvx: 0, cvy: col.vy, distSq: dx * dx });
+  }
+  candidates.push({
+    cx: safeX,
+    cy: safeY,
+    cvx: 0,
+    cvy: 0,
+    distSq: (safeX - col.x) * (safeX - col.x) + (safeY - col.y) * (safeY - col.y) + 1e-4,
+  });
+  candidates.sort((a, b) => a.distSq - b.distSq);
+
+  for (const c of candidates) {
+    const re = resolvePersonWorldCollision(world, c.cx, c.cy, c.cvx, c.cvy);
+    if (!isForbiddenPedestrianTile(world, Math.round(re.x), Math.round(re.y), crosswalkKeys, allowCrosswalk)) {
+      const clamped = clampToCurbEdgeMargin(
+        world,
+        crosswalkKeys,
+        re.x,
+        re.y,
+        re.vx,
+        re.vy,
+        allowCrosswalk,
+      );
+      return {
+        ...clamped,
+        collided: true,
+        normalX: re.normalX,
+        normalY: re.normalY,
+      };
+    }
+  }
+
+  return { x: prevX, y: prevY, vx: 0, vy: 0, collided: true, normalX: 0, normalY: 0 };
+}
+
+export interface CrosswalkSafetyResult {
+  mustWait: boolean;
+  reason: 'clear' | 'red_light' | 'oncoming_vehicle' | 'vehicle_in_crosswalk' | 'look_check';
+  threatX?: number;
+  threatY?: number;
+}
+
+/**
+ * Pure deterministic curb-safety evaluator for pedestrians about to step from a curb onto a canonical crosswalk.
+ * Checks orthogonal traffic-light phase, crosswalk occupancy (with deadlock cap), oncoming moving vehicles,
+ * and a brief look-before-crossing glance on unsignalized crossings when cars are nearby.
+ */
+export function evaluateCrosswalkCrossingSafety(
+  cw: CrosswalkZone,
+  _npcX: number,
+  _npcY: number,
+  avoidance: NpcAvoidanceContext | undefined,
+  crosswalkWaitSec: number,
+): CrosswalkSafetyResult {
+  // 1. Signalized intersection phase check (derived directly from tangent to guarantee anti-inversion)
+  if (cw.signalAxis !== null && typeof avoidance?.elapsedMinutes === 'number') {
+    const vehicleAxis: TrafficLightAxis =
+      Math.abs(cw.tangentX) >= Math.abs(cw.tangentY) ? 'ew' : 'ns';
+    const pedWalkAxis: TrafficLightAxis = vehicleAxis === 'ew' ? 'ns' : 'ew';
+    if (getTrafficLightPhase(avoidance.elapsedMinutes, pedWalkAxis) !== 'green') {
+      return { mustWait: true, reason: 'red_light' };
+    }
+  }
+
+  // 2. Check player car and active traffic vehicles for crosswalk occupancy or oncoming corridor
+  if (avoidance) {
+    const trafficCars = avoidance.trafficCars;
+    const totalCars = 1 + (trafficCars ? trafficCars.length : 0);
+    let anyVehicleNearby = false;
+    let nearestThreatX: number | undefined;
+    let nearestThreatY: number | undefined;
+    let nearestThreatDistSq = Infinity;
+
+    for (let cIdx = 0; cIdx < totalCars; cIdx += 1) {
+      let carX: number;
+      let carY: number;
+      let carVx: number;
+      let carVy: number;
+      let carSpeed: number;
+      if (cIdx === 0) {
+        carX = avoidance.carX;
+        carY = avoidance.carY;
+        carVx = avoidance.carVx;
+        carVy = avoidance.carVy;
+        carSpeed = avoidance.carSpeed;
+      } else {
+        const tc = trafficCars![cIdx - 1]!;
+        carX = tc.x;
+        carY = tc.y;
+        carVx = tc.vx;
+        carVy = tc.vy;
+        carSpeed = tc.speed;
+      }
+
+      const relX = carX - cw.centerX;
+      const relY = carY - cw.centerY;
+      const distSq = relX * relX + relY * relY;
+      if (distSq <= 16 * 16) {
+        anyVehicleNearby = true;
+        if (distSq < nearestThreatDistSq) {
+          nearestThreatDistSq = distSq;
+          nearestThreatX = carX;
+          nearestThreatY = carY;
+        }
+      }
+      if (Math.abs(relX) > 13 || Math.abs(relY) > 13) {
+        continue;
+      }
+
+      const absSpeed = Math.abs(carSpeed);
+
+      // 2a. Crosswalk occupancy check (alongRoad = tangent length, acrossRoad = normal width)
+      const alongRoad = relX * cw.tangentX + relY * cw.tangentY;
+      const acrossRoad = relX * cw.normalX + relY * cw.normalY;
+      if (
+        Math.abs(alongRoad) <= cw.lengthTiles * 0.5 + 1.15 &&
+        Math.abs(acrossRoad) <= cw.widthTiles * 0.5 + 0.55
+      ) {
+        if (absSpeed >= 0.35 || crosswalkWaitSec < 6.0) {
+          return {
+            mustWait: true,
+            reason: 'vehicle_in_crosswalk',
+            threatX: carX,
+            threatY: carY,
+          };
+        }
+      }
+
+      // 2b. Approaching moving vehicle check along travel vector
+      const vLen = Math.hypot(carVx, carVy);
+      if (absSpeed >= 0.35 && vLen > 0.1) {
+        const vxDir = carVx / vLen;
+        const vyDir = carVy / vLen;
+        const toCwX = cw.centerX - carX;
+        const toCwY = cw.centerY - carY;
+        const forwardDist = toCwX * vxDir + toCwY * vyDir;
+        const lateralDist = Math.abs(-toCwX * vyDir + toCwY * vxDir);
+        const brakingDist = Math.min(10.5, Math.max(2.6, (absSpeed * absSpeed) / 7.0 + 1.8));
+        const ttaDist = Math.min(10.5, absSpeed * 2.1);
+        const threatRange = Math.max(brakingDist, ttaDist);
+        const corridorHalfWidth = cw.widthTiles * 0.5 + 0.6;
+        if (
+          lateralDist <= corridorHalfWidth &&
+          forwardDist >= -1.1 &&
+          forwardDist <= threatRange
+        ) {
+          return {
+            mustWait: true,
+            reason: 'oncoming_vehicle',
+            threatX: carX,
+            threatY: carY,
+          };
+        }
+      }
+    }
+
+    // 3. Brief look-before-crossing glance on unsignalized mid-block crossings when cars are nearby
+    if (cw.signalAxis === null && crosswalkWaitSec < 0.35 && anyVehicleNearby) {
+      return {
+        mustWait: true,
+        reason: 'look_check',
+        threatX: nearestThreatX,
+        threatY: nearestThreatY,
+      };
+    }
+  }
+
+  return { mustWait: false, reason: 'clear' };
 }
 
 const NPC_SEP_GRID_BIAS = 512;
@@ -190,8 +568,8 @@ export function queryNpcSeparation(
 
 const ROAM_RADIUS_TILES = 14;
 const ACTIVITY_SEARCH_RADIUS_TILES = 32;
-const ACTIVITY_PATH_MAX_EXPANDED = 800;
-const HOME_PATH_MAX_EXPANDED = 3000;
+const ACTIVITY_PATH_MAX_EXPANDED = 2400;
+const HOME_PATH_MAX_EXPANDED = 4500;
 
 const SHOP_BUILDING_KINDS = new Set<BuildingKind>([
   'market_building',
@@ -326,7 +704,8 @@ export type NpcActivity =
   | 'talking'
   | 'sitting'
   | 'visiting_shop'
-  | 'plaza_social';
+  | 'plaza_social'
+  | 'waiting_crosswalk';
 
 export interface TrafficCarAvoidanceItem {
   x: number;
@@ -351,6 +730,8 @@ export interface NpcAvoidanceContext {
   trafficCars?: ReadonlyArray<TrafficCarAvoidanceItem>;
   playerArmed?: boolean;
   getRelationshipTier?: (personaId: string) => RelationshipTier | null;
+  /** Current simulation clock elapsedMinutes for deterministic crosswalk traffic light checks */
+  elapsedMinutes?: number;
 }
 
 export type NpcCombatState = 'calm' | 'fleeing' | 'fighting' | 'incapacitated';
@@ -473,6 +854,7 @@ interface InternalNpc {
   combatTimer: number;
   attackCooldown: number;
   socialCue: NpcSocialCue;
+  crosswalkWaitSec: number;
 }
 
 interface DestinationPick {
@@ -511,6 +893,7 @@ interface CityPoiIndex {
   shopsByCity: Record<CityId, BuildingFootprint[]>;
   plazaLandmarksByCity: Record<CityId, StreetProp[]>;
   crosswalkKeys: Set<number>;
+  crosswalkByTile: Map<number, CrosswalkZone>;
 }
 
 interface PathfindBudget {
@@ -575,13 +958,30 @@ export class NpcManager {
     }
 
     const crosswalkKeys = new Set<number>();
+    const crosswalkByTile = new Map<number, CrosswalkZone>();
+    const canonicalCrosswalks = fixed.crosswalks ?? getCanonicalCrosswalks();
+    for (const cw of canonicalCrosswalks) {
+      for (const t of cw.tiles) {
+        const k = numericCoordKey(t.tx, t.ty);
+        crosswalkKeys.add(k);
+        if (!crosswalkByTile.has(k)) {
+          crosswalkByTile.set(k, cw);
+        }
+      }
+    }
     for (const decal of fixed.decals) {
       if (decal.kind === 'zebra_crosswalk') {
         crosswalkKeys.add(numericCoordKey(decal.tx, decal.ty));
       }
     }
 
-    this.poiIndex = { benchesByCity, shopsByCity, plazaLandmarksByCity, crosswalkKeys };
+    this.poiIndex = {
+      benchesByCity,
+      shopsByCity,
+      plazaLandmarksByCity,
+      crosswalkKeys,
+      crosswalkByTile,
+    };
     return { census: this.census, poiIndex: this.poiIndex };
   }
 
@@ -824,6 +1224,7 @@ export class NpcManager {
         combatTimer: 0,
         attackCooldown: 0,
         socialCue: 'none',
+        crosswalkWaitSec: 0,
       });
     }
   }
@@ -1155,7 +1556,20 @@ export class NpcManager {
         if (npc.combatTimer <= 0 || dist > 18 || avoidance?.playerInCar) {
           npc.combatState = 'calm';
           npc.activity = 'idle';
-          npc.idleRemainingSec = 1.5;
+          npc.crosswalkWaitSec = 0;
+          const { poiIndex } = this.ensureWorldIndex(world);
+          if (isNonCrosswalkRoadTile(world, npc.tileX, npc.tileY, poiIndex.crosswalkKeys)) {
+            const escape = findNearestSidewalkDirection(world, npc.x, npc.y);
+            if (escape) {
+              npc.path = [escape.targetTile];
+              npc.activity = 'walking';
+              npc.idleRemainingSec = 0;
+            } else {
+              npc.idleRemainingSec = 0.2;
+            }
+          } else {
+            npc.idleRemainingSec = 1.5;
+          }
           continue;
         }
 
@@ -1263,6 +1677,7 @@ export class NpcManager {
           npc.alertTimer = 0;
           npc.nodTimer = 0;
           npc.nodCooldown = 0;
+          npc.crosswalkWaitSec = 0;
         }
         continue;
       }
@@ -1308,6 +1723,7 @@ export class NpcManager {
             if (pathHome.length > 0) {
               npc.path = pathHome;
               npc.stuckTimerSec = 0;
+              npc.crosswalkWaitSec = 0;
               npc.activity = 'walking';
               npc.pendingDest = {
                 arrivalActivity: 'idle',
@@ -1317,6 +1733,7 @@ export class NpcManager {
             } else {
               npc.path = [];
               npc.pendingDest = null;
+              npc.crosswalkWaitSec = 0;
               npc.activity = 'idle';
               npc.idleRemainingSec = isStorm ? 0.25 : 0.75;
             }
@@ -1383,6 +1800,33 @@ export class NpcManager {
           }
         }
         continue;
+      }
+
+      // Calm-on-road safety net: never let a calm stationary NPC idle on non-crosswalk asphalt
+      {
+        const { poiIndex } = this.ensureWorldIndex(world);
+        if (
+          npc.combatState === 'calm' &&
+          isNonCrosswalkRoadTile(world, npc.tileX, npc.tileY, poiIndex.crosswalkKeys)
+        ) {
+          const escape = findNearestSidewalkDirection(world, npc.x, npc.y);
+          if (escape) {
+            npc.path = [escape.targetTile];
+            npc.activity = 'walking';
+            npc.crosswalkWaitSec = 0;
+            npc.idleRemainingSec = 0;
+            this.advanceNpcMovement(
+              world,
+              npc,
+              effectiveDt,
+              1,
+              outdoorPositions,
+              avoidance,
+              pathBudget,
+            );
+            continue;
+          }
+        }
       }
 
       // Stationary outdoor NPC: still apply smooth deceleration, car evasion, and seated/look pose
@@ -1494,10 +1938,11 @@ export class NpcManager {
       const dest = this.pickStrollDestination(world, npc, weights.eveningHomewardBias);
       if (dest) {
         pathBudget.used += 1;
-        const path = this.computeSmoothNpcPath(world, npc, dest);
+        const path = this.computeSmoothNpcPath(world, npc, dest, ACTIVITY_PATH_MAX_EXPANDED);
         if (path.length > 0) {
           npc.path = path;
           npc.stuckTimerSec = 0;
+          npc.crosswalkWaitSec = 0;
           npc.pendingDest = null;
           npc.activity = 'walking';
           continue;
@@ -1557,6 +2002,51 @@ export class NpcManager {
       [-1, 0],
       [0, -1],
     ];
+
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const crosswalkKeys = poiIndex.crosswalkKeys;
+
+    const applySafeOverlapPush = (
+      target: InternalNpc,
+      dxPush: number,
+      dyPush: number,
+    ): boolean => {
+      const prevX = target.x;
+      const prevY = target.y;
+      const allowCrosswalk =
+        target.activity === 'walking' && target.combatState === 'calm';
+      const wasForbidden = isForbiddenPedestrianTile(
+        world,
+        Math.round(prevX),
+        Math.round(prevY),
+        crosswalkKeys,
+        allowCrosswalk,
+      );
+      if (wasForbidden) {
+        const col = resolvePersonWorldCollision(world, prevX + dxPush, prevY + dyPush, 0, 0);
+        target.x = col.x;
+        target.y = col.y;
+        target.tileX = Math.round(target.x);
+        target.tileY = Math.round(target.y);
+        return Math.hypot(target.x - prevX, target.y - prevY) > 1e-4;
+      }
+      const res = resolvePedestrianCollisionWithCurbGuard(
+        world,
+        crosswalkKeys,
+        prevX,
+        prevY,
+        prevX + dxPush,
+        prevY + dyPush,
+        0,
+        0,
+        allowCrosswalk,
+      );
+      target.x = res.x;
+      target.y = res.y;
+      target.tileX = Math.round(target.x);
+      target.tileY = Math.round(target.y);
+      return Math.hypot(target.x - prevX, target.y - prevY) > 1e-4;
+    };
 
     for (let aIdx = 0; aIdx < outdoorNpcs.length; aIdx += 1) {
       const a = outdoorNpcs[aIdx]!;
@@ -1624,19 +2114,20 @@ export class NpcManager {
           pushB = half;
         }
 
-        if (pushA > 0) {
-          const colA = resolvePersonWorldCollision(world, a.x - nx * pushA, a.y - ny * pushA, 0, 0);
-          a.x = colA.x;
-          a.y = colA.y;
-          a.tileX = Math.round(a.x);
-          a.tileY = Math.round(a.y);
-        }
-        if (pushB > 0) {
-          const colB = resolvePersonWorldCollision(world, b.x + nx * pushB, b.y + ny * pushB, 0, 0);
-          b.x = colB.x;
-          b.y = colB.y;
-          b.tileX = Math.round(b.x);
-          b.tileY = Math.round(b.y);
+        const movedA = pushA > 0 ? applySafeOverlapPush(a, -nx * pushA, -ny * pushA) : false;
+        const movedB = pushB > 0 ? applySafeOverlapPush(b, nx * pushB, ny * pushB) : false;
+
+        // If one partner was curb-blocked, let the unanchored sidewalk-free partner absorb extra separation
+        if (pushA > 0 && !movedA && !bAnchored) {
+          const extra = Math.min(NPC_HARD_SEP_MAX_PUSH - pushB, pushA);
+          if (extra > 0.01) {
+            applySafeOverlapPush(b, nx * extra, ny * extra);
+          }
+        } else if (pushB > 0 && !movedB && !aAnchored) {
+          const extra = Math.min(NPC_HARD_SEP_MAX_PUSH - pushA, pushB);
+          if (extra > 0.01) {
+            applySafeOverlapPush(a, -nx * extra, -ny * extra);
+          }
         }
       }
     }
@@ -1674,6 +2165,91 @@ export class NpcManager {
     return alertedCount;
   }
 
+  private smoothNpcPathRespectingCrosswalks(
+    world: WorldMap,
+    startX: number,
+    startY: number,
+    raw: ReadonlyArray<TileCoord>,
+    dest: TileCoord,
+    poiIndex: CityPoiIndex,
+    allowRoadEmergency: boolean,
+  ): TileCoord[] {
+    if (raw.length === 0) {
+      return [];
+    }
+    const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+      world.canStepBetween(fx, fy, nx, ny);
+    const isWalkable = (tx: number, ty: number) => world.isWalkable(tx, ty);
+    const isSmoothableTile = (tx: number, ty: number) =>
+      getNpcStepCost(world, tx, ty, tx, ty, poiIndex.crosswalkKeys, allowRoadEmergency) <= 1.5;
+
+    const isCwTile = (t: TileCoord): boolean =>
+      poiIndex.crosswalkKeys.has(numericCoordKey(t.tx, t.ty));
+    const isInterior = (t: TileCoord): boolean => world.isInteriorTile(t.tx, t.ty);
+
+    // Split raw path at every sidewalk <-> crosswalk AND interior <-> outdoor doorway boundary
+    // so string-pulling NEVER skips curb anchors or clips doorframe walls
+    const out: TileCoord[] = [];
+    let segStartX = startX;
+    let segStartY = startY;
+    let segTiles: TileCoord[] = [];
+    const startCoord = { tx: Math.round(startX), ty: Math.round(startY) };
+    let prevInCw = isCwTile(startCoord);
+    let prevInInterior = isInterior(startCoord);
+
+    const flushSegment = (exactEnd?: TileCoord): void => {
+      if (segTiles.length === 0) return;
+      const smoothed = smoothPath(
+        canStep,
+        isWalkable,
+        segStartX,
+        segStartY,
+        segTiles,
+        exactEnd,
+        isSmoothableTile,
+      );
+      for (const wp of smoothed) {
+        const last = out[out.length - 1];
+        if (!last || last.tx !== wp.tx || last.ty !== wp.ty) {
+          out.push(wp);
+        }
+      }
+      const endPt = smoothed[smoothed.length - 1] ?? segTiles[segTiles.length - 1]!;
+      segStartX = endPt.tx;
+      segStartY = endPt.ty;
+      segTiles = [];
+    };
+
+    for (let i = 0; i < raw.length; i += 1) {
+      const curr = raw[i]!;
+      const currInCw = isCwTile(curr);
+      const currInInterior = isInterior(curr);
+      if (i > 0 && currInCw !== prevInCw) {
+        if (!prevInCw && currInCw) {
+          // Entering crosswalk: close sidewalk segment at curb entry anchor (prev), then open crosswalk segment
+          flushSegment();
+          segTiles.push(curr);
+        } else {
+          // Exiting crosswalk: include far curb exit anchor (curr) at end of crosswalk segment, then open far-sidewalk segment
+          segTiles.push(curr);
+          flushSegment();
+        }
+      } else if (i > 0 && currInInterior !== prevInInterior) {
+        // Crossing doorway threshold: anchor both sides squarely through the door tile
+        flushSegment();
+        segTiles.push(curr);
+        flushSegment();
+      } else {
+        segTiles.push(curr);
+      }
+      prevInCw = currInCw;
+      prevInInterior = currInInterior;
+    }
+
+    flushSegment(dest);
+    return out;
+  }
+
   private computeSmoothNpcPath(
     world: WorldMap,
     npc: InternalNpc,
@@ -1681,21 +2257,28 @@ export class NpcManager {
     maxExpanded?: number,
   ): TileCoord[] {
     const { poiIndex } = this.ensureWorldIndex(world);
+    const allowRoadEmergency = npc.combatState === 'fleeing' || npc.combatState === 'fighting';
     const canStep = (fx: number, fy: number, nx: number, ny: number) =>
       world.canStepBetween(fx, fy, nx, ny);
-    const isWalkable = (tx: number, ty: number) => world.isWalkable(tx, ty);
     const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
-      getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys);
-    const isSmoothableTile = (tx: number, ty: number) =>
-      getNpcStepCost(world, tx, ty, tx, ty, poiIndex.crosswalkKeys) <= 1.5;
+      getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys, allowRoadEmergency);
     const raw = findPath(canStep, { tx: npc.tileX, ty: npc.tileY }, dest, maxExpanded, stepCost);
     if (raw.length === 0) {
       return [];
     }
-    return smoothPath(canStep, isWalkable, npc.x, npc.y, raw, dest, isSmoothableTile);
+    return this.smoothNpcPathRespectingCrosswalks(
+      world,
+      npc.x,
+      npc.y,
+      raw,
+      dest,
+      poiIndex,
+      allowRoadEmergency,
+    );
   }
 
   private computeLocalAvoidance(
+    world: WorldMap,
     npc: InternalNpc,
     outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
     avoidance: NpcAvoidanceContext | undefined,
@@ -1707,6 +2290,18 @@ export class NpcManager {
     lookTargetAngle?: number;
     alertFacingAngle?: number;
   } {
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const crosswalkKeys = poiIndex.crosswalkKeys;
+    const curTx = Math.round(npc.x);
+    const curTy = Math.round(npc.y);
+    const curTile = world.getTile(curTx, curTy);
+    const curOnRoadOrBridge = curTile === 'road' || curTile === 'bridge';
+    const curCrosswalk = curOnRoadOrBridge
+      ? poiIndex.crosswalkByTile.get(numericCoordKey(curTx, curTy)) ?? null
+      : null;
+    const curOnNonCrosswalkRoad =
+      curOnRoadOrBridge && !crosswalkKeys.has(numericCoordKey(curTx, curTy));
+
     let avoidVx = 0;
     let avoidVy = 0;
     let isEvadingCar = false;
@@ -1723,7 +2318,7 @@ export class NpcManager {
       }
     }
 
-    // 1. Deterministic O(N) spatial-hashed NPC-NPC Separation
+    // 1. Deterministic O(N) spatial-hashed NPC-NPC Separation (queryNpcSeparation kept pure/unchanged)
     if (sepScale > 0) {
       const sep = queryNpcSeparation(
         npc.id,
@@ -1810,7 +2405,6 @@ export class NpcManager {
                   pushF = diffF / outDist;
                   pushR = diffR / outDist;
                 } else {
-                  // Inside box: push out through the nearest side door/bumper
                   const penF = halfL - Math.abs(localF);
                   const penR = halfW - Math.abs(localR);
                   if (penR <= penF) {
@@ -1859,18 +2453,55 @@ export class NpcManager {
 
         const canDisplace = isWalking || npc.activity === 'idle' || distToCar < 1.2;
 
-        if (distToSegSq < 1.6 * 1.6 && canDisplace) {
-          // Lateral normal pointing away from car centerline
-          const cross = cUx * relY - cUy * relX;
-          const sideSign = cross >= 0 ? 1 : -1;
-          const latX = -cUy * sideSign;
-          const latY = cUx * sideSign;
-          const awayLen = distToCar > 1e-4 ? distToCar : 1;
-          const awayX = relX / awayLen;
-          const awayY = relY / awayLen;
+        if (!curOnRoadOrBridge) {
+          // Sidewalk/park/grass pedestrian: passing road cars only earn a glance; only evade if car mounts curb (<0.95)
+          if (distToSegSq < 2.4 * 2.4) {
+            lookTargetAngle = Math.atan2(carY - npc.y, carX - npc.x);
+          }
+          if (distToSegSq < 0.95 * 0.95 && canDisplace) {
+            const awayLen = distToCar > 1e-4 ? distToCar : 1;
+            avoidVx = (relX / awayLen) * 2.8;
+            avoidVy = (relY / awayLen) * 2.8;
+            isEvadingCar = true;
+            lookTargetAngle = Math.atan2(carY - npc.y, carX - npc.x);
+            break;
+          }
+          continue;
+        }
 
-          avoidVx = latX * 3.1 + awayX * 0.7;
-          avoidVy = latY * 3.1 + awayY * 0.7;
+        if (distToSegSq < 1.6 * 1.6 && canDisplace) {
+          if (curOnNonCrosswalkRoad) {
+            // Never push across into opposite lane: steer directly toward nearest sidewalk!
+            const toSidewalk = findNearestSidewalkDirection(world, npc.x, npc.y);
+            if (toSidewalk) {
+              avoidVx = toSidewalk.dirX * 3.1;
+              avoidVy = toSidewalk.dirY * 3.1;
+            } else {
+              const awayLen = distToCar > 1e-4 ? distToCar : 1;
+              avoidVx = (relX / awayLen) * 2.8;
+              avoidVy = (relY / awayLen) * 2.8;
+            }
+          } else if (curCrosswalk) {
+            // On crosswalk: finish briskly along crosswalk normal toward destination/nearer curb, never sideways onto asphalt
+            let sign = 1;
+            if (npc.path.length > 0) {
+              const wp = npc.path[0]!;
+              const dotWp = (wp.tx - npc.x) * curCrosswalk.normalX + (wp.ty - npc.y) * curCrosswalk.normalY;
+              sign = dotWp >= 0 ? 1 : -1;
+            } else {
+              const across = (npc.x - curCrosswalk.centerX) * curCrosswalk.normalX +
+                (npc.y - curCrosswalk.centerY) * curCrosswalk.normalY;
+              sign = across >= 0 ? 1 : -1;
+            }
+            avoidVx = curCrosswalk.normalX * sign * 3.0;
+            avoidVy = curCrosswalk.normalY * sign * 3.0;
+          } else {
+            const toSidewalk = findNearestSidewalkDirection(world, npc.x, npc.y);
+            if (toSidewalk) {
+              avoidVx = toSidewalk.dirX * 3.1;
+              avoidVy = toSidewalk.dirY * 3.1;
+            }
+          }
           isEvadingCar = true;
           lookTargetAngle = Math.atan2(carY - npc.y, carX - npc.x);
           break;
@@ -1895,6 +2526,21 @@ export class NpcManager {
       }
     }
 
+    // 5. Sidewalk-clamp avoidance vector so separation / player yielding / OBB pushout NEVER pushes off curb onto road
+    if (!curOnNonCrosswalkRoad && npc.combatState === 'calm') {
+      const allowCrosswalk = isWalking && npc.activity !== 'waiting_crosswalk';
+      if (avoidVx > 0 && isForbiddenPedestrianTile(world, Math.round(npc.x + 0.55), curTy, crosswalkKeys, allowCrosswalk)) {
+        avoidVx = 0;
+      } else if (avoidVx < 0 && isForbiddenPedestrianTile(world, Math.round(npc.x - 0.55), curTy, crosswalkKeys, allowCrosswalk)) {
+        avoidVx = 0;
+      }
+      if (avoidVy > 0 && isForbiddenPedestrianTile(world, curTx, Math.round(npc.y + 0.55), crosswalkKeys, allowCrosswalk)) {
+        avoidVy = 0;
+      } else if (avoidVy < 0 && isForbiddenPedestrianTile(world, curTx, Math.round(npc.y - 0.55), crosswalkKeys, allowCrosswalk)) {
+        avoidVy = 0;
+      }
+    }
+
     return { avoidVx, avoidVy, isEvadingCar, lookTargetAngle, alertFacingAngle };
   }
 
@@ -1904,8 +2550,9 @@ export class NpcManager {
     effectiveDt: number,
     avoidance: NpcAvoidanceContext | undefined,
   ): void {
+    const { poiIndex } = this.ensureWorldIndex(world);
     const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle, alertFacingAngle } =
-      this.computeLocalAvoidance(npc, [], avoidance, false);
+      this.computeLocalAvoidance(world, npc, [], avoidance, false);
 
     const isSeated = npc.activity === 'sitting' && !isEvadingCar;
     const desiredFacingAngle =
@@ -1948,6 +2595,8 @@ export class NpcManager {
     }
 
     const maxSubstep = isEvadingCar ? 0.05 : effectiveDt > 0.1 ? 0.125 : 1 / 30;
+    let subPrevX = npc.x;
+    let subPrevY = npc.y;
     const res = stepPersonLocomotion(
       {
         x: npc.x,
@@ -1962,7 +2611,25 @@ export class NpcManager {
         isSeated,
         desiredFacingAngle,
         lookTargetAngle,
-        resolveCollision: (nx, ny, vx, vy) => resolvePersonWorldCollision(world, nx, ny, vx, vy),
+        resolveCollision: (nx, ny, vx, vy) => {
+          const out =
+            npc.combatState === 'calm'
+              ? resolvePedestrianCollisionWithCurbGuard(
+                  world,
+                  poiIndex.crosswalkKeys,
+                  subPrevX,
+                  subPrevY,
+                  nx,
+                  ny,
+                  vx,
+                  vy,
+                  false,
+                )
+              : resolvePersonWorldCollision(world, nx, ny, vx, vy);
+          subPrevX = out.x;
+          subPrevY = out.y;
+          return out;
+        },
       },
       effectiveDt,
     );
@@ -1990,8 +2657,139 @@ export class NpcManager {
     avoidance: NpcAvoidanceContext | undefined,
     pathBudget: PathfindBudget,
   ): void {
-    const baseSpeed = NPC_WALK_TILES_PER_REAL_SECOND * speedMultiplier;
+    const { poiIndex } = this.ensureWorldIndex(world);
+    const curTx = Math.round(npc.x);
+    const curTy = Math.round(npc.y);
+    const curTile = world.getTile(curTx, curTy);
+    const onRoadOrBridge = curTile === 'road' || curTile === 'bridge';
+
+    // Completion boost: if already mid-crosswalk and signal flipped off green, briskly finish clearing lane
+    let effectiveSpeedMult = speedMultiplier;
+    if (onRoadOrBridge && typeof avoidance?.elapsedMinutes === 'number') {
+      const curCw = poiIndex.crosswalkByTile.get(numericCoordKey(curTx, curTy));
+      if (curCw && curCw.signalAxis !== null) {
+        const vehicleAxis: TrafficLightAxis =
+          Math.abs(curCw.tangentX) >= Math.abs(curCw.tangentY) ? 'ew' : 'ns';
+        const pedWalkAxis: TrafficLightAxis = vehicleAxis === 'ew' ? 'ns' : 'ew';
+        if (getTrafficLightPhase(avoidance.elapsedMinutes, pedWalkAxis) !== 'green') {
+          effectiveSpeedMult = Math.max(effectiveSpeedMult, 1.25);
+        }
+      }
+    }
+
+    const baseSpeed = NPC_WALK_TILES_PER_REAL_SECOND * effectiveSpeedMult;
+
+    // Curb waiting & look-before-crossing (ONLY while still on sidewalk/non-road, NEVER mid-crosswalk!)
+    if (npc.combatState === 'calm' && !onRoadOrBridge && npc.path.length > 0) {
+      const nextWp = npc.path[0]!;
+      const dxWp = nextWp.tx - npc.x;
+      const dyWp = nextWp.ty - npc.y;
+      const distWp = Math.hypot(dxWp, dyWp);
+      if (distWp > 1e-4) {
+        const ux = dxWp / distWp;
+        const uy = dyWp / distWp;
+        const probeNear = Math.min(distWp, Math.max(0.55, baseSpeed * Math.min(effectiveDt, 0.25) + 0.35));
+        let probeTx = Math.round(npc.x + ux * probeNear);
+        let probeTy = Math.round(npc.y + uy * probeNear);
+        if (probeTx === curTx && probeTy === curTy && distWp >= 0.9) {
+          const probeFar = Math.min(distWp, 1.05);
+          probeTx = Math.round(npc.x + ux * probeFar);
+          probeTy = Math.round(npc.y + uy * probeFar);
+        }
+        let targetCw: CrosswalkZone | undefined;
+        if (probeTx !== curTx || probeTy !== curTy) {
+          const probeTile = world.getTile(probeTx, probeTy);
+          if (probeTile === 'road' || probeTile === 'bridge') {
+            targetCw = poiIndex.crosswalkByTile.get(numericCoordKey(probeTx, probeTy));
+          }
+        }
+        if (!targetCw && distWp <= 1.25) {
+          const wpTile = world.getTile(nextWp.tx, nextWp.ty);
+          if (wpTile === 'road' || wpTile === 'bridge') {
+            targetCw = poiIndex.crosswalkByTile.get(numericCoordKey(nextWp.tx, nextWp.ty));
+          }
+        }
+
+        if (targetCw) {
+          const safety = evaluateCrosswalkCrossingSafety(
+            targetCw,
+            npc.x,
+            npc.y,
+            avoidance,
+            npc.crosswalkWaitSec,
+          );
+          if (safety.mustWait) {
+            npc.activity = 'waiting_crosswalk';
+            npc.crosswalkWaitSec += effectiveDt;
+            const crossFacingAngle = Math.atan2(uy, ux);
+            const lookTargetAngle =
+              safety.threatX !== undefined && safety.threatY !== undefined
+                ? Math.atan2(safety.threatY - npc.y, safety.threatX - npc.x)
+                : crossFacingAngle +
+                  Math.sin(npc.crosswalkWaitSec * 2.2 + (npc.censusIndex % 7) * 0.9) * 0.72;
+            let subPrevX = npc.x;
+            let subPrevY = npc.y;
+            const waitRes = stepPersonLocomotion(
+              {
+                x: npc.x,
+                y: npc.y,
+                state: npc.locomotion,
+                desiredVx: 0,
+                desiredVy: 0,
+                accel: NPC_ACCEL,
+                decel: NPC_DECEL * 1.4,
+                maxTurnRate: NPC_MAX_TURN_RATE,
+                maxSubstep: effectiveDt > 0.1 ? 0.125 : 1 / 30,
+                desiredFacingAngle: crossFacingAngle,
+                lookTargetAngle,
+                resolveCollision: (nx, ny, vx, vy) => {
+                  const out = resolvePedestrianCollisionWithCurbGuard(
+                    world,
+                    poiIndex.crosswalkKeys,
+                    subPrevX,
+                    subPrevY,
+                    nx,
+                    ny,
+                    vx,
+                    vy,
+                    false,
+                  );
+                  subPrevX = out.x;
+                  subPrevY = out.y;
+                  return out;
+                },
+              },
+              effectiveDt,
+            );
+            npc.x = waitRes.x;
+            npc.y = waitRes.y;
+            npc.tileX = Math.round(npc.x);
+            npc.tileY = Math.round(npc.y);
+            npc.locomotion = waitRes.state;
+            npc.facingDir = vectorToFacingDirection(
+              Math.cos(waitRes.state.facingAngle),
+              Math.sin(waitRes.state.facingAngle),
+            );
+            // Preserve npc.path and do NOT increment stuckTimerSec while lawfully waiting at curb!
+            return;
+          }
+          if (npc.activity === 'waiting_crosswalk') {
+            npc.activity = 'walking';
+            npc.crosswalkWaitSec = 0;
+            npc.stuckTimerSec = 0;
+          }
+        } else if (npc.activity === 'waiting_crosswalk') {
+          npc.activity = 'walking';
+          npc.crosswalkWaitSec = 0;
+        }
+      }
+    } else if (npc.activity === 'waiting_crosswalk') {
+      npc.activity = 'walking';
+      npc.crosswalkWaitSec = 0;
+    }
+
     const { avoidVx, avoidVy, isEvadingCar, lookTargetAngle } = this.computeLocalAvoidance(
+      world,
       npc,
       outdoorPositions,
       avoidance,
@@ -2015,6 +2813,8 @@ export class NpcManager {
       break;
     }
 
+    let subPrevX = npc.x;
+    let subPrevY = npc.y;
     const res = stepPersonLocomotion(
       {
         x: npc.x,
@@ -2048,7 +2848,25 @@ export class NpcManager {
               }
               return { desiredVx: dvx, desiredVy: dvy, arrivalTarget: wp.arrivalTarget };
             },
-        resolveCollision: (nx, ny, vx, vy) => resolvePersonWorldCollision(world, nx, ny, vx, vy),
+        resolveCollision: (nx, ny, vx, vy) => {
+          const out =
+            npc.combatState === 'calm'
+              ? resolvePedestrianCollisionWithCurbGuard(
+                  world,
+                  poiIndex.crosswalkKeys,
+                  subPrevX,
+                  subPrevY,
+                  nx,
+                  ny,
+                  vx,
+                  vy,
+                  true,
+                )
+              : resolvePersonWorldCollision(world, nx, ny, vx, vy);
+          subPrevX = out.x;
+          subPrevY = out.y;
+          return out;
+        },
       },
       effectiveDt,
     );
@@ -2076,11 +2894,12 @@ export class NpcManager {
         if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
           pathBudget.used += 1;
           const finalGoal = npc.path[npc.path.length - 1]!;
-          const { poiIndex } = this.ensureWorldIndex(world);
+          const allowRoadEmergency =
+            npc.combatState === 'fleeing' || npc.combatState === 'fighting';
           const canStep = (fx: number, fy: number, nx: number, ny: number) =>
             world.canStepBetween(fx, fy, nx, ny);
           const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
-            getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys);
+            getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys, allowRoadEmergency);
           let startTile: TileCoord = { tx: npc.tileX, ty: npc.tileY };
           if (!world.isWalkable(startTile.tx, startTile.ty)) {
             const cands: TileCoord[] = [
@@ -2089,17 +2908,22 @@ export class NpcManager {
               { tx: Math.floor(npc.x), ty: Math.ceil(npc.y) },
               { tx: Math.ceil(npc.x), ty: Math.ceil(npc.y) },
             ];
-            const valid = cands.find((c) => world.isWalkable(c.tx, c.ty));
+            const safeNonRoad = cands.find(
+              (c) =>
+                world.isWalkable(c.tx, c.ty) &&
+                !isNonCrosswalkRoadTile(world, c.tx, c.ty, poiIndex.crosswalkKeys),
+            );
+            const valid = safeNonRoad ?? cands.find((c) => world.isWalkable(c.tx, c.ty));
             if (valid) startTile = valid;
           }
-          const replanned = findPath(
+          const replannedRaw = findPath(
             canStep,
             startTile,
             finalGoal,
             npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
             stepCost,
           );
-          npc.path = replanned;
+          npc.path = replannedRaw;
           npc.stuckTimerSec = 0;
         }
       } else {
@@ -2156,7 +2980,10 @@ export class NpcManager {
       ];
 
       let chosen: TileCoord | null = null;
+      const prefTile = world.getTile(preferred.tx, preferred.ty);
       if (
+        prefTile !== 'road' &&
+        prefTile !== 'bridge' &&
         world.isWalkable(preferred.tx, preferred.ty) &&
         !world.isInteriorTile(preferred.tx, preferred.ty)
       ) {
@@ -2165,7 +2992,13 @@ export class NpcManager {
         for (const [ox, oy] of fallbackDirs) {
           const tx = prop.tx + ox;
           const ty = prop.ty + oy;
-          if (world.isWalkable(tx, ty) && !world.isInteriorTile(tx, ty)) {
+          const fbTile = world.getTile(tx, ty);
+          if (
+            fbTile !== 'road' &&
+            fbTile !== 'bridge' &&
+            world.isWalkable(tx, ty) &&
+            !world.isInteriorTile(tx, ty)
+          ) {
             chosen = { tx, ty };
             break;
           }
@@ -2226,7 +3059,13 @@ export class NpcManager {
       ) {
         continue;
       }
-      if (!world.isWalkable(tx, ty) || world.isInteriorTile(tx, ty)) {
+      const doorTileKind = world.getTile(tx, ty);
+      if (
+        doorTileKind === 'road' ||
+        doorTileKind === 'bridge' ||
+        !world.isWalkable(tx, ty) ||
+        world.isInteriorTile(tx, ty)
+      ) {
         continue;
       }
       candidates.push(b);
@@ -2383,6 +3222,7 @@ export class NpcManager {
       npc.activity = 'talking';
       npc.path = [];
       npc.pendingDest = null;
+      npc.crosswalkWaitSec = 0;
       npc.seatFacing = undefined;
       npc.targetFacingAngle = undefined;
       npc.activityTarget = undefined;

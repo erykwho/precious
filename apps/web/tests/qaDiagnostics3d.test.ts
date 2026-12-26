@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { GameEngine, getFixedWorld } from '@precious/core';
+import { GameEngine, getCanonicalCrosswalks, getFixedWorld } from '@precious/core';
 import { ProceduralSoundEngine } from '../src/audio/soundEngine';
 import {
   createCharacterRig3D,
@@ -230,7 +230,7 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(qa.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
   });
 
-  it('measures real Core vs 3D crosswalk misalignment and open empty commercial establishments (KS-C, KS-D)', () => {
+  it('verifies unified Core vs 3D crosswalk alignment (<0.05m) and detects open empty commercial establishments (KS-C, KS-D)', () => {
     const engine = new GameEngine({ seed: 'qa-diag-crosswalk' });
     engine.devSetTimeOfDay(10, 30); // Business hours
     const snap = engine.getSnapshot();
@@ -239,8 +239,9 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     const roadSystem = buildRoadRibbons3D(matLib);
     const errM = computeCrosswalkAlignmentMaxErrM(roadSystem);
 
-    // At baseline (before Epoch 2 unification), core decals and 3D roadRibbon crosswalks genuinely diverge!
-    expect(errM).toBeGreaterThan(1.5);
+    // Unified F8 crosswalks share the exact @precious/core canonical centers (0.00m error)
+    expect(errM).toBeLessThan(0.05);
+    expect(errM).toBeCloseTo(0, 3);
 
     const qa = buildQaDebugSnapshot({
       snapshot: snap,
@@ -258,7 +259,8 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     });
 
     expect(qa.pedestrians.crosswalkAlignmentMaxErrM).toBeCloseTo(errM, 3);
-    expect(qa.killSwitches.ksC_pedestriansJaywalking).toBe(true);
+    expect(qa.pedestrians.onRoadOutsideCrosswalk).toBe(0);
+    expect(qa.killSwitches.ksC_pedestriansJaywalking).toBe(false);
     expect(qa.interiors.openCommercialEmptyCount).toBeGreaterThan(0);
     expect(qa.killSwitches.ksD_emptyOpenEstablishments).toBe(true);
 
@@ -417,46 +419,72 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(probeWallClip(12.0, 17.8).camera.wallClipDetected).toBe(true); // 0.8m outside south wall
   });
 
-  it('returns 0.0m in computeCrosswalkAlignmentMaxErrM when 3D crosswalk stripes match tileToWorld3D(d.tx, d.ty) (B1)', () => {
-    const fixed = getFixedWorld();
-    const coreZebras = fixed.decals.filter((d) => d.kind === 'zebra_crosswalk');
-    expect(coreZebras.length).toBeGreaterThan(0);
+  it('returns 0.0m in computeCrosswalkAlignmentMaxErrM when 3D stripes match getCanonicalCrosswalks() and honestly catches 2.0m drift (B1)', () => {
+    const canonical = getCanonicalCrosswalks();
+    expect(canonical.length).toBeGreaterThan(0);
 
-    const geom = new THREE.BoxGeometry(0.4, 0.02, 1.2);
-    const mat = new THREE.MeshBasicMaterial();
-    const inst = new THREE.InstancedMesh(geom, mat, coreZebras.length);
-    inst.name = 'road_white_markings';
-    inst.userData.zebraOffset = 0;
-    inst.userData.zebraCount = coreZebras.length;
+    const buildSyntheticRoadSystem = (driftFirstCrosswalkM = 0) => {
+      const totalStripes = canonical.length * 6;
+      const geom = new THREE.BoxGeometry(0.4, 0.02, 1.2);
+      const mat = new THREE.MeshBasicMaterial();
+      const inst = new THREE.InstancedMesh(geom, mat, totalStripes);
+      inst.name = 'road_white_markings';
+      inst.userData.zebraOffset = 0;
+      inst.userData.zebraCount = totalStripes;
 
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < coreZebras.length; i += 1) {
-      const d = coreZebras[i]!;
-      const wp = tileToWorld3D(d.tx, d.ty);
-      m.makeTranslation(wp.x, 0.03, wp.z);
-      inst.setMatrixAt(i, m);
-    }
-    inst.instanceMatrix.needsUpdate = true;
+      const m = new THREE.Matrix4();
+      let idx = 0;
+      for (let c = 0; c < canonical.length; c += 1) {
+        const zone = canonical[c]!;
+        const wp = tileToWorld3D(zone.centerX, zone.centerY);
+        const drift = c === 0 ? driftFirstCrosswalkM : 0;
+        for (let s = -2.5; s <= 2.5; s += 1.0) {
+          const off = s * 1.05;
+          m.makeTranslation(
+            wp.x + zone.normalX * off + zone.tangentX * drift,
+            0.03,
+            wp.z + zone.normalY * off + zone.tangentY * drift,
+          );
+          inst.setMatrixAt(idx, m);
+          idx += 1;
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
 
-    const sectorGroup = new THREE.Group();
-    sectorGroup.add(inst);
-    const syntheticRoadSystem = {
-      group: sectorGroup,
-      sectors: [{ id: 0, sx: 0, sz: 0, group: sectorGroup, bounds: new THREE.Box3() }],
-      roadCorridorMask: new Uint8Array(0),
+      const sectorGroup = new THREE.Group();
+      sectorGroup.add(inst);
+      return {
+        roadSystem: {
+          group: sectorGroup,
+          sectors: [{ id: 0, sx: 0, sz: 0, group: sectorGroup, bounds: new THREE.Box3() }],
+          roadCorridorMask: new Uint8Array(0),
+        },
+        dispose: () => {
+          geom.dispose();
+          mat.dispose();
+        },
+      };
     };
 
-    const errM = computeCrosswalkAlignmentMaxErrM(syntheticRoadSystem);
+    const aligned = buildSyntheticRoadSystem(0);
+    const errM = computeCrosswalkAlignmentMaxErrM(aligned.roadSystem);
     expect(errM).toBeCloseTo(0, 4);
+
+    // Injecting a real 2.0m offset on a single crosswalk cluster MUST be detected honestly!
+    const drifted = buildSyntheticRoadSystem(2.0);
+    const driftedErrM = computeCrosswalkAlignmentMaxErrM(drifted.roadSystem);
+    expect(driftedErrM).toBeGreaterThan(1.9);
+    expect(driftedErrM).toBeLessThan(2.1);
 
     // Also confirm QaTelemetryTracker.reset() clears cached crosswalk error/roadSystem reference
     const tracker = new QaTelemetryTracker();
-    expect(tracker.getCrosswalkAlignmentMaxErrM(syntheticRoadSystem)).toBe(0);
+    expect(tracker.getCrosswalkAlignmentMaxErrM(aligned.roadSystem)).toBe(0);
+    expect(tracker.getCrosswalkAlignmentMaxErrM(drifted.roadSystem)).toBeGreaterThan(1.9);
     tracker.reset();
     expect(tracker.getCrosswalkAlignmentMaxErrM(null)).toBe(0);
 
-    geom.dispose();
-    mat.dispose();
+    aligned.dispose();
+    drifted.dispose();
   });
 
   it('detects movingSidewaysWhileStopped at 60 FPS (dt = 1/60, lateralSpeed = 0.5, deltaLat = 0.0083) and recovers from negative dt (B2)', () => {

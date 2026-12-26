@@ -283,8 +283,13 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
       const fixed = engine.world.getFixedWorldData();
       const lights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
 
-      expect(lights.length).toBeGreaterThanOrEqual(4);
-      expect(lights.length).toBeLessThanOrEqual(12);
+      expect(lights.length).toBeGreaterThanOrEqual(16);
+      expect(lights.length).toBeLessThanOrEqual(40);
+      const axesByCity: Record<string, Set<string>> = {
+        vila_aurora: new Set(),
+        porto_sol: new Set(),
+        serra_verde: new Set(),
+      };
       for (const tl of lights) {
         expect(tl.blocksMovement).toBe(false);
         const tile = engine.world.getTile(tl.tx, tl.ty);
@@ -293,7 +298,14 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
         expect(isInteriorFloorTile(tile)).toBe(false);
         expect(tl.tx === 6 && tl.ty === 9).toBe(false);
         expect(tl.tx === 6 && tl.ty === 12).toBe(false);
+        const axis = tl.metadata?.axis;
+        if (typeof axis === 'string' && axesByCity[tl.cityId]) {
+          axesByCity[tl.cityId]!.add(axis);
+        }
       }
+      expect(axesByCity.vila_aurora!.has('ns') && axesByCity.vila_aurora!.has('ew')).toBe(true);
+      expect(axesByCity.porto_sol!.has('ns') && axesByCity.porto_sol!.has('ew')).toBe(true);
+      expect(axesByCity.serra_verde!.has('ns') && axesByCity.serra_verde!.has('ew')).toBe(true);
     });
 
     it('getTrafficLightPhase cycles deterministically through green/yellow/red with safe orthogonal clearance', () => {
