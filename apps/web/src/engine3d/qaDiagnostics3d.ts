@@ -3,6 +3,7 @@ import {
   type BuildingFootprint,
   type GameSnapshot,
   type TileKind,
+  getCanonicalCrosswalks,
   getFixedWorld,
   isInteriorFloorTile,
   isResidentialBuildingKind,
@@ -338,43 +339,21 @@ export function readCharacterLimbSample(rig: CharacterRig3D | null | undefined):
 
 /**
  * Extracts world-space centers of 3D crosswalks directly from the live `road_white_markings`
- * InstancedMeshes emitted by `roadRibbonBuilder3d.ts`, then computes the maximum Euclidean
- * discrepancy (meters) between core `zebra_crosswalk` decal clusters and 3D crosswalk centers.
+ * InstancedMeshes emitted by `roadRibbonBuilder3d.ts` via order-independent single-linkage
+ * connected-component clustering (`<= 2.5m`), then computes the symmetric Hausdorff maximum
+ * Euclidean discrepancy (meters) against canonical `@precious/core` `CrosswalkZone` centers.
  */
 export function computeCrosswalkAlignmentMaxErrM(roadSystem: BuiltRoadSystem | null): number {
-  const fixed = getFixedWorld();
-  const coreZebras: Array<{ x: number; z: number }> = [];
-  for (const d of fixed.decals) {
-    if (d.kind === 'zebra_crosswalk') {
-      const wp = tileToWorld3D(d.tx, d.ty);
-      coreZebras.push({
-        x: wp.x,
-        z: wp.z,
-      });
-    }
-  }
-  if (coreZebras.length === 0) return 0;
+  const canonical = getCanonicalCrosswalks();
+  if (canonical.length === 0) return 0;
 
-  // Cluster adjacent core zebra tiles (within 4.5m) into crosswalk centers
-  const coreCenters: Array<{ x: number; z: number; count: number }> = [];
-  for (const pt of coreZebras) {
-    let matched = false;
-    for (const c of coreCenters) {
-      if (Math.hypot(pt.x - c.x, pt.z - c.z) <= 4.5) {
-        c.x = (c.x * c.count + pt.x) / (c.count + 1);
-        c.z = (c.z * c.count + pt.z) / (c.count + 1);
-        c.count += 1;
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) {
-      coreCenters.push({ x: pt.x, z: pt.z, count: 1 });
-    }
-  }
+  const coreCenters = canonical.map((zone) => {
+    const wp = tileToWorld3D(zone.centerX, zone.centerY);
+    return { x: wp.x, z: wp.z };
+  });
 
   // Extract rendered 3D zebra stripe positions from roadSystem sectors
-  const renderedCenters: Array<{ x: number; z: number; count: number }> = [];
+  const renderedStripes: Array<{ x: number; z: number }> = [];
   if (roadSystem) {
     const mat = new THREE.Matrix4();
     const pos = new THREE.Vector3();
@@ -383,35 +362,61 @@ export function computeCrosswalkAlignmentMaxErrM(roadSystem: BuiltRoadSystem | n
         if (obj.name !== 'road_white_markings') return;
         const inst = obj as THREE.InstancedMesh;
         if (!inst.isInstancedMesh) return;
-        const zebraOffset = typeof inst.userData?.zebraOffset === 'number' ? inst.userData.zebraOffset : 0;
-        const zebraCount = typeof inst.userData?.zebraCount === 'number' ? inst.userData.zebraCount : 0;
+        const zebraOffset =
+          typeof inst.userData?.zebraOffset === 'number' ? inst.userData.zebraOffset : 0;
+        const zebraCount =
+          typeof inst.userData?.zebraCount === 'number' ? inst.userData.zebraCount : 0;
         for (let i = 0; i < zebraCount; i += 1) {
           inst.getMatrixAt(zebraOffset + i, mat);
           pos.setFromMatrixPosition(mat);
-          let matched = false;
-          for (const rc of renderedCenters) {
-            if (Math.hypot(pos.x - rc.x, pos.z - rc.z) <= 4.5) {
-              rc.x = (rc.x * rc.count + pos.x) / (rc.count + 1);
-              rc.z = (rc.z * rc.count + pos.z) / (rc.count + 1);
-              rc.count += 1;
-              matched = true;
-              break;
-            }
-          }
-          if (!matched) {
-            renderedCenters.push({ x: pos.x, z: pos.z, count: 1 });
-          }
+          renderedStripes.push({ x: pos.x, z: pos.z });
         }
       });
     }
   }
 
-  if (renderedCenters.length === 0) {
+  if (renderedStripes.length === 0) {
     // If no 3D roadSystem was supplied (e.g. headless unit test without roads), report 0
     return roadSystem ? 999 : 0;
   }
 
-  // Symmetric Hausdorff-style max nearest-neighbor error between core crosswalks and 3D crosswalks
+  // Order-independent single-linkage connected-component clustering (<= 2.5m):
+  // stripes inside one crosswalk are 1.05m apart (always merge into 1 exact component),
+  // while distinct canonical crosswalks are >= 9.6m center-to-center (never cross-merge).
+  const CLUSTER_DIST_SQ = 2.5 * 2.5;
+  const visited = new Uint8Array(renderedStripes.length);
+  const renderedCenters: Array<{ x: number; z: number }> = [];
+  const queue: number[] = [];
+
+  for (let i = 0; i < renderedStripes.length; i += 1) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    queue.length = 0;
+    queue.push(i);
+    let sumX = 0;
+    let sumZ = 0;
+    let count = 0;
+    for (let qi = 0; qi < queue.length; qi += 1) {
+      const curIdx = queue[qi]!;
+      const cur = renderedStripes[curIdx]!;
+      sumX += cur.x;
+      sumZ += cur.z;
+      count += 1;
+      for (let j = 0; j < renderedStripes.length; j += 1) {
+        if (visited[j]) continue;
+        const other = renderedStripes[j]!;
+        const dx = cur.x - other.x;
+        const dz = cur.z - other.z;
+        if (dx * dx + dz * dz <= CLUSTER_DIST_SQ) {
+          visited[j] = 1;
+          queue.push(j);
+        }
+      }
+    }
+    renderedCenters.push({ x: sumX / count, z: sumZ / count });
+  }
+
+  // Symmetric Hausdorff-style max nearest-neighbor error between canonical core & 3D crosswalks
   let maxErr = 0;
   for (const cc of coreCenters) {
     let best = Infinity;
@@ -628,11 +633,10 @@ export class QaTelemetryTracker {
 let cachedCrosswalkTileKeys: Set<string> | null = null;
 function getCoreCrosswalkTileKeys(): Set<string> {
   if (cachedCrosswalkTileKeys) return cachedCrosswalkTileKeys;
-  const fixed = getFixedWorld();
   const keys = new Set<string>();
-  for (const d of fixed.decals) {
-    if (d.kind === 'zebra_crosswalk') {
-      keys.add(`${d.tx},${d.ty}`);
+  for (const zone of getCanonicalCrosswalks()) {
+    for (const t of zone.tiles) {
+      keys.add(`${t.tx},${t.ty}`);
     }
   }
   cachedCrosswalkTileKeys = keys;

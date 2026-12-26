@@ -12,7 +12,21 @@ export * from './world/types.js';
 export * from './world/houseBlueprint.js';
 export * from './world/commercialInteriors.js';
 export * from './world/houseCatalog.js';
+export * from './world/crosswalks.js';
+export {
+  buildCanonicalCrosswalks,
+  buildCanonicalStopLines,
+  findCrosswalkAtTile,
+  buildCrosswalkTileLookup,
+  type CrosswalkZone,
+  type StopLine,
+  type CanonicalStopLine,
+} from './world/crosswalks.js';
 export * from './world/fixedWorld.js';
+export {
+  getCanonicalCrosswalks,
+  getCanonicalStopLines,
+} from './world/fixedWorld.js';
 export * from './world/streetscape.js';
 export * from './world/chunkGenerator.js';
 export * from './vision/visibility.js';

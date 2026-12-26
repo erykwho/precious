@@ -1,4 +1,10 @@
 import { hashCoords } from '../rng/prng.js';
+import {
+  CrosswalkZone,
+  StopLine,
+  buildCanonicalCrosswalks,
+  buildCanonicalStopLines,
+} from './crosswalks.js';
 import { stampPlayerHome } from './houseBlueprint.js';
 import {
   HOUSE_LAYOUTS,
@@ -115,6 +121,10 @@ export interface FixedWorldData {
   streetProps: StreetProp[];
   decals: GroundDecal[];
   parkedVehicles: ParkedVehicle[];
+  /** Canonical single-source-of-truth crosswalk zones shared across core & 3D rendering. */
+  crosswalks: ReadonlyArray<CrosswalkZone>;
+  /** Canonical stop-lines paired with intersection crosswalks. */
+  stopLines: ReadonlyArray<StopLine>;
   blockingPropTiles: ReadonlySet<string>;
   parkedVehicleTiles: ReadonlySet<string>;
   /** Precomputed O(1) walkability grid (1 = walkable, 0 = blocked), indexed by ty * width + tx. */
@@ -421,9 +431,9 @@ export function getRoadIntersectionPoints(): ReadonlyArray<RoadIntersectionPoint
       let minDist = Infinity;
       let hitA: RoadSplinePoint | null = null;
       let hitB: RoadSplinePoint | null = null;
-      for (let ai = 0; ai < a.pts.length; ai += 2) {
+      for (let ai = 0; ai < a.pts.length; ai += 1) {
         const na = a.pts[ai]!;
-        for (let bi = 0; bi < b.pts.length; bi += 2) {
+        for (let bi = 0; bi < b.pts.length; bi += 1) {
           const nb = b.pts[bi]!;
           const d = Math.hypot(na.x - nb.x, na.y - nb.y);
           if (d < 2.75 && d < minDist) {
@@ -436,11 +446,15 @@ export function getRoadIntersectionPoints(): ReadonlyArray<RoadIntersectionPoint
       if (hitA && hitB) {
         const ix = (hitA.x + hitB.x) * 0.5;
         const iy = (hitA.y + hitB.y) * 0.5;
+        const urbanHere =
+          a.spec.roadClass === 'urban' ||
+          b.spec.roadClass === 'urban' ||
+          getCityContainingTile(Math.round(ix), Math.round(iy)) !== null;
         const existing = points.find((p) => Math.hypot(p.x - ix, p.y - iy) < 4.5);
         if (existing) {
           if (!existing.splineIds.includes(a.spec.id)) existing.splineIds.push(a.spec.id);
           if (!existing.splineIds.includes(b.spec.id)) existing.splineIds.push(b.spec.id);
-          if (a.spec.roadClass === 'urban' || b.spec.roadClass === 'urban') {
+          if (urbanHere) {
             existing.isUrban = true;
           }
         } else {
@@ -448,7 +462,7 @@ export function getRoadIntersectionPoints(): ReadonlyArray<RoadIntersectionPoint
             x: ix,
             y: iy,
             splineIds: [a.spec.id, b.spec.id],
-            isUrban: a.spec.roadClass === 'urban' || b.spec.roadClass === 'urban',
+            isUrban: urbanHere,
           });
         }
       }
@@ -1413,6 +1427,16 @@ export function getFixedWorld(): FixedWorldData {
     }
   }
 
+  // 7a-bis. Compute canonical crosswalk zones & stop-lines before streetscape generation (zero circular recursion)
+  const roadIntersections = getRoadIntersectionPoints();
+  const crosswalks = buildCanonicalCrosswalks(
+    tiles,
+    FIXED_ROAD_SPLINES,
+    roadIntersections,
+    FIXED_CITIES,
+  );
+  const stopLines = buildCanonicalStopLines(tiles, crosswalks);
+
   // 7b. Generate deterministic streetscape (road markings, parks, props, fences, parked vehicles, forests, micro-details)
   const { streetProps, decals, parkedVehicles } = generateStreetscape({
     tiles,
@@ -1420,8 +1444,10 @@ export function getFixedWorld(): FixedWorldData {
     pois,
     rooms,
     cities: FIXED_CITIES,
-    roadIntersections: getRoadIntersectionPoints(),
+    roadIntersections,
     highwayMask: getHighwayTileMask(),
+    crosswalks,
+    stopLines,
   });
   const blockingPropTiles = new Set<string>(
     streetProps.filter((p) => p.blocksMovement).map((p) => tileKey(p.tx, p.ty)),
@@ -1617,6 +1643,8 @@ export function getFixedWorld(): FixedWorldData {
     streetProps,
     decals,
     parkedVehicles,
+    crosswalks,
+    stopLines,
     blockingPropTiles,
     parkedVehicleTiles,
     walkableGrid,
@@ -1628,6 +1656,20 @@ export function getFixedWorld(): FixedWorldData {
   };
 
   return cachedFixedWorld;
+}
+
+/**
+ * O(1) cached accessor for the world's single source of truth of canonical crosswalk zones.
+ */
+export function getCanonicalCrosswalks(): readonly CrosswalkZone[] {
+  return getFixedWorld().crosswalks;
+}
+
+/**
+ * O(1) cached accessor for the world's canonical stop-lines paired with intersection crosswalks.
+ */
+export function getCanonicalStopLines(): readonly StopLine[] {
+  return getFixedWorld().stopLines;
 }
 
 export function createOutOfBoundsChunk(cx: number, cy: number): Chunk {

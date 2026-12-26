@@ -149,22 +149,30 @@ describe('Weighted sidewalk-first NPC A* pathfinding (PR 11A)', () => {
     };
     const keysA = buildKeys(worldA);
     const keysB = buildKeys(worldB);
+    // Route from player spawn sidewalk (6, 9) across the street to sidewalk (18, 17) via canonical crosswalks
     const pathA = findPath(
       (fx, fy, nx, ny) => worldA.canStepBetween(fx, fy, nx, ny),
       { tx: 6, ty: 9 },
-      { tx: 14, ty: 15 },
-      800,
+      { tx: 18, ty: 17 },
+      2400,
       (fx, fy, nx, ny) => getNpcStepCost(worldA, fx, fy, nx, ny, keysA),
     );
     const pathB = findPath(
       (fx, fy, nx, ny) => worldB.canStepBetween(fx, fy, nx, ny),
       { tx: 6, ty: 9 },
-      { tx: 14, ty: 15 },
-      800,
+      { tx: 18, ty: 17 },
+      2400,
       (fx, fy, nx, ny) => getNpcStepCost(worldB, fx, fy, nx, ny, keysB),
     );
     expect(pathA.length).toBeGreaterThan(0);
     expect(pathA).toEqual(pathB);
+    // Every road tile stepped on must be a canonical zebra crosswalk
+    for (const step of pathA) {
+      const tk = worldA.getTile(step.tx, step.ty);
+      if (tk === 'road' || tk === 'bridge') {
+        expect(keysA.has(numericCoordKey(step.tx, step.ty))).toBe(true);
+      }
+    }
   });
 
   it('rejects string-pulling when a fractional start coordinate rounds onto an adjacent blocking prop', () => {

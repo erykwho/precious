@@ -1673,6 +1673,7 @@ export class GameEngine {
           playerArmed: this.s.player.equippedWeaponId !== null,
           getRelationshipTier: (personaId: string) =>
             this.s.npcMemories.get(personaId)?.tier ?? null,
+          elapsedMinutes: this.s.clock.elapsedMinutes,
         },
       );
 

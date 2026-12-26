@@ -1,5 +1,6 @@
 import { getStreetPropCollider, getVehicleDimensions } from '../physics/colliders.js';
 import { hashCoords } from '../rng/prng.js';
+import type { CrosswalkZone, StopLine } from './crosswalks.js';
 import {
   BuildingFootprint,
   CardinalFacing,
@@ -134,6 +135,8 @@ export interface StreetscapeInput {
   cities: ReadonlyArray<CityRegion>;
   roadIntersections?: ReadonlyArray<{ x: number; y: number }>;
   highwayMask?: Uint8Array;
+  crosswalks?: ReadonlyArray<CrosswalkZone>;
+  stopLines?: ReadonlyArray<StopLine>;
 }
 
 export interface StreetscapeResult {
@@ -646,64 +649,36 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 1b. Zebra crosswalks & stop lines at key landmark road slices inside cities
-  const horizontalCrosswalkXs = [18, 30, 56, 234, 252, 266, 130, 160];
-  for (const cx of horizontalCrosswalkXs) {
-    let ty = 2;
-    while (ty < WORLD_SIZE_TILES - 2) {
-      if (getTile(tiles, cx, ty) !== 'road' || getContainingCity(cities, cx, ty) === null) {
-        ty += 1;
+  // 1b. Canonical zebra crosswalks & stop lines (single source of truth shared with 3D ribbons & A*)
+  const canonicalCrosswalks = input.crosswalks ?? [];
+  for (const zone of canonicalCrosswalks) {
+    const rot = Math.abs(zone.tangentX) >= Math.abs(zone.tangentY) ? 0 : 90;
+    for (const t of zone.tiles) {
+      if (getTile(tiles, t.tx, t.ty) !== 'road') {
         continue;
       }
-      const startY = ty;
-      while (ty < WORLD_SIZE_TILES - 2 && getTile(tiles, cx, ty) === 'road') {
-        ty += 1;
+      const k = tileKey(t.tx, t.ty);
+      if (crosswalkTiles.has(k)) {
+        continue;
       }
-      const endY = ty - 1;
-      const span = endY - startY + 1;
-      if (span >= 3 && span <= 6) {
-        for (let y = startY; y <= endY; y += 1) {
-          crosswalkTiles.add(tileKey(cx, y));
-          roadMarkedTiles.add(cx, y);
-          decals.push({ kind: 'zebra_crosswalk', tx: cx, ty: y, rotation: 0 });
-          if (getTile(tiles, cx - 1, y) === 'road' && !crosswalkTiles.has(tileKey(cx - 1, y))) {
-            decals.push({ kind: 'stop_line', tx: cx - 1, ty: y, rotation: 0 });
-            roadMarkedTiles.add(cx - 1, y);
-          }
-        }
-      }
+      crosswalkTiles.add(k);
+      roadMarkedTiles.add(t.tx, t.ty);
+      decals.push({ kind: 'zebra_crosswalk', tx: t.tx, ty: t.ty, rotation: rot });
     }
   }
 
-  const verticalCrosswalkYs = [24, 42, 26, 48, 224, 246];
-  for (const cy of verticalCrosswalkYs) {
-    let tx = 2;
-    while (tx < WORLD_SIZE_TILES - 2) {
-      if (getTile(tiles, tx, cy) !== 'road' || getContainingCity(cities, tx, cy) === null) {
-        tx += 1;
+  const canonicalStopLines = input.stopLines ?? [];
+  for (const sl of canonicalStopLines) {
+    const rot = Math.abs(sl.tangentX) >= Math.abs(sl.tangentY) ? 0 : 90;
+    for (const t of sl.tiles) {
+      if (getTile(tiles, t.tx, t.ty) !== 'road') {
         continue;
       }
-      const startX = tx;
-      while (tx < WORLD_SIZE_TILES - 2 && getTile(tiles, tx, cy) === 'road') {
-        tx += 1;
+      if (crosswalkTiles.has(tileKey(t.tx, t.ty))) {
+        continue;
       }
-      const endX = tx - 1;
-      const span = endX - startX + 1;
-      if (span >= 3 && span <= 6) {
-        for (let x = startX; x <= endX; x += 1) {
-          const k = tileKey(x, cy);
-          if (crosswalkTiles.has(k)) {
-            continue;
-          }
-          crosswalkTiles.add(k);
-          roadMarkedTiles.add(x, cy);
-          decals.push({ kind: 'zebra_crosswalk', tx: x, ty: cy, rotation: 90 });
-          if (getTile(tiles, x, cy - 1) === 'road' && !crosswalkTiles.has(tileKey(x, cy - 1))) {
-            decals.push({ kind: 'stop_line', tx: x, ty: cy - 1, rotation: 90 });
-            roadMarkedTiles.add(x, cy - 1);
-          }
-        }
-      }
+      roadMarkedTiles.add(t.tx, t.ty);
+      decals.push({ kind: 'stop_line', tx: t.tx, ty: t.ty, rotation: rot });
     }
   }
 
@@ -1180,6 +1155,75 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
+  // 3a-bis. Cycling traffic lights at ALL clustered urban road intersection hubs
+  // Placed BEFORE streetlamps/power poles/hydrants/signs so corner curb tiles are never lost!
+  const urbanIntersections = (input.roadIntersections ?? []).filter(
+    (ip) => getContainingCity(cities, Math.round(ip.x), Math.round(ip.y)) !== null,
+  );
+  const signalHubs: Array<{ id: string; x: number; y: number; count: number }> = [];
+  for (let i = 0; i < urbanIntersections.length; i += 1) {
+    const ip = urbanIntersections[i]!;
+    const existing = signalHubs.find((h) => Math.hypot(h.x - ip.x, h.y - ip.y) <= 6.5);
+    if (existing) {
+      existing.x = (existing.x * existing.count + ip.x) / (existing.count + 1);
+      existing.y = (existing.y * existing.count + ip.y) / (existing.count + 1);
+      existing.count += 1;
+    } else {
+      signalHubs.push({ id: `hub:${signalHubs.length}`, x: ip.x, y: ip.y, count: 1 });
+    }
+  }
+  const trafficLightGrid = new SpatialPointGrid(6);
+  for (const hub of signalHubs) {
+    const hubCurbs: Array<{
+      tx: number;
+      ty: number;
+      roadFacing: CardinalFacing;
+      axis: TrafficLightAxis;
+      dist2: number;
+    }> = [];
+    for (const curb of curbSidewalkTiles) {
+      const dx = curb.tx - hub.x;
+      const dy = curb.ty - hub.y;
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 > 64) {
+        continue;
+      }
+      if (occupiedPropTiles.has(curb.tx, curb.ty) || protectedTiles.has(curb.tx, curb.ty)) {
+        continue;
+      }
+      if (!busStopGrid.isFarEnoughChebyshev(curb.tx, curb.ty, 3)) {
+        continue;
+      }
+      const axis: TrafficLightAxis =
+        curb.roadFacing === 'N' || curb.roadFacing === 'S' ? 'ns' : 'ew';
+      hubCurbs.push({ tx: curb.tx, ty: curb.ty, roadFacing: curb.roadFacing, axis, dist2 });
+    }
+    hubCurbs.sort((a, b) =>
+      a.dist2 !== b.dist2 ? a.dist2 - b.dist2 : a.ty !== b.ty ? a.ty - b.ty : a.tx - b.tx,
+    );
+    for (const wantAxis of ['ns', 'ew'] as const) {
+      for (const c of hubCurbs) {
+        if (c.axis !== wantAxis) {
+          continue;
+        }
+        if (occupiedPropTiles.has(c.tx, c.ty) || protectedTiles.has(c.tx, c.ty)) {
+          continue;
+        }
+        if (!trafficLightGrid.isFarEnough(c.tx, c.ty, 4.5)) {
+          continue;
+        }
+        if (
+          tryAddProp('traffic_light', c.tx, c.ty, c.roadFacing, 'Semáforo', {
+            metadata: { axis: wantAxis, intersectionId: hub.id },
+          })
+        ) {
+          trafficLightGrid.add(c.tx, c.ty);
+          break;
+        }
+      }
+    }
+  }
+
   // 3b. Streetlamps along curb sidewalks (clear of bus stop shelters)
   const streetlampGrid = new SpatialPointGrid(8);
   for (const curb of curbSidewalkTiles) {
@@ -1257,56 +1301,6 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
         })
       ) {
         signGrid.add(nx, ny);
-      }
-    }
-  }
-
-  // 3e-bis. Cycling traffic lights ONLY at major city road intersections (non-blocking, strictly on sidewalks)
-  const MAJOR_TRAFFIC_LIGHT_INTERSECTIONS: ReadonlyArray<{ x: number; y: number }> = [
-    // Vila Aurora (3 major intersections)
-    { x: 13, y: 13 },
-    { x: 12, y: 32 },
-    { x: 64, y: 30 },
-    // Porto Sol (3 major intersections)
-    { x: 224, y: 38 },
-    { x: 226, y: 64 },
-    { x: 244, y: 36 },
-    // Serra Verde (3 major intersections)
-    { x: 150, y: 232 },
-    { x: 148, y: 210 },
-    { x: 148, y: 262 },
-  ];
-  const trafficLightGrid = new SpatialPointGrid(14);
-  for (const inter of MAJOR_TRAFFIC_LIGHT_INTERSECTIONS) {
-    let bestCurb: { tx: number; ty: number; roadFacing: CardinalFacing; dist2: number } | null = null;
-    for (const curb of curbSidewalkTiles) {
-      const dx = curb.tx - inter.x;
-      const dy = curb.ty - inter.y;
-      const dist2 = dx * dx + dy * dy;
-      if (dist2 > 49) {
-        continue;
-      }
-      if (!trafficLightGrid.isFarEnough(curb.tx, curb.ty, 12)) {
-        continue;
-      }
-      if (
-        bestCurb === null ||
-        dist2 < bestCurb.dist2 ||
-        (dist2 === bestCurb.dist2 &&
-          (curb.ty < bestCurb.ty || (curb.ty === bestCurb.ty && curb.tx < bestCurb.tx)))
-      ) {
-        bestCurb = { tx: curb.tx, ty: curb.ty, roadFacing: curb.roadFacing, dist2 };
-      }
-    }
-    if (bestCurb) {
-      const axis: TrafficLightAxis =
-        bestCurb.roadFacing === 'N' || bestCurb.roadFacing === 'S' ? 'ns' : 'ew';
-      if (
-        tryAddProp('traffic_light', bestCurb.tx, bestCurb.ty, bestCurb.roadFacing, 'Semáforo', {
-          metadata: { axis },
-        })
-      ) {
-        trafficLightGrid.add(bestCurb.tx, bestCurb.ty);
       }
     }
   }
