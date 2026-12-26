@@ -16,6 +16,7 @@ import argparse
 import collections
 import datetime
 import json
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from e2e.harness import (
     PlaywrightSession,
     TestResult,
     install_signal_cleanup_handlers,
+    is_terminating,
     write_json_report,
 )
 from e2e.tiers import CaseSpec, RunContext, execute_case, get_all_cases
@@ -246,8 +248,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.parsed_features = _parse_feature_selection(args.feature)
     except ValueError as exc:
         parser.error(str(exc))
-    if args.sim_seconds is not None and args.sim_seconds <= 0:
-        parser.error(f"--sim-seconds must be > 0 (got {args.sim_seconds})")
+    if args.sim_seconds is not None and (not math.isfinite(args.sim_seconds) or args.sim_seconds <= 0):
+        parser.error(f"--sim-seconds must be a finite number > 0 (got {args.sim_seconds})")
     return args
 
 
@@ -292,24 +294,28 @@ def main(argv: list[str] | None = None) -> int:
             exec_plan = sorted(selected, key=lambda c: group_order.get(c.group, 0))
             by_id: dict[str, TestResult] = {}
             for idx, spec in enumerate(exec_plan, start=1):
+                if is_terminating():
+                    break
                 print(
                     f"[E2E] ({idx}/{len(exec_plan)}) START {spec.id} ({spec.group})",
                     file=sys.stderr,
                     flush=True,
                 )
                 res = execute_case(spec, rctx)
+                if is_terminating():
+                    break
                 by_id[spec.id] = res
                 print(
                     f"[E2E] ({idx}/{len(exec_plan)}) DONE  {spec.id} -> {res.status} ({res.duration_ms}ms)",
                     file=sys.stderr,
                     flush=True,
                 )
-            results = [by_id[spec.id] for spec in selected]
+            results = [by_id[spec.id] for spec in selected if spec.id in by_id]
         finally:
             rctx.close()
             session.close()
 
-        if args.live_qa:
+        if args.live_qa and not is_terminating():
             live_qa_report = run_adversarial_live_qa(
                 epoch=args.epoch,
                 out_dir=out_dir / "live_qa",

@@ -930,7 +930,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         # 1. Iso cutaway inside player_home AND commercial storefront (KS-G)
         dev_teleport(page_d, "home_interior")
         set_camera_mode(page_d, "isometric")
-        wait_raf(page_d, 4)
+        wait_raf(page_d, 1)
         qa_iso_int = get_qa_debug(page_d)
         p_iso_int = frames_dir / "cam_iso_interior.png"
         _log("P4 capturing Iso interior cutaway (home)")
@@ -941,7 +941,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         if caps.get("has_dev_actions"):
             _teleport_venue(page_d, "market_building:16,4")
             set_camera_mode(page_d, "isometric")
-            wait_raf(page_d, 4)
+            wait_raf(page_d, 1)
             qa_iso_comm = get_qa_debug(page_d)
             p_iso_comm = frames_dir / "cam_iso_commercial_cutaway.png"
             _log("P4 capturing Iso commercial cutaway (market_building:16,4)")
@@ -949,16 +949,15 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
             cam_shots.append(p_iso_comm)
             cam_labels.append("Iso Market Cutaway")
             dev_teleport(page_d, "home_interior")
-            wait_raf(page_d, 2)
 
         # 2. 3P inside interior + pointer drag (KS-E)
         set_camera_mode(page_d, "third_person")
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         page_d.mouse.move(640, 360)
         page_d.mouse.down()
         page_d.mouse.move(780, 340, steps=6)
         page_d.mouse.up()
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         qa_3p_int = get_qa_debug(page_d)
         p_3p_int = frames_dir / "cam_3p_interior.png"
         _log("P4 capturing 3P interior framing")
@@ -969,7 +968,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         # 3. 1P on foot outdoors (KS-F)
         dev_teleport(page_d, "home_outside")
         set_camera_mode(page_d, "first_person")
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         hud_1p = read_hud_state(page_d)
         qa_1p = get_qa_debug(page_d)
         p_1p = frames_dir / "cam_1p_onfoot.png"
@@ -981,9 +980,8 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         # 4. Car boarding, INV-ARCH-06 strict Iso lock, Chase Cam 360° orbit & Cockpit
         dev_teleport(page_d, "car")
         set_camera_mode(page_d, "isometric")
-        wait_raf(page_d, 2)
         toggle_car(page_d)
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         hud_car_initial = read_hud_state(page_d)
 
         # Cycle V 5 times in car and ensure Iso NEVER appears
@@ -993,14 +991,14 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
             if h.get("camera_text"):
                 in_car_modes_seen.append(str(h["camera_text"]))
             page_d.keyboard.press("KeyV")
-            wait_raf(page_d, 2)
+            wait_raf(page_d, 1)
         inv_arch_06_ok = bool(hud_car_initial.get("in_car")) and all(
             "iso" not in m.lower() for m in in_car_modes_seen
         )
 
         # Chase Cam 360° orbit probe
         set_camera_mode(page_d, "third_person")
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         qa_chase_before = get_qa_debug(page_d)
         p_chase_before = frames_dir / "cam_chase_before.png"
         _log("P4 capturing 3P Chase Cam before/after orbit")
@@ -1009,7 +1007,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         page_d.mouse.down()
         page_d.mouse.move(880, 350, steps=10)
         page_d.mouse.up()
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         qa_chase_after = get_qa_debug(page_d)
         p_chase_after = frames_dir / "cam_chase_after.png"
         safe_screenshot(page_d, p_chase_after)
@@ -1027,7 +1025,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
 
         # Cockpit capture
         set_camera_mode(page_d, "first_person")
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 1)
         hud_cockpit = read_hud_state(page_d)
         p_cockpit = frames_dir / "cam_cockpit.png"
         _log("P4 capturing 1P Cockpit")
@@ -1040,10 +1038,10 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         qa_audio = get_qa_debug(page_d)
         # Toggle radio on (KeyM) while in car, then pause (speed 0)
         page_d.keyboard.press("KeyM")
-        wait_raf(page_d, 2)
+        wait_raf(page_d, 1)
         set_speed(page_d, 0)
         time.sleep(0.35)
-        wait_raf(page_d, 3)
+        wait_raf(page_d, 2)
         audio_paused = get_audio_debug(page_d)
         qa_audio_paused = get_qa_debug(page_d)
         perf_paused = get_perf_debug(page_d)
@@ -1051,14 +1049,14 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
         p_freeze_b = frames_dir / "pause_freeze_b.png"
         _log("P4 capturing paused freeze frames")
         safe_screenshot(page_d, p_freeze_a)
-        time.sleep(0.35)
+        time.sleep(1.0)
         safe_screenshot(page_d, p_freeze_b)
         pause_freeze_diff = compute_image_diff_ratio(p_freeze_a, p_freeze_b)
 
         # Exit car and inspect active-frame perf breakdown & desktop touch audit
         set_speed(page_d, 1)
         toggle_car(page_d)
-        wait_raf(page_d, 4)
+        wait_raf(page_d, 2)
         perf_breakdown = get_perf_debug(page_d, breakdown=True)
         desktop_touch_audit = audit_touch_targets(page_d, min_px=44.0)
 
@@ -1090,7 +1088,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
                 goto_menu(page_m, base_url)
                 start_new_life(page_m, seed=seed)
             set_camera_mode(page_m, "isometric")
-            wait_raf(page_m, 3)
+            wait_raf(page_m, 1)
             mob_audit_iso = audit_touch_targets(page_m, min_px=44.0)
             p_m_iso = frames_dir / "mob_iso.png"
             _log("P4 Mobile: capturing Iso HUD")
@@ -1099,7 +1097,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
             mob_labels.append("Mobile Iso HUD")
 
             set_camera_mode(page_m, "third_person")
-            wait_raf(page_m, 3)
+            wait_raf(page_m, 1)
             mob_hud_3p = read_hud_state(page_m)
             mob_audit_3p = audit_touch_targets(page_m, min_px=44.0)
             p_m_3p = frames_dir / "mob_3p.png"
@@ -1110,7 +1108,7 @@ def run_protocol_4_cameras_controls_mobile_audio_perf(
 
             dev_teleport(page_m, "car")
             toggle_car(page_m)
-            wait_raf(page_m, 3)
+            wait_raf(page_m, 1)
             mob_hud_car = read_hud_state(page_m)
             mob_audit_car = audit_touch_targets(page_m, min_px=44.0)
             p_m_car = frames_dir / "mob_car.png"
@@ -1455,7 +1453,7 @@ def run_adversarial_live_qa(
                         mob_shots: list[Path] = []
                         mob_labels: list[str] = []
                         set_camera_mode(page_m, "isometric")
-                        wait_raf(page_m, 3)
+                        wait_raf(page_m, 1)
                         mob_audit_iso = audit_touch_targets(page_m, min_px=44.0)
                         p_m_iso = frames_cam / "mob_iso.png"
                         _log("P4 Mobile: capturing Iso HUD")
@@ -1464,7 +1462,7 @@ def run_adversarial_live_qa(
                         mob_labels.append("Mobile Iso HUD")
 
                         set_camera_mode(page_m, "third_person")
-                        wait_raf(page_m, 3)
+                        wait_raf(page_m, 1)
                         mob_hud_3p = read_hud_state(page_m)
                         mob_audit_3p = audit_touch_targets(page_m, min_px=44.0)
                         p_m_3p = frames_cam / "mob_3p.png"
@@ -1475,7 +1473,7 @@ def run_adversarial_live_qa(
 
                         dev_teleport(page_m, "car")
                         toggle_car(page_m)
-                        wait_raf(page_m, 3)
+                        wait_raf(page_m, 1)
                         mob_hud_car = read_hud_state(page_m)
                         mob_audit_car = audit_touch_targets(page_m, min_px=44.0)
                         p_m_car = frames_cam / "mob_car.png"
@@ -1636,8 +1634,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(str(exc))
     if args.frames < 2:
         parser.error(f"--frames must be >= 2 (got {args.frames})")
-    if args.sim_seconds <= 0:
-        parser.error(f"--sim-seconds must be > 0 (got {args.sim_seconds})")
+    if not math.isfinite(args.sim_seconds) or args.sim_seconds <= 0:
+        parser.error(f"--sim-seconds must be a finite number > 0 (got {args.sim_seconds})")
     return args
 
 

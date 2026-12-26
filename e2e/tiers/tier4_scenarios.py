@@ -74,7 +74,7 @@ def _cached_p4_desktop(ctx: RunContext) -> dict[str, Any]:
 def _t4_s01(ctx: RunContext):
     with ctx.isolated_desktop(init_local_storage={"precious:devMode": "true"}) as (p, logs):
         goto_menu(p, ctx.base_url)
-        start_new_life(p, seed="scenario-s01-life", dismiss_onboarding_card=True)
+        start_new_life(p, seed="scenario-s01-life", dismiss_onboarding_card=True, via_ui=True)
         hud0 = read_hud_state(p)
         if hud0.get("day") != "D1" or hud0.get("time") != "08:00":
             return "FAIL", f"Expected Day 1 08:00 start, got {hud0.get('day')} {hud0.get('time')}.", hud0, []

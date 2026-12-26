@@ -11,6 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import atexit
+import contextlib
 import ctypes
 import dataclasses
 import json
@@ -22,12 +23,13 @@ import signal
 import socket
 import subprocess
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
-from PIL import Image, ImageChops, ImageDraw, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 from playwright.sync_api import Browser, BrowserContext, ConsoleMessage, Page, Playwright, Response, sync_playwright
 
 # ---------------------------------------------------------------------------
@@ -488,6 +490,56 @@ def parse_rubric_v2_scores(md_text: str) -> dict[str, Any]:
 _ACTIVE_SERVERS: list["EphemeralViteServer"] = []
 _ACTIVE_SESSIONS: list["PlaywrightSession"] = []
 _SIGNALS_INSTALLED = False
+_TERMINATING = False
+
+
+def is_terminating() -> bool:
+    """Returns True once SIGTERM/SIGINT teardown has been triggered."""
+    return _TERMINATING
+
+
+def _collect_descendant_pids(root_pid: int) -> list[int]:
+    """Reads Linux /proc task children recursively (pure Python, safe inside signal teardown)."""
+    found: list[int] = []
+    queue = [root_pid]
+    seen = {root_pid}
+    while queue:
+        pid = queue.pop(0)
+        task_dir = Path(f"/proc/{pid}/task")
+        if not task_dir.is_dir():
+            continue
+        try:
+            for tid_dir in task_dir.iterdir():
+                children_file = tid_dir / "children"
+                try:
+                    raw = children_file.read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                for tok in raw.split():
+                    try:
+                        cpid = int(tok)
+                    except ValueError:
+                        continue
+                    if cpid not in seen:
+                        seen.add(cpid)
+                        found.append(cpid)
+                        queue.append(cpid)
+        except OSError:
+            continue
+    return found
+
+
+def _kill_pid_tree(root_pid: int, sig: int = signal.SIGTERM) -> None:
+    """Signals all descendants and the root PID without blocking greenlet RPCs."""
+    pids = _collect_descendant_pids(root_pid)
+    pids.append(root_pid)
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
 
 
 def _linux_child_preexec() -> None:
@@ -508,7 +560,10 @@ def cleanup_active_resources() -> None:
     """Best-effort teardown of all active Playwright sessions and EphemeralViteServer instances."""
     for sess in list(_ACTIVE_SESSIONS):
         try:
-            sess.close()
+            if _TERMINATING:
+                sess.terminate_fast()
+            else:
+                sess.close()
         except Exception:
             pass
     for srv in list(_ACTIVE_SERVERS):
@@ -527,11 +582,18 @@ def install_signal_cleanup_handlers() -> None:
     atexit.register(cleanup_active_resources)
 
     def _handle_term(signum: int, _frame: Any) -> None:
-        # Stop Vite child process groups immediately; avoid calling Playwright's
-        # synchronous greenlet RPC from inside a signal handler (can deadlock).
+        global _TERMINATING
+        _TERMINATING = True
+        # Stop Vite and Playwright/Chromium child trees immediately via POSIX signals;
+        # avoid calling Playwright's synchronous greenlet RPC from inside a signal handler.
         for srv in list(_ACTIVE_SERVERS):
             try:
                 srv.stop()
+            except Exception:
+                pass
+        for sess in list(_ACTIVE_SESSIONS):
+            try:
+                sess.terminate_fast()
             except Exception:
                 pass
         raise SystemExit(128 + signum)
@@ -722,7 +784,9 @@ class PlaywrightSession:
 
     def __init__(self, headless: bool = True) -> None:
         self.headless = headless
+        self._pw_mgr: Any = None
         self._pw: Playwright | None = None
+        self._driver_pid: int | None = None
         self._browser: Browser | None = None
         self._contexts: list[BrowserContext] = []
 
@@ -731,7 +795,13 @@ class PlaywrightSession:
             install_signal_cleanup_handlers()
             if self not in _ACTIVE_SESSIONS:
                 _ACTIVE_SESSIONS.append(self)
-            self._pw = sync_playwright().start()
+            self._pw_mgr = sync_playwright()
+            self._pw = self._pw_mgr.start()
+            try:
+                proc = getattr(getattr(getattr(self._pw_mgr, "_client", None), "_transport", None), "_proc", None)
+                self._driver_pid = int(proc.pid) if proc is not None and getattr(proc, "pid", None) else None
+            except Exception:
+                self._driver_pid = None
             self._browser = self._pw.chromium.launch(
                 headless=self.headless,
                 args=CHROMIUM_ARGS,
@@ -765,6 +835,8 @@ class PlaywrightSession:
 
         ctx = browser.new_context(**kwargs)
         self._contexts.append(ctx)
+
+        ctx.add_init_script(_SWIFTSHADER_SWAPCHAIN_PACER_JS)
 
         if init_local_storage:
             serialized = json.dumps(init_local_storage)
@@ -824,12 +896,30 @@ class PlaywrightSession:
     def close_context(self, ctx: BrowserContext) -> None:
         if ctx in self._contexts:
             self._contexts.remove(ctx)
+        if _TERMINATING:
+            return
         try:
             ctx.close()
         except Exception:
             pass
 
+    def terminate_fast(self) -> None:
+        """Non-blocking POSIX teardown used during SIGTERM/SIGINT to avoid 10-35s greenlet RPC hangs."""
+        if self in _ACTIVE_SESSIONS:
+            _ACTIVE_SESSIONS.remove(self)
+        self._contexts.clear()
+        self._browser = None
+        self._pw = None
+        self._pw_mgr = None
+        pid = self._driver_pid
+        self._driver_pid = None
+        if pid is not None:
+            _kill_pid_tree(pid, signal.SIGTERM)
+
     def close(self) -> None:
+        if _TERMINATING:
+            self.terminate_fast()
+            return
         if self in _ACTIVE_SESSIONS:
             _ACTIVE_SESSIONS.remove(self)
         for ctx in list(self._contexts):
@@ -846,6 +936,8 @@ class PlaywrightSession:
             except Exception:
                 pass
             self._pw = None
+        self._pw_mgr = None
+        self._driver_pid = None
 
     def __enter__(self) -> "PlaywrightSession":
         # Lazy: browser launches on first new_desktop_context()/new_mobile_context() call.
@@ -860,142 +952,288 @@ class PlaywrightSession:
 # ---------------------------------------------------------------------------
 
 
+_SWIFTSHADER_SWAPCHAIN_PACER_JS = r"""(() => {
+    if (window.__e2eSwapchainPacer) return;
+    const glContexts = new Set();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+        const ctx = origGetContext.apply(this, arguments);
+        if (ctx && (type === 'webgl2' || type === 'experimental-webgl2')) {
+            glContexts.add(ctx);
+        }
+        return ctx;
+    };
+    const nativeRaf = window.requestAnimationFrame.bind(window);
+    const nativeCancel = window.cancelAnimationFrame.bind(window);
+    let activeSync = null;
+    let activeGl = null;
+    let syncCreatedAt = 0;
+    const pendingCbs = new Map();
+    let nextId = 100000;
+    let scheduled = false;
+    let pauseDepth = 0;
+    let watchdog = null;
+
+    const clearSync = () => {
+        if (activeSync && activeGl) {
+            try { activeGl.deleteSync(activeSync); } catch (_) {}
+        }
+        activeSync = null;
+        activeGl = null;
+        syncCreatedAt = 0;
+    };
+
+    const isGpuBusy = () => {
+        if (!activeSync || !activeGl) return false;
+        if ((performance.now() - syncCreatedAt) > 15000) {
+            clearSync();
+            return false;
+        }
+        try {
+            if (activeGl.isContextLost()) { clearSync(); return false; }
+            const status = activeGl.getSyncParameter(activeSync, activeGl.SYNC_STATUS);
+            if (status === activeGl.SIGNALED) {
+                clearSync();
+                return false;
+            }
+            return true;
+        } catch (_) {
+            clearSync();
+            return false;
+        }
+    };
+
+    const pickPrimaryGl = () => {
+        for (const gl of glContexts) {
+            try {
+                if (gl.isContextLost() || typeof gl.fenceSync !== 'function') continue;
+                const c = gl.canvas;
+                if (c && c.width >= 200 && c.height >= 200) return gl;
+            } catch (_) {}
+        }
+        return null;
+    };
+
+    const schedulePump = () => {
+        if (scheduled || pauseDepth > 0 || pendingCbs.size === 0) return;
+        scheduled = true;
+        if (isGpuBusy()) {
+            setTimeout(() => {
+                scheduled = false;
+                if (pauseDepth === 0 && pendingCbs.size > 0) schedulePump();
+            }, 25);
+        } else {
+            nativeRaf(pump);
+        }
+    };
+
+    const pump = (ts) => {
+        scheduled = false;
+        if (pauseDepth > 0) return;
+        if (isGpuBusy()) {
+            schedulePump();
+            return;
+        }
+        const batch = Array.from(pendingCbs.entries());
+        pendingCbs.clear();
+        for (const [, cb] of batch) {
+            try { cb(ts); } catch (e) { setTimeout(() => { throw e; }, 0); }
+        }
+        const gl = pickPrimaryGl();
+        if (gl) {
+            try {
+                activeGl = gl;
+                activeSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+                syncCreatedAt = performance.now();
+                gl.flush();
+            } catch (_) {
+                clearSync();
+            }
+        }
+        if (pendingCbs.size > 0 && pauseDepth === 0) {
+            schedulePump();
+        }
+    };
+
+    window.__e2eSwapchainPacer = {
+        enterGate: (maxWaitMs = 10000) => new Promise((resolve) => {
+            pauseDepth += 1;
+            if (watchdog) clearTimeout(watchdog);
+            watchdog = setTimeout(() => {
+                pauseDepth = 0;
+                watchdog = null;
+                schedulePump();
+            }, 100000);
+            const start = performance.now();
+            const poll = () => {
+                if (!isGpuBusy() || (performance.now() - start) >= maxWaitMs) {
+                    resolve(true);
+                } else {
+                    setTimeout(poll, 20);
+                }
+            };
+            poll();
+        }),
+        exitGate: () => {
+            if (pauseDepth > 0) pauseDepth -= 1;
+            if (pauseDepth === 0) {
+                if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+                schedulePump();
+            }
+        },
+    };
+
+    window.requestAnimationFrame = (cb) => {
+        const id = ++nextId;
+        pendingCbs.set(id, cb);
+        schedulePump();
+        return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+        if (pendingCbs.has(id)) { pendingCbs.delete(id); return; }
+        nativeCancel(id);
+    };
+})();"""
+
+
+@contextlib.contextmanager
+def _raf_readback_gate(page: Page, settle_timeout_ms: int = 10000):
+    """Briefly queues new window.requestAnimationFrame registrations around PNG readback or CDP clicks.
+
+    Uses the WebGL2 fenceSync swapchain pacer (maxFrameLatency = 1) when installed so SwiftShader
+    drains its single in-flight frame (~0.5-1.5s) without 15-frame Viz IPC stalls, preserving
+    full graphicsQuality (composer-bloom-high) AND authentic HUD speed state (1x, NOT ||).
+    Always restores and flushes queued rAF callbacks in finally:.
+    """
+    mode = "none"
+    try:
+        mode = str(
+            page.evaluate(
+                """(maxWaitMs) => {
+                    if (window.__e2eSwapchainPacer && typeof window.__e2eSwapchainPacer.enterGate === 'function') {
+                        return window.__e2eSwapchainPacer.enterGate(maxWaitMs).then(() => 'pacer');
+                    }
+                    return new Promise((resolve) => {
+                        const st = window.__e2eRafGate || (window.__e2eRafGate = {
+                            depth: 0,
+                            nativeRaf: window.requestAnimationFrame.bind(window),
+                            nativeCancel: window.cancelAnimationFrame.bind(window),
+                            nextId: 900000,
+                            queue: new Map(),
+                            idMap: new Map(),
+                            watchdog: null,
+                        });
+                        st.depth += 1;
+                        if (st.depth === 1) {
+                            window.requestAnimationFrame = (cb) => {
+                                const fakeId = ++st.nextId;
+                                st.queue.set(fakeId, cb);
+                                return fakeId;
+                            };
+                            window.cancelAnimationFrame = (id) => {
+                                if (st.queue.has(id)) { st.queue.delete(id); return; }
+                                const realId = st.idMap.get(id);
+                                if (realId !== undefined) {
+                                    st.idMap.delete(id);
+                                    st.nativeCancel(realId);
+                                    return;
+                                }
+                                st.nativeCancel(id);
+                            };
+                            if (st.watchdog) clearTimeout(st.watchdog);
+                            st.watchdog = setTimeout(() => {
+                                if (st.depth > 0) {
+                                    st.depth = 0;
+                                    window.requestAnimationFrame = st.nativeRaf;
+                                    window.cancelAnimationFrame = st.nativeCancel;
+                                    const items = Array.from(st.queue.entries());
+                                    st.queue.clear();
+                                    for (const [fid, cb] of items) {
+                                        const rid = st.nativeRaf((ts) => { st.idMap.delete(fid); cb(ts); });
+                                        st.idMap.set(fid, rid);
+                                    }
+                                }
+                            }, 100000);
+                        }
+                        let done = false;
+                        let ticks = 0;
+                        const finish = () => {
+                            if (done) return;
+                            done = true;
+                            clearTimeout(timer);
+                            resolve('fallback');
+                        };
+                        const timer = setTimeout(finish, Math.max(50, maxWaitMs | 0));
+                        const onTick = () => {
+                            if (done) return;
+                            ticks += 1;
+                            if (ticks >= 2) finish();
+                            else st.nativeRaf(onTick);
+                        };
+                        st.nativeRaf(onTick);
+                    });
+                }""",
+                settle_timeout_ms,
+            )
+            or "none"
+        )
+    except Exception:
+        mode = "none"
+
+    try:
+        yield mode != "none"
+    finally:
+        if mode != "none" and not _TERMINATING:
+            try:
+                page.evaluate(
+                    """(m) => {
+                        if (m === 'pacer' && window.__e2eSwapchainPacer && typeof window.__e2eSwapchainPacer.exitGate === 'function') {
+                            window.__e2eSwapchainPacer.exitGate();
+                            return;
+                        }
+                        const st = window.__e2eRafGate;
+                        if (!st || st.depth <= 0) return;
+                        st.depth -= 1;
+                        if (st.depth > 0) return;
+                        if (st.watchdog) { clearTimeout(st.watchdog); st.watchdog = null; }
+                        window.requestAnimationFrame = st.nativeRaf;
+                        window.cancelAnimationFrame = st.nativeCancel;
+                        const items = Array.from(st.queue.entries());
+                        st.queue.clear();
+                        for (const [fid, cb] of items) {
+                            const rid = st.nativeRaf((ts) => { st.idMap.delete(fid); cb(ts); });
+                            st.idMap.set(fid, rid);
+                        }
+                    }""",
+                    mode,
+                )
+            except Exception:
+                pass
+
+
 def safe_screenshot(
     page: Page,
     path: Path | str,
     timeout_ms: int = 90000,
     *,
     freeze_for_readback: bool = True,
-    settle_timeout_ms: int = 10000,
+    settle_timeout_ms: int = 8000,
 ) -> Path:
     """Captures a real full-quality PNG screenshot cleanly under CPU SwiftShader.
 
-    When freeze_for_readback=True and gameplay is actively running (on either Desktop or
-    Mobile), atomically pauses via __preciousDevActions.setPaused(true) / setSpeed(0) or the
-    visible Pause button, waits until ThreeWorldRenderer's INV-SIM-01 stationary-skip drops
-    calls === 0 so SwiftShader stops rendering before PNG readback (~0.7s vs 45-89s stall),
-    takes the full-quality screenshot without ever downgrading graphicsQuality, then restores
-    the exact prior speed (1x/2x/5x/20x).
+    When freeze_for_readback=True, installs a brief window.requestAnimationFrame queueing
+    gate strictly around page.screenshot() so SwiftShader stops queueing new 4.5s GPU draws
+    while Chromium Viz reads back the already-committed composer-bloom-high framebuffer.
+    Preserves full graphicsQuality AND authentic HUD speed state (1x, never forces ||),
+    then restores & flushes all queued rAF callbacks immediately in finally:.
     """
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    pause_state: dict[str, Any] = {"did_pause": False, "prior_speed": 0, "via": None}
-
     if freeze_for_readback:
-        try:
-            pause_state = page.evaluate(
-                """() => {
-                    const isElVis = (el) => {
-                        if (!el) return false;
-                        const st = window.getComputedStyle(el);
-                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.01) {
-                            return false;
-                        }
-                        const r = el.getBoundingClientRect();
-                        return r.width > 0 && r.height > 0;
-                    };
-                    const parseSpeedFromBtn = (btn) => {
-                        if (!btn) return null;
-                        const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
-                        const txt = (btn.textContent || '').trim().toLowerCase();
-                        if (aria.includes('pausar') || txt === '0x') return 0;
-                        const m = (aria + ' ' + txt).match(/\\b(1|2|5|20)x\\b/);
-                        return m ? parseInt(m[1], 10) : null;
-                    };
-
-                    // Determine current running speed (never unpause if already 0 or on MainMenu)
-                    let priorSpeed = null;
-                    if (typeof window.__preciousQaDebug === 'function') {
-                        try {
-                            const qa = window.__preciousQaDebug();
-                            if (qa && qa.clock && typeof qa.clock.speed === 'number') {
-                                priorSpeed = qa.clock.speed;
-                            }
-                        } catch (_) {}
-                    }
-                    const visActive = Array.from(document.querySelectorAll('.speed-pill button.speed-seg.active')).find(isElVis);
-                    if (priorSpeed === null) {
-                        priorSpeed = parseSpeedFromBtn(visActive);
-                    }
-                    // If MainMenu is visible or no active gameplay speed > 0, do not touch speed
-                    const menuEl = document.querySelector('.main-menu-overlay');
-                    if (isElVis(menuEl) || priorSpeed === null || priorSpeed <= 0) {
-                        return { did_pause: false, prior_speed: priorSpeed || 0, via: null };
-                    }
-
-                    const dev = window.__preciousDevActions;
-                    if (dev && typeof dev.setPaused === 'function') {
-                        if (dev.setPaused(true)) {
-                            return { did_pause: true, prior_speed: priorSpeed, via: 'dev_paused' };
-                        }
-                    }
-                    if (dev && typeof dev.setSpeed === 'function') {
-                        if (dev.setSpeed(0)) {
-                            return { did_pause: true, prior_speed: priorSpeed, via: 'dev_speed' };
-                        }
-                    }
-                    const visPause = Array.from(document.querySelectorAll('.speed-pill button[aria-label="Pausar"]')).find(isElVis);
-                    if (visPause) {
-                        visPause.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-                        return { did_pause: true, prior_speed: priorSpeed, via: 'ui_click' };
-                    }
-                    return { did_pause: false, prior_speed: priorSpeed, via: null };
-                }"""
-            )
-            if pause_state.get("did_pause"):
-                try:
-                    page.wait_for_function(
-                        """() => {
-                            if (typeof window.__preciousPerfDebug !== 'function') return true;
-                            const p = window.__preciousPerfDebug();
-                            return p ? (p.calls === 0 || p.renderPassesPerFrame === 0) : true;
-                        }""",
-                        timeout=settle_timeout_ms,
-                        polling=150,
-                    )
-                except Exception:
-                    pass
-                time.sleep(0.08)
-        except Exception:
-            pause_state = {"did_pause": False, "prior_speed": 0, "via": None}
-
-    try:
+        with _raf_readback_gate(page, settle_timeout_ms=settle_timeout_ms):
+            page.screenshot(path=str(out), animations="disabled", timeout=timeout_ms)
+    else:
         page.screenshot(path=str(out), animations="disabled", timeout=timeout_ms)
-    finally:
-        if pause_state.get("did_pause") and int(pause_state.get("prior_speed") or 0) > 0:
-            prior = int(pause_state["prior_speed"])
-            via = pause_state.get("via")
-            try:
-                if via == "dev_paused":
-                    restored = page.evaluate(
-                        """(s) => {
-                            const dev = window.__preciousDevActions;
-                            if (dev && typeof dev.setPaused === 'function') {
-                                return Boolean(dev.setPaused(false));
-                            }
-                            if (dev && typeof dev.setSpeed === 'function') {
-                                return Boolean(dev.setSpeed(s));
-                            }
-                            return false;
-                        }""",
-                        prior,
-                    )
-                    if not restored:
-                        set_speed(page, prior)
-                elif via == "dev_speed":
-                    restored = page.evaluate(
-                        """(s) => {
-                            const dev = window.__preciousDevActions;
-                            return Boolean(dev && typeof dev.setSpeed === 'function' && dev.setSpeed(s));
-                        }""",
-                        prior,
-                    )
-                    if not restored:
-                        set_speed(page, prior)
-                else:
-                    set_speed(page, prior)
-            except Exception:
-                pass
     return out
 
 
@@ -1051,28 +1289,40 @@ def goto_menu(page: Page, base_url: str, timeout_ms: int = 90000) -> None:
     wait_raf(page, 2)
 
 
-def robust_click(locator: Any, timeout_ms: int = 1500) -> None:
-    """Clicks a genuinely visible, enabled element; handles SwiftShader Viz compositor ack stalls cleanly."""
+def robust_click(locator: Any, timeout_ms: int = 3000) -> None:
+    """Clicks a genuinely visible, enabled element without 65s SwiftShader Viz hit-test stalls."""
     locator.wait_for(state="visible", timeout=60000)
+    if not locator.is_enabled():
+        raise RuntimeError("Target element is disabled and cannot be clicked.")
     try:
-        locator.click(timeout=timeout_ms)
+        locator.scroll_into_view_if_needed(timeout=3000)
+    except Exception:
+        pass
+    bounded_ms = min(max(500, int(timeout_ms)), 3000)
+    page_obj = getattr(locator, "page", None)
+    try:
+        if page_obj is not None:
+            with _raf_readback_gate(page_obj, settle_timeout_ms=6000):
+                locator.click(force=True, timeout=bounded_ms)
+        else:
+            locator.click(timeout=bounded_ms)
     except Exception as exc:
         if "Timeout" not in str(exc):
             raise
         # Under heavy SwiftShader load, Chromium can execute the click and unmount the button
-        # before sending the CDP Input ack. Only dispatch DOM click if still visible & enabled.
+        # before sending the CDP Input ack. Only dispatch DOM .click() if still visible & enabled.
         try:
             if locator.count() == 0 or not locator.is_visible():
                 return
             if locator.is_enabled():
-                locator.dispatch_event("click", timeout=10000)
+                locator.evaluate("(el) => { el.click(); }", timeout=5000)
                 return
         except Exception:
             return
         raise
 
 
-def dismiss_onboarding(page: Page, timeout_ms: int = 1500) -> bool:
+def dismiss_onboarding(page: Page, timeout_ms: int = 2000) -> bool:
     card = page.locator("aside.onboarding-card")
     if card.count() == 0:
         return False
@@ -1096,19 +1346,46 @@ def start_new_life(
     seed: str = "e2e-seed-1",
     *,
     dismiss_onboarding_card: bool = True,
+    via_ui: bool = False,
     timeout_ms: int = 90000,
 ) -> None:
-    """Starts a fresh life from MainMenu using verified Portuguese UI selectors."""
-    nova_btn = page.get_by_role("button", name=re.compile(r"Nova Vida", re.I))
-    robust_click(nova_btn.first, timeout_ms=1500)
+    """Starts a fresh life from MainMenu.
 
-    seed_input = page.locator("input.new-life-seed-input")
-    seed_input.wait_for(state="visible", timeout=timeout_ms)
-    if seed is not None:
-        seed_input.fill(seed, timeout=timeout_ms)
+    When via_ui=False (default), invokes window.__preciousDevActions.startNewLife(seed)
+    when available to avoid redundant MainMenu UI click/fill stalls under SwiftShader
+    (<2s vs ~154s), falling back to the MainMenu UI if dev actions are absent.
+    Dedicated MainMenu UI tests pass via_ui=True to exercise the New Life modal & seed input.
+    """
+    started_via_dev = False
+    if not via_ui:
+        try:
+            started_via_dev = bool(
+                page.evaluate(
+                    """(s) => {
+                        const dev = window.__preciousDevActions;
+                        if (dev && typeof dev.startNewLife === 'function') {
+                            return Boolean(dev.startNewLife(s));
+                        }
+                        return false;
+                    }""",
+                    seed,
+                )
+            )
+        except Exception:
+            started_via_dev = False
 
-    start_btn = page.get_by_role("button", name="Começar Esta Vida")
-    robust_click(start_btn.first, timeout_ms=1500)
+    if not started_via_dev:
+        nova_btn = page.get_by_role("button", name=re.compile(r"Nova Vida", re.I))
+        robust_click(nova_btn.first, timeout_ms=3000)
+
+        seed_input = page.locator("input.new-life-seed-input")
+        seed_input.wait_for(state="visible", timeout=timeout_ms)
+        if seed is not None:
+            with _raf_readback_gate(page, settle_timeout_ms=6000):
+                seed_input.fill(seed, force=True, timeout=min(timeout_ms, 5000))
+
+        start_btn = page.get_by_role("button", name="Começar Esta Vida")
+        robust_click(start_btn.first, timeout_ms=3000)
 
     page.locator(".main-menu-overlay").wait_for(state="detached", timeout=timeout_ms)
     page.locator("header.hud-top").wait_for(state="visible", timeout=timeout_ms)
@@ -1732,6 +2009,36 @@ def audit_touch_targets(page: Page, min_px: float = 44.0) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+_CONTACT_SHEET_FONT_CACHE: tuple[Any, bool] | None = None
+
+
+def _get_contact_sheet_font(size: int = 13) -> tuple[Any, bool]:
+    """Loads a Unicode-capable TrueType font when available; returns (font, is_truetype)."""
+    global _CONTACT_SHEET_FONT_CACHE
+    if _CONTACT_SHEET_FONT_CACHE is not None:
+        return _CONTACT_SHEET_FONT_CACHE
+    candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+    )
+    for fp in candidates:
+        if Path(fp).is_file():
+            try:
+                _CONTACT_SHEET_FONT_CACHE = (ImageFont.truetype(fp, size=size), True)
+                return _CONTACT_SHEET_FONT_CACHE
+            except Exception:
+                continue
+    _CONTACT_SHEET_FONT_CACHE = (ImageFont.load_default(), False)
+    return _CONTACT_SHEET_FONT_CACHE
+
+
+def _normalize_ascii_label(text: str) -> str:
+    """Normalizes Portuguese ordinals & accents to clean ASCII when using Pillow's bitmap fallback font."""
+    s = text.replace("ª", "a").replace("º", "o").replace("°", "deg")
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+
 def build_contact_sheet(
     image_paths: Sequence[Path | str],
     labels: Sequence[str],
@@ -1760,6 +2067,7 @@ def build_contact_sheet(
 
     canvas = Image.new("RGB", (sheet_w, sheet_h), color=(18, 22, 28))
     draw = ImageDraw.Draw(canvas)
+    font, is_ttf = _get_contact_sheet_font(size=12)
 
     for idx, img_path in enumerate(paths):
         r = idx // cols
@@ -1768,8 +2076,9 @@ def build_contact_sheet(
         y0 = pad + r * (cell_h + pad)
 
         draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h], fill=(30, 38, 48))
-        lbl = labels[idx] if idx < len(labels) else img_path.name
-        draw.text((x0 + 6, y0 + 6), str(lbl)[:62], fill=(235, 240, 248))
+        raw_lbl = str(labels[idx] if idx < len(labels) else img_path.name)
+        lbl = raw_lbl if is_ttf else _normalize_ascii_label(raw_lbl)
+        draw.text((x0 + 6, y0 + 5), lbl[:62], fill=(235, 240, 248), font=font)
 
         with Image.open(img_path) as im:
             rgb = im.convert("RGB")
@@ -2009,6 +2318,8 @@ def timed_result(
             status = "ERROR"
             reason = f"Invalid returned status: {raw_status!r}"
     except Exception as exc:
+        if _TERMINATING:
+            raise SystemExit(143) from exc
         status = "ERROR"
         reason = f"{type(exc).__name__}: {exc}"
         metrics = {}

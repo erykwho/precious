@@ -404,7 +404,7 @@ def _t2_f05_01(ctx: RunContext):
 def _t2_f05_02(ctx: RunContext):
     with ctx.isolated_desktop(init_local_storage={"precious:onboardingDismissed": "true"}) as (p, logs):
         goto_menu(p, ctx.base_url)
-        start_new_life(p, seed="", dismiss_onboarding_card=True)
+        start_new_life(p, seed="", dismiss_onboarding_card=True, via_ui=True)
         saved = get_saved_life(p) or {}
         if saved.get("seed") != "vida-aurora":
             return "FAIL", f"Expected empty seed fallback 'vida-aurora', got {saved.get('seed')!r}.", {"seed": saved.get("seed")}, []
@@ -428,7 +428,7 @@ def _t2_f05_03(ctx: RunContext):
 def _t2_f05_04(ctx: RunContext):
     with ctx.isolated_desktop(init_local_storage={"precious:onboardingDismissed": "true"}) as (p, logs):
         goto_menu(p, ctx.base_url)
-        start_new_life(p, seed="são-paulo_#2026!🚀", dismiss_onboarding_card=True)
+        start_new_life(p, seed="são-paulo_#2026!🚀", dismiss_onboarding_card=True, via_ui=True)
         hud = read_hud_state(p)
         if not hud.get("time") or logs.errors or logs.pageerrors:
             return "FAIL", "Unicode seed caused HUD/runtime failure.", {"hud": hud, "logs": logs.summary()}, []

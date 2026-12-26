@@ -110,7 +110,7 @@ Every case returns one of four explicit statuses (and Kill-Switches additionally
 ### Commercial-Grade E2E Thresholds
 - **Traffic crabbing (`KS-B`):** Enforces strict commercial target `lateralRatio <= 0.25` for moving vehicles (`speed > 0.2`), alongside `0%` `movingSidewaysWhileStopped`, `0%` `onSidewalk`, and `0` deadlocks (`stuckSeconds <= 8.0s`). *(Stricter than M1A's initial baseline diagnostic flag `0.35` in `qaDiagnostics3d.ts`.)*
 - **Crosswalk core↔3D alignment (`KS-C`):** Enforces strict commercial target `crosswalkAlignmentMaxErrM <= 0.5m` alongside `>= 95%` pedestrian compliance on sidewalks/plazas/interiors/crosswalks. *(Stricter than M1A's initial baseline diagnostic flag `1.5m` in `qaDiagnostics3d.ts`.)*
-- **Anti-SwiftShader-Stall Readback (`safe_screenshot`):** Under CPU SwiftShader, `safe_screenshot()` briefly invokes official Pause (`0x`) and waits for `calls === 0` before PNG readback, then restores the exact prior speed (`1x`/`2x`/`5x`/`20x`) without ever downgrading `graphicsQuality`. Contact sheets therefore show the paused `||` pill in the top-right corner during capture readback.
+- **Anti-SwiftShader-Stall Readback (`safe_screenshot`):** Under CPU SwiftShader, `safe_screenshot()` installs a brief `window.requestAnimationFrame` queueing gate strictly around `page.screenshot()` so Chromium Viz reads back the already-committed full-quality framebuffer without competing against new 4.5s SwiftShader draws, then immediately restores and flushes all queued callbacks in `finally:`. This preserves full `graphicsQuality` AND authentic HUD speed state (`1x`, not `||`).
 
 ---
 
