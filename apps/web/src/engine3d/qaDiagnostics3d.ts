@@ -12,7 +12,7 @@ import type { BuiltBuilding3D } from './buildingBuilder';
 import type { CharacterRig3D, FirstPersonHandsRig } from './characterBuilder3d';
 import type { BuiltRoadSystem } from './roadRibbonBuilder3d';
 import type { CameraMode } from './types';
-import { TILE_WORLD_SIZE, tileToWorld3D } from './worldCoords';
+import { tileToWorld3D, world3DToTile } from './worldCoords';
 
 export interface PreciousQaAimTarget {
   kind: string;
@@ -271,9 +271,10 @@ export function computeCrosswalkAlignmentMaxErrM(roadSystem: BuiltRoadSystem | n
   const coreZebras: Array<{ x: number; z: number }> = [];
   for (const d of fixed.decals) {
     if (d.kind === 'zebra_crosswalk') {
+      const wp = tileToWorld3D(d.tx, d.ty);
       coreZebras.push({
-        x: (d.tx + 0.5) * TILE_WORLD_SIZE,
-        z: (d.ty + 0.5) * TILE_WORLD_SIZE,
+        x: wp.x,
+        z: wp.z,
       });
     }
   }
@@ -444,6 +445,8 @@ export class QaTelemetryTracker {
   public reset(): void {
     this.trafficMemos.clear();
     this.npcMemos.clear();
+    this.lastRoadSystemRef = null;
+    this.cachedCrosswalkErrM = null;
   }
 
   public recordFrame(snapshot: GameSnapshot, simTimeSec: number): void {
@@ -464,7 +467,15 @@ export class QaTelemetryTracker {
         continue;
       }
       const dt = simTimeSec - prev.simTimeSec;
-      if (dt > 1e-4) {
+      if (dt < 0) {
+        prev.x = v.x;
+        prev.y = v.y;
+        prev.simTimeSec = simTimeSec;
+        prev.vx = Math.cos(v.heading) * v.speed;
+        prev.vy = Math.sin(v.heading) * v.speed;
+        prev.deltaLat = 0;
+        prev.stuckSeconds = 0;
+      } else if (dt > 1e-4) {
         const dx = v.x - prev.x;
         const dy = v.y - prev.y;
         const vx = dx / dt;
@@ -501,7 +512,12 @@ export class QaTelemetryTracker {
         continue;
       }
       const dt = simTimeSec - prev.simTimeSec;
-      if (dt > 1e-4) {
+      if (dt < 0) {
+        prev.x = npc.x;
+        prev.y = npc.y;
+        prev.simTimeSec = simTimeSec;
+        prev.speed = 0;
+      } else if (dt > 1e-4) {
         const speed = Math.hypot(npc.x - prev.x, npc.y - prev.y) / dt;
         prev.x = npc.x;
         prev.y = npc.y;
@@ -608,8 +624,7 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
       cameraPosition.z - focusWorld.z,
     );
     const currentFp = fixed.buildings.find((b) => b.id === currentBuildingId) ?? null;
-    const camTx = cameraPosition.x / TILE_WORLD_SIZE - 0.5;
-    const camTy = cameraPosition.z / TILE_WORLD_SIZE - 0.5;
+    const { tx: camTx, ty: camTy } = world3DToTile(cameraPosition.x, cameraPosition.z);
     const camOutsideInterior =
       currentFp !== null &&
       (camTx < currentFp.minTx - 0.45 ||
@@ -682,7 +697,8 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const lateralSpeed = -Math.sin(v.heading) * vx + Math.cos(v.heading) * vy;
     const lateralRatio = Math.abs(lateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
     const deltaLat = memo ? memo.deltaLat : 0;
-    const movingSidewaysWhileStopped = Math.abs(v.speed) < 0.05 && Math.abs(deltaLat) > 0.01;
+    const movingSidewaysWhileStopped =
+      Math.abs(v.speed) < 0.05 && (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLat) > 0.01);
     const tileKind = getFixedTileAt(v.x, v.y);
 
     // Check vehicle center + 4 footprint corners against sidewalk tiles

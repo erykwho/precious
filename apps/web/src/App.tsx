@@ -825,7 +825,12 @@ export function App() {
       setCameraMode: (mode) => {
         const renderer = rendererRef.current;
         if (!renderer) return null;
-        const effective = renderer.setCameraMode(mode);
+        const liveSnap = engineRef.current?.getSnapshot() ?? null;
+        const liveInCar = liveSnap ? liveSnap.car.inCar : undefined;
+        if (liveSnap) {
+          renderer.syncSnapshotState(liveSnap);
+        }
+        const effective = renderer.setCameraMode(mode, liveInCar);
         setCameraMode(effective);
         kickLoopRef.current?.();
         return effective;
@@ -833,12 +838,21 @@ export function App() {
       enterOrExitCar: () => {
         const engine = engineRef.current;
         if (!engine || !engine.isAlive()) return false;
+        const syncAfterCarToggle = () => {
+          snapshotCacheDirtyRef.current = true;
+          const nextSnap = engine.getSnapshot();
+          publishSnapshot(nextSnap);
+          const renderer = rendererRef.current;
+          if (renderer) {
+            const effectiveMode = renderer.syncSnapshotState(nextSnap);
+            setCameraMode(effectiveMode);
+          }
+          kickLoopRef.current?.();
+        };
         if (engine.isInCar()) {
           const ok = engine.exitCar();
           if (ok) {
-            snapshotCacheDirtyRef.current = true;
-            publishSnapshot(engine.getSnapshot());
-            kickLoopRef.current?.();
+            syncAfterCarToggle();
           }
           return ok;
         }
@@ -848,9 +862,7 @@ export function App() {
           ok = engine.enterCar();
         }
         if (ok) {
-          snapshotCacheDirtyRef.current = true;
-          publishSnapshot(engine.getSnapshot());
-          kickLoopRef.current?.();
+          syncAfterCarToggle();
         }
         return ok;
       },

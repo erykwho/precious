@@ -425,8 +425,9 @@ export class ThreeWorldRenderer {
     this.callbacks.onContextRestored?.();
   };
 
-  public getCameraMode(): CameraMode {
-    return this.cameraController.getEffectiveMode(this.lastSnapshot?.car.inCar ?? false);
+  public getCameraMode(inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
+    return this.cameraController.getEffectiveMode(inCar);
   }
 
   /**
@@ -462,18 +463,41 @@ export class ThreeWorldRenderer {
     };
   }
 
-  public cycleCameraMode(): CameraMode {
-    const inCar = this.lastSnapshot?.car.inCar ?? false;
+  public cycleCameraMode(inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
     const next = this.cameraController.cycleMode(inCar);
+    this.lastEmittedMode = next;
+    this.lastEmittedInCar = inCar;
     this.callbacks.onCameraModeChange?.(next, inCar);
     return next;
   }
 
-  public setCameraMode(mode: CameraMode): CameraMode {
-    const inCar = this.lastSnapshot?.car.inCar ?? false;
+  public setCameraMode(mode: CameraMode, inCarOverride?: boolean): CameraMode {
+    const inCar = inCarOverride ?? this.lastSnapshot?.car.inCar ?? false;
     const next = this.cameraController.setMode(mode, inCar);
+    this.lastEmittedMode = next;
+    this.lastEmittedInCar = inCar;
     this.callbacks.onCameraModeChange?.(next, inCar);
     return next;
+  }
+
+  /**
+   * Synchronizes the renderer's cached snapshot and effective camera mode immediately
+   * after programmatic state changes (e.g. entering/exiting the vehicle), avoiding a
+   * 1-rAF stale `inCar` race without distorting frame-timing metrics.
+   */
+  public syncSnapshotState(snapshot: GameSnapshot): CameraMode {
+    this.lastSnapshot = snapshot;
+    const effectiveMode = this.cameraController.getEffectiveMode(snapshot.car.inCar);
+    if (
+      effectiveMode !== this.lastEmittedMode ||
+      snapshot.car.inCar !== this.lastEmittedInCar
+    ) {
+      this.lastEmittedMode = effectiveMode;
+      this.lastEmittedInCar = snapshot.car.inCar;
+      this.callbacks.onCameraModeChange?.(effectiveMode, snapshot.car.inCar);
+    }
+    return effectiveMode;
   }
 
   public getCameraAngles(): { yaw: number; pitch: number } {

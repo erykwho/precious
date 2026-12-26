@@ -82,11 +82,17 @@ function markSharedResources(root: THREE.Object3D): void {
   });
 }
 
-function disposeObjectResources(root: THREE.Object3D): void {
+export function disposeObjectResources(root: THREE.Object3D): void {
   const disposedGeos = new Set<THREE.BufferGeometry>();
   const disposedMats = new Set<THREE.Material>();
   const disposedTex = new Set<THREE.Texture>();
+  const disposedSkeletons = new Set<THREE.Skeleton>();
   root.traverse((obj) => {
+    const skinned = obj as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton && !disposedSkeletons.has(skinned.skeleton)) {
+      disposedSkeletons.add(skinned.skeleton);
+      skinned.skeleton.dispose();
+    }
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
       disposedGeos.add(mesh.geometry);
@@ -763,7 +769,9 @@ export class AssetLoader3D {
 
     if (this.disposed || isHeadlessEnvironment()) {
       const fallback = getFallbackAnimationClips();
-      this.animationCache.set(url, fallback);
+      if (!this.disposed) {
+        this.animationCache.set(url, fallback);
+      }
       return fallback;
     }
 
@@ -797,10 +805,14 @@ export class AssetLoader3D {
             mapped.drive = clip;
           }
         }
-        this.animationCache.set(url, mapped);
+        if (!this.disposed) {
+          this.animationCache.set(url, mapped);
+        }
         return mapped;
       } catch {
-        this.animationCache.set(url, fallback);
+        if (!this.disposed) {
+          this.animationCache.set(url, fallback);
+        }
         return fallback;
       }
     })();
@@ -850,6 +862,10 @@ export class AssetLoader3D {
 
   public getCachedAssetCount(): number {
     return this.gltfCache.size;
+  }
+
+  public getCachedAnimationCount(): number {
+    return this.animationCache.size;
   }
 
   public getInFlightCount(): number {

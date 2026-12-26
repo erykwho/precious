@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
   AssetLoader3D,
   CANONICAL_HUMANOID_BONES,
   type CharacterClipName,
+  disposeObjectResources,
   getFallbackAnimationClips,
   getFallbackCharacterRig,
   getSharedAssetLoader3D,
@@ -91,5 +92,32 @@ describe('assetLoader3d — CC0 Asset Pipeline Loader & Deterministic Skinned Fa
     const nextLoader = getSharedAssetLoader3D();
     expect(nextLoader).not.toBe(loader);
     resetSharedAssetLoader3D();
+  });
+
+  it('prevents post-dispose animationCache repopulation and disposes SkinnedMesh skeletons cleanly', async () => {
+    const loader = new AssetLoader3D();
+    await loader.loadAnimationLibrary();
+    expect(loader.getCachedAnimationCount()).toBe(1);
+
+    loader.dispose();
+    expect(loader.getCachedAnimationCount()).toBe(0);
+
+    // Calling loadAnimationLibrary() after dispose returns safe fallback without repopulating cache
+    const postDisposeClips = await loader.loadAnimationLibrary();
+    expect(postDisposeClips.walk).toBeInstanceOf(THREE.AnimationClip);
+    expect(loader.getCachedAnimationCount()).toBe(0);
+
+    // disposeObjectResources disposes SkinnedMesh skeleton, geometry, and material cleanly
+    const rig = getFallbackCharacterRig('dispose_skeleton_test');
+    const skeletonDisposeSpy = vi.spyOn(rig.skeleton, 'dispose');
+    const geoDisposeSpy = vi.spyOn(rig.skinnedMeshes[0]!.geometry, 'dispose');
+    const mat = rig.skinnedMeshes[0]!.material as THREE.Material;
+    const matDisposeSpy = vi.spyOn(mat, 'dispose');
+
+    disposeObjectResources(rig.scene);
+
+    expect(skeletonDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(geoDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
   });
 });

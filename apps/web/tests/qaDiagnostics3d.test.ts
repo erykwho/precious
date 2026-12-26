@@ -320,4 +320,180 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(readCharacterLimbSample(null)).toEqual({ lHip: 0, rHip: 0, lShoulder: 0, rShoulder: 0 });
     audio.destroy();
   });
+
+  it('validates 3P interior wallClipDetected accurately across west/north/east/south walls without half-tile bias (B1)', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-wall-bounds' });
+    const fixed = getFixedWorld();
+    const home = fixed.buildings.find((b) => b.id === 'player_home')!;
+    // player_home spans minTx=4..maxTx=8, minTy=4..maxTy=8 (exterior walls at 7.0m and 17.0m)
+    const saved = engine.serialize();
+    saved.tileX = 6;
+    saved.tileY = 6;
+    saved.playerX = 6;
+    saved.playerY = 6;
+    const insideEngine = GameEngine.deserialize(saved)!;
+    const insideSnap = insideEngine.getSnapshot();
+    expect(insideSnap.player.currentBuildingId).toBe(home.id);
+
+    const probeWallClip = (x: number, z: number) =>
+      buildQaDebugSnapshot({
+        snapshot: insideSnap,
+        simTimeSec: 1.0,
+        cameraMode: 'third_person',
+        cameraPosition: new THREE.Vector3(x, 1.8, z),
+        cameraYawRad: 0,
+        cameraPitchRad: 0,
+        playerRig: null,
+        playerFpHands: null,
+        npcRigs: new Map(),
+        buildings: [],
+        roadSystem: null,
+        audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      });
+
+    // Valid interior camera 1.0m strictly inside each wall -> false
+    expect(probeWallClip(8.0, 12.0).camera.wallClipDetected).toBe(false); // 1.0m inside west wall (7.0m)
+    expect(probeWallClip(16.0, 12.0).camera.wallClipDetected).toBe(false); // 1.0m inside east wall (17.0m)
+    expect(probeWallClip(12.0, 8.0).camera.wallClipDetected).toBe(false); // 1.0m inside north wall (7.0m)
+    expect(probeWallClip(12.0, 16.0).camera.wallClipDetected).toBe(false); // 1.0m inside south wall (17.0m)
+
+    // Clipped cameras 0.8m outside each wall -> true (KS-E active)
+    const eastClip = probeWallClip(17.8, 12.0);
+    expect(eastClip.camera.wallClipDetected).toBe(true);
+    expect(eastClip.killSwitches.ksE_camera3pInteriorBlocked).toBe(true);
+    expect(probeWallClip(6.2, 12.0).camera.wallClipDetected).toBe(true); // 0.8m outside west wall
+    expect(probeWallClip(12.0, 6.2).camera.wallClipDetected).toBe(true); // 0.8m outside north wall
+    expect(probeWallClip(12.0, 17.8).camera.wallClipDetected).toBe(true); // 0.8m outside south wall
+  });
+
+  it('returns 0.0m in computeCrosswalkAlignmentMaxErrM when 3D crosswalk stripes match tileToWorld3D(d.tx, d.ty) (B1)', () => {
+    const fixed = getFixedWorld();
+    const coreZebras = fixed.decals.filter((d) => d.kind === 'zebra_crosswalk');
+    expect(coreZebras.length).toBeGreaterThan(0);
+
+    const geom = new THREE.BoxGeometry(0.4, 0.02, 1.2);
+    const mat = new THREE.MeshBasicMaterial();
+    const inst = new THREE.InstancedMesh(geom, mat, coreZebras.length);
+    inst.name = 'road_white_markings';
+    inst.userData.zebraOffset = 0;
+    inst.userData.zebraCount = coreZebras.length;
+
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < coreZebras.length; i += 1) {
+      const d = coreZebras[i]!;
+      const wp = tileToWorld3D(d.tx, d.ty);
+      m.makeTranslation(wp.x, 0.03, wp.z);
+      inst.setMatrixAt(i, m);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+
+    const sectorGroup = new THREE.Group();
+    sectorGroup.add(inst);
+    const syntheticRoadSystem = {
+      group: sectorGroup,
+      sectors: [{ id: 0, sx: 0, sz: 0, group: sectorGroup, bounds: new THREE.Box3() }],
+      roadCorridorMask: new Uint8Array(0),
+    };
+
+    const errM = computeCrosswalkAlignmentMaxErrM(syntheticRoadSystem);
+    expect(errM).toBeCloseTo(0, 4);
+
+    // Also confirm QaTelemetryTracker.reset() clears cached crosswalk error/roadSystem reference
+    const tracker = new QaTelemetryTracker();
+    expect(tracker.getCrosswalkAlignmentMaxErrM(syntheticRoadSystem)).toBe(0);
+    tracker.reset();
+    expect(tracker.getCrosswalkAlignmentMaxErrM(null)).toBe(0);
+
+    geom.dispose();
+    mat.dispose();
+  });
+
+  it('detects movingSidewaysWhileStopped at 60 FPS (dt = 1/60, lateralSpeed = 0.5, deltaLat = 0.0083) and recovers from negative dt (B2)', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-60fps-crab' });
+    const baseSnap = engine.getSnapshot();
+    const tracker = new QaTelemetryTracker();
+
+    const makeSnapWithCar = (x: number, y: number, speed: number, heading: number) => ({
+      ...baseSnap,
+      trafficVehicles: [
+        {
+          id: 'traffic_60fps_1',
+          kind: 'sedan' as const,
+          color: 0x336699,
+          driverPersonaId: 'npc_0001',
+          driverName: 'Tester',
+          driverAppearance: {
+            skinHex: baseSnap.player.appearance.skinHex,
+            hairHex: baseSnap.player.appearance.hairHex,
+            shirtHex: baseSnap.player.appearance.shirtHex,
+            pantsHex: baseSnap.player.appearance.pantsHex,
+            accentHex: baseSnap.player.appearance.accentHex,
+          },
+          x,
+          y,
+          heading,
+          speed,
+          steeringAngle: 0,
+          wheelSpinPhase: 0,
+          pitch: 0,
+          roll: 0,
+          brakeLightsOn: speed < 0.05,
+          headlightsOn: false,
+          health: 100,
+        },
+      ],
+    });
+
+    const dt60 = 1 / 60;
+    const lateralSpeed = 0.5; // tiles/s -> deltaLat = 0.00833 < 0.01
+    const snap0 = makeSnapWithCar(20, 12, 0, 0);
+    tracker.recordFrame(snap0, 10.0);
+    const snap1 = makeSnapWithCar(20, 12 + lateralSpeed * dt60, 0, 0);
+    tracker.recordFrame(snap1, 10.0 + dt60);
+
+    const qa60 = buildQaDebugSnapshot({
+      snapshot: snap1,
+      simTimeSec: 10.0 + dt60,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(40, 20, 40),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      tracker,
+    });
+
+    const v60 = qa60.traffic.vehicles[0]!;
+    expect(v60.lateralSpeed).toBeCloseTo(0.5, 3);
+    expect(v60.movingSidewaysWhileStopped).toBe(true);
+    expect(qa60.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(true);
+
+    // Negative dt (clock/sim reset backward) re-seeds prev cleanly instead of getting stuck
+    const snapReset = makeSnapWithCar(20, 12, 0, 0);
+    tracker.recordFrame(snapReset, 0.5);
+    const snapAfterReset = makeSnapWithCar(20, 12 + lateralSpeed * dt60, 0, 0);
+    tracker.recordFrame(snapAfterReset, 0.5 + dt60);
+
+    const qaAfterReset = buildQaDebugSnapshot({
+      snapshot: snapAfterReset,
+      simTimeSec: 0.5 + dt60,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(40, 20, 40),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      tracker,
+    });
+    expect(qaAfterReset.traffic.vehicles[0]!.lateralSpeed).toBeCloseTo(0.5, 3);
+    expect(qaAfterReset.traffic.vehicles[0]!.movingSidewaysWhileStopped).toBe(true);
+  });
 });
