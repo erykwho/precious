@@ -11,6 +11,11 @@ import {
 } from '@precious/core';
 import { type AudioSceneContext, type AudioSignalMetrics } from '../audio/types';
 import {
+  type AssetLoader3D,
+  disposeNonSharedObjectResources,
+  getSharedAssetLoader3D,
+} from './assetLoader3d';
+import {
   BuiltBuilding3D,
   InteriorLightAnchor,
   isUnderExteriorCanopy,
@@ -32,6 +37,7 @@ import {
 } from './characterBuilder3d';
 import { type CoastalOcean3D } from './coastalOcean3d';
 import { type LightingAtmosphere3D } from './lightingAtmosphere3d';
+import { disposeSharedPortraitStudio3D } from './portraitStudio3d';
 import {
   MENU_SHOWCASE_CENTER_TX,
   MENU_SHOWCASE_CENTER_TY,
@@ -153,6 +159,10 @@ export class ThreeWorldRenderer {
 
   private matLib: WorldMaterialLibrary3D | null = null;
   private charAssets: CharacterAssetLibrary3D | null = null;
+  private assetLoader: AssetLoader3D | null = null;
+  private characterAssetGeneration = 0;
+  private mountEpoch = 0;
+  private unsubAssetReady: (() => void) | null = null;
   private vehicleAssets: VehicleAssetLibrary3D | null = null;
   private lighting: LightingAtmosphere3D | null = null;
   private postProcessing: PostProcessing3D | null = null;
@@ -367,6 +377,33 @@ export class ThreeWorldRenderer {
     this.resizeDirty = true;
     this.warmupDone = false;
     this.mounted = true;
+
+    // Background CC0 character & animation preload with mountEpoch stale-callback guard
+    this.mountEpoch += 1;
+    const epoch = this.mountEpoch;
+    this.assetLoader = getSharedAssetLoader3D();
+    this.unsubAssetReady?.();
+    this.unsubAssetReady = this.assetLoader.subscribeCharacterAssetsReady(() => {
+      if (!this.mounted || this.mountEpoch !== epoch) return;
+      if (this.assetLoader?.hasLoadedCharacterAssets()) {
+        this.characterAssetGeneration += 1;
+        this.lastVisualStateSig = '';
+        this.shadowState.shadowForceDirty = true;
+      }
+    });
+    if (this.assetLoader.hasLoadedCharacterAssets()) {
+      this.characterAssetGeneration += 1;
+    }
+    void this.assetLoader
+      .preloadCharacterAssets()
+      .then(({ rigs }) => {
+        for (const r of Object.values(rigs)) {
+          disposeNonSharedObjectResources(r.scene);
+        }
+      })
+      .catch(() => {
+        // Headless/offline fallback remains active cleanly
+      });
   }
 
   private bindEvents(el: HTMLCanvasElement): void {
@@ -895,14 +932,32 @@ export class ThreeWorldRenderer {
       this.callbacks.onCameraModeChange?.(effectiveMode, snapshot.car.inCar);
     }
 
-    // Ensure player 3D rig & 1P hands exist and match active 14-field appearance
+    // Ensure player 3D rig & 1P hands exist, match active 14-field appearance, and hot-swap on CC0 load
     const playerAppKey = getAppearanceKey(snapshot.player.appearance);
-    if (!this.playerRig || this.playerRig.appearanceKey !== playerAppKey) {
+    const needsPlayerUpgrade =
+      Boolean(this.playerRig) &&
+      this.playerRig!.assetGeneration !== this.characterAssetGeneration &&
+      Boolean(this.assetLoader?.hasLoadedCharacterAssets());
+    if (!this.playerRig || this.playerRig.appearanceKey !== playerAppKey || needsPlayerUpgrade) {
+      const prevClipKey = this.playerRig?.animator.getActiveClipName();
+      const prevClipTime = this.playerRig?.animator.getCurrentTime();
       if (this.playerRig) {
         this.scene.remove(this.playerRig.root);
         disposeCharacterRig3D(this.playerRig);
       }
-      this.playerRig = createCharacterRig3D(snapshot.player.appearance, this.charAssets ?? undefined, 1);
+      this.playerRig = createCharacterRig3D(
+        snapshot.player.appearance,
+        this.charAssets ?? undefined,
+        1,
+        {
+          assetLoader: this.assetLoader,
+          ageYears: snapshot.clock.ageYears,
+          seedHint: snapshot.seed,
+          assetGeneration: this.characterAssetGeneration,
+          initialClipKey: prevClipKey,
+          initialClipTime: prevClipTime,
+        },
+      );
       this.scene.add(this.playerRig.root);
     }
     if (!this.playerFpHands) {
@@ -1123,6 +1178,8 @@ export class ThreeWorldRenderer {
     // Player character & 1P viewmodel
     const isFpFoot = !isShowcase && !snapshot.car.inCar && effectiveMode === 'first_person';
     const isRaining = renderWeatherKind === 'rain' || renderWeatherKind === 'storm';
+    const animDt = isShowcase ? Math.min(0.05, Math.max(0.001, rawDt)) : paused ? 0 : dt;
+    const animPaused = isShowcase ? false : paused;
     this.charAssets?.setUmbrellaWetness(isRaining);
     const playerPosture: PlayerPosture = snapshot.player.posture ?? 'standing';
     this.playerRig.root.visible = !snapshot.car.inCar;
@@ -1142,6 +1199,11 @@ export class ThreeWorldRenderer {
         bodyLean: snapshot.player.bodyLean,
         lateralLean: snapshot.player.lateralLean,
         posture: playerPosture,
+        speed: snapshot.player.speed,
+        gait: snapshot.player.gait,
+        angularVelocity: snapshot.player.angularVelocity,
+        activeActionKind: snapshot.player.activeAction?.kind ?? null,
+        ageYears: snapshot.clock.ageYears,
         limpFactor: snapshot.player.limpFactor,
         hasUmbrella:
           isRaining &&
@@ -1151,6 +1213,8 @@ export class ThreeWorldRenderer {
         equippedWeaponId: snapshot.player.equippedWeaponId,
         attackSwingTimer: snapshot.player.attackSwingTimer,
         simTime: this.simTime,
+        dt: animDt,
+        paused: animPaused,
         hiddenForFirstPerson: isFpFoot,
       });
     }
@@ -1173,6 +1237,8 @@ export class ThreeWorldRenderer {
         currentVehicleTierId: this.currentVehicleTierId,
         vehicleAssets: this.vehicleAssets,
         charAssets: this.charAssets,
+        assetLoader: this.assetLoader,
+        characterAssetGeneration: this.characterAssetGeneration,
         lighting: this.lighting,
         timers: this.effectTimers,
         headlightNightFactor,
@@ -1206,6 +1272,8 @@ export class ThreeWorldRenderer {
       npcRigs: this.npcRigs,
       npcAppearanceCache: this.npcAppearanceCache,
       charAssets: this.charAssets,
+      assetLoader: this.assetLoader,
+      characterAssetGeneration: this.characterAssetGeneration,
       activeNpcIdsScratch: this.activeNpcIdsScratch,
       rigSphereScratch: this.rigSphereScratch,
       frustum: this.frustum,
@@ -1215,6 +1283,8 @@ export class ThreeWorldRenderer {
       isMobile: this.isMobileViewport,
       isFpCockpit: isFpCar,
       simTime: this.simTime,
+      dt: animDt,
+      paused: animPaused,
       getGroundElevation: this.getGroundElevation,
     });
 
@@ -1225,6 +1295,8 @@ export class ThreeWorldRenderer {
       npcAppearanceCache: this.npcAppearanceCache,
       vehicleAssets: this.vehicleAssets,
       charAssets: this.charAssets,
+      assetLoader: this.assetLoader,
+      characterAssetGeneration: this.characterAssetGeneration,
       lighting: this.lighting,
       skidPool: this.skidPool,
       timers: this.effectTimers,
@@ -1532,6 +1604,11 @@ export class ThreeWorldRenderer {
 
   public destroy(): void {
     this.mounted = false;
+    this.mountEpoch += 1;
+    this.unsubAssetReady?.();
+    this.unsubAssetReady = null;
+    this.assetLoader = null;
+    disposeSharedPortraitStudio3D();
     this.menuShowcaseMode = false;
     this.menuShowcaseElapsed = 0;
     this.resizeObserver?.disconnect();

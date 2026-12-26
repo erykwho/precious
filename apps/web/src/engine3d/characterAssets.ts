@@ -7,11 +7,7 @@ import type {
   HairStyle,
 } from '@precious/core';
 import {
-  BUILD_HEAD_SCALE,
-  BUILD_WIDTH_SCALE,
   CharacterLod,
-  RIG_DIMS,
-  SHOULDER_OFFSET_Z,
   WeaponGeometryParts,
   buildBareWristGeometry,
   buildBeltGeometry,
@@ -29,6 +25,8 @@ import {
   buildLipsGeometry,
   buildNeckGeometry,
   buildPelvisGeometry,
+  buildQuaterniusBuzzCapGeometry,
+  buildQuaterniusFacialHairGeometry,
   buildSculptedHeadGeometry,
   buildShirtCuffPeekGeometry,
   buildShirtTorsoGeometry,
@@ -158,7 +156,8 @@ export class CharacterAssetLibrary3D {
   public readonly watchDialMat: THREE.MeshStandardMaterial;
   public readonly watchStrapMat: THREE.MeshStandardMaterial;
   public readonly shadowDiscMat: THREE.MeshBasicMaterial;
-  public readonly lod2BodyMat: THREE.MeshStandardMaterial;
+  public readonly skinnedCharacterMat: THREE.MeshStandardMaterial;
+  private readonly defaultPaletteTex: THREE.DataTexture;
 
   constructor() {
     this.textures = createCharacterTextures();
@@ -244,17 +243,28 @@ export class CharacterAssetLibrary3D {
     }
     this.shadowDiscMat = tagSharedMat(new THREE.MeshBasicMaterial(shadowParams));
     this.materials.push(this.shadowDiscMat);
-    this.lod2BodyMat = this.trackMat(
+
+    const paletteBytes = new Uint8Array(16 * 4);
+    paletteBytes.fill(255);
+    this.defaultPaletteTex = new THREE.DataTexture(paletteBytes, 16, 1, THREE.RGBAFormat);
+    this.defaultPaletteTex.colorSpace = THREE.SRGBColorSpace;
+    this.defaultPaletteTex.minFilter = THREE.NearestFilter;
+    this.defaultPaletteTex.magFilter = THREE.NearestFilter;
+    this.defaultPaletteTex.generateMipmaps = false;
+    this.defaultPaletteTex.needsUpdate = true;
+    this.defaultPaletteTex.userData.shared = true;
+
+    this.skinnedCharacterMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        vertexColors: true,
+        map: this.defaultPaletteTex,
         emissive: 0x263244,
         emissiveIntensity: 0,
-        roughness: 0.84,
+        roughness: 0.78,
         metalness: 0.02,
       }),
     );
-    this.nightFillMats.push(this.lod2BodyMat);
+    this.nightFillMats.push(this.skinnedCharacterMat);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -505,7 +515,7 @@ export class CharacterAssetLibrary3D {
   }
 
   /**
-   * Adjusts subtle cool sky-horizon emissive & envMap lift on pooled hair/fabric/pants/LOD2 materials
+   * Adjusts subtle cool sky-horizon emissive & envMap lift on pooled hair/fabric/pants/skinned materials
    * at dusk, night, or storm with zero extra shader variants or allocations.
    */
   public setNightFill(factor: number): void {
@@ -518,6 +528,26 @@ export class CharacterAssetLibrary3D {
       const m = this.nightFillMats[i]!;
       m.emissiveIntensity = emissiveIntensity;
       m.envMapIntensity = envLift;
+    }
+  }
+
+  public getNightFillFactor(): number {
+    return this.nightFillFactor;
+  }
+
+  public registerNightFillMat(mat: THREE.MeshStandardMaterial): void {
+    mat.emissive.setHex(0x263244);
+    mat.emissiveIntensity = this.nightFillFactor * 0.14;
+    mat.envMapIntensity = 1.0 + this.nightFillFactor * 0.18;
+    if (!this.nightFillMats.includes(mat)) {
+      this.nightFillMats.push(mat);
+    }
+  }
+
+  public unregisterNightFillMat(mat: THREE.MeshStandardMaterial): void {
+    const idx = this.nightFillMats.indexOf(mat);
+    if (idx !== -1) {
+      this.nightFillMats.splice(idx, 1);
     }
   }
 
@@ -585,6 +615,23 @@ export class CharacterAssetLibrary3D {
     this.trackGeo(built);
     this.geoCache.set(key, built);
     return built;
+  }
+
+  public getQuaterniusFacialHairGeo(style: FacialHairStyle): THREE.BufferGeometry | null {
+    if (style === 'none') return null;
+    const key = `qfhair:${style}`;
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const built = buildQuaterniusFacialHairGeometry(style);
+    if (!built) return null;
+    this.trackGeo(built);
+    this.geoCache.set(key, built);
+    return built;
+  }
+
+  public getQuaterniusBuzzCapGeo(isFemale: boolean, isBaldDome = false): THREE.BufferGeometry {
+    const key = `qbuzz:${isFemale ? 'f' : 'm'}:${isBaldDome ? 'bald' : 'buzz'}`;
+    return this.getOrBuildGeo(key, () => buildQuaterniusBuzzCapGeometry(isFemale, isBaldDome));
   }
 
   public getGlassesGeos(
@@ -792,99 +839,6 @@ export class CharacterAssetLibrary3D {
     return this.getOrBuildGeo(`driverTorso:${build}`, () => buildDriverTorsoGeometry(build));
   }
 
-  public getLod2SkinGeo(build: BodyBuild): THREE.BufferGeometry {
-    return this.getOrBuildGeo(`lod2Skin:${build}`, () => {
-      const [sx, sy, sz] = BUILD_HEAD_SCALE[build];
-      const shZ = SHOULDER_OFFSET_Z[build];
-      const head = new THREE.SphereGeometry(0.115, 8, 6);
-      head.scale(0.92 * sx, 1.05 * sy, 0.78 * sz);
-      head.translate(0.008, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.headOffsetY, 0);
-      const neck = new THREE.CylinderGeometry(0.052, 0.06, 0.14, 6);
-      neck.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + 0.5, 0);
-      const handL = new THREE.SphereGeometry(0.044, 5, 4);
-      handL.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - RIG_DIMS.upperArmLen - RIG_DIMS.forearmLen - 0.02, -shZ - 0.015);
-      const handR = new THREE.SphereGeometry(0.044, 5, 4);
-      handR.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - RIG_DIMS.upperArmLen - RIG_DIMS.forearmLen - 0.02, shZ + 0.015);
-      return mergeNormalizedGeometries([head, neck, handL, handR]);
-    });
-  }
-
-  public getLod2ClothingGeo(build: BodyBuild, hasJacket: boolean): THREE.BufferGeometry {
-    return this.getOrBuildGeo(`lod2Cloth:${build}:${hasJacket ? 'j' : 's'}`, () => {
-      const ws = BUILD_WIDTH_SCALE[build];
-      const shZ = SHOULDER_OFFSET_Z[build];
-      const hipZ = RIG_DIMS.hipOffsetZBase * (hasJacket ? 1.02 : 1.0);
-      const tagPart = (geo: THREE.BufferGeometry, slot: number): THREE.BufferGeometry => {
-        const g = geo.index ? geo.toNonIndexed() : geo.clone();
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        const cnt = g.getAttribute('position').count;
-        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-        const slotArr = new Float32Array(cnt);
-        slotArr.fill(slot);
-        g.setAttribute('lodSlot', new THREE.BufferAttribute(slotArr, 1));
-        geo.dispose();
-        return g;
-      };
-      // slot 0 = upper garment (jacket or shirt), 1 = pants, 2 = shoes
-      const torso = new THREE.CylinderGeometry(0.165 * ws, 0.135 * ws, 0.48, 8);
-      torso.scale(0.68, 1, 1.06);
-      torso.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + 0.22, 0);
-      const armL = new THREE.CylinderGeometry(0.052, 0.04, 0.51, 6);
-      armL.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - 0.26, -shZ - 0.01);
-      const armR = new THREE.CylinderGeometry(0.052, 0.04, 0.51, 6);
-      armR.translate(0, RIG_DIMS.pelvisY + RIG_DIMS.torsoOffsetY + RIG_DIMS.shoulderOffsetY - 0.26, shZ + 0.01);
-      const pelvis = new THREE.CylinderGeometry(0.135 * ws, 0.125 * ws, 0.18, 7);
-      pelvis.scale(0.7, 1, 1.04);
-      pelvis.translate(0, RIG_DIMS.pelvisY - 0.02, 0);
-      const legL = new THREE.CylinderGeometry(0.072, 0.048, 0.78, 6);
-      legL.translate(0, 0.48, -hipZ);
-      const legR = new THREE.CylinderGeometry(0.072, 0.048, 0.78, 6);
-      legR.translate(0, 0.48, hipZ);
-      const shoeL = new THREE.BoxGeometry(0.21, 0.09, 0.095);
-      shoeL.translate(0.035, 0.045, -hipZ);
-      const shoeR = new THREE.BoxGeometry(0.21, 0.09, 0.095);
-      shoeR.translate(0.035, 0.045, hipZ);
-      const parts = [
-        tagPart(torso, 0),
-        tagPart(armL, 0),
-        tagPart(armR, 0),
-        tagPart(pelvis, 1),
-        tagPart(legL, 1),
-        tagPart(legR, 1),
-        tagPart(shoeL, 2),
-        tagPart(shoeR, 2),
-      ];
-      let totalVerts = 0;
-      for (const p of parts) totalVerts += p.getAttribute('position').count;
-      const pos = new Float32Array(totalVerts * 3);
-      const nrm = new Float32Array(totalVerts * 3);
-      const uv = new Float32Array(totalVerts * 2);
-      const col = new Float32Array(totalVerts * 3);
-      const slots = new Float32Array(totalVerts);
-      let off = 0;
-      for (const p of parts) {
-        const pa = p.getAttribute('position') as THREE.BufferAttribute;
-        const na = p.getAttribute('normal') as THREE.BufferAttribute;
-        const ua = p.getAttribute('uv') as THREE.BufferAttribute;
-        const sa = p.getAttribute('lodSlot') as THREE.BufferAttribute;
-        pos.set(pa.array as Float32Array, off * 3);
-        nrm.set(na.array as Float32Array, off * 3);
-        uv.set(ua.array as Float32Array, off * 2);
-        slots.set(sa.array as Float32Array, off);
-        off += pa.count;
-        p.dispose();
-      }
-      const out = new THREE.BufferGeometry();
-      out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-      out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      out.userData.lodSlots = slots;
-      out.computeBoundingSphere();
-      return out;
-    });
-  }
-
   public isDisposed(): boolean {
     return this.disposed;
   }
@@ -894,6 +848,7 @@ export class CharacterAssetLibrary3D {
     this.disposed = true;
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
+    this.defaultPaletteTex.dispose();
     this.geometries.length = 0;
     this.materials.length = 0;
     this.geoCache.clear();
@@ -901,6 +856,7 @@ export class CharacterAssetLibrary3D {
     this.pairCache.clear();
     this.weaponCache.clear();
     this.umbrellaCanopyMats.length = 0;
+    this.nightFillMats.length = 0;
     this.textures.dispose();
   }
 }

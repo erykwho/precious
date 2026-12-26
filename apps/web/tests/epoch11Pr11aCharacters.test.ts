@@ -99,26 +99,12 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
     }
   });
 
-  it('drives deterministic idle weight-shift and periodic head scan only when stationary without gaze lock or social cue', () => {
+  it('drives deterministic skeletal idle animation, clamped gaze-lock, seated/lying clips, and skinned driver rig', () => {
     const assets = createCharacterAssetLibrary3D();
     const rig = createCharacterRig3D(BASE_APPEARANCE, assets, 1);
     try {
-      updateCharacterRig3D(rig, {
-        x: 6,
-        y: 9,
-        facingAngle: 0,
-        lookAngle: 0,
-        stridePhase: 0,
-        strideAmplitude: 0,
-        bodyLean: 0,
-        lateralLean: 0,
-        posture: 'standing',
-        simTime: 2.3,
-      });
-      const zA = rig.pelvis.position.z;
-      const yawA = rig.head.rotation.y;
-      const rollA = rig.torso.rotation.x;
-      expect(Math.abs(yawA)).toBeLessThanOrEqual(0.1401);
+      const hipsBone = rig.bonesByName.Hips!;
+      const headBone = rig.bonesByName.Head!;
 
       updateCharacterRig3D(rig, {
         x: 6,
@@ -130,15 +116,30 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
         bodyLean: 0,
         lateralLean: 0,
         posture: 'standing',
-        simTime: 5.1,
+        simTime: 0.6,
+        dt: 0.6,
+      });
+      const yA = hipsBone.position.y;
+      const yawA = headBone.rotation.y;
+
+      updateCharacterRig3D(rig, {
+        x: 6,
+        y: 9,
+        facingAngle: 0,
+        lookAngle: 0,
+        stridePhase: 0,
+        strideAmplitude: 0,
+        bodyLean: 0,
+        lateralLean: 0,
+        posture: 'standing',
+        simTime: 1.8,
+        dt: 0.6,
       });
       expect(
-        Math.abs(rig.pelvis.position.z - zA) +
-          Math.abs(rig.head.rotation.y - yawA) +
-          Math.abs(rig.torso.rotation.x - rollA),
+        Math.abs(hipsBone.position.y - yA) + Math.abs(headBone.rotation.y - yawA),
       ).toBeGreaterThan(0.004);
 
-      // Active dialogue/alert gaze locks headYaw cleanly to -relLook without idle scan drift
+      // Active dialogue/alert gaze steers head yaw cleanly toward -relLook without NaN
       updateCharacterRig3D(rig, {
         x: 6,
         y: 9,
@@ -150,11 +151,12 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
         lateralLean: 0,
         posture: 'standing',
         simTime: 2.3,
+        dt: 0.1,
       });
-      expect(rig.head.rotation.y).toBeCloseTo(-0.45, 5);
-      expect(rig.pelvis.position.z).not.toBeNaN();
+      expect(headBone.rotation.y).toBeLessThan(-0.2);
+      expect(hipsBone.position.y).not.toBeNaN();
 
-      // Natural asymmetry in seated & lying postures
+      // Seated & lying postures switch skeletal blend tree clips cleanly
       updateCharacterRig3D(rig, {
         x: 6,
         y: 9,
@@ -165,10 +167,10 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
         bodyLean: 0,
         lateralLean: 0,
         posture: 'seated',
-        simTime: 1.0,
+        simTime: 2.6,
+        dt: 0.25,
       });
-      expect(rig.leftKnee.rotation.z).not.toBeCloseTo(rig.rightKnee.rotation.z, 2);
-      expect(rig.leftElbow.rotation.z).not.toBeCloseTo(rig.rightElbow.rotation.z, 2);
+      expect(rig.animator.getActiveClipName()).toBe('sit');
 
       updateCharacterRig3D(rig, {
         x: 6,
@@ -180,15 +182,16 @@ describe('Epoch 11 PR 11A — Character sculpting, idle/posture animation, zero-
         bodyLean: 0,
         lateralLean: 0,
         posture: 'lying',
-        simTime: 1.0,
+        simTime: 2.9,
+        dt: 0.25,
       });
-      expect(rig.leftKnee.rotation.z).not.toBeCloseTo(rig.rightKnee.rotation.z, 2);
-      expect(rig.leftElbow.rotation.z).not.toBeCloseTo(rig.rightElbow.rotation.z, 2);
+      expect(rig.animator.getActiveClipName()).toBe('lie_sleep');
 
       const bust = buildDriverBust3D(BASE_APPEARANCE, assets);
       const bustBox = new THREE.Box3().setFromObject(bust);
       expect(Number.isFinite(bustBox.max.x)).toBe(true);
       expect(bustBox.max.x).toBeGreaterThan(0.28);
+      (bust.userData.dispose as (() => void) | undefined)?.();
     } finally {
       disposeCharacterRig3D(rig);
       assets.dispose();

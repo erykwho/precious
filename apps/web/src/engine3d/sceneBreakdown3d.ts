@@ -137,7 +137,14 @@ export function computeSceneBreakdown(
       if (inheritedCat === 'player_car') return inheritedCat;
       return node.parent?.userData?.modelId ? 'parked_or_traffic_car' : inheritedCat;
     }
-    if (node.name === 'CharacterLOD1' || node.name === 'CharacterLOD2') return 'npcs';
+    if (
+      node.name === 'CharacterSkinnedRig' ||
+      node.name === 'CharacterLOD1' ||
+      node.userData?.isCharacterRig === true ||
+      (node as THREE.SkinnedMesh).isSkinnedMesh
+    ) {
+      return 'npcs';
+    }
     if (node.userData?.propKind) return 'streetscape';
     return inheritedCat;
   };
@@ -245,16 +252,33 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   dummyTriGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
   dummyTriGeo.setAttribute('uv1', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
   dummyTriGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+
+  const dummySkinnedGeo = new THREE.BufferGeometry();
+  dummySkinnedGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([0, -100, 0, 0.01, -100, 0, 0, -99.99, 0], 3),
+  );
+  dummySkinnedGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  dummySkinnedGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+  dummySkinnedGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4));
+  dummySkinnedGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+  const dummyBone = new THREE.Bone();
+  dummyBone.name = 'PrewarmRootBone';
+  prewarmGroup.add(dummyBone);
+  prewarmGroup.updateMatrixWorld(true);
+  const dummySkeleton = new THREE.Skeleton([dummyBone]);
+
   const addedMats = new Set<string>();
   const addPrewarmMat = (
     mat: THREE.Material | null | undefined,
-    opts?: { instanced?: boolean; receiveShadow?: boolean; instanceColor?: boolean },
+    opts?: { instanced?: boolean; receiveShadow?: boolean; instanceColor?: boolean; skinned?: boolean },
   ) => {
     if (!mat) return;
     const instanced = opts?.instanced ?? false;
+    const skinned = !instanced && (opts?.skinned ?? false);
     const receiveShadow = opts?.receiveShadow ?? false;
     const instanceColor = instanced && (opts?.instanceColor ?? false);
-    const key = `${mat.uuid}:${instanced ? 1 : 0}:${receiveShadow ? 1 : 0}:${instanceColor ? 1 : 0}`;
+    const key = `${mat.uuid}:${instanced ? 1 : 0}:${skinned ? 1 : 0}:${receiveShadow ? 1 : 0}:${instanceColor ? 1 : 0}`;
     if (addedMats.has(key)) return;
     addedMats.add(key);
     if (instanced) {
@@ -266,6 +290,12 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       im.receiveShadow = receiveShadow;
       im.frustumCulled = false;
       prewarmGroup.add(im);
+    } else if (skinned) {
+      const sm = new THREE.SkinnedMesh(dummySkinnedGeo, mat);
+      sm.receiveShadow = receiveShadow;
+      sm.frustumCulled = false;
+      sm.bind(dummySkeleton);
+      prewarmGroup.add(sm);
     } else {
       const m = new THREE.Mesh(dummyTriGeo, mat);
       m.receiveShadow = receiveShadow;
@@ -277,6 +307,7 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
   const prevRT = renderer.getRenderTarget();
   let restoreDayNight: (() => void) | null = null;
   let tempStreetSignMat: THREE.MeshStandardMaterial | null = null;
+  let tempSkinnedUntexturedMat: THREE.MeshStandardMaterial | null = null;
   try {
     if (matLib) {
       addPrewarmMat(matLib.untexturedVertexColor, { receiveShadow: true });
@@ -396,7 +427,16 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
     }
 
     if (charAssets) {
-      addPrewarmMat(charAssets.lod2BodyMat, { receiveShadow: true });
+      // Prewarm USE_SKINNING shader variants (textured CC0 palette + untextured fallback) in both Day/Night & Mirror
+      addPrewarmMat(charAssets.skinnedCharacterMat, { skinned: true, receiveShadow: true });
+      tempSkinnedUntexturedMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x263244,
+        emissiveIntensity: 0,
+        roughness: 0.78,
+        metalness: 0.02,
+      });
+      addPrewarmMat(tempSkinnedUntexturedMat, { skinned: true, receiveShadow: true });
       addPrewarmMat(charAssets.eyeMat);
       addPrewarmMat(charAssets.beltLeatherMat);
       addPrewarmMat(charAssets.buckleMetalMat);
@@ -496,8 +536,11 @@ export function prewarmSceneShaders(params: PrewarmSceneShadersParams): void {
       }
     });
     scene.remove(prewarmGroup);
+    dummySkeleton.dispose();
+    dummySkinnedGeo.dispose();
     dummyTriGeo.dispose();
     tempStreetSignMat?.dispose();
+    tempSkinnedUntexturedMat?.dispose();
     for (let i = savedVis.length - 1; i >= 0; i -= 1) {
       const entry = savedVis[i]!;
       entry.obj.visible = entry.vis;

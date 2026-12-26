@@ -23,8 +23,8 @@ import { buildChunkBuildings3D, updateBuildingsState } from '../src/engine3d/bui
 import { tileToWorld3D } from '../src/engine3d/worldCoords';
 
 describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification', () => {
-  it('reports real frozen LOD2 NPCs (0 limb articulation) vs articulated LOD1 and sets KS-A truthfully', () => {
-    const engine = new GameEngine({ seed: 'qa-diag-lod2' });
+  it('reports real SkinnedMesh rigs with live limb articulation (0 frozen LOD2, KS-A false) at Isometric distance', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-skinned' });
     engine.step(0.5);
     const snap = engine.getSnapshot();
 
@@ -36,53 +36,66 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
       lookAngle: 0,
       stridePhase: 1.2,
       strideAmplitude: 0.9,
+      speed: 1.1,
+      gait: 'walk',
       bodyLean: 0,
       lateralLean: 0,
       posture: 'standing',
-      simTime: 1.0,
+      simTime: 0.25,
+      dt: 0.25,
+      paused: false,
     });
 
     const npcRigs = new Map<string, ReturnType<typeof createCharacterRig3D>>();
     const firstNpc = snap.npcs[0]!;
     const secondNpc = snap.npcs[1]!;
 
-    const frozenRig = createCharacterRig3D(snap.player.appearance);
-    setCharacterRigLod(frozenRig, 2);
-    updateCharacterRig3D(frozenRig, {
+    // Even at detail tier 2 (distant Isometric), NPCs remain GPU-skinned and fully articulated!
+    const distantRig = createCharacterRig3D(snap.player.appearance);
+    setCharacterRigLod(distantRig, 2);
+    updateCharacterRig3D(distantRig, {
       x: firstNpc.x,
       y: firstNpc.y,
       facingAngle: 0,
       lookAngle: 0,
       stridePhase: 1.5,
       strideAmplitude: 0.85,
+      speed: 1.05,
+      gait: 'walk',
       bodyLean: 0,
       lateralLean: 0,
       posture: 'standing',
-      simTime: 1.0,
+      simTime: 0.25,
+      dt: 0.25,
+      paused: false,
     });
-    npcRigs.set(firstNpc.id, frozenRig);
+    npcRigs.set(firstNpc.id, distantRig);
 
-    const activeRig = createCharacterRig3D(snap.player.appearance);
-    setCharacterRigLod(activeRig, 1);
-    updateCharacterRig3D(activeRig, {
+    const nearRig = createCharacterRig3D(snap.player.appearance);
+    setCharacterRigLod(nearRig, 1);
+    updateCharacterRig3D(nearRig, {
       x: secondNpc.x,
       y: secondNpc.y,
       facingAngle: 0,
       lookAngle: 0,
       stridePhase: 1.5,
       strideAmplitude: 0.85,
+      speed: 1.05,
+      gait: 'walk',
       bodyLean: 0,
       lateralLean: 0,
       posture: 'standing',
-      simTime: 1.0,
+      simTime: 0.25,
+      dt: 0.25,
+      paused: false,
     });
-    npcRigs.set(secondNpc.id, activeRig);
+    npcRigs.set(secondNpc.id, nearRig);
 
     const qa = buildQaDebugSnapshot({
       snapshot: snap,
-      simTimeSec: 1.0,
+      simTimeSec: 0.25,
       cameraMode: 'isometric',
-      cameraPosition: new THREE.Vector3(30, 22, 30),
+      cameraPosition: new THREE.Vector3(35, 24, 35),
       cameraYawRad: Math.PI / 4,
       cameraPitchRad: 0.61,
       playerRig,
@@ -93,25 +106,63 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
       audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
     });
 
-    expect(qa.characters.playerSkinned).toBe(false);
-    expect(Math.abs(qa.characters.playerLimbSampleRad.lHip)).toBeGreaterThan(0.1);
+    expect(qa.characters.playerSkinned).toBe(true);
+    expect(qa.characters.playerActiveClip).toBe('walk');
+    expect(Math.abs(qa.characters.playerLimbSampleRad.lHip)).toBeGreaterThan(0.05);
     expect(qa.characters.visibleNpcCount).toBe(2);
-    expect(qa.characters.frozenLod2NpcCount).toBe(1);
-    expect(qa.killSwitches.ksA_frozenNpcLimbs).toBe(true);
+    expect(qa.characters.skinnedNpcCount).toBe(2);
+    expect(qa.characters.frozenLod2NpcCount).toBe(0);
+    expect(qa.killSwitches.ksA_frozenNpcLimbs).toBe(false);
 
-    const frozenSample = qa.characters.animatedNpcSamples.find((s) => s.id === firstNpc.id)!;
-    const activeSample = qa.characters.animatedNpcSamples.find((s) => s.id === secondNpc.id)!;
-    expect(frozenSample.lod).toBe(2);
-    expect(frozenSample.lHipRad).toBe(0);
-    expect(frozenSample.rHipRad).toBe(0);
-    expect(frozenSample.lShoulderRad).toBe(0);
-    expect(activeSample.lod).toBe(1);
-    expect(Math.abs(activeSample.lHipRad)).toBeGreaterThan(0.1);
+    const distantSample = qa.characters.animatedNpcSamples.find((s) => s.id === firstNpc.id)!;
+    const nearSample = qa.characters.animatedNpcSamples.find((s) => s.id === secondNpc.id)!;
+    expect(distantSample.clip).toBe('walk');
+    expect(Math.abs(distantSample.lHipRad)).toBeGreaterThan(0.05);
+    expect(nearSample.clip).toBe('walk');
+    expect(Math.abs(nearSample.lHipRad)).toBeGreaterThan(0.05);
 
-    // Also verify hasSkinnedMesh detects genuine THREE.SkinnedMesh rigs
     const skinnedFallback = getFallbackCharacterRig();
     expect(hasSkinnedMesh(skinnedFallback.scene)).toBe(true);
-    expect(hasSkinnedMesh(playerRig.root)).toBe(false);
+    expect(hasSkinnedMesh(playerRig.root)).toBe(true);
+  });
+
+  it('still honestly detects synthetic frozen non-skinned LOD2 statue rigs and triggers KS-A', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-frozen-detector' });
+    engine.step(0.2);
+    const snap = engine.getSnapshot();
+    const npc = snap.npcs[0]!;
+
+    const syntheticFrozenRoot = new THREE.Group();
+    syntheticFrozenRoot.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.7, 0.3), new THREE.MeshBasicMaterial()));
+    const syntheticFrozenRig = {
+      root: syntheticFrozenRoot,
+      lod: 2,
+      lod1Group: { visible: false },
+      lod2Group: { visible: true },
+    } as unknown as ReturnType<typeof createCharacterRig3D>;
+
+    const npcRigs = new Map<string, ReturnType<typeof createCharacterRig3D>>([[npc.id, syntheticFrozenRig]]);
+    const qa = buildQaDebugSnapshot({
+      snapshot: snap,
+      simTimeSec: 0.2,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(30, 22, 30),
+      cameraYawRad: Math.PI / 4,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs,
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+    });
+
+    expect(qa.characters.frozenLod2NpcCount).toBe(1);
+    expect(qa.killSwitches.ksA_frozenNpcLimbs).toBe(true);
+    const sample = qa.characters.animatedNpcSamples[0]!;
+    expect(sample.lHipRad).toBe(0);
+    expect(sample.rHipRad).toBe(0);
+    expect(sample.lShoulderRad).toBe(0);
   });
 
   it('detects lateral traffic crabbing while stopped and sets KS-B truthfully', () => {

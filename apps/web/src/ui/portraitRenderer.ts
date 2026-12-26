@@ -1,23 +1,71 @@
-import type { PlayerAppearance } from '@precious/core';
+import {
+  type PortraitMood,
+  type PortraitSpec,
+  type PortraitStudio3D,
+  getSharedPortraitStudio3D,
+} from '../engine3d/portraitStudio3d';
 
-export type PortraitMood =
-  | 'neutral'
-  | 'warm'
-  | 'tired'
-  | 'hurt'
-  | 'tense'
-  | 'sick'
-  | 'deceased';
-
-export interface PortraitSpec {
-  appearance: PlayerAppearance;
-  ageYears: number;
-  mood?: PortraitMood;
-  seedKey?: string;
-}
+export type { PortraitMood, PortraitSpec };
+export type CharacterPortraitInput = PortraitSpec;
 
 const MAX_PORTRAIT_CACHE = 96;
 const portraitCache = new Map<string, string>();
+let portraitRenderVersion = 0;
+const portraitUpdateListeners = new Set<() => void>();
+let subscribedStudio: PortraitStudio3D | null = null;
+let unsubFromStudio: (() => void) | null = null;
+
+function ensureStudioSubscription(): void {
+  const studio = getSharedPortraitStudio3D();
+  if (subscribedStudio === studio) return;
+  unsubFromStudio?.();
+  unsubFromStudio = null;
+  const hadPreviousStudio = subscribedStudio !== null;
+  subscribedStudio = studio;
+  if (hadPreviousStudio) {
+    // Invalidate any stale 2D fallback entries cached under a previously disposed studio (e.g. React StrictMode remount)
+    clearPortraitCache();
+  }
+  unsubFromStudio = studio.subscribe(() => {
+    clearPortraitCache();
+    portraitRenderVersion += 1;
+    for (const listener of portraitUpdateListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore listener error during portrait version bump
+      }
+    }
+  });
+  studio.ensurePreloadStarted();
+}
+
+export function clearPortraitCache(): void {
+  portraitCache.clear();
+}
+
+export function getPortraitRenderVersion(): number {
+  return portraitRenderVersion;
+}
+
+export function subscribePortraitUpdates(listener: () => void): () => void {
+  ensureStudioSubscription();
+  portraitUpdateListeners.add(listener);
+  return () => {
+    portraitUpdateListeners.delete(listener);
+  };
+}
+
+function storeInPortraitCache(key: string, dataUrl: string): string {
+  if (portraitCache.size >= MAX_PORTRAIT_CACHE) {
+    const oldestKey = portraitCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      portraitCache.delete(oldestKey);
+    }
+  }
+  portraitCache.set(key, dataUrl);
+  return dataUrl;
+}
 
 function hashString(str: string): number {
   let h = 2166136261;
@@ -105,15 +153,17 @@ function getBackdropColors(mood: PortraitMood): [string, string, string] {
 }
 
 /**
- * Renders a painterly, Disco-Elysium-inspired procedural portrait of the character
- * onto a 160x192 offscreen canvas and caches the PNG data URL in a bounded LRU map.
- * Returns null in headless/SSR environments where Canvas 2D is unavailable.
+ * Renders a *The Sims*-style 3D bust portrait via the single shared offscreen `PortraitStudio3D`
+ * when CC0 character rigs are loaded, falling back cleanly to the painterly Canvas 2D portrait
+ * on frame 0 or when WebGL is unavailable, and caching PNG data URLs in a 96-entry LRU map.
+ * Returns null in headless/SSR environments where `document` is unavailable.
  */
 export function renderCharacterPortraitDataUrl(spec: PortraitSpec): string | null {
   if (typeof document === 'undefined') {
     return null;
   }
 
+  ensureStudioSubscription();
   const key = buildPortraitCacheKey(spec);
   const cached = portraitCache.get(key);
   if (cached) {
@@ -123,6 +173,29 @@ export function renderCharacterPortraitDataUrl(spec: PortraitSpec): string | nul
     return cached;
   }
 
+  // Primary path: single-context offscreen 3D bust studio (zero-flash: returns null until CC0 GLBs load)
+  const bust3d = getSharedPortraitStudio3D().renderBustDataUrl(spec);
+  if (bust3d) {
+    return storeInPortraitCache(key, bust3d);
+  }
+
+  // Seamless fallback: painterly 2D canvas portrait until CC0 GLBs finish preloading (or when WebGL is unavailable)
+  const painterly = renderPainterlyFallbackPortraitDataUrl(spec, key);
+  if (painterly) {
+    return storeInPortraitCache(key, painterly);
+  }
+  return null;
+}
+
+export function renderPainterlyFallbackPortraitDataUrl(
+  spec: PortraitSpec,
+  precomputedKey?: string,
+): string | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  const key = precomputedKey ?? buildPortraitCacheKey(spec);
   const W = 160;
   const H = 192;
   const canvas = document.createElement('canvas');
@@ -588,15 +661,7 @@ export function renderCharacterPortraitDataUrl(spec: PortraitSpec): string | nul
   ctx.fillRect(0, 0, W, H);
 
   try {
-    const dataUrl = canvas.toDataURL('image/png');
-    if (portraitCache.size >= MAX_PORTRAIT_CACHE) {
-      const oldestKey = portraitCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        portraitCache.delete(oldestKey);
-      }
-    }
-    portraitCache.set(key, dataUrl);
-    return dataUrl;
+    return canvas.toDataURL('image/png');
   } catch {
     return null;
   }

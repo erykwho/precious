@@ -69,20 +69,21 @@ describe('Epoch 9 PR 9H — vertex-color batching, 2-regime lighting, low-poly L
     }
   });
 
-  it('builds a 3-call low-poly LOD2 NPC silhouette proxy (< 950 tris) and trims LOD1 cleanly', () => {
+  it('keeps GPU-skinned NPC rig compact and articulated across detail tiers while hiding distant micro-accessories', () => {
     const assets = createCharacterAssetLibrary3D();
-    const rig = createCharacterRig3D(generatePlayerAppearance('pr9h-lod2-npc'), assets, 1);
+    const rig = createCharacterRig3D(generatePlayerAppearance('pr9h-skinned-npc'), assets, 1);
     try {
-      const lod1Stats = countTris(rig.lod1Group);
-      expect(lod1Stats.tris).toBeLessThan(6500);
+      const fullStats = countTris(rig.skinnedGroup);
+      expect(fullStats.tris).toBeLessThan(7000);
+      expect(rig.skinnedMeshes.length).toBeLessThanOrEqual(3);
 
       setCharacterRigLod(rig, 2);
-      expect(rig.lod1Group.visible).toBe(false);
-      expect(rig.lod2Group.visible).toBe(true);
-      const lod2Stats = countTris(rig.lod2Group);
-      expect(lod2Stats.calls).toBeLessThanOrEqual(3);
-      expect(lod2Stats.tris).toBeGreaterThan(150);
-      expect(lod2Stats.tris).toBeLessThan(950);
+      // Skinned body NEVER freezes or hides at distant detail tier
+      expect(rig.skinnedGroup.visible).toBe(true);
+      expect(rig.detailMeshes.every((m) => !m.visible)).toBe(true);
+      const compactStats = countTris(rig.skinnedGroup);
+      expect(compactStats.calls).toBeLessThanOrEqual(3);
+      expect(compactStats.tris).toBeGreaterThan(150);
     } finally {
       disposeCharacterRig3D(rig);
       assets.dispose();

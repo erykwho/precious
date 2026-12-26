@@ -108,8 +108,8 @@ describe('Epoch 9 PR 9G — batching, shadow casters, keyed pass telemetry, shad
       charRig.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.castShadow) npcCasters += 1;
       });
-      expect(npcCasters).toBeLessThanOrEqual(7);
-      expect(npcCasters).toBeGreaterThanOrEqual(4);
+      expect(npcCasters).toBeLessThanOrEqual(5);
+      expect(npcCasters).toBeGreaterThanOrEqual(1);
 
       let vehCasters = 0;
       vehRig.lod0Group.traverse((obj) => {

@@ -146,10 +146,16 @@ describe('engine3d — PR 2C Sculpted Vehicles, Driver Arms, Damage Zones & Pool
         geo.dispose();
       }
 
-      // Seated driver bust includes torso + 2 gripping hands + neck + head
+      // Seated driver rig includes a GPU-skinned SkinnedMesh bound to a Skeleton posed in 'drive'
       const bust = buildDriverBust3D(generatePlayerAppearance('driver-check'), charAssets);
-      const meshes = bust.children.filter((c) => c instanceof THREE.Mesh);
-      expect(meshes.length).toBeGreaterThanOrEqual(4); // torso + L hand + R hand + neck
+      let skinnedCount = 0;
+      bust.traverse((c) => {
+        if (c instanceof THREE.SkinnedMesh && c.skeleton instanceof THREE.Skeleton) {
+          skinnedCount += 1;
+        }
+      });
+      expect(skinnedCount).toBeGreaterThanOrEqual(1);
+      (bust.userData.dispose as (() => void) | undefined)?.();
     } finally {
       charAssets.dispose();
     }

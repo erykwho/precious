@@ -203,32 +203,107 @@ export function hasSkinnedMesh(root: THREE.Object3D | null | undefined): boolean
 }
 
 /**
- * Reads active clip metadata if an animated rig stores it in userData.activeClip.
+ * Reads active clip metadata from a CharacterRig3D's animator or userData.activeClip.
  */
 export function readRigActiveClip(rig: CharacterRig3D | null | undefined): string | null {
   if (!rig) return null;
+  const fromAnimator = rig.animator?.getActiveClipName?.();
+  if (typeof fromAnimator === 'string' && fromAnimator.length > 0) return fromAnimator;
   const clip = rig.root.userData?.activeClip;
   return typeof clip === 'string' && clip.length > 0 ? clip : null;
 }
 
-function findSkeletonBoneRotation(root: THREE.Object3D, names: readonly string[]): number | null {
+const LEFT_HIP_BONE_NAMES = [
+  'UpperLegL',
+  'LeftUpLeg',
+  'UpperLeg.L',
+  'UpperLeg_L',
+  'ThighL',
+  'Thigh.L',
+  'mixamorigLeftUpLeg',
+] as const;
+
+const RIGHT_HIP_BONE_NAMES = [
+  'UpperLegR',
+  'RightUpLeg',
+  'UpperLeg.R',
+  'UpperLeg_R',
+  'ThighR',
+  'Thigh.R',
+  'mixamorigRightUpLeg',
+] as const;
+
+const LEFT_ARM_BONE_NAMES = [
+  'UpperArmL',
+  'LeftArm',
+  'UpperArm.L',
+  'UpperArm_L',
+  'ShoulderL',
+  'mixamorigLeftArm',
+] as const;
+
+const RIGHT_ARM_BONE_NAMES = [
+  'UpperArmR',
+  'RightArm',
+  'UpperArm.R',
+  'UpperArm_R',
+  'ShoulderR',
+  'mixamorigRightArm',
+] as const;
+
+function readBoneFlexionRad(bone: THREE.Bone): number {
+  const rx = bone.rotation.x;
+  const rz = bone.rotation.z;
+  return Math.abs(rx) >= Math.abs(rz) ? rx : rz;
+}
+
+function findSkeletonBoneRotation(
+  rig: CharacterRig3D,
+  names: readonly string[],
+): number | null {
+  if (rig.bonesByName) {
+    for (let i = 0; i < names.length; i += 1) {
+      const b = rig.bonesByName[names[i]!];
+      if (b) return readBoneFlexionRad(b);
+    }
+  }
   let result: number | null = null;
-  root.traverse((obj) => {
+  rig.root.traverse((obj) => {
     if (result !== null) return;
     if ((obj as THREE.Bone).isBone && names.includes(obj.name)) {
-      // Pick the dominant flexion rotation axis (x or z depending on rig convention)
-      const rx = obj.rotation.x;
-      const rz = obj.rotation.z;
-      result = Math.abs(rx) >= Math.abs(rz) ? rx : rz;
+      result = readBoneFlexionRad(obj as THREE.Bone);
     }
   });
   return result;
 }
 
+interface LegacyRigidRigCompat {
+  lod?: number;
+  lod1Group?: { visible: boolean };
+  lod2Group?: { visible: boolean };
+  leftHip?: { rotation: { z: number } };
+  rightHip?: { rotation: { z: number } };
+  leftShoulder?: { rotation: { z: number } };
+  rightShoulder?: { rotation: { z: number } };
+}
+
+function isSyntheticFrozenRigidRig(rig: CharacterRig3D, skinned: boolean): boolean {
+  if (skinned) return false;
+  const legacy = rig as unknown as LegacyRigidRigCompat;
+  if (legacy.lod === 2 && Boolean(legacy.lod2Group?.visible) && !legacy.lod1Group?.visible) {
+    return true;
+  }
+  // Any non-skinned rig without an animator and without legacy movable limb pivots is a frozen statue
+  if (!rig.animator && !legacy.leftHip && !legacy.rightHip) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Reads live limb joint angles (radians) from a CharacterRig3D.
- * When a non-skinned rig is in frozen LOD2 (lod2Group visible, lod1Group hidden),
- * it has zero articulated limb joints, so all reported angles are strictly 0.
+ * Reads real Skeleton bone rotations on SkinnedMesh rigs; returns 0 for any
+ * synthetic non-skinned frozen LOD2 statue rig.
  */
 export function readCharacterLimbSample(rig: CharacterRig3D | null | undefined): PreciousQaLimbSample {
   if (!rig) {
@@ -236,10 +311,10 @@ export function readCharacterLimbSample(rig: CharacterRig3D | null | undefined):
   }
   const skinned = hasSkinnedMesh(rig.root);
   if (skinned) {
-    const lHip = findSkeletonBoneRotation(rig.root, ['LeftUpLeg', 'UpperLeg.L', 'mixamorigLeftUpLeg']);
-    const rHip = findSkeletonBoneRotation(rig.root, ['RightUpLeg', 'UpperLeg.R', 'mixamorigRightUpLeg']);
-    const lShoulder = findSkeletonBoneRotation(rig.root, ['LeftArm', 'UpperArm.L', 'mixamorigLeftArm']);
-    const rShoulder = findSkeletonBoneRotation(rig.root, ['RightArm', 'UpperArm.R', 'mixamorigRightArm']);
+    const lHip = findSkeletonBoneRotation(rig, LEFT_HIP_BONE_NAMES);
+    const rHip = findSkeletonBoneRotation(rig, RIGHT_HIP_BONE_NAMES);
+    const lShoulder = findSkeletonBoneRotation(rig, LEFT_ARM_BONE_NAMES);
+    const rShoulder = findSkeletonBoneRotation(rig, RIGHT_ARM_BONE_NAMES);
     if (lHip !== null || rHip !== null || lShoulder !== null || rShoulder !== null) {
       return {
         lHip: ROUND_4(lHip ?? 0),
@@ -249,15 +324,15 @@ export function readCharacterLimbSample(rig: CharacterRig3D | null | undefined):
       };
     }
   }
-  // Frozen LOD2 statue renders a single rigid static mesh with no moving limbs
-  if (rig.lod === 2 && rig.lod2Group.visible && !rig.lod1Group.visible) {
+  if (isSyntheticFrozenRigidRig(rig, skinned)) {
     return { lHip: 0, rHip: 0, lShoulder: 0, rShoulder: 0 };
   }
+  const legacy = rig as unknown as LegacyRigidRigCompat;
   return {
-    lHip: ROUND_4(rig.leftHip.rotation.z),
-    rHip: ROUND_4(rig.rightHip.rotation.z),
-    lShoulder: ROUND_4(rig.leftShoulder.rotation.z),
-    rShoulder: ROUND_4(rig.rightShoulder.rotation.z),
+    lHip: ROUND_4(legacy.leftHip?.rotation.z ?? 0),
+    rHip: ROUND_4(legacy.rightHip?.rotation.z ?? 0),
+    lShoulder: ROUND_4(legacy.leftShoulder?.rotation.z ?? 0),
+    rShoulder: ROUND_4(legacy.rightShoulder?.rotation.z ?? 0),
   };
 }
 
@@ -661,14 +736,17 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     visibleNpcCount += 1;
     const skinned = hasSkinnedMesh(rig.root);
     if (skinned) skinnedNpcCount += 1;
-    const isFrozenLod2 = !skinned && rig.lod === 2 && rig.lod2Group.visible && !rig.lod1Group.visible;
+    const isFrozenLod2 = isSyntheticFrozenRigidRig(rig, skinned);
     if (isFrozenLod2) frozenLod2NpcCount += 1;
 
     const npc = npcById.get(id);
     const distM = ROUND_4(rig.root.position.distanceTo(cameraPosition));
     const limbs = readCharacterLimbSample(rig);
     const trackedSpeed = tracker ? tracker.getNpcSpeed(id) : 0;
-    const maybeSpeed = (npc as unknown as { speedTilesPerSec?: number } | undefined)?.speedTilesPerSec;
+    const maybeSpeed =
+      typeof npc?.speed === 'number' && Number.isFinite(npc.speed) && npc.speed > 0
+        ? npc.speed
+        : (npc as unknown as { speedTilesPerSec?: number } | undefined)?.speedTilesPerSec;
     const npcSpeed = typeof maybeSpeed === 'number' ? maybeSpeed : trackedSpeed;
 
     npcSamples.push({

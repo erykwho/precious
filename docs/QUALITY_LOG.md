@@ -69,6 +69,7 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | Época | Build / Ref | D1 Anat. | D2 Anim. | D3 Vida | D4 Tráf. | D5 Game. | D6 Câm. | D7 Mundo | D8 Luz | D9 UI | D10 Áud. | D11 Perf. | D12 Arq. | Média | Mín | Kill-Switches Ativos | Veredito |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |
 | **Época 1 — Baseline Honesto** | `v3.41.0` pré-correções (M1A) | 3.5 | 2.5 | 2.2 | 3.2 | 6.0 | 4.2 | 4.8 | 6.8 | 7.4 | 6.6 | 7.4 | 8.2 | **5.23** | **2.2** | **`KS-A`, `KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** | **BASELINE_VETO (7 KS ativos)** |
+| **Época 1 — Pós-M1B** | `feat/epoch1-cc0-skinned-characters-and-portraits` (M1B) | 8.3 | 8.5 | 2.2 | 3.2 | 6.0 | 4.2 | 5.3 | 6.8 | 7.9 | 6.6 | 8.0 | 8.7 | **6.31** | **2.2** | **`KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** (`KS-A` & `KS-H` **RESOLVIDOS**) | **M1B_PASS (KS-A encerrado; 6 KS de M2–M4 pendentes)** |
 
 ---
 
@@ -127,3 +128,61 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | D10 | Áudio, Soundscape e Game Feel | **6.6** | — | Web Audio procedural ativo comprovado por `AnalyserNode` (`RMS 0.008275`); faltam ambiências por estabelecimento, murmúrio de multidão e `PannerNode` 3D. |
 | D11 | Performance, Otimização de Assets, Streaming e Estabilidade | **7.4** | — | `0` console errors/warnings, Iso leve (`277` desktop / `161` mobile), mas Car 3P chega a `757` calls desktop e economia de NPCs dependia de `LOD2` congelado. |
 | D12 | Arquitetura, Pureza do Core, Testes e Higiene | **8.2** | — | `packages/core` 100% puro (guardas `Math.random` + `Date.now` no ESLint), cold-test corrigido (`55/55`), `AssetLoader3D` + Workbox `CacheFirst` + `docs/ASSET_LICENSES.md` prontos. |
+
+---
+
+## 5. Época 1 — Pós-M1B (`CC0-1.0` `SkinnedMesh`, `CharacterAnimator3D`, Zero `LOD2` Congelado & `PortraitStudio3D`)
+
+- **Data da auditoria:** `2026-12-26`
+- **Veredito:** **`M1B_PASS`** (**`KS-A` e `KS-H` RESOLVIDOS**; `6/8` Kill-Switches de escopo M2–M4 permanecem abertos conforme planejado: `KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`)
+- **Média aritmética (12 dimensões):** `75.7 / 12 =` **`6.31 / 10.0`** (`+1.08` sobre Baseline M1A) | **Nota mínima:** **`2.2 / 10.0` (D3 — M3)**
+- **Ambiente ao vivo:** Vite `v6.4.6` preview (`http://127.0.0.1:4180/?qa=1`), Python `3.12.16` + Playwright `1.65.2` + Chromium `1255` (`ANGLE / SwiftShader Vulkan 1.3.0`, WebGL 2.0), Desktop `1280×720` (`dpr=1`) + Mobile `390×844` (`dpr=2`, touch).
+- **Artefatos de evidência (fora do git):** `/home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/v2_epoch1_after/` (`desktop_new_life_portrait.png`, `iso_after_multiframe.png`, `desktop_iso_full.png`, `desktop_3p_player_closeup.png`, `3p_after_multiframe.png`, `desktop_rain_umbrella.png`, `desktop_npc_diversity_iso.png`, `desktop_car_3p_driver.png`, `mobile_iso_after_multiframe.png`, `mobile_3p_after.png`, `desktop_m1b_report.json`, `mobile_m1b_report.json`).
+
+### 5.1 Evidências Dinâmicas Medidas Ao Vivo (Antes vs. Depois — `KS-A` Resolvido)
+
+1. **Sequências Multi-Frame de Animação (`iso_after_multiframe.png`, `3p_after_multiframe.png`, `mobile_iso_after_multiframe.png`):**
+   - **Isométrica Desktop (`23.4–26.8m`):** `playerSkinned = true`, `skinnedNpcCounts = [3, 3, 3, 3, 3, 2]` (`100%` dos NPCs visíveis em `THREE.SkinnedMesh`), **`frozenLod2NpcCount = 0`** em 100% dos quadros, **`ksA_frozenNpcLimbs = false`**, articulação real medida (`dRShoulder = 0.1456 rad`, `dLHip = 0.0516 rad` durante `idle`/`walk`).
+   - **3ª Pessoa Desktop (caminhada/corrida + multidão até `43.4m`):** `playerSkinned = true`, `playerClips = ["idle", "sprint"]`, `skinnedNpcCounts = [13, 13, 13, 14, 13, 9]` (`100%` GPU-skinned), **`frozenLod2NpcCount = 0`**, **`ksA_frozenNpcLimbs = false`**, 13/13 NPCs articulando com `walk`/`walk_formal` (e.g. `dLShoulder = 0.3458 rad`, `dRShoulder = 0.3277 rad` a `43.37m`).
+   - **Porto Sol (`desktop_npc_diversity_iso.png`):** `6 / 6` NPCs visíveis GPU-skinned (`0` congelados, `ksA = false`), exibindo simultaneamente ternos formais, casual com moletom/bermuda, idosa de cabelo prateado, e trabalhador com capacete amarelo — todos aterrados em `y = 0.00m`.
+   - **Isométrica Mobile (`390×844 @2x`):** `playerSkinned = true`, **`frozenLod2NpcCount = 0`**, `ksA = false`, NPC caminhando a `28.35m` em `walk_formal` com **`dLHip = 0.3792 rad`**.
+   - **Congelamento na Pausa (`INV-SIM-01`):** `pauseFrozenOk = true` — pose esquelética do jogador e de todos os NPCs congelada bit-a-bit ao pausar (`speed = 0`).
+   - **→ `KS-A` ENCERRADO (INATIVO / PASS)!**
+2. **Qualidade Visual Inspecionada & Defeito Capturado e Corrigido em QA:**
+   - A 1ª captura ao vivo em 3P (`desktop_3p_player_closeup.png`) revelou que `@gltf-transform/cli optimize --flatten` eliminava o nó `CharacterArmature`, fazendo o retargeter cair no wrapper `CharacterModelPivot` (`rotation.y = +π/2`) e rotacionar braços em `90°`. A correção em `characterRetarget3d.ts` (extraindo `ArmatureHolder` pré-pivô em `+Z`, coberta por teste unitário direto nos `.glb` empacotados em `characterAnimator3d.test.ts`) restaurou braços relaxados ao longo do corpo, passada natural em `+X`, guarda-chuva estritamente vertical sob chuva (`desktop_rain_umbrella.png`) e motorista GPU-skinned sentado ao volante (`desktop_car_3p_driver.png`).
+3. **Retratos 3D *The Sims* (`PortraitStudio3D`):**
+   - `desktop_new_life_portrait.png` (`dataUrl len = 55.354`) e o retrato `sm` no HUD (`dataUrl len = 56.618`) renderizam bustos 3D telefoto `32°` a partir do mesmo modelo CC0 `SkinnedMesh` em cena (cabelo, óculos, barba, iluminação 3 pontos + rim), mantendo `<= 2` contextos WebGL totais.
+4. **Assets `CC0-1.0`, Performance, Mobile & Console:**
+   - **Rede `/assets/characters/`:** **`9 / 9` arquivos carregados com HTTP `200`** (`0` falhas/404s), `~1.43 MB` total em Meshopt, 100% registrados em `docs/ASSET_LICENSES.md`.
+   - **Performance (`window.__preciousPerfDebug`):**
+     - Desktop Iso: **`260` calls** (`173` main / `87` shadow, `113.0k` tris, `142` progs — **-17 calls vs. baseline `277`** mesmo sem LOD2 congelado!).
+     - Desktop 3P: **`201` calls** (`104.4k` tris, `142` progs — **-375 calls vs. baseline `576`**!).
+     - Mobile Iso: **`157` calls** (`87.6k` tris, `142` progs — **-4 calls vs. baseline `161`**!).
+   - **Mobile Toque (`390×844 @2x`):** `15 / 15` botões visíveis `>= 44px` (`0` violações), `0` sobreposições (`mobile_3p_after.png`).
+   - **Console:** **`0` errors, `0` warnings, `0` pageErrors** (Desktop e Mobile).
+
+### 5.2 Tabela Detalhada da Rubrica v2 — Época 1 Pós-M1B
+
+| # | Dimensão | Baseline | Pós-M1B | Δ | Cap KS | Diagnóstico Empírico Pós-M1B |
+| :--- | :--- | ---: | ---: | ---: | :---: | :--- |
+| D1 | Anatomia Humana 3D, Expressão e Retratos | 3.5 | **8.3** | `+4.8` | — | 8 arquétipos `CC0-1.0` `SkinnedMesh` (`<= 3` calls), paleta PBR fosca `16×1` cobrindo 14 campos + envelhecimento + óculos/barba + motorista skinado + retratos 3D `PortraitStudio3D` coesos. |
+| D2 | Animação Esquelética e Locomoção | 2.5 | **8.5** | `+6.0` | — (`KS-A` **PASS**) | `0` NPCs congelados em Desktop Iso/3P/Porto Sol e Mobile (`43.4m` animado!), retargeting UAL 20 clipes com `0.0000m` de deslocamento pélvico, acoplamento de velocidade e pausa bit-a-bit. |
+| D3 | Vida Urbana dos NPCs (Casas, Rotinas, Trabalhadores) | 2.2 | **2.2** | `0.0` | `KS-D` (`<=6.5`) | Escopo M3 (próxima entrega após M2). |
+| D4 | Tráfego Realista, Pedestres em Calçadas/Faixas e Física | 3.2 | **3.2** | `0.0` | `KS-B`, `KS-C` (`<=6.5`) | Escopo M2 (próxima entrega). |
+| D5 | Profundidade de Gameplay, Simulação de Vida e Economia | 6.0 | **6.0** | `0.0` | — | Escopo M5. |
+| D6 | Câmeras e Controles (Iso / 3P *GTA* / 1P FPS & Cockpit) | 4.2 | **4.2** | `0.0` | `KS-E`, `KS-F`, `KS-G` (`<=6.5`) | Escopo M4. |
+| D7 | Mundo 3D, Arquitetura, Interiores, Flora e Assets CC0/PBR | 4.8 | **5.3** | `+0.5` | — | Primeiros 9 assets `.glb` `CC0-1.0` (Meshopt) integrados e verificados; mundo/veículos/flora/mobília CC0 entram na M6. |
+| D8 | Iluminação, Atmosfera, Clima e Pós-Processamento | 6.8 | **6.8** | `0.0` | — | Estável; HDRIs/PBR CC0 entram na M6. |
+| D9 | UI/UX Editorial, Ergonomia Desktop e Mobile-First | 7.4 | **7.9** | `+0.5` | — | Retratos de busto 3D estilo *The Sims* no HUD/Nova Vida/Diálogos com atualização reativa; `15/15` botões mobile `>= 44px`. |
+| D10 | Áudio, Soundscape e Game Feel | 6.6 | **6.6** | `0.0` | — | Escopo M6. |
+| D11 | Performance, Otimização de Assets, Streaming e Estabilidade | 7.4 | **8.0** | `+0.6` | — | Menos draw calls em Iso (`260` desktop / `157` mobile) e 3P (`201`) mesmo com 100% dos NPCs skinados e animados; `USE_SKINNING` pré-aquecido; `0` console errors/warnings. |
+| D12 | Arquitetura, Pureza do Core, Testes e Higiene | 8.2 | **8.7** | `+0.5` | — (`KS-H` **PASS**) | `packages/core` intocado (`0` mudanças); `46/46` suítes web (`292` testes) + `55/55` core verdes; teste real nos GLBs empacotados; `ASSET_LICENSES.md` e `INVARIANTS.md` atualizados. |
+
+- **Polimento Rodada 2 (M1B — 4× P1 + 1× P2 resolvidos e verificados ao vivo em `<StrictMode>`):**
+  - `P1-1` (`portraitStudio3d.ts`): mantida ação `idle` ativa durante `renderer.render()` (movendo `stopAllAction`/`uncacheRoot` para o `finally`), eliminando 100% do T-pose nos retratos 3D.
+  - `P1-2` (`characterGeometry.ts`, `characterAssets.ts`, `characterBuilder3d.ts`, `portraitStudio3d.ts`): barba/cavanhaque/bigode (`beard`/`stubble`/`mustache`) esculpidos diretamente sobre os vértices medidos da mandíbula/queixo Quaternius (zero clipping em retratos e 3P).
+  - `P1-3` (`characterAnimator3d.ts`, `characterBuilder3d.ts`): solver em espaço de personagem para `UpperArmR`/`LowerArmR`/`HandR` + flexão de dedos ao segurar guarda-chuva (cotovelo flexionado para frente/cima com pegada no cabo e haste vertical, eliminando o desvio lateral de 90°).
+  - `P1-4` (`portraitRenderer.ts`, `portraitStudio3d.ts`): rastreamento por instância (`subscribedStudio`) com invalidação de cache, re-inscrição pós-`disposeSharedPortraitStudio3D()` em React `<StrictMode>` e descarte dos clones de `preloadCharacterAssets()`.
+  - `P2` (`buzz` / `bald` feminino): `CharacterHair` oculto para `buzz` com calota craniana ajustada (`buildQuaterniusBuzzCapGeometry`), fechando o crânio sem furos em `buzz` e `bald`.
+
+

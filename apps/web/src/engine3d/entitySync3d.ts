@@ -19,6 +19,7 @@ import {
   type InteriorLightAnchor,
   isUnderExteriorCanopy,
 } from './buildingBuilder';
+import type { AssetLoader3D } from './assetLoader3d';
 import type { CharacterAssetLibrary3D } from './characterAssets';
 import {
   type CharacterRig3D,
@@ -63,10 +64,9 @@ import { updateVehicleRig3D } from './vehicleBuilder3d';
 import { tileToWorld3D, world3DToTile } from './worldCoords';
 
 const MAX_APPEARANCE_CACHE_SIZE = 256;
-export const NPC_LOD1_ENTER_DESKTOP_M = 6.5;
-export const NPC_LOD2_ENTER_DESKTOP_M = 9.0;
-export const NPC_LOD1_ENTER_TIGHT_M = 6.0;
-export const NPC_LOD2_ENTER_TIGHT_M = 8.5;
+/** Distance hysteresis for hiding tiny micro-accessories (glasses/trim) ONLY — NEVER freezes skeletal limb animation! */
+export const NPC_DETAIL_FULL_ENTER_M = 28.0;
+export const NPC_DETAIL_COMPACT_ENTER_M = 34.0;
 
 export interface NpcAppearanceCacheEntry {
   age: number;
@@ -231,6 +231,8 @@ export function syncPlayerCarRig3D(params: {
   currentVehicleTierId: VehicleTierId;
   vehicleAssets: VehicleAssetLibrary3D | null;
   charAssets: CharacterAssetLibrary3D | null;
+  assetLoader?: AssetLoader3D | null;
+  characterAssetGeneration?: number;
   lighting: LightingAtmosphere3D;
   timers: PlayerCarEffectTimers;
   headlightNightFactor: number;
@@ -247,6 +249,8 @@ export function syncPlayerCarRig3D(params: {
     carCockpitRig,
     vehicleAssets,
     charAssets,
+    assetLoader = null,
+    characterAssetGeneration = 0,
     lighting,
     timers,
     headlightNightFactor,
@@ -278,7 +282,12 @@ export function syncPlayerCarRig3D(params: {
   }
 
   if (snapshot.car.inCar) {
-    setVehicleDriverAppearance(playerCarRig, snapshot.player.appearance, charAssets ?? undefined);
+    setVehicleDriverAppearance(playerCarRig, snapshot.player.appearance, charAssets ?? undefined, {
+      assetLoader,
+      ageYears: snapshot.clock.ageYears,
+      seedHint: snapshot.seed,
+      assetGeneration: characterAssetGeneration,
+    });
   }
   updateVehicleRig3D(playerCarRig, {
     x: snapshot.car.x,
@@ -621,6 +630,8 @@ export function syncActiveNpcs3D(params: {
   npcRigs: Map<string, CharacterRig3D>;
   npcAppearanceCache: Map<string, NpcAppearanceCacheEntry>;
   charAssets: CharacterAssetLibrary3D | null;
+  assetLoader?: AssetLoader3D | null;
+  characterAssetGeneration?: number;
   activeNpcIdsScratch: Set<string>;
   rigSphereScratch: THREE.Sphere;
   frustum: THREE.Frustum;
@@ -630,6 +641,8 @@ export function syncActiveNpcs3D(params: {
   isMobile?: boolean;
   isFpCockpit?: boolean;
   simTime: number;
+  dt?: number;
+  paused?: boolean;
   getGroundElevation: (
     tx: number,
     ty: number,
@@ -642,20 +655,19 @@ export function syncActiveNpcs3D(params: {
     npcRigs,
     npcAppearanceCache,
     charAssets,
+    assetLoader = null,
+    characterAssetGeneration = 0,
     activeNpcIdsScratch,
     rigSphereScratch,
     frustum,
     camPos,
     isShowcase,
     isRaining,
-    isMobile = false,
-    isFpCockpit = false,
     simTime,
+    dt = 0.016,
+    paused = false,
     getGroundElevation,
   } = params;
-  const useTightLod = isMobile || isFpCockpit;
-  const lod1EnterM = useTightLod ? NPC_LOD1_ENTER_TIGHT_M : NPC_LOD1_ENTER_DESKTOP_M;
-  const lod2EnterM = useTightLod ? NPC_LOD2_ENTER_TIGHT_M : NPC_LOD2_ENTER_DESKTOP_M;
 
   let culledRigs = 0;
   activeNpcIdsScratch.clear();
@@ -701,28 +713,42 @@ export function syncActiveNpcs3D(params: {
     const camDist = Math.sqrt(camDistSq);
 
     let rig = existingRig;
-    const desiredLod: 1 | 2 = rig
-      ? rig.lod === 1 && camDist > lod2EnterM
+    // Toggle micro-accessories only at distance; skeletal limbs remain 100% articulated at ALL distances!
+    const desiredDetailTier: 1 | 2 = rig
+      ? rig.lod === 1 && camDist > NPC_DETAIL_COMPACT_ENTER_M
         ? 2
-        : rig.lod === 2 && camDist < lod1EnterM
+        : rig.lod === 2 && camDist < NPC_DETAIL_FULL_ENTER_M
           ? 1
           : rig.lod
-      : camDist < lod2EnterM
+      : camDist < NPC_DETAIL_COMPACT_ENTER_M
         ? 1
         : 2;
 
-    if (!rig || rig.appearanceKey !== npcKey) {
+    const needsAssetUpgrade =
+      Boolean(rig) &&
+      rig!.assetGeneration !== characterAssetGeneration &&
+      Boolean(assetLoader?.hasLoadedCharacterAssets());
+
+    if (!rig || rig.appearanceKey !== npcKey || needsAssetUpgrade) {
+      const prevClipKey = rig?.animator.getActiveClipName();
+      const prevClipTime = rig?.animator.getCurrentTime();
       if (rig) {
         scene.remove(rig.root);
         disposeCharacterRig3D(rig);
       }
-      // Build sculpted rig once (lod=1 geos) and toggle detail meshes in-place for zero mid-frame thrashing
-      rig = createCharacterRig3D(npcApp, charAssets ?? undefined, 1);
-      setCharacterRigLod(rig, desiredLod);
+      rig = createCharacterRig3D(npcApp, charAssets ?? undefined, desiredDetailTier, {
+        assetLoader,
+        ageYears: npc.age,
+        seedHint: npc.personaId,
+        occupation: npc.occupation,
+        assetGeneration: characterAssetGeneration,
+        initialClipKey: prevClipKey,
+        initialClipTime: prevClipTime,
+      });
       npcRigs.set(npc.id, rig);
       scene.add(rig.root);
-    } else if (rig.lod !== desiredLod) {
-      setCharacterRigLod(rig, desiredLod);
+    } else if (rig.lod !== desiredDetailTier) {
+      setCharacterRigLod(rig, desiredDetailTier);
     }
     rig.root.visible = true;
 
@@ -768,9 +794,20 @@ export function syncActiveNpcs3D(params: {
       bodyLean: npc.bodyLean,
       lateralLean: npc.lateralLean,
       posture: npcPosture,
-      hasUmbrella: isRaining && npc.activity !== 'talking' && !isUnderExteriorCanopy(npcWorld.x, npcWorld.z),
+      speed: npc.speed,
+      gait: npc.gait,
+      angularVelocity: npc.angularVelocity,
+      activity: npc.activity,
+      ageYears: npc.age,
+      hasUmbrella:
+        isRaining &&
+        npcPosture === 'standing' &&
+        npc.activity !== 'talking' &&
+        !isUnderExteriorCanopy(npcWorld.x, npcWorld.z),
       socialCue: npc.socialCue,
       simTime,
+      dt,
+      paused,
     });
   }
   for (const [id, rig] of npcRigs.entries()) {
@@ -790,6 +827,8 @@ export function syncTrafficVehicles3D(params: {
   npcAppearanceCache: Map<string, NpcAppearanceCacheEntry>;
   vehicleAssets: VehicleAssetLibrary3D | null;
   charAssets: CharacterAssetLibrary3D | null;
+  assetLoader?: AssetLoader3D | null;
+  characterAssetGeneration?: number;
   lighting: LightingAtmosphere3D;
   skidPool: SkidMarkRibbonPool | null;
   timers: PlayerCarEffectTimers;
@@ -812,6 +851,8 @@ export function syncTrafficVehicles3D(params: {
     npcAppearanceCache,
     vehicleAssets,
     charAssets,
+    assetLoader = null,
+    characterAssetGeneration = 0,
     lighting,
     skidPool,
     timers,
@@ -897,7 +938,12 @@ export function syncTrafficVehicles3D(params: {
       },
       30,
     ).app;
-    setVehicleDriverAppearance(entry.rig, driverApp, charAssets ?? undefined);
+    setVehicleDriverAppearance(entry.rig, driverApp, charAssets ?? undefined, {
+      assetLoader,
+      ageYears: 30,
+      seedHint: tv.driverPersonaId,
+      assetGeneration: characterAssetGeneration,
+    });
     updateVehicleRig3D(entry.rig, {
       x: tv.x,
       y: tv.y,

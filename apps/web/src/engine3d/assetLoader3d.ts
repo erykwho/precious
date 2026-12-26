@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import {
+  UAL_CLIP_NAME_MAP,
+  consolidateQuaterniusTemplate,
+  retargetUalClipToQuaterniusRig,
+  synthesizeQuaterniusLieSleepClip,
+} from './characterRetarget3d';
 
 export type WorldAssetCategory = 'vehicles' | 'flora' | 'furniture' | 'props';
 
@@ -15,6 +21,8 @@ export type CharacterClipName =
   | 'talk'
   | 'work'
   | 'drive';
+
+export type CharacterSkeletonFamily = 'male' | 'female';
 
 export const CANONICAL_HUMANOID_BONES = [
   'Hips',
@@ -47,14 +55,21 @@ export interface RigTemplate {
   skeleton: THREE.Skeleton;
   bonesByName: Record<string, THREE.Bone>;
   isFallback: boolean;
+  skeletonFamily?: CharacterSkeletonFamily;
 }
 
 export const DEFAULT_CHARACTER_ARCHETYPES: readonly string[] = [
   'male_casual',
+  'male_casual2',
+  'male_suit',
+  'male_worker',
   'female_casual',
+  'female_formal',
+  'female_suit',
+  'female_worker',
 ];
 
-export const DEFAULT_ANIMATION_LIBRARY_URL = '/assets/characters/anims/quaternius_humanoid_clips.glb';
+export const DEFAULT_ANIMATION_LIBRARY_URL = '/assets/characters/anims/ual_life_sim_clips.glb';
 
 function markSharedResources(root: THREE.Object3D): void {
   root.traverse((obj) => {
@@ -123,6 +138,47 @@ export function disposeObjectResources(root: THREE.Object3D): void {
   });
 }
 
+export function disposeNonSharedObjectResources(root: THREE.Object3D): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+  const disposedTex = new Set<THREE.Texture>();
+  const disposedSkeletons = new Set<THREE.Skeleton>();
+  root.traverse((obj) => {
+    const skinned = obj as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton && !disposedSkeletons.has(skinned.skeleton)) {
+      disposedSkeletons.add(skinned.skeleton);
+      skinned.skeleton.dispose();
+    }
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry && mesh.geometry.userData?.shared !== true && !disposedGeos.has(mesh.geometry)) {
+      disposedGeos.add(mesh.geometry);
+      mesh.geometry.dispose();
+    }
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m.userData?.shared === true || disposedMats.has(m)) continue;
+        disposedMats.add(m);
+        const std = m as THREE.MeshStandardMaterial;
+        for (const tex of [
+          std.map,
+          std.normalMap,
+          std.roughnessMap,
+          std.metalnessMap,
+          std.aoMap,
+          std.emissiveMap,
+        ]) {
+          if (tex && tex.userData?.shared !== true && !disposedTex.has(tex)) {
+            disposedTex.add(tex);
+            tex.dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
+
 function collectSkinnedRigParts(
   root: THREE.Group,
   archetypeId: string,
@@ -150,6 +206,8 @@ function collectSkinnedRigParts(
     skeleton = new THREE.Skeleton(bones);
   }
 
+  const skeletonFamily: CharacterSkeletonFamily = archetypeId.startsWith('female') ? 'female' : 'male';
+
   return {
     archetypeId,
     scene: root,
@@ -157,6 +215,7 @@ function collectSkinnedRigParts(
     skeleton,
     bonesByName,
     isFallback,
+    skeletonFamily,
   };
 }
 
@@ -688,9 +747,14 @@ function isHeadlessEnvironment(): boolean {
 export class AssetLoader3D {
   private readonly gltfLoader: GLTFLoader;
   private readonly gltfCache = new Map<string, GLTF>();
+  private readonly consolidatedCharacterCache = new Map<string, THREE.Group>();
   private readonly inFlightLoads = new Map<string, Promise<GLTF>>();
   private readonly animationCache = new Map<string, Record<CharacterClipName, THREE.AnimationClip>>();
   private readonly inFlightAnims = new Map<string, Promise<Record<CharacterClipName, THREE.AnimationClip>>>();
+  private readonly retargetedFamilyClips = new Map<CharacterSkeletonFamily, Record<string, THREE.AnimationClip>>();
+  private readonly characterReadyListeners = new Set<() => void>();
+  private ualRawGltf: GLTF | null = null;
+  private batchPreloadDepth = 0;
   private disposed = false;
 
   constructor(options?: { basePath?: string }) {
@@ -700,6 +764,17 @@ export class AssetLoader3D {
     }
     if (MeshoptDecoder) {
       this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+    }
+  }
+
+  private notifyCharacterAssetsReady(): void {
+    if (this.batchPreloadDepth > 0 || this.disposed) return;
+    for (const listener of this.characterReadyListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore subscriber errors during asset upgrade broadcast
+      }
     }
   }
 
@@ -714,29 +789,103 @@ export class AssetLoader3D {
     }
 
     const promise = new Promise<GLTF>((resolve, reject) => {
-      this.gltfLoader.load(
-        url,
-        (gltf) => {
-          this.inFlightLoads.delete(url);
-          if (this.disposed) {
-            disposeObjectResources(gltf.scene);
-            reject(new Error('AssetLoader3D disposed during load'));
-            return;
-          }
-          markSharedResources(gltf.scene);
-          this.gltfCache.set(url, gltf);
-          resolve(gltf);
-        },
-        undefined,
-        (err) => {
-          this.inFlightLoads.delete(url);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        },
-      );
+      const startLoad = () => {
+        this.gltfLoader.load(
+          url,
+          (gltf) => {
+            this.inFlightLoads.delete(url);
+            if (this.disposed) {
+              disposeObjectResources(gltf.scene);
+              reject(new Error('AssetLoader3D disposed during load'));
+              return;
+            }
+            markSharedResources(gltf.scene);
+            this.gltfCache.set(url, gltf);
+            resolve(gltf);
+          },
+          undefined,
+          (err) => {
+            this.inFlightLoads.delete(url);
+            reject(err instanceof Error ? err : new Error(String(err)));
+          },
+        );
+      };
+
+      const readyPromise = (MeshoptDecoder as unknown as { ready?: Promise<void> })?.ready;
+      if (readyPromise && typeof readyPromise.then === 'function') {
+        void readyPromise.then(startLoad, startLoad);
+      } else {
+        startLoad();
+      }
     });
 
     this.inFlightLoads.set(url, promise);
     return promise;
+  }
+
+  private ensureConsolidatedCharacterScene(archetypeId: string, gltf: GLTF): THREE.Group {
+    const existing = this.consolidatedCharacterCache.get(archetypeId);
+    if (existing) return existing;
+    const { scene } = consolidateQuaterniusTemplate(gltf.scene, archetypeId);
+    markSharedResources(scene);
+    this.consolidatedCharacterCache.set(archetypeId, scene);
+    return scene;
+  }
+
+  private maybeBuildRetargetedClipsForFamily(family: CharacterSkeletonFamily): Record<string, THREE.AnimationClip> | null {
+    const existing = this.retargetedFamilyClips.get(family);
+    if (existing) return existing;
+    if (!this.ualRawGltf) return null;
+
+    // Pick any cached consolidated template of this skeleton family as the rest-pose reference
+    let refScene: THREE.Group | null = null;
+    for (const [archId, scene] of this.consolidatedCharacterCache.entries()) {
+      const f: CharacterSkeletonFamily = archId.startsWith('female') ? 'female' : 'male';
+      if (f === family) {
+        refScene = scene;
+        break;
+      }
+    }
+    if (!refScene) return null;
+
+    const retargeted: Record<string, THREE.AnimationClip> = {};
+    for (const srcClip of this.ualRawGltf.animations) {
+      const mappedName = UAL_CLIP_NAME_MAP[srcClip.name];
+      if (!mappedName) continue;
+      retargeted[mappedName] = retargetUalClipToQuaterniusRig(
+        srcClip,
+        this.ualRawGltf.scene,
+        refScene,
+        mappedName,
+      );
+    }
+
+    // Ensure lie_sleep clip exists cleanly on the Quaternius rig
+    if (!retargeted.lie_sleep) {
+      retargeted.lie_sleep = synthesizeQuaterniusLieSleepClip(refScene, retargeted.idle);
+    }
+
+    // Fill any missing canonical clip names safely from idle
+    const fallbackClips = getFallbackAnimationClips();
+    const canonicalNames: CharacterClipName[] = [
+      'idle',
+      'walk',
+      'jog',
+      'sprint',
+      'sit',
+      'lie_sleep',
+      'talk',
+      'work',
+      'drive',
+    ];
+    for (const name of canonicalNames) {
+      if (!retargeted[name]) {
+        retargeted[name] = retargeted.idle ?? fallbackClips[name];
+      }
+    }
+
+    this.retargetedFamilyClips.set(family, retargeted);
+    return retargeted;
   }
 
   public getFallbackCharacterRig(archetypeId = 'fallback_humanoid'): RigTemplate {
@@ -747,14 +896,70 @@ export class AssetLoader3D {
     return getFallbackAnimationClips();
   }
 
+  public hasCachedCharacterBase(archetypeId: string): boolean {
+    return this.consolidatedCharacterCache.has(archetypeId);
+  }
+
+  public hasLoadedCharacterAssets(): boolean {
+    return this.consolidatedCharacterCache.size > 0;
+  }
+
+  public hasLoadedCharacterTemplates(): boolean {
+    return this.consolidatedCharacterCache.size > 0;
+  }
+
+  public cloneCachedCharacterBaseSync(archetypeId: string): RigTemplate | null {
+    if (this.disposed) return null;
+    const baseScene =
+      this.consolidatedCharacterCache.get(archetypeId) ??
+      (archetypeId.startsWith('female')
+        ? this.consolidatedCharacterCache.get('female_casual')
+        : this.consolidatedCharacterCache.get('male_casual'));
+    if (!baseScene) return null;
+    const cloned = SkeletonUtils.clone(baseScene) as THREE.Group;
+    return collectSkinnedRigParts(cloned, archetypeId, false);
+  }
+
+  public getCachedCharacterBaseSync(archetypeId: string): RigTemplate | null {
+    return this.cloneCachedCharacterBaseSync(archetypeId);
+  }
+
+  public getCachedAnimationLibrarySync(
+    url = DEFAULT_ANIMATION_LIBRARY_URL,
+  ): Record<CharacterClipName, THREE.AnimationClip> | null {
+    return this.animationCache.get(url) ?? null;
+  }
+
+  public getRetargetedClipsForFamilySync(
+    family: CharacterSkeletonFamily,
+  ): Record<string, THREE.AnimationClip> | null {
+    return this.maybeBuildRetargetedClipsForFamily(family);
+  }
+
+  public subscribeCharacterAssetsReady(listener: () => void): () => void {
+    this.characterReadyListeners.add(listener);
+    return () => {
+      this.characterReadyListeners.delete(listener);
+    };
+  }
+
   public async loadCharacterBase(archetypeId: string): Promise<RigTemplate> {
     if (this.disposed || isHeadlessEnvironment()) {
       return getFallbackCharacterRig(archetypeId);
     }
+    const existing = this.consolidatedCharacterCache.get(archetypeId);
+    if (existing) {
+      const cloned = SkeletonUtils.clone(existing) as THREE.Group;
+      return collectSkinnedRigParts(cloned, archetypeId, false);
+    }
     const url = `/assets/characters/${archetypeId}.glb`;
     try {
       const gltf = await this.loadGltfCached(url);
-      const cloned = SkeletonUtils.clone(gltf.scene) as THREE.Group;
+      const consolidated = this.ensureConsolidatedCharacterScene(archetypeId, gltf);
+      const family: CharacterSkeletonFamily = archetypeId.startsWith('female') ? 'female' : 'male';
+      this.maybeBuildRetargetedClipsForFamily(family);
+      this.notifyCharacterAssetsReady();
+      const cloned = SkeletonUtils.clone(consolidated) as THREE.Group;
       return collectSkinnedRigParts(cloned, archetypeId, false);
     } catch {
       return getFallbackCharacterRig(archetypeId);
@@ -782,31 +987,30 @@ export class AssetLoader3D {
       const fallback = getFallbackAnimationClips();
       try {
         const gltf = await this.loadGltfCached(url);
+        this.ualRawGltf = gltf;
         const mapped: Record<CharacterClipName, THREE.AnimationClip> = { ...fallback };
         for (const clip of gltf.animations) {
-          const lower = clip.name.toLowerCase();
-          if (lower.includes('idle') && !lower.includes('sit') && !lower.includes('talk')) {
-            mapped.idle = clip;
-          } else if (lower.includes('walk')) {
-            mapped.walk = clip;
-          } else if (lower.includes('jog') || (lower.includes('run') && !lower.includes('sprint'))) {
-            mapped.jog = clip;
-          } else if (lower.includes('sprint')) {
-            mapped.sprint = clip;
-          } else if (lower.includes('sit')) {
-            mapped.sit = clip;
-          } else if (lower.includes('sleep') || lower.includes('lie')) {
-            mapped.lie_sleep = clip;
-          } else if (lower.includes('talk') || lower.includes('wave')) {
-            mapped.talk = clip;
-          } else if (lower.includes('work') || lower.includes('interact')) {
-            mapped.work = clip;
-          } else if (lower.includes('driv')) {
-            mapped.drive = clip;
+          const explicit = UAL_CLIP_NAME_MAP[clip.name];
+          if (
+            explicit === 'idle' ||
+            explicit === 'walk' ||
+            explicit === 'jog' ||
+            explicit === 'sprint' ||
+            explicit === 'sit' ||
+            explicit === 'lie_sleep' ||
+            explicit === 'talk' ||
+            explicit === 'work' ||
+            explicit === 'drive'
+          ) {
+            mapped[explicit] = clip;
           }
         }
+        // Eagerly retarget for any character skeleton families already cached
+        this.maybeBuildRetargetedClipsForFamily('male');
+        this.maybeBuildRetargetedClipsForFamily('female');
         if (!this.disposed) {
           this.animationCache.set(url, mapped);
+          this.notifyCharacterAssetsReady();
         }
         return mapped;
       } catch {
@@ -849,15 +1053,26 @@ export class AssetLoader3D {
     rigs: Record<string, RigTemplate>;
     clips: Record<CharacterClipName, THREE.AnimationClip>;
   }> {
-    const [clips, loadedRigs] = await Promise.all([
-      this.loadAnimationLibrary(),
-      Promise.all(archetypes.map(async (id) => [id, await this.loadCharacterBase(id)] as const)),
-    ]);
-    const rigs: Record<string, RigTemplate> = {};
-    for (const [id, rig] of loadedRigs) {
-      rigs[id] = rig;
+    this.batchPreloadDepth += 1;
+    try {
+      const [clips, loadedRigs] = await Promise.all([
+        this.loadAnimationLibrary(),
+        Promise.all(archetypes.map(async (id) => [id, await this.loadCharacterBase(id)] as const)),
+      ]);
+      const rigs: Record<string, RigTemplate> = {};
+      for (const [id, rig] of loadedRigs) {
+        rigs[id] = rig;
+      }
+      // Ensure retargeted clips are ready for both families once all promises resolve
+      this.maybeBuildRetargetedClipsForFamily('male');
+      this.maybeBuildRetargetedClipsForFamily('female');
+      return { rigs, clips };
+    } finally {
+      this.batchPreloadDepth = Math.max(0, this.batchPreloadDepth - 1);
+      if (this.batchPreloadDepth === 0 && this.consolidatedCharacterCache.size > 0) {
+        this.notifyCharacterAssetsReady();
+      }
     }
-    return { rigs, clips };
   }
 
   public getCachedAssetCount(): number {
@@ -874,6 +1089,10 @@ export class AssetLoader3D {
 
   public dispose(): void {
     this.disposed = true;
+    for (const scene of this.consolidatedCharacterCache.values()) {
+      disposeObjectResources(scene);
+    }
+    this.consolidatedCharacterCache.clear();
     for (const gltf of this.gltfCache.values()) {
       disposeObjectResources(gltf.scene);
     }
@@ -881,6 +1100,9 @@ export class AssetLoader3D {
     this.inFlightLoads.clear();
     this.animationCache.clear();
     this.inFlightAnims.clear();
+    this.retargetedFamilyClips.clear();
+    this.characterReadyListeners.clear();
+    this.ualRawGltf = null;
   }
 }
 
