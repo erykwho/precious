@@ -65,8 +65,7 @@ describe('F8 & F9 (3D Web): Canonical Road Ribbon Crosswalks, Highway Crown Elev
     }
 
     expect(totalZebras).toBe(canonical.length * 6);
-    expect(totalStopLines).toBeGreaterThan(0);
-    expect(totalStopLines).toBeLessThanOrEqual(canonicalStopLines.length);
+    expect(totalStopLines).toBe(canonicalStopLines.length);
 
     // Highway crown z-fighting guard: stripes on highway splines sit strictly above ASPHALT_CENTER_Y (0.042m)
     const splineClassById = new Map(FIXED_ROAD_SPLINES.map((s) => [s.id, s.roadClass]));

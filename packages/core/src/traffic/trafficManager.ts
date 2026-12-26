@@ -1468,8 +1468,9 @@ export class TrafficManager {
       const lightPhase = getTrafficLightPhase(ctx.elapsedMinutes, axis);
       if (!v.turnArcActive && lightPhase !== 'green') {
         const lightLookahead = scanDist + 2.0;
-        const lightBox = lightLookahead + 4.0;
+        const lightBox = Math.max(lightLookahead + 4.0, 10.0);
         let matchedStopLine = false;
+        let passedRecentStopLine = false;
         for (let slIdx = 0; slIdx < stopLines.length; slIdx += 1) {
           const sl = stopLines[slIdx]!;
           if (sl.signalAxis !== axis) {
@@ -1485,19 +1486,23 @@ export class TrafficManager {
             continue;
           }
           const forward = dx * fx + dy * fy;
-          if (forward >= 0.45 && forward <= lightLookahead) {
-            const lateral = Math.abs(dx * rx + dy * ry);
-            if (lateral <= 2.6) {
+          const lateral = Math.abs(dx * rx + dy * ry);
+          if (lateral <= 2.6) {
+            if (forward >= 0.45 && forward <= lightLookahead) {
               const stopGap = Math.max(0, forward - (selfDims.axleOffset + selfDims.radius + 0.15));
               if (stopGap <= mustStopDist) {
                 mustStopDist = stopGap;
                 yieldToAheadSpeed = 0;
               }
               matchedStopLine = true;
+            } else if (forward >= -9.0 && forward < 0.45) {
+              // Vehicle already lawfully crossed its approaching stop line and entered the junction;
+              // commit to clearing the intersection cleanly instead of stopping at the far-side pole.
+              passedRecentStopLine = true;
             }
           }
         }
-        if (!matchedStopLine) {
+        if (!matchedStopLine && !passedRecentStopLine) {
           for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
             const light = lights[lIdx]!;
             const dx = light.tx - v.x;

@@ -3,6 +3,7 @@ import {
   FIXED_CITIES,
   FIXED_ROAD_SPLINES,
   WORLD_SIZE_TILES,
+  WorldMap,
   buildCanonicalCrosswalks,
   buildCanonicalStopLines,
   buildCrosswalkTileLookup,
@@ -11,6 +12,8 @@ import {
   getCanonicalStopLines,
   getFixedWorld,
   getRoadIntersectionPoints,
+  getStreetPropCollider,
+  isDrivableRoadTile,
   isInteriorFloorTile,
 } from '../src/index.js';
 
@@ -210,19 +213,163 @@ describe('F8: Unified Canonical Crosswalks, Stop-Lines & Expanded Urban Traffic 
     expect(decalStopKeys.size).toBe(canonicalStopKeys.size);
   });
 
-  it('places orthogonal ns + ew traffic lights across all 16 clustered urban hubs clear of bus stops and spawns', () => {
+  it('preserves unobstructed walkable curb tiles and 4-connected BFS bridges post-streetscape for 100% of canonical crosswalks', () => {
+    const world = new WorldMap('crosswalk-post-streetscape-check');
+    const fixed = world.getFixedWorldData();
+    const crosswalks = getCanonicalCrosswalks();
+    expect(crosswalks.length).toBe(64);
+
+    const propsByTile = new Map<number, string[]>();
+    for (const p of fixed.streetProps) {
+      const k = p.ty * WORLD_SIZE_TILES + p.tx;
+      const list = propsByTile.get(k);
+      if (list) list.push(p.id);
+      else propsByTile.set(k, [p.id]);
+    }
+
+    for (const zone of crosswalks) {
+      // Every declared curbTile must be walkable post-streetscape and free of blocking/clutter props
+      for (const ct of zone.curbTiles) {
+        expect(
+          world.isWalkable(ct.tx, ct.ty),
+          `curb tile (${ct.tx},${ct.ty}) of ${zone.id} blocked by ${JSON.stringify(propsByTile.get(ct.ty * WORLD_SIZE_TILES + ct.tx) ?? [])}`,
+        ).toBe(true);
+        expect(
+          propsByTile.get(ct.ty * WORLD_SIZE_TILES + ct.tx) ?? [],
+          `curb tile (${ct.tx},${ct.ty}) of ${zone.id} should not be cluttered by street props`,
+        ).toEqual([]);
+      }
+
+      // Both Side A (+normal) and Side B (-normal) must have >= 1 walkable sidewalk/park entry tile
+      // connected via 4-connected BFS strictly through zone.tiles
+      const zoneKeySet = new Set<number>();
+      for (const t of zone.tiles) {
+        expect(world.isWalkable(t.tx, t.ty), `road tile (${t.tx},${t.ty}) of ${zone.id} unwalkable`).toBe(true);
+        zoneKeySet.add(t.ty * WORLD_SIZE_TILES + t.tx);
+      }
+
+      const sideAEntries = new Set<number>();
+      const sideBEntries = new Set<number>();
+      const sideACurbs = new Set<number>();
+      const sideBCurbs = new Set<number>();
+      for (const t of zone.tiles) {
+        const key = t.ty * WORLD_SIZE_TILES + t.tx;
+        for (const [dx, dy] of CARDINALS) {
+          const sx = t.tx + dx;
+          const sy = t.ty + dy;
+          const sk = world.getTile(sx, sy);
+          if ((sk !== 'sidewalk' && sk !== 'park') || !world.isWalkable(sx, sy)) {
+            continue;
+          }
+          const proj = (sx - zone.centerX) * zone.normalX + (sy - zone.centerY) * zone.normalY;
+          if (proj > 0.5) {
+            sideAEntries.add(key);
+            sideACurbs.add(sy * WORLD_SIZE_TILES + sx);
+          } else if (proj < -0.5) {
+            sideBEntries.add(key);
+            sideBCurbs.add(sy * WORLD_SIZE_TILES + sx);
+          }
+        }
+      }
+      expect(sideACurbs.size, `${zone.id} missing walkable +normal curb`).toBeGreaterThanOrEqual(1);
+      expect(sideBCurbs.size, `${zone.id} missing walkable -normal curb`).toBeGreaterThanOrEqual(1);
+
+      const visited = new Set<number>();
+      const queue: Array<{ tx: number; ty: number }> = [];
+      for (const t of zone.tiles) {
+        const k = t.ty * WORLD_SIZE_TILES + t.tx;
+        if (sideAEntries.has(k)) {
+          visited.add(k);
+          queue.push(t);
+        }
+      }
+      let reachedB = false;
+      for (let qi = 0; qi < queue.length; qi += 1) {
+        const cur = queue[qi]!;
+        if (sideBEntries.has(cur.ty * WORLD_SIZE_TILES + cur.tx)) {
+          reachedB = true;
+          break;
+        }
+        for (const [dx, dy] of CARDINALS) {
+          const nx = cur.tx + dx;
+          const ny = cur.ty + dy;
+          const nk = ny * WORLD_SIZE_TILES + nx;
+          if (zoneKeySet.has(nk) && !visited.has(nk)) {
+            visited.add(nk);
+            queue.push({ tx: nx, ty: ny });
+          }
+        }
+      }
+      expect(reachedB, `${zone.id} failed post-streetscape walkable BFS`).toBe(true);
+    }
+
+    // Explicit regression check for cw:23:vila_aurora_loop:inter:7 (previously blocked by planter at (17,31))
+    const cw23 = crosswalks.find((z) => z.id === 'cw:23:vila_aurora_loop:inter:7');
+    expect(cw23).toBeDefined();
+    expect(world.isWalkable(17, 31)).toBe(true);
+    expect(world.isWalkable(16, 37)).toBe(true);
+    expect(propsByTile.get(31 * WORLD_SIZE_TILES + 17) ?? []).toEqual([]);
+  });
+
+  it('places orthogonal ns + ew traffic lights strictly on non-chamfered straight curbs inside concrete sidewalks clear of bus stops and curbTiles', () => {
     const fixed = getFixedWorld();
+    const crosswalks = getCanonicalCrosswalks();
     const lights = fixed.streetProps.filter((p) => p.kind === 'traffic_light');
     const busStops = fixed.streetProps.filter((p) => p.kind === 'bus_stop');
+
+    const tileAt = (tx: number, ty: number) =>
+      tx >= 0 && ty >= 0 && tx < WORLD_SIZE_TILES && ty < WORLD_SIZE_TILES
+        ? fixed.tiles[ty * WORLD_SIZE_TILES + tx]!
+        : 'grass';
+    const isGreen = (k: string) => k === 'grass' || k === 'park' || k === 'forest';
+
+    const curbTileKeys = new Set<number>();
+    for (const cw of crosswalks) {
+      for (const ct of cw.curbTiles) {
+        curbTileKeys.add(ct.ty * WORLD_SIZE_TILES + ct.tx);
+      }
+    }
 
     expect(lights.length).toBe(32);
 
     const hubs = new Map<string, Set<string>>();
     for (const tl of lights) {
       expect(tl.blocksMovement).toBe(false);
-      expect(fixed.tiles[tl.ty * WORLD_SIZE_TILES + tl.tx]).toBe('sidewalk');
+      expect(tileAt(tl.tx, tl.ty)).toBe('sidewalk');
       expect(tl.tx === 6 && tl.ty === 9).toBe(false);
       expect(tl.tx === 6 && tl.ty === 12).toBe(false);
+      expect(curbTileKeys.has(tl.ty * WORLD_SIZE_TILES + tl.tx)).toBe(false);
+
+      // Must NOT sit on a convex 2-road chamfered corner (must have exactly 1 cardinal road/bridge neighbor)
+      const rN = isDrivableRoadTile(tileAt(tl.tx, tl.ty - 1));
+      const rS = isDrivableRoadTile(tileAt(tl.tx, tl.ty + 1));
+      const rW = isDrivableRoadTile(tileAt(tl.tx - 1, tl.ty));
+      const rE = isDrivableRoadTile(tileAt(tl.tx + 1, tl.ty));
+      expect((rN && rW) || (rN && rE) || (rS && rW) || (rS && rE)).toBe(false);
+      expect((rN ? 1 : 0) + (rS ? 1 : 0) + (rW ? 1 : 0) + (rE ? 1 : 0)).toBe(1);
+
+      // Physical collider center + radius must lie strictly inside the concrete sidewalk polygon
+      // (respecting terrainBuilder.ts 45-deg road & grass chamfers with cornerLeg = 0.5 tiles)
+      const col = getStreetPropCollider(tl);
+      expect(col).not.toBeNull();
+      expect(col!.shape).toBe('circle');
+      if (col && col.shape === 'circle') {
+        const u = col.cx - tl.tx;
+        const v = col.cy - tl.ty;
+        const r = col.radius;
+        expect(Math.abs(u)).toBeLessThanOrEqual(0.5 - r + 1e-6);
+        expect(Math.abs(v)).toBeLessThanOrEqual(0.5 - r + 1e-6);
+
+        const gN = isGreen(tileAt(tl.tx, tl.ty - 1));
+        const gS = isGreen(tileAt(tl.tx, tl.ty + 1));
+        const gW = isGreen(tileAt(tl.tx - 1, tl.ty));
+        const gE = isGreen(tileAt(tl.tx + 1, tl.ty));
+        const chamferLimit = 0.5 - r * Math.SQRT2 + 1e-6;
+        if (gN && gW && !gS && !gE) expect(-u - v).toBeLessThanOrEqual(chamferLimit);
+        if (gN && gE && !gS && !gW) expect(u - v).toBeLessThanOrEqual(chamferLimit);
+        if (gS && gW && !gN && !gE) expect(-u + v).toBeLessThanOrEqual(chamferLimit);
+        if (gS && gE && !gN && !gW) expect(u + v).toBeLessThanOrEqual(chamferLimit);
+      }
 
       for (const bs of busStops) {
         const cheb = Math.max(Math.abs(tl.tx - bs.tx), Math.abs(tl.ty - bs.ty));

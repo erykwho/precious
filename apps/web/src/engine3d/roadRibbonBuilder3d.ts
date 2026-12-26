@@ -3,6 +3,7 @@ import {
   FIXED_RIVER_SPLINES,
   FIXED_ROAD_SPLINES,
   getCanonicalCrosswalks,
+  getCanonicalStopLines,
   getFixedWorld,
   getRoadIntersectionPoints,
   sampleRoadSpline,
@@ -609,6 +610,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   // Project canonical crosswalk zones directly from @precious/core single source of truth
   // so Core A* / decals and 3D zebra markings share exact 0.00m geometry across all urban splines!
   const crosswalkZones: Array<{
+    id: string;
     x: number;
     z: number;
     yaw: number;
@@ -617,8 +619,8 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     rx: number;
     rz: number;
     cy: number;
-    stopLineOffsetM: number;
   }> = [];
+  const crosswalkCyById = new Map<string, number>();
   const getDeckY = (n: RoadSampleNode, isUrban = false): number => {
     const edgeY = isUrban ? URBAN_ASPHALT_EDGE_Y : ASPHALT_EDGE_Y;
     return edgeY + n.bridgeBlend * (BRIDGE_DECK_Y - edgeY) + (n.isBridge ? BRIDGE_ARCH_BOOST * 0.35 : 0);
@@ -633,7 +635,9 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
     // Branch elevation by roadClass: highway asphalt crown is ASPHALT_CENTER_Y (0.042m),
     // whereas urban asphalt crown is URBAN_ASPHALT_EDGE_Y + 0.006 (0.016m).
     const cy = isHighway ? ASPHALT_CENTER_Y + 0.012 : URBAN_ASPHALT_EDGE_Y + 0.022;
+    crosswalkCyById.set(zone.id, cy);
     crosswalkZones.push({
+      id: zone.id,
       x: wp.x,
       z: wp.z,
       yaw: Math.atan2(zone.tangentX, zone.tangentY),
@@ -642,7 +646,6 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       rx: zone.normalX,
       rz: zone.normalY,
       cy,
-      stopLineOffsetM: zone.stopLineOffsetTiles * TILE_WORLD_SIZE,
     });
   }
   const isNearCrosswalk = (wx: number, wz: number, margin = 4.9): boolean => {
@@ -1074,7 +1077,7 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
   }
 
   // Emit canonical zebra crosswalk bars cleanly clear of yellow centerlines,
-  // plus an offset stop bar strictly behind intersection crosswalks (never overlapping!).
+  // plus canonical stop bars driven 1-to-1 from getCanonicalStopLines().
   for (const cw of crosswalkZones) {
     for (let s = -2.5; s <= 2.5; s += 1.0) {
       const off = s * 1.05;
@@ -1084,20 +1087,15 @@ export function buildRoadRibbons3D(lib: WorldMaterialLibrary3D): BuiltRoadSystem
       dummy.updateMatrix();
       pushSectorMatrix(crosswalkMatricesBySector, dummy.matrix.clone());
     }
-    if (Math.abs(cw.stopLineOffsetM) > 0.01) {
-      const stopX = cw.x + cw.tx * cw.stopLineOffsetM;
-      const stopZ = cw.z + cw.tz * cw.stopLineOffsetM;
-      const stopHitsOtherCw = crosswalkZones.some(
-        (other) => other !== cw && Math.hypot(stopX - other.x, stopZ - other.z) < 5.2,
-      );
-      if (!stopHitsOtherCw) {
-        dummy.position.set(stopX, cw.cy + 0.002, stopZ);
-        dummy.rotation.set(0, cw.yaw, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        pushSectorMatrix(stopLineMatricesBySector, dummy.matrix.clone());
-      }
-    }
+  }
+  for (const sl of getCanonicalStopLines()) {
+    const wp = tileToWorld3D(sl.centerX, sl.centerY);
+    const baseCy = crosswalkCyById.get(sl.crosswalkId) ?? URBAN_ASPHALT_EDGE_Y + 0.022;
+    dummy.position.set(wp.x, baseCy + 0.002, wp.z);
+    dummy.rotation.set(0, Math.atan2(sl.tangentX, sl.tangentY), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    pushSectorMatrix(stopLineMatricesBySector, dummy.matrix.clone());
   }
 
   // Smooth river ribbons (note: core paintCurvedRiver has NO +0.5 offset!)

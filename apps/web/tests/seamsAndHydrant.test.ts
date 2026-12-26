@@ -186,11 +186,16 @@ describe('Epoch 8 PR 8C — World seams, hydrant geyser, skids, hills & menu fra
     expect(dashPts.length).toBeGreaterThan(50);
     expect(zPts.length).toBeGreaterThan(12);
 
+    let minDist = Infinity;
     for (const pD of dashPts) {
       for (const pZ of zPts) {
-        expect(Math.hypot(pD.x - pZ.x, pD.z - pZ.z)).toBeGreaterThanOrEqual(2.2);
+        const d = Math.hypot(pD.x - pZ.x, pD.z - pZ.z);
+        if (d < minDist) {
+          minDist = d;
+        }
       }
     }
+    expect(minDist).toBeGreaterThanOrEqual(2.2);
 
     // Verify Rio da Serra river mesh extends seamlessly east beyond tx=287 (574m) into the bay
     let maxWaterX = 0;

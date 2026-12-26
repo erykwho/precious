@@ -439,6 +439,7 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     return propColliderMap;
   };
   const crosswalkTiles = new Set<string>();
+  const crosswalkCurbTiles = new TileBitMask();
   const roadMarkedTiles = new TileBitMask();
   const sidewalkMarkedTiles = new TileBitMask();
   const groundPavedTiles = new TileBitMask();
@@ -492,6 +493,9 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       return false;
     }
     const blocksMovement = SOLID_PROP_KINDS.has(kind);
+    if (crosswalkCurbTiles.has(tx, ty)) {
+      return false;
+    }
     if (blocksMovement && interactiveFrontTiles.has(tx, ty)) {
       return false;
     }
@@ -664,6 +668,15 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       crosswalkTiles.add(k);
       roadMarkedTiles.add(t.tx, t.ty);
       decals.push({ kind: 'zebra_crosswalk', tx: t.tx, ty: t.ty, rotation: rot });
+    }
+    // Protect every canonical crosswalk curb entry tile from blocking props (e.g. planters,
+    // benches, fences) and street furniture clutter so every crosswalk ramp stays walkable on both sides.
+    for (const c of zone.curbTiles) {
+      if (inBounds(c.tx, c.ty)) {
+        crosswalkCurbTiles.add(c.tx, c.ty);
+        interactiveFrontTiles.add(c.tx, c.ty);
+        protectedTiles.add(c.tx, c.ty);
+      }
     }
   }
 
@@ -1156,7 +1169,66 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
   }
 
   // 3a-bis. Cycling traffic lights at ALL clustered urban road intersection hubs
-  // Placed BEFORE streetlamps/power poles/hydrants/signs so corner curb tiles are never lost!
+  // Placed BEFORE streetlamps/power poles/hydrants/signs so straight curb tiles are never lost!
+  // Rejects convex 2-road chamfered corner sidewalk tiles (which terrainBuilder.ts bevels by cornerLeg=0.5)
+  // and verifies the collider circle lies strictly inside the concrete sidewalk polygon.
+  const isStraightSingleRoadCurbTile = (tx: number, ty: number): boolean => {
+    if (getTile(tiles, tx, ty) !== 'sidewalk') {
+      return false;
+    }
+    const rN = isDrivableRoadTile(getTile(tiles, tx, ty - 1) ?? 'grass');
+    const rS = isDrivableRoadTile(getTile(tiles, tx, ty + 1) ?? 'grass');
+    const rW = isDrivableRoadTile(getTile(tiles, tx - 1, ty) ?? 'grass');
+    const rE = isDrivableRoadTile(getTile(tiles, tx + 1, ty) ?? 'grass');
+    return (rN ? 1 : 0) + (rS ? 1 : 0) + (rW ? 1 : 0) + (rE ? 1 : 0) === 1;
+  };
+  const isPointInsideConcreteSidewalk = (
+    tx: number,
+    ty: number,
+    px: number,
+    py: number,
+    margin: number,
+  ): boolean => {
+    if (getTile(tiles, tx, ty) !== 'sidewalk') {
+      return false;
+    }
+    const u = px - tx;
+    const v = py - ty;
+    if (Math.abs(u) > 0.5 - margin || Math.abs(v) > 0.5 - margin) {
+      return false;
+    }
+    const nKind = getTile(tiles, tx, ty - 1);
+    const sKind = getTile(tiles, tx, ty + 1);
+    const wKind = getTile(tiles, tx - 1, ty);
+    const eKind = getTile(tiles, tx + 1, ty);
+    const isRoad = (k: TileKind | null): boolean => k === 'road' || k === 'bridge';
+    const isGreen = (k: TileKind | null): boolean => k === 'grass' || k === 'park' || k === 'forest';
+    const rdN = isRoad(nKind);
+    const rdS = isRoad(sKind);
+    const rdW = isRoad(wKind);
+    const rdE = isRoad(eKind);
+    const chamferLimit = 0.5 - margin * Math.SQRT2;
+    if (rdN && rdW && !rdS && !rdE && -u - v > chamferLimit) return false;
+    if (rdN && rdE && !rdS && !rdW && u - v > chamferLimit) return false;
+    if (rdS && rdW && !rdN && !rdE && -u + v > chamferLimit) return false;
+    if (rdS && rdE && !rdN && !rdW && u + v > chamferLimit) return false;
+    const hasRoadChamfer =
+      (rdN && rdW && !rdS && !rdE) ||
+      (rdN && rdE && !rdS && !rdW) ||
+      (rdS && rdW && !rdN && !rdE) ||
+      (rdS && rdE && !rdN && !rdW);
+    if (!hasRoadChamfer) {
+      const gN = isGreen(nKind);
+      const gS = isGreen(sKind);
+      const gW = isGreen(wKind);
+      const gE = isGreen(eKind);
+      if (gN && gW && !gS && !gE && -u - v > chamferLimit) return false;
+      if (gN && gE && !gS && !gW && u - v > chamferLimit) return false;
+      if (gS && gW && !gN && !gE && -u + v > chamferLimit) return false;
+      if (gS && gE && !gN && !gW && u + v > chamferLimit) return false;
+    }
+    return true;
+  };
   const urbanIntersections = (input.roadIntersections ?? []).filter(
     (ip) => getContainingCity(cities, Math.round(ip.x), Math.round(ip.y)) !== null,
   );
@@ -1185,10 +1257,35 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
       const dx = curb.tx - hub.x;
       const dy = curb.ty - hub.y;
       const dist2 = dx * dx + dy * dy;
-      if (dist2 > 64) {
+      if (dist2 > 81) {
         continue;
       }
-      if (occupiedPropTiles.has(curb.tx, curb.ty) || protectedTiles.has(curb.tx, curb.ty)) {
+      if (
+        occupiedPropTiles.has(curb.tx, curb.ty) ||
+        protectedTiles.has(curb.tx, curb.ty) ||
+        crosswalkCurbTiles.has(curb.tx, curb.ty)
+      ) {
+        continue;
+      }
+      if (!isStraightSingleRoadCurbTile(curb.tx, curb.ty)) {
+        continue;
+      }
+      const probeCol = getStreetPropCollider({
+        id: 'probe:traffic_light',
+        kind: 'traffic_light',
+        tx: curb.tx,
+        ty: curb.ty,
+        facing: curb.roadFacing,
+        cityId: 'vila_aurora',
+        blocksMovement: false,
+        interactive: false,
+        label: 'Semáforo',
+      });
+      if (
+        !probeCol ||
+        probeCol.shape !== 'circle' ||
+        !isPointInsideConcreteSidewalk(curb.tx, curb.ty, probeCol.cx, probeCol.cy, probeCol.radius)
+      ) {
         continue;
       }
       if (!busStopGrid.isFarEnoughChebyshev(curb.tx, curb.ty, 3)) {
@@ -1279,28 +1376,33 @@ export function generateStreetscape(input: StreetscapeInput): StreetscapeResult 
     }
   }
 
-  // 3e. Traffic signs near crosswalks
+  // 3e. Traffic signs on straight sidewalk curbs adjacent to canonical stop-lines
+  // (keeps crosswalk pedestrian curb ramps uncluttered and clear of traffic light poles)
   const signGrid = new SpatialPointGrid(8);
-  for (const cwKey of crosswalkTiles) {
-    const [sx, sy] = cwKey.split(',');
-    const cx = Number(sx);
-    const cy = Number(sy);
-    for (const d of CARDINALS) {
-      const nx = cx + d.dx;
-      const ny = cy + d.dy;
-      if (getTile(tiles, nx, ny) !== 'sidewalk') {
-        continue;
-      }
-      if (!signGrid.isFarEnough(nx, ny, 8)) {
-        continue;
-      }
-      const isStop = (nx + ny) % 2 === 0;
-      if (
-        tryAddProp('traffic_sign', nx, ny, d.facing, isStop ? 'Placa de Pare' : 'Placa de Trânsito', {
-          metadata: { signType: isStop ? 'stop' : 'warning' },
-        })
-      ) {
-        signGrid.add(nx, ny);
+  for (const sl of canonicalStopLines) {
+    for (const t of sl.tiles) {
+      for (const d of CARDINALS) {
+        const nx = t.tx + d.dx;
+        const ny = t.ty + d.dy;
+        if (!isStraightSingleRoadCurbTile(nx, ny)) {
+          continue;
+        }
+        if (crosswalkCurbTiles.has(nx, ny)) {
+          continue;
+        }
+        if (!signGrid.isFarEnough(nx, ny, 8) || !trafficLightGrid.isFarEnough(nx, ny, 2.5)) {
+          continue;
+        }
+        const isStop = (nx + ny) % 2 === 0;
+        const roadFacing: CardinalFacing =
+          d.facing === 'N' ? 'S' : d.facing === 'S' ? 'N' : d.facing === 'E' ? 'W' : 'E';
+        if (
+          tryAddProp('traffic_sign', nx, ny, roadFacing, isStop ? 'Placa de Pare' : 'Placa de Trânsito', {
+            metadata: { signType: isStop ? 'stop' : 'warning' },
+          })
+        ) {
+          signGrid.add(nx, ny);
+        }
       }
     }
   }

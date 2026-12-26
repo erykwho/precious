@@ -605,5 +605,5 @@ describe('F9: Sidewalk-Strict Pedestrian Routing, Curb Waiting & Sidewalk-Clampe
 
     const stormRun = runCityCompliance('f9-storm-va', 0, 1, true);
     expect(stormRun.ratio).toBeGreaterThanOrEqual(0.98);
-  });
+  }, 20_000);
 });

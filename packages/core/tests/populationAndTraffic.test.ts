@@ -18,6 +18,7 @@ import {
   evaluateRoadSplineAtS,
   findCarPath,
   generateProceduralPersona,
+  getCanonicalStopLines,
   getFixedWorld,
   getResidentPersona,
   getRoadLaneNetwork,
@@ -418,6 +419,106 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     expect(Math.abs(sample.tx * sample.nx + sample.ty * sample.ny)).toBeLessThan(1e-6);
     expect(TRAFFIC_LANE_OFFSET).toBeGreaterThan(0.8);
     expect(TRAFFIC_LANE_OFFSET).toBeLessThan(1.2);
+  });
+
+  it('allows straight-through cars that already passed their approaching stop line to clear intersections on red instead of stopping at far-side poles', () => {
+    const world = new WorldMap('clear-intersection-red-seed');
+    const fixed = world.getFixedWorldData();
+    const stopLines = getCanonicalStopLines();
+    const network = getRoadLaneNetwork();
+    const census = buildCityPopulationCensus(hashSeed('clear-intersection-red-seed'), fixed.buildings);
+    const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 999 };
+
+    // Precompute deterministic red minute for each signal axis
+    const redMinuteByAxis: Record<'ew' | 'ns', number> = { ew: 0.5, ns: 2.5 };
+    expect(getTrafficLightPhase(redMinuteByAxis.ew, 'ew')).toBe('red');
+    expect(getTrafficLightPhase(redMinuteByAxis.ns, 'ns')).toBe('red');
+
+    let testedStopLines = 0;
+    const trappedStopLines: string[] = [];
+
+    for (const sl of stopLines) {
+      // Find the matching spline + direction + arc position right at this stop line
+      let bestSplineIdx = -1;
+      let bestDir: 1 | -1 = 1;
+      let bestS = -1;
+      let bestDist = Infinity;
+
+      for (let spIdx = 0; spIdx < network.length; spIdx += 1) {
+        const sp = network[spIdx]!;
+        for (let k = 0; k < sp.samples.length; k += 1) {
+          const sample = sp.samples[k]!;
+          const d = Math.hypot(sample.x - sl.centerX, sample.y - sl.centerY);
+          if (d < bestDist && d < 1.5) {
+            for (const dir of [1, -1] as const) {
+              const fx = sample.tx * dir;
+              const fy = sample.ty * dir;
+              if (fx * sl.approachDirX + fy * sl.approachDirY > 0.75) {
+                bestDist = d;
+                bestSplineIdx = spIdx;
+                bestDir = dir;
+                bestS = sample.s;
+              }
+            }
+          }
+        }
+      }
+      if (bestSplineIdx < 0) continue;
+
+      const sp = network[bestSplineIdx]!;
+      const spawnS = bestS + bestDir * 2.2;
+      // Ensure valid spawn point and enough spline room AHEAD to clear the intersection
+      const remainingAhead = bestDir === 1 ? sp.totalLength - spawnS : spawnS;
+      if (spawnS < 1 || spawnS > sp.totalLength - 1 || remainingAhead < 9) continue;
+
+      testedStopLines += 1;
+      const traffic = new TrafficManager('clear-intersection-red-seed');
+      const carId = traffic.spawnVehicleOnSpline(
+        bestSplineIdx,
+        bestDir,
+        spawnS,
+        census.residents,
+        10,
+        clearWeather,
+        undefined,
+        4.5,
+      );
+      if (!carId) continue;
+
+      const startCar = traffic.getSnapshots().find((v) => v.id === carId)!;
+      const farX = startCar.x + 40;
+      const farY = startCar.y + 40;
+      const redMin = redMinuteByAxis[sl.signalAxis];
+
+      for (let step = 0; step < 50; step += 1) {
+        traffic.step(world, 0.05, {
+          elapsedMinutes: redMin,
+          hour: 10,
+          weather: clearWeather,
+          playerX: farX,
+          playerY: farY,
+          playerInCar: false,
+          carX: farX,
+          carY: farY,
+          carHeading: 0,
+          carSpeed: 0,
+          pedestrians: [],
+          residents: census.residents,
+        });
+      }
+
+      const endCar = traffic.getSnapshots().find((v) => v.id === carId);
+      if (!endCar) continue;
+      const distPastStopLine =
+        (endCar.x - sl.centerX) * sl.approachDirX + (endCar.y - sl.centerY) * sl.approachDirY;
+      // Must not stall inside the intersection (distPastStopLine < 8.5 with speed < 0.5)
+      if (distPastStopLine < 8.5 && endCar.speed < 0.5) {
+        trappedStopLines.push(`${sl.id} (dist=${distPastStopLine.toFixed(2)}, speed=${endCar.speed.toFixed(2)})`);
+      }
+    }
+
+    expect(testedStopLines).toBeGreaterThanOrEqual(40);
+    expect(trappedStopLines).toEqual([]);
   });
 
   it('guards against NaN indices and empty building lists in persona and population helpers', () => {
