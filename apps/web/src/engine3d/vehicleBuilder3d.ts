@@ -3,6 +3,8 @@ import type {
   CarDamageZones,
   PlayerAppearance,
 } from '@precious/core';
+import type { AssetLoader3D } from './assetLoader3d';
+import type { CharacterAnimator3D } from './characterAnimator3d';
 import type { CharacterAssetLibrary3D } from './characterAssets';
 import { buildDriverBust3D, getAppearanceKey } from './characterBuilder3d';
 import {
@@ -739,7 +741,9 @@ export function disposeVehicleRig3D(rig: VehicleRig3D): void {
     disposeClonedDamageGeos(rig.damageDentState, rig.damageRefs);
     while (rig.driverGroup.children.length > 0) {
       const child = rig.driverGroup.children[0]!;
-      if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
+      if (typeof child.userData?.dispose === 'function') {
+        (child.userData.dispose as () => void)();
+      } else if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
         (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
       }
       rig.driverGroup.remove(child);
@@ -770,26 +774,39 @@ export function disposeVehicleRig3D(rig: VehicleRig3D): void {
 }
 
 /**
- * Syncs the vehicle cabin driver bust to the exact player or NPC traffic appearance.
+ * Syncs the vehicle cabin driver rig to the exact player or NPC traffic appearance.
  */
 export function setVehicleDriverAppearance(
   rig: VehicleRig3D,
   appearance: PlayerAppearance,
   sharedAssets?: CharacterAssetLibrary3D,
+  options?: { assetLoader?: AssetLoader3D | null; ageYears?: number; seedHint?: string; assetGeneration?: number },
 ): void {
+  const gen = options?.assetGeneration ?? 0;
   const key = getAppearanceKey(appearance);
-  if (rig.driverAppearanceKey === key && rig.driverGroup.children.length > 0) {
+  if (
+    rig.driverAppearanceKey === key &&
+    rig.driverGroup.userData.assetGeneration === gen &&
+    rig.driverGroup.children.length > 0
+  ) {
     return;
   }
   while (rig.driverGroup.children.length > 0) {
     const child = rig.driverGroup.children[0]!;
-    if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
+    if (typeof child.userData?.dispose === 'function') {
+      (child.userData.dispose as () => void)();
+    } else if (child.userData?.ownsAssets && child.userData?.ownedAssets) {
       (child.userData.ownedAssets as CharacterAssetLibrary3D).dispose();
     }
     rig.driverGroup.remove(child);
   }
-  const bust = buildDriverBust3D(appearance, sharedAssets);
+  const bust = buildDriverBust3D(appearance, sharedAssets, {
+    assetLoader: options?.assetLoader,
+    ageYears: options?.ageYears,
+    seedHint: options?.seedHint,
+  });
   rig.driverGroup.add(bust);
+  rig.driverGroup.userData.assetGeneration = gen;
   rig.driverAppearanceKey = key;
 }
 
@@ -1248,6 +1265,26 @@ export function updateVehicleRig3D(
   // Hide exterior shell cleanly during 1P Cockpit camera so zero exterior triangles clip camera
   rig.body.visible = !params.hideRoofForCockpit;
   rig.driverGroup.visible = params.hasDriver && !params.hideRoofForCockpit;
+  if (rig.driverGroup.visible && rig.driverGroup.children.length > 0) {
+    const driverAnimator = rig.driverGroup.children[0]?.userData?.animator as CharacterAnimator3D | undefined;
+    if (driverAnimator) {
+      driverAnimator.update({
+        dt: params.paused ? 0 : (params.dt ?? 0.016),
+        paused: Boolean(params.paused),
+        simTime: params.simTime ?? 0,
+        speedMps: 0,
+        posture: 'seated',
+        activity: 'driving',
+        facingAngle: 0,
+        lookAngle: 0,
+        bodyLean: 0,
+        lateralLean: 0,
+        strideAmplitude: 0,
+        steeringAngle: params.steeringAngle,
+        phaseSeed: 0.25,
+      });
+    }
+  }
   rig.roofMesh.visible = !params.hideRoofForCockpit;
   rig.chassisMesh.visible = !params.hideRoofForCockpit;
   if (params.hideRoofForCockpit) {

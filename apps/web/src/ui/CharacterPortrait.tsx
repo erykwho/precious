@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { PlayerAppearance } from '@precious/core';
 import {
   type PortraitMood,
+  getPortraitRenderVersion,
   renderCharacterPortraitDataUrl,
+  subscribePortraitUpdates,
 } from './portraitRenderer';
 
 export type PortraitSize = 'sm' | 'md' | 'lg' | 'xl';
@@ -37,9 +39,14 @@ export function CharacterPortrait({
   alt = 'Retrato do personagem',
   className = '',
 }: CharacterPortraitProps) {
+  const renderVersion = useSyncExternalStore(
+    subscribePortraitUpdates,
+    getPortraitRenderVersion,
+    () => 0,
+  );
   const src = useMemo(
     () => renderCharacterPortraitDataUrl({ appearance, ageYears, mood, seedKey }),
-    [appearance, ageYears, mood, seedKey],
+    [appearance, ageYears, mood, seedKey, renderVersion],
   );
   const dim = SIZE_PX[size];
 

@@ -303,7 +303,7 @@ describe('Epoch 10 PR 10C — shadowDiag, coastal noise, truck clearance, audio 
       expect(darkShirt.bumpScale).toBeCloseTo(0.018, 4);
       expect(darkJacket.bumpScale).toBeCloseTo(0.026, 4);
       // Zero custom onBeforeCompile shader forks (PR 10D replaces precious-rim-v1 with stock emissive night fill)
-      for (const m of [darkShirt, darkJacket, darkHair, darkPants, charAssets.lod2BodyMat]) {
+      for (const m of [darkShirt, darkJacket, darkHair, darkPants, charAssets.skinnedCharacterMat]) {
         expect(m.customProgramCacheKey()).not.toBe('precious-rim-v1');
         expect(m.emissive.getHex()).toBe(0x263244);
         expect(m.emissiveMap).toBeNull();
@@ -314,7 +314,7 @@ describe('Epoch 10 PR 10C — shadowDiag, coastal noise, truck clearance, audio 
       expect(darkShirt.emissiveIntensity).toBeLessThanOrEqual(0.16);
       expect(darkHair.emissiveIntensity).toBeCloseTo(darkShirt.emissiveIntensity, 5);
       expect(darkPants.envMapIntensity).toBeGreaterThan(1.0);
-      expect(charAssets.lod2BodyMat.emissiveIntensity).toBeCloseTo(darkShirt.emissiveIntensity, 5);
+      expect(charAssets.skinnedCharacterMat.emissiveIntensity).toBeCloseTo(darkShirt.emissiveIntensity, 5);
       charAssets.setNightFill(0.0);
       expect(darkShirt.emissiveIntensity).toBe(0);
       expect(darkPants.envMapIntensity).toBe(1.0);

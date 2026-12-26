@@ -10,10 +10,8 @@ import {
 import { CoastalOcean3D } from '../src/engine3d/coastalOcean3d';
 import { scalePlankUvs } from '../src/engine3d/coastalProps3d';
 import {
-  NPC_LOD1_ENTER_DESKTOP_M,
-  NPC_LOD1_ENTER_TIGHT_M,
-  NPC_LOD2_ENTER_DESKTOP_M,
-  NPC_LOD2_ENTER_TIGHT_M,
+  NPC_DETAIL_COMPACT_ENTER_M,
+  NPC_DETAIL_FULL_ENTER_M,
 } from '../src/engine3d/entitySync3d';
 import { MaterialGeometryBatcher, composeBoxMatrix } from '../src/engine3d/geometryBatch';
 import { VEHICLE_LOD0_ENTER_M, VEHICLE_LOD1_ENTER_M } from '../src/engine3d/perfScheduler';
@@ -48,37 +46,28 @@ describe('Epoch 11 PR 11C — world craft, shader stability & lossless batching'
     lib.dispose();
   });
 
-  it('uses 2x2 road macro-quadrants and tighter vehicle/NPC LOD hysteresis constants', () => {
+  it('uses 2x2 road macro-quadrants, vehicle LOD hysteresis, and non-freezing NPC accessory detail hysteresis', () => {
     expect(ROAD_SECTOR_GRID).toBe(2);
     expect(VEHICLE_LOD0_ENTER_M).toBe(12);
     expect(VEHICLE_LOD1_ENTER_M).toBe(17);
-    expect(NPC_LOD1_ENTER_DESKTOP_M).toBe(6.5);
-    expect(NPC_LOD2_ENTER_DESKTOP_M).toBe(9.0);
-    expect(NPC_LOD1_ENTER_TIGHT_M).toBe(6.0);
-    expect(NPC_LOD2_ENTER_TIGHT_M).toBe(8.5);
+    expect(NPC_DETAIL_FULL_ENTER_M).toBe(28);
+    expect(NPC_DETAIL_COMPACT_ENTER_M).toBe(34);
   });
 
-  it('bakes NPC LOD2 into a single vertex-colored mesh using prewarmed lod2BodyMat', () => {
+  it('builds GPU-skinned SkinnedMesh characters at all detail tiers with matte PBR and zero frozen LOD2 statue', () => {
     const assets = createCharacterAssetLibrary3D();
     try {
-      const styledApp = { ...generatePlayerAppearance('pr11c-lod2'), hairStyle: 'short' as const };
+      const styledApp = { ...generatePlayerAppearance('pr11c-skinned'), hairStyle: 'short' as const };
       const rigStyled = createCharacterRig3D(styledApp, assets, 2);
-      expect(rigStyled.lod2Group.children.length).toBe(1);
-      const meshStyled = rigStyled.lod2Group.children[0] as THREE.Mesh;
-      expect(meshStyled.isMesh).toBe(true);
-      expect(meshStyled.material).toBe(assets.lod2BodyMat);
-      expect(meshStyled.geometry.getAttribute('color')).toBeDefined();
-      const styledVerts = meshStyled.geometry.getAttribute('position').count;
+      expect(rigStyled.skinnedGroup.visible).toBe(true);
+      expect(rigStyled.skinnedMeshes.length).toBeGreaterThanOrEqual(1);
+      expect(rigStyled.skinnedMeshes.length).toBeLessThanOrEqual(3);
+      const sm = rigStyled.skinnedMeshes[0]!;
+      expect(sm).toBeInstanceOf(THREE.SkinnedMesh);
+      expect(sm.skeleton).toBeInstanceOf(THREE.Skeleton);
+      expect(rigStyled.paletteMaterial?.roughness).toBeCloseTo(0.78, 2);
+      expect(rigStyled.paletteMaterial?.metalness).toBeCloseTo(0.02, 2);
       disposeCharacterRig3D(rigStyled);
-
-      const buzzApp = { ...styledApp, hairStyle: 'buzz' as const };
-      const rigBuzz = createCharacterRig3D(buzzApp, assets, 2);
-      expect(rigBuzz.lod2Group.children.length).toBe(1);
-      const meshBuzz = rigBuzz.lod2Group.children[0] as THREE.Mesh;
-      expect(meshBuzz.material).toBe(assets.lod2BodyMat);
-      const buzzVerts = meshBuzz.geometry.getAttribute('position').count;
-      expect(styledVerts).toBeGreaterThan(buzzVerts);
-      disposeCharacterRig3D(rigBuzz);
     } finally {
       assets.dispose();
     }

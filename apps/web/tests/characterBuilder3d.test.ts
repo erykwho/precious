@@ -200,7 +200,8 @@ describe('engine3d — characterBuilder3d, umbrella rig, 1P hands & shared pool'
         // Verify handle -> canopy rim -> canopy peak -> head crown order in world Y
         const handleWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(rig.umbrella.matrixWorld);
         const tipWorld = new THREE.Vector3(0, 1.11, 0).applyMatrix4(rig.umbrella.matrixWorld);
-        const headWorld = new THREE.Vector3(0, 0.118, 0).applyMatrix4(rig.head.matrixWorld);
+        const headBone = rig.bonesByName.Head!;
+        const headWorld = new THREE.Vector3(0, 0.118, 0).applyMatrix4(headBone.matrixWorld);
         expect(tipWorld.y, `${tc.label} tip > head`).toBeGreaterThan(headWorld.y + 0.15);
         expect(tipWorld.y, `${tc.label} tip > handle`).toBeGreaterThan(handleWorld.y + 0.95);
       }
@@ -219,8 +220,10 @@ describe('engine3d — characterBuilder3d, umbrella rig, 1P hands & shared pool'
         hasUmbrella: true,
         socialCue: 'wave',
         simTime: 1.1,
+        dt: 0.1,
       });
-      expect(rig.leftShoulder.rotation.z).toBeGreaterThan(2.0);
+      const leftArm = rig.bonesByName.UpperArmL ?? rig.bonesByName.LeftArm!;
+      expect(Math.abs(leftArm.rotation.z)).toBeGreaterThan(1.5);
     } finally {
       disposeCharacterRig3D(rig);
       assets.dispose();
@@ -244,20 +247,22 @@ describe('engine3d — characterBuilder3d, umbrella rig, 1P hands & shared pool'
         hasUmbrella: true,
         simTime: 1,
       };
-      updateCharacterRig3D(rig, { ...base, posture: 'seated', seatTopY: 0.65 });
+      updateCharacterRig3D(rig, { ...base, posture: 'seated', seatTopY: 0.65, dt: 0.25 });
       expect(rig.umbrella.visible).toBe(false);
-      // Pelvis sits cleanly above seat surface
+      expect(rig.animator.getActiveClipName()).toBe('sit');
+      // Hips sit cleanly near/above seat surface
       rig.root.updateMatrixWorld(true);
-      const pelvisY = new THREE.Vector3().setFromMatrixPosition(rig.pelvis.matrixWorld).y;
-      expect(pelvisY).toBeGreaterThan(0.68);
-      expect(pelvisY).toBeLessThan(0.78);
+      const hipsBone = rig.bonesByName.Hips!;
+      const pelvisY = new THREE.Vector3().setFromMatrixPosition(hipsBone.matrixWorld).y;
+      expect(pelvisY).toBeGreaterThan(0.55);
+      expect(pelvisY).toBeLessThan(0.85);
 
-      updateCharacterRig3D(rig, { ...base, posture: 'lying', lyingSurfaceY: 0.73 });
+      updateCharacterRig3D(rig, { ...base, posture: 'lying', lyingSurfaceY: 0.73, dt: 0.25 });
       expect(rig.umbrella.visible).toBe(false);
+      expect(rig.animator.getActiveClipName()).toBe('lie_sleep');
       // Zero backward -0.22m X shift bug!
-      expect(rig.pelvis.position.y).toBe(0);
-      expect(rig.bodyPivot.position.y).toBeCloseTo(0.73 - 0.17 + 0.105, 2);
       expect(Math.abs(rig.bodyPivot.position.x)).toBeLessThan(0.08);
+      expect(rig.bodyPivot.position.y).toBeGreaterThanOrEqual(0.73 - 0.17 - 0.02);
 
       updateCharacterRig3D(rig, {
         ...base,

@@ -1,7 +1,5 @@
 import * as THREE from 'three';
 import type { CharacterRig3D } from './characterBuilder3d';
-import { setCharacterRigLod } from './characterBuilder3d';
-import type { CharacterLod } from './characterGeometry';
 import type { CachedChunk3D } from './chunkStreamPool3d';
 import { MIRROR_CAM_FAR_M } from './perfScheduler';
 import type { CarCockpitRig3D } from './cockpitRig3d';
@@ -18,7 +16,7 @@ export interface RearMirrorPassState {
   readonly worldLook: THREE.Vector3;
   readonly savedChunkVis: Map<string, boolean>;
   readonly savedVehicleState: Array<{ rig: VehicleRig3D; lod: 0 | 1; visible: boolean }>;
-  readonly savedNpcState: Array<{ rig: CharacterRig3D; lod: CharacterLod; visible: boolean }>;
+  readonly savedNpcState: Array<{ rig: CharacterRig3D; visible: boolean }>;
   readonly tmpSphere: THREE.Sphere;
 }
 
@@ -95,7 +93,7 @@ const MIRROR_FAR_SQ = MIRROR_CAM_FAR_M * MIRROR_CAM_FAR_M;
  * - Dedicated rear-frustum chunk visibility culling (restored immediately after)
  * - Layer 0 only (skips rain/particles/puddles/interiors/micro-spills)
  * - Temporary LOD1 swap on visible traffic & parked vehicles (<= 70m)
- * - Temporary LOD2 proxy swap on visible NPCs (<= 70m)
+ * - Direct GPU-skinned rendering of visible NPCs (<= 70m, rear-frustum culled, zero frozen LOD2 swap)
  * Returns exact mirror draw-call delta recorded from `renderer.info.render.calls`.
  */
 export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
@@ -206,12 +204,9 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
         state.tmpSphere.center.set(npcRig.root.position.x, 0.9, npcRig.root.position.z);
         state.tmpSphere.radius = 1.4;
         const showInMirror = dSq <= MIRROR_FAR_SQ && state.frustum.intersectsSphere(state.tmpSphere);
-        if (npcRig.root.visible !== showInMirror || (showInMirror && npcRig.lod !== 2)) {
-          state.savedNpcState.push({ rig: npcRig, lod: npcRig.lod, visible: npcRig.root.visible });
+        if (npcRig.root.visible !== showInMirror) {
+          state.savedNpcState.push({ rig: npcRig, visible: npcRig.root.visible });
           npcRig.root.visible = showInMirror;
-          if (showInMirror && npcRig.lod !== 2) {
-            setCharacterRigLod(npcRig, 2);
-          }
         }
       }
     }
@@ -230,9 +225,6 @@ export function executeRearMirrorPass(params: ExecuteRearMirrorParams): {
     for (let i = 0; i < state.savedNpcState.length; i += 1) {
       const s = state.savedNpcState[i]!;
       s.rig.root.visible = s.visible;
-      if (s.rig.lod !== s.lod) {
-        setCharacterRigLod(s.rig, s.lod);
-      }
     }
     state.savedNpcState.length = 0;
     for (let i = 0; i < state.savedVehicleState.length; i += 1) {
