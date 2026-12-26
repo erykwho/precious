@@ -374,6 +374,74 @@ describe('characterAnimator3d & characterRetarget3d — Blend Tree, Ground-Speed
 
       mixer.stopAllAction();
       mixer.uncacheRoot(consolidated);
+
+      // P1-3 regression: rain umbrella pose MUST keep upper arm down/slightly forward and bend forearm
+      // cleanly FORWARD & UPWARD (zero 90° lateral outward flare!), with palm inward & fingers curled.
+      const bonesByName: Record<string, THREE.Bone> = {};
+      consolidated.traverse((o) => {
+        if ((o as THREE.Bone).isBone) {
+          bonesByName[o.name] = o as THREE.Bone;
+        }
+      });
+      const animator = new CharacterAnimator3D({
+        mixerRoot: consolidated,
+        userDataHost: consolidated,
+        bonesByName,
+        clips: { idle: idleClip, walk: walkClip },
+        initialClipKey: 'walk',
+      });
+      try {
+        const fingerBone = bonesByName.Index2R ?? bonesByName.Index1R;
+        const fingerRestQ = fingerBone!.quaternion.clone();
+
+        animator.update(
+          makeBaseAnimatorInput({
+            dt: 0.05,
+            simTime: 1.2,
+            speedMps: 1.4,
+            gait: 'walk',
+            strideAmplitude: 0.7,
+            hasUmbrella: true,
+          }),
+        );
+        consolidated.updateMatrixWorld(true);
+
+        const pShoulder = new THREE.Vector3().setFromMatrixPosition(bonesByName.UpperArmR!.matrixWorld);
+        const pElbow = new THREE.Vector3().setFromMatrixPosition(bonesByName.LowerArmR!.matrixWorld);
+        const pWrist = new THREE.Vector3().setFromMatrixPosition(bonesByName.HandR!.matrixWorld);
+
+        const upperDir = pElbow.clone().sub(pShoulder).normalize();
+        const foreDir = pWrist.clone().sub(pElbow).normalize();
+
+        expect(upperDir.y, `${arch} umbrella upper arm hangs downward`).toBeLessThan(-0.75);
+        expect(foreDir.x, `${arch} umbrella forearm bends forward (+X)`).toBeGreaterThan(0.75);
+        expect(foreDir.y, `${arch} umbrella forearm elevates upward (+Y)`).toBeGreaterThan(0.2);
+        expect(Math.abs(foreDir.z), `${arch} umbrella forearm has zero lateral flare`).toBeLessThan(0.35);
+        expect(pWrist.x, `${arch} hand is in front of elbow`).toBeGreaterThan(pElbow.x + 0.14);
+        expect(pWrist.z, `${arch} hand does NOT stick out laterally`).toBeLessThan(pElbow.z + 0.04);
+
+        // Palm (-Z local of HandR) must face inward (-Z world) and thumb (-X local) upward (+Y world)
+        const handWorldQ = new THREE.Quaternion();
+        bonesByName.HandR!.getWorldQuaternion(handWorldQ);
+        const palmWorld = new THREE.Vector3(0, 0, -1).applyQuaternion(handWorldQ);
+        const thumbWorld = new THREE.Vector3(-1, 0, 0).applyQuaternion(handWorldQ);
+        expect(palmWorld.z, `${arch} HandR palm faces inward left`).toBeLessThan(-0.7);
+        expect(thumbWorld.y, `${arch} HandR thumb points upward`).toBeGreaterThan(0.7);
+        expect(fingerBone!.quaternion.angleTo(fingerRestQ), `${arch} fingers curl around handle`).toBeGreaterThan(0.4);
+
+        // Closing umbrella restores right finger rest pose cleanly
+        animator.update(
+          makeBaseAnimatorInput({
+            dt: 0.05,
+            simTime: 1.3,
+            speedMps: 0,
+            hasUmbrella: false,
+          }),
+        );
+        expect(fingerBone!.quaternion.angleTo(fingerRestQ)).toBeLessThan(1e-3);
+      } finally {
+        animator.dispose();
+      }
     }
   });
 });

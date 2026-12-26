@@ -67,8 +67,41 @@ const MAX_HEAD_LOOK_RAD = (55 * Math.PI) / 180; // ±55°
 // Pre-allocated scratch math objects (zero per-frame heap allocations)
 const _qDelta = new THREE.Quaternion();
 const _eDelta = new THREE.Euler(0, 0, 0, 'YXZ');
+const _qRootWorld = new THREE.Quaternion();
+const _qParentWorld = new THREE.Quaternion();
+const _qTargetChar = new THREE.Quaternion();
+const _qTargetWorld = new THREE.Quaternion();
+const _vX = new THREE.Vector3();
+const _vY = new THREE.Vector3();
+const _vZ = new THREE.Vector3();
+const _vDir = new THREE.Vector3();
+const _vHint = new THREE.Vector3();
+const _mBasis = new THREE.Matrix4();
+
+const QUATERNIUS_RIGHT_FINGER_BONES = [
+  'Index1R',
+  'Index2R',
+  'Index3R',
+  'Index4R',
+  'Middle1R',
+  'Middle2R',
+  'Middle3R',
+  'Middle4R',
+  'Ring1R',
+  'Ring2R',
+  'Ring3R',
+  'Ring4R',
+  'Pinky1R',
+  'Pinky2R',
+  'Pinky3R',
+  'Pinky4R',
+  'Thumb1R',
+  'Thumb2R',
+  'Thumb3R',
+] as const;
 
 function clamp(v: number, lo: number, hi: number): number {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
 }
 
@@ -228,6 +261,13 @@ export class CharacterAnimator3D {
   private readonly leftForeArmBone: THREE.Bone | null;
   private readonly rightArmBone: THREE.Bone | null;
   private readonly rightForeArmBone: THREE.Bone | null;
+  private readonly rightHandBone: THREE.Bone | null;
+  private readonly rightFingerBones: Array<{
+    bone: THREE.Bone;
+    rest: THREE.Quaternion;
+    isThumb: boolean;
+  }> = [];
+  private fingersCurledForUmbrella = false;
 
   private activeClipKey: string;
   private activeState: CharacterAnimState = 'idle';
@@ -257,6 +297,20 @@ export class CharacterAnimator3D {
     this.leftForeArmBone = resolveBone(params.bonesByName, ['LowerArmL', 'LeftForeArm']);
     this.rightArmBone = resolveBone(params.bonesByName, ['UpperArmR', 'RightArm']);
     this.rightForeArmBone = resolveBone(params.bonesByName, ['LowerArmR', 'RightForeArm']);
+    this.rightHandBone = resolveBone(params.bonesByName, ['HandR', 'RightHand']);
+
+    if (this.isQuaterniusRig) {
+      for (const name of QUATERNIUS_RIGHT_FINGER_BONES) {
+        const bone = params.bonesByName[name];
+        if (bone) {
+          this.rightFingerBones.push({
+            bone,
+            rest: bone.quaternion.clone(),
+            isThumb: name.startsWith('Thumb'),
+          });
+        }
+      }
+    }
 
     const startKey =
       params.initialClipKey && this.clips[params.initialClipKey]
@@ -421,6 +475,60 @@ export class CharacterAnimator3D {
     bone.quaternion.multiply(_qDelta);
   }
 
+  /**
+   * Orients a Quaternius bone directly in `mixerRoot` character space (`+X` forward, `+Y` up, `+Z` right)
+   * so its local `+Y` (bone length axis) aligns with `targetY` and its local `+Z` (outer/dorsal face)
+   * aligns with `hintZ`, invariant to parent bone roll or clip arm swing.
+   */
+  private orientQuaterniusBoneInMixerSpace(
+    bone: THREE.Bone,
+    targetY: THREE.Vector3,
+    hintZ: THREE.Vector3,
+  ): void {
+    if (!bone.parent) return;
+    _vY.copy(targetY).normalize();
+    _vX.crossVectors(_vY, hintZ);
+    if (_vX.lengthSq() < 1e-6) {
+      _vX.set(-1, 0, 0);
+    } else {
+      _vX.normalize();
+    }
+    _vZ.crossVectors(_vX, _vY).normalize();
+    _mBasis.makeBasis(_vX, _vY, _vZ);
+    _qTargetChar.setFromRotationMatrix(_mBasis);
+    _qTargetWorld.copy(_qRootWorld).multiply(_qTargetChar);
+
+    bone.parent.getWorldQuaternion(_qParentWorld);
+    bone.quaternion.copy(_qParentWorld).invert().multiply(_qTargetWorld);
+    bone.updateMatrixWorld(true);
+  }
+
+  private applyRightHandGripCurl(curled: boolean): void {
+    if (this.rightFingerBones.length === 0) return;
+    if (!curled) {
+      if (!this.fingersCurledForUmbrella) return;
+      for (let i = 0; i < this.rightFingerBones.length; i += 1) {
+        const entry = this.rightFingerBones[i]!;
+        entry.bone.quaternion.copy(entry.rest);
+      }
+      this.fingersCurledForUmbrella = false;
+      return;
+    }
+    for (let i = 0; i < this.rightFingerBones.length; i += 1) {
+      const entry = this.rightFingerBones[i]!;
+      entry.bone.quaternion.copy(entry.rest);
+      // In Quaternius HandR space, +Y runs down the fingers and -Z faces the palm; rotating around -X curls fingers into palm
+      if (entry.isThumb) {
+        _eDelta.set(-0.32, 0.12, -0.45, 'YXZ');
+      } else {
+        _eDelta.set(-0.78, 0, 0, 'YXZ');
+      }
+      _qDelta.setFromEuler(_eDelta);
+      entry.bone.quaternion.multiply(_qDelta);
+    }
+    this.fingersCurledForUmbrella = true;
+  }
+
   private applyProceduralAdditiveLayer(input: CharacterAnimatorInput): void {
     const limp = clamp(input.limpFactor ?? 0, 0, 1);
     const seniorPitch =
@@ -490,9 +598,31 @@ export class CharacterAnimator3D {
 
     if (showUmbrella && this.rightArmBone && this.rightForeArmBone) {
       if (this.isQuaterniusRig) {
-        // Bring right forearm forward/up comfortably to hold umbrella shaft
-        this.applyAdditiveEuler(this.rightArmBone, 0.35, 0, -0.25);
-        this.applyAdditiveEuler(this.rightForeArmBone, 0.95, 0, 0);
+        // Solve UpperArmR -> LowerArmR -> HandR cleanly in character space (+X fwd, +Y up, +Z right):
+        // Upper arm stays naturally close to torso, elbow flexes ~108° forward/upward, palm grips handle inward.
+        this.mixerRoot.updateMatrixWorld(true);
+        this.mixerRoot.getWorldQuaternion(_qRootWorld);
+        const bob =
+          Math.sin(input.simTime * 4.2 + input.phaseSeed * 7.0) *
+          (0.014 + input.strideAmplitude * 0.022);
+
+        // UpperArmR: down, slightly forward & slightly clear of torso
+        _vDir.set(0.22, -0.95, 0.21);
+        _vHint.set(0.18, 0.04, 0.98);
+        this.orientQuaterniusBoneInMixerSpace(this.rightArmBone, _vDir, _vHint);
+
+        // LowerArmR: clean forward + upward elbow flexion in front of right shoulder (ZERO sideways flare!)
+        _vDir.set(0.89, 0.41 + bob, -0.18);
+        _vHint.set(0.24, 0.04, 0.97);
+        this.orientQuaterniusBoneInMixerSpace(this.rightForeArmBone, _vDir, _vHint);
+
+        // HandR: thumb (-X) up along vertical shaft, palm (-Z) facing inward left gripping handle
+        if (this.rightHandBone) {
+          _vDir.set(0.9, 0.34 + bob, -0.25);
+          _vHint.set(0.28, 0.04, 0.96);
+          this.orientQuaterniusBoneInMixerSpace(this.rightHandBone, _vDir, _vHint);
+        }
+        this.applyRightHandGripCurl(true);
       } else {
         this.rightArmBone.rotation.set(-0.08, 0, 0.28);
         this.rightForeArmBone.rotation.set(0.06, 0, 1.48);
@@ -506,13 +636,18 @@ export class CharacterAnimator3D {
           this.leftForeArmBone.rotation.set(0.28 + Math.sin(input.simTime * 11.5) * 0.34, 0, 0.35);
         }
       }
-    } else if (cue === 'wave' && !swingAttack && this.rightArmBone && this.rightForeArmBone) {
+    } else {
       if (this.isQuaterniusRig) {
-        this.applyAdditiveEuler(this.rightArmBone, -0.35, 0, -1.9);
-        this.applyAdditiveEuler(this.rightForeArmBone, 0, 0, -0.35 + Math.sin(input.simTime * 11.5) * 0.32);
-      } else {
-        this.rightArmBone.rotation.set(-0.36, 0, 2.58);
-        this.rightForeArmBone.rotation.set(-0.26 + Math.sin(input.simTime * 11.5) * 0.34, 0, 0.32);
+        this.applyRightHandGripCurl(false);
+      }
+      if (cue === 'wave' && !swingAttack && this.rightArmBone && this.rightForeArmBone) {
+        if (this.isQuaterniusRig) {
+          this.applyAdditiveEuler(this.rightArmBone, -0.35, 0, -1.9);
+          this.applyAdditiveEuler(this.rightForeArmBone, 0, 0, -0.35 + Math.sin(input.simTime * 11.5) * 0.32);
+        } else {
+          this.rightArmBone.rotation.set(-0.36, 0, 2.58);
+          this.rightForeArmBone.rotation.set(-0.26 + Math.sin(input.simTime * 11.5) * 0.34, 0, 0.32);
+        }
       }
     }
 

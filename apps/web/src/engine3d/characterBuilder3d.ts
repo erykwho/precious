@@ -278,16 +278,19 @@ function buildUmbrellaGroup(
   return umbrella;
 }
 
-function attachModularHeadAccessories(
+export function attachModularHeadAccessories(
   headSocket: THREE.Group,
   appearance: PlayerAppearance,
   assets: CharacterAssetLibrary3D,
   ageYears: number | undefined,
   isQuaternius: boolean,
   detailMeshes: THREE.Object3D[],
+  options?: { isFemale?: boolean; isWorker?: boolean },
 ): void {
   const build = appearance.bodyBuild;
   const agedHairHex = resolveAgedHairHex(appearance.hairHex, ageYears);
+  const isFemale = Boolean(options?.isFemale);
+  const isWorker = Boolean(options?.isWorker);
 
   // Glasses (round / square slim rims + bridge + temples + translucent lenses)
   const glassesGeos = assets.getGlassesGeos(appearance.glasses, build);
@@ -308,8 +311,10 @@ function attachModularHeadAccessories(
     detailMeshes.push(frame, lenses);
   }
 
-  // Modular facial hair (stubble / beard / mustache) positioned cleanly onto chin/jaw
-  const fHairGeo = assets.getFacialHairGeo(appearance.facialHair, build, 1);
+  // Modular facial hair (stubble / beard / mustache) sculpted directly to Quaternius jaw/chin contour
+  const fHairGeo = isQuaternius
+    ? assets.getQuaterniusFacialHairGeo(appearance.facialHair)
+    : assets.getFacialHairGeo(appearance.facialHair, build, 1);
   if (fHairGeo) {
     const fMat =
       appearance.facialHair === 'stubble'
@@ -318,12 +323,23 @@ function attachModularHeadAccessories(
     const fMesh = new THREE.Mesh(fHairGeo, fMat);
     fMesh.name = 'ModularFacialHair';
     fMesh.castShadow = false;
-    if (isQuaternius) {
-      fMesh.position.set(0.018, 0.078, 0);
-      fMesh.scale.set(0.96, 0.94, 0.98);
-    }
     headSocket.add(fMesh);
     detailMeshes.push(fMesh);
+  }
+
+  // Quaternius short buzz-cut cap (for hairStyle === 'buzz') or bald scalp closure on female/worker rigs
+  if (isQuaternius && appearance.hairStyle === 'buzz') {
+    const buzzGeo = assets.getQuaterniusBuzzCapGeo(isFemale, false);
+    const buzzMesh = new THREE.Mesh(buzzGeo, assets.getHairMat(agedHairHex, false));
+    buzzMesh.name = 'ModularBuzzCap';
+    buzzMesh.castShadow = false;
+    headSocket.add(buzzMesh);
+  } else if (isQuaternius && appearance.hairStyle === 'bald' && (isFemale || isWorker)) {
+    const baldDomeGeo = assets.getQuaterniusBuzzCapGeo(isFemale, true);
+    const baldMesh = new THREE.Mesh(baldDomeGeo, assets.getSkinMat(appearance.skinHex));
+    baldMesh.name = 'ModularBaldScalp';
+    baldMesh.castShadow = false;
+    headSocket.add(baldMesh);
   }
 }
 
@@ -428,8 +444,8 @@ export function createCharacterRig3D(
         sm.castShadow = false;
         hairMesh = sm;
         headMeshes.push(sm);
-        // Hide sculpted GLB hair cleanly for 'bald' style
-        sm.visible = appearance.hairStyle !== 'bald';
+        // Hide sculpted GLB hair cleanly for 'bald' and 'buzz' styles
+        sm.visible = appearance.hairStyle !== 'bald' && appearance.hairStyle !== 'buzz';
       } else {
         sm.castShadow = true;
       }
@@ -437,7 +453,6 @@ export function createCharacterRig3D(
   } else {
     // Fallback skinned rig: tint matte jacket/shirt tone cleanly & register with night fill
     const bodyHex = appearance.jacketHex !== appearance.shirtHex ? appearance.jacketHex : appearance.shirtHex;
-    paletteTexture = createCharacterPaletteTexture(appearance, options?.ageYears);
     paletteMaterial = new THREE.MeshStandardMaterial({
       color: bodyHex,
       roughness: 0.78,
@@ -485,6 +500,7 @@ export function createCharacterRig3D(
     options?.ageYears,
     isQuaternius,
     detailMeshes,
+    { isFemale: family === 'female', isWorker: archetypeId.includes('worker') },
   );
 
   // Subtle detail micro-accent on head/body ensures detailMeshes is non-empty for detail-tier toggle
@@ -504,7 +520,8 @@ export function createCharacterRig3D(
   if (rightHandBone) {
     rightHandSocket.scale.setScalar(boneSocketScale);
     if (isQuaternius) {
-      rightHandSocket.position.set(0, 0.0005, 0);
+      // Anchor at center of curled right palm (~7cm along +Y hand length, ~2.6cm into -Z palm interior)
+      rightHandSocket.position.set(0, 0.00075, -0.00028);
     }
     rightHandBone.add(rightHandSocket);
   } else {
@@ -781,7 +798,7 @@ export function buildDriverBust3D(
     sm.castShadow = false;
     sm.receiveShadow = true;
     if (sm.name === 'CharacterHair') {
-      sm.visible = appearance.hairStyle !== 'bald';
+      sm.visible = appearance.hairStyle !== 'bald' && appearance.hairStyle !== 'buzz';
     }
   }
 

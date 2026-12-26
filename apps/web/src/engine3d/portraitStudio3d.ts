@@ -10,6 +10,7 @@ import {
   createCharacterAssetLibrary3D,
 } from './characterAssets';
 import {
+  attachModularHeadAccessories,
   resolveCharacterArchetype,
 } from './characterBuilder3d';
 import {
@@ -371,9 +372,16 @@ export class PortraitStudio3D {
         this.bumpVersionAndNotify();
       });
     }
-    void loader.preloadCharacterAssets().catch(() => {
-      // Safe no-op; Canvas 2D fallback stays active
-    });
+    void loader
+      .preloadCharacterAssets()
+      .then(({ rigs }) => {
+        for (const rig of Object.values(rigs)) {
+          disposeNonSharedObjectResources(rig.scene);
+        }
+      })
+      .catch(() => {
+        // Safe no-op; Canvas 2D fallback stays active
+      });
   }
 
   private ensureRenderer(): boolean {
@@ -546,7 +554,7 @@ export class PortraitStudio3D {
       sm.castShadow = false;
       sm.receiveShadow = false;
       if (sm.name === 'CharacterHair') {
-        sm.visible = app.hairStyle !== 'bald';
+        sm.visible = app.hairStyle !== 'bald' && app.hairStyle !== 'buzz';
       }
       // Drive blendshapes if present on the GLB
       if (sm.morphTargetDictionary && sm.morphTargetInfluences) {
@@ -564,93 +572,80 @@ export class PortraitStudio3D {
       }
     }
 
-    // Pose into natural relaxed Idle pose via retargeted CC0 clip so arms hang cleanly at sides
+    // Pose into natural relaxed Idle pose via retargeted CC0 clip so arms hang cleanly at sides.
+    // IMPORTANT: Keep idleAction active through renderer.render() — calling stopAllAction() before
+    // render invokes PropertyMixer.restoreOriginalState() and reverts the rig back to T-pose!
     const studioMixer = new THREE.AnimationMixer(template.scene);
-    const idleAction = studioMixer.clipAction(idleClip);
-    idleAction.reset().play();
-    studioMixer.setTime(0.15);
-    studioMixer.stopAllAction();
-    studioMixer.uncacheRoot(template.scene);
-
-    const bones = template.bonesByName;
-
-    const chestBone = bones.Chest ?? bones.Torso ?? bones.Spine1;
-    if (chestBone) {
-      const qChest = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(moodCfg.torsoPitch + aged.seniorSpinePitch, 0, 0),
-      );
-      chestBone.quaternion.multiply(qChest);
-    }
-    const neckBone = bones.Neck;
-    if (neckBone) {
-      const qNeck = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(moodCfg.headPitch * 0.35, moodCfg.headYaw * 0.35, 0),
-      );
-      neckBone.quaternion.multiply(qNeck);
-    }
-    const headBone = bones.Head;
-    if (headBone) {
-      const qHead = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(moodCfg.headPitch * 0.65, moodCfg.headYaw * 0.65, moodCfg.headRoll),
-      );
-      headBone.quaternion.multiply(qHead);
-
-      // Attach modular glasses & facial hair onto Head bone socket for 100% 14-field parity
-      const headSocket = new THREE.Group();
-      headSocket.scale.setScalar(0.01);
-      headSocket.rotation.y = -Math.PI / 2;
-      headBone.add(headSocket);
-
-      const glassesGeos = assets.getGlassesGeos(app.glasses, app.bodyBuild);
-      if (glassesGeos) {
-        const gh = new THREE.Group();
-        gh.position.set(0.015, 0.088, 0);
-        gh.scale.set(1.06, 1.06, 1.12);
-        gh.add(
-          new THREE.Mesh(glassesGeos.frame, assets.glassesFrameMat),
-          new THREE.Mesh(glassesGeos.lenses, assets.glassesLensMat),
-        );
-        headSocket.add(gh);
-      }
-      const fHairGeo = assets.getFacialHairGeo(app.facialHair, app.bodyBuild, 1);
-      if (fHairGeo) {
-        const fMat =
-          app.facialHair === 'stubble'
-            ? assets.getStubbleMat(app.hairHex)
-            : assets.getHairMat(app.hairHex, false);
-        const fMesh = new THREE.Mesh(fHairGeo, fMat);
-        fMesh.position.set(0.018, 0.078, 0);
-        fMesh.scale.set(0.96, 0.94, 0.98);
-        headSocket.add(fMesh);
-      }
-    }
-
-    scene.add(bustRoot);
-    bustRoot.updateMatrixWorld(true);
-
-    // Anchor 32° telephoto camera dynamically to live Head bone world Y
-    const headWorldPos = new THREE.Vector3(0, 1.56, 0);
-    if (headBone) {
-      headBone.getWorldPosition(headWorldPos);
-    }
-    const framing = computePortraitBustFraming(headWorldPos.y, app.hairStyle);
-    camera.fov = framing.fovDeg;
-    camera.position.set(0, framing.cameraY, framing.distance);
-    camera.lookAt(0, framing.lookTargetY, 0);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld(true);
-
-    // Configure mood lighting + skin-luminance-adaptive fill light
-    const skinLum = srgbLuminance(app.skinHex);
-    const fillBoost = skinLum < 0.28 ? 0.72 + ((0.28 - skinLum) / 0.28) * 0.2 : 0.72;
-    this.keyLight!.color.setHex(moodCfg.keyColor);
-    this.keyLight!.intensity = moodCfg.keyIntensity;
-    this.fillLight!.intensity = fillBoost;
-    this.rimLight!.color.setHex(moodCfg.rimColor);
-    this.rimLight!.intensity = moodCfg.rimIntensity;
-
     let dataUrl: string | null = null;
     try {
+      const idleAction = studioMixer.clipAction(idleClip);
+      idleAction.reset().play();
+      studioMixer.setTime(0.15);
+
+      const bones = template.bonesByName;
+
+      const chestBone = bones.Chest ?? bones.Torso ?? bones.Spine1;
+      if (chestBone) {
+        const qChest = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(moodCfg.torsoPitch + aged.seniorSpinePitch, 0, 0),
+        );
+        chestBone.quaternion.multiply(qChest);
+      }
+      const neckBone = bones.Neck;
+      if (neckBone) {
+        const qNeck = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(moodCfg.headPitch * 0.35, moodCfg.headYaw * 0.35, 0),
+        );
+        neckBone.quaternion.multiply(qNeck);
+      }
+      const headBone = bones.Head;
+      if (headBone) {
+        const qHead = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(moodCfg.headPitch * 0.65, moodCfg.headYaw * 0.65, moodCfg.headRoll),
+        );
+        headBone.quaternion.multiply(qHead);
+
+        // Attach modular glasses, Quaternius-fitted facial hair & buzz/bald cranium cap for 100% parity
+        const headSocket = new THREE.Group();
+        headSocket.scale.setScalar(0.01);
+        headSocket.rotation.y = -Math.PI / 2;
+        headBone.add(headSocket);
+
+        attachModularHeadAccessories(
+          headSocket,
+          app,
+          assets,
+          spec.ageYears,
+          true,
+          [],
+          { isFemale: family === 'female', isWorker: archetypeId.includes('worker') },
+        );
+      }
+
+      scene.add(bustRoot);
+      bustRoot.updateMatrixWorld(true);
+
+      // Anchor 32° telephoto camera dynamically to live Head bone world Y
+      const headWorldPos = new THREE.Vector3(0, 1.56, 0);
+      if (headBone) {
+        headBone.getWorldPosition(headWorldPos);
+      }
+      const framing = computePortraitBustFraming(headWorldPos.y, app.hairStyle);
+      camera.fov = framing.fovDeg;
+      camera.position.set(0, framing.cameraY, framing.distance);
+      camera.lookAt(0, framing.lookTargetY, 0);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+
+      // Configure mood lighting + skin-luminance-adaptive fill light
+      const skinLum = srgbLuminance(app.skinHex);
+      const fillBoost = skinLum < 0.28 ? 0.72 + ((0.28 - skinLum) / 0.28) * 0.2 : 0.72;
+      this.keyLight!.color.setHex(moodCfg.keyColor);
+      this.keyLight!.intensity = moodCfg.keyIntensity;
+      this.fillLight!.intensity = fillBoost;
+      this.rimLight!.color.setHex(moodCfg.rimColor);
+      this.rimLight!.intensity = moodCfg.rimIntensity;
+
       renderer.render(scene, camera);
 
       // Synchronous studio composite (safe with preserveDrawingBuffer: false in same JS turn)
@@ -703,6 +698,8 @@ export class PortraitStudio3D {
     } catch {
       dataUrl = null;
     } finally {
+      studioMixer.stopAllAction();
+      studioMixer.uncacheRoot(template.scene);
       scene.remove(bustRoot);
       paletteMat.dispose();
       paletteTex.dispose();

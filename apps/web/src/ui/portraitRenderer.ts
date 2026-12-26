@@ -1,6 +1,7 @@
 import {
   type PortraitMood,
   type PortraitSpec,
+  type PortraitStudio3D,
   getSharedPortraitStudio3D,
 } from '../engine3d/portraitStudio3d';
 
@@ -11,12 +12,21 @@ const MAX_PORTRAIT_CACHE = 96;
 const portraitCache = new Map<string, string>();
 let portraitRenderVersion = 0;
 const portraitUpdateListeners = new Set<() => void>();
-let studioSubscribed = false;
+let subscribedStudio: PortraitStudio3D | null = null;
+let unsubFromStudio: (() => void) | null = null;
 
 function ensureStudioSubscription(): void {
-  if (studioSubscribed) return;
-  studioSubscribed = true;
-  getSharedPortraitStudio3D().subscribe(() => {
+  const studio = getSharedPortraitStudio3D();
+  if (subscribedStudio === studio) return;
+  unsubFromStudio?.();
+  unsubFromStudio = null;
+  const hadPreviousStudio = subscribedStudio !== null;
+  subscribedStudio = studio;
+  if (hadPreviousStudio) {
+    // Invalidate any stale 2D fallback entries cached under a previously disposed studio (e.g. React StrictMode remount)
+    clearPortraitCache();
+  }
+  unsubFromStudio = studio.subscribe(() => {
     clearPortraitCache();
     portraitRenderVersion += 1;
     for (const listener of portraitUpdateListeners) {
@@ -27,6 +37,7 @@ function ensureStudioSubscription(): void {
       }
     }
   });
+  studio.ensurePreloadStarted();
 }
 
 export function clearPortraitCache(): void {

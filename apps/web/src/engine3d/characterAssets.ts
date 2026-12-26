@@ -25,6 +25,8 @@ import {
   buildLipsGeometry,
   buildNeckGeometry,
   buildPelvisGeometry,
+  buildQuaterniusBuzzCapGeometry,
+  buildQuaterniusFacialHairGeometry,
   buildSculptedHeadGeometry,
   buildShirtCuffPeekGeometry,
   buildShirtTorsoGeometry,
@@ -615,6 +617,23 @@ export class CharacterAssetLibrary3D {
     return built;
   }
 
+  public getQuaterniusFacialHairGeo(style: FacialHairStyle): THREE.BufferGeometry | null {
+    if (style === 'none') return null;
+    const key = `qfhair:${style}`;
+    const hit = this.geoCache.get(key);
+    if (hit) return hit;
+    const built = buildQuaterniusFacialHairGeometry(style);
+    if (!built) return null;
+    this.trackGeo(built);
+    this.geoCache.set(key, built);
+    return built;
+  }
+
+  public getQuaterniusBuzzCapGeo(isFemale: boolean, isBaldDome = false): THREE.BufferGeometry {
+    const key = `qbuzz:${isFemale ? 'f' : 'm'}:${isBaldDome ? 'bald' : 'buzz'}`;
+    return this.getOrBuildGeo(key, () => buildQuaterniusBuzzCapGeometry(isFemale, isBaldDome));
+  }
+
   public getGlassesGeos(
     style: GlassesStyle,
     build: BodyBuild,
@@ -837,6 +856,7 @@ export class CharacterAssetLibrary3D {
     this.pairCache.clear();
     this.weaponCache.clear();
     this.umbrellaCanopyMats.length = 0;
+    this.nightFillMats.length = 0;
     this.textures.dispose();
   }
 }

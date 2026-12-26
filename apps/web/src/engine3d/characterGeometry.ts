@@ -872,6 +872,257 @@ export function buildFacialHairGeometry(
 }
 
 /**
+ * Builds a quad-strip shell from explicit symmetric half-rings `[x, y, z >= 0]` in HeadSocket space
+ * (`+X` forward, `+Y` up, `+Z` right). Outward normals face away from the skull center `(0, 0.06, 0)`.
+ */
+function buildSymmetricJawShell(
+  halfRings: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>>,
+  flipWinding = false,
+): THREE.BufferGeometry {
+  const rows = halfRings.length;
+  const halfCols = halfRings[0]!.length;
+  // Mirror left (-z) -> center (0) -> right (+z); index 0 of each halfRing must have z === 0
+  const cols = halfCols * 2 - 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r < rows; r += 1) {
+    const ring = halfRings[r]!;
+    const v = rows > 1 ? r / (rows - 1) : 0;
+    for (let c = 0; c < cols; c += 1) {
+      const u = cols > 1 ? c / (cols - 1) : 0.5;
+      const mirrorIdx = Math.abs(c - (halfCols - 1));
+      const sign = c < halfCols - 1 ? -1 : 1;
+      const [x, y, z] = ring[mirrorIdx]!;
+      positions.push(x, y, sign * z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let r = 0; r < rows - 1; r += 1) {
+    for (let c = 0; c < cols - 1; c += 1) {
+      const a = r * cols + c;
+      const b = a + 1;
+      const d = (r + 1) * cols + c;
+      const e = d + 1;
+      if (flipWinding) {
+        indices.push(a, b, d, b, e, d);
+      } else {
+        // c increases left(-Z) -> right(+Z), r increases bottom(-Y) -> top(+Y): (d-a) x (b-a) points outward (+X / ±Z / -Y under chin)
+        indices.push(a, d, b, b, d, e);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Quaternius-fitted facial hair (`beard`, `mustache`, `stubble`) sculpted directly against
+ * the measured Quaternius male head vertices in `HeadSocket` space (`+X` forward, `+Y` up, `+Z` right).
+ * Wraps cleanly around the lower jaw, chin, and upper lip with zero chin/cheek/throat clipping.
+ */
+export function buildQuaterniusFacialHairGeometry(
+  style: FacialHairStyle,
+): THREE.BufferGeometry | null {
+  if (style === 'none') return null;
+
+  if (style === 'mustache') {
+    const pts = [
+      new THREE.Vector3(0.105, 0.036, -0.041),
+      new THREE.Vector3(0.116, 0.043, -0.022),
+      new THREE.Vector3(0.120, 0.045, 0.0),
+      new THREE.Vector3(0.116, 0.043, 0.022),
+      new THREE.Vector3(0.105, 0.036, 0.041),
+    ];
+    const stache = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.0072, 6, false);
+    stache.computeVertexNormals();
+    return stache;
+  }
+
+  if (style === 'stubble') {
+    // Thin skin-hugging lower-jaw wrap sitting +3..4mm proud of the Quaternius chin & jaw facets
+    const stubbleRings: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
+      // Under-chin edge (above throat crease)
+      [
+        [0.062, -0.014, 0.0],
+        [0.058, -0.009, 0.035],
+        [0.050, 0.005, 0.053],
+        [0.039, 0.015, 0.060],
+        [0.017, 0.021, 0.058],
+      ],
+      // Chin bottom contour
+      [
+        [0.108, -0.013, 0.0],
+        [0.101, -0.006, 0.039],
+        [0.066, 0.008, 0.056],
+        [0.046, 0.019, 0.063],
+        [0.018, 0.027, 0.062],
+      ],
+      // Front chin & jaw cheeks
+      [
+        [0.116, 0.006, 0.0],
+        [0.106, 0.009, 0.043],
+        [0.071, 0.023, 0.062],
+        [0.049, 0.034, 0.070],
+        [0.020, 0.044, 0.074],
+      ],
+      // Upper cheek & lower-lip line
+      [
+        [0.117, 0.026, 0.0],
+        [0.104, 0.032, 0.046],
+        [0.074, 0.043, 0.069],
+        [0.046, 0.052, 0.077],
+        [0.020, 0.060, 0.080],
+      ],
+    ];
+    return buildSymmetricJawShell(stubbleRings, false);
+  }
+
+  // style === 'beard': sculpted, solid full-jaw beard wrapping cleanly around Quaternius chin & cheeks
+  const beardRings: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
+    // Row 0: Inner under-chin tuck (cleanly closes under jaw well above neck/collar)
+    [
+      [0.060, -0.015, 0.0],
+      [0.056, -0.009, 0.035],
+      [0.048, 0.004, 0.054],
+      [0.037, 0.015, 0.061],
+      [0.016, 0.022, 0.060],
+    ],
+    // Row 1: Sculpted chin bottom & jawline fullness
+    [
+      [0.115, -0.018, 0.0],
+      [0.107, -0.010, 0.042],
+      [0.073, 0.007, 0.062],
+      [0.051, 0.019, 0.069],
+      [0.020, 0.030, 0.069],
+    ],
+    // Row 2: Front chin & full jaw walls (+9..12mm proud of skin, zero chin bleed-through)
+    [
+      [0.123, 0.005, 0.0],
+      [0.113, 0.010, 0.046],
+      [0.078, 0.024, 0.068],
+      [0.054, 0.036, 0.076],
+      [0.021, 0.048, 0.079],
+    ],
+    // Row 3: Upper beard cheek & lower-lip edge
+    [
+      [0.120, 0.027, 0.0],
+      [0.109, 0.033, 0.048],
+      [0.077, 0.044, 0.072],
+      [0.049, 0.054, 0.080],
+      [0.021, 0.065, 0.083],
+    ],
+    // Row 4: Top inner bevel tucking smoothly into face contour so edge never looks floating
+    [
+      [0.110, 0.029, 0.0],
+      [0.097, 0.035, 0.043],
+      [0.067, 0.046, 0.064],
+      [0.041, 0.055, 0.072],
+      [0.016, 0.067, 0.075],
+    ],
+  ];
+
+  const parts: THREE.BufferGeometry[] = [buildSymmetricJawShell(beardRings, false)];
+
+  // Sculpted upper-lip mustache joining cleanly into the beard corners below the nose
+  const stachePts = [
+    new THREE.Vector3(0.108, 0.033, -0.045),
+    new THREE.Vector3(0.119, 0.043, -0.022),
+    new THREE.Vector3(0.122, 0.045, 0.0),
+    new THREE.Vector3(0.119, 0.043, 0.022),
+    new THREE.Vector3(0.108, 0.033, 0.045),
+  ];
+  parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stachePts), 12, 0.008, 6, false));
+
+  // Subtle soul-patch bridge beneath lower lip for cohesive full-beard silhouette
+  const soulPatch = new THREE.SphereGeometry(0.013, 6, 5);
+  soulPatch.scale(0.65, 1.05, 1.2);
+  soulPatch.translate(0.116, 0.024, 0);
+  parts.push(soulPatch);
+
+  return mergeNormalizedGeometries(parts);
+}
+
+/**
+ * Quaternius-fitted short buzz-cut cap (or bald scalp closure dome for female/worker rigs whose
+ * bare `Skin` mesh omits top/rear cranium faces under `CharacterHair`).
+ * Coordinates are in `HeadSocket` meters (`+X` forward, `+Y` up, `+Z` right).
+ */
+export function buildQuaterniusBuzzCapGeometry(
+  isFemale: boolean,
+  isBaldDome = false,
+): THREE.BufferGeometry {
+  const cx = isFemale ? 0.007 : 0.004;
+  const cy = isFemale ? 0.128 : 0.144;
+  const rx = (isFemale ? 0.107 : 0.112) + (isBaldDome ? -0.002 : 0.003);
+  const ry = (isFemale ? 0.097 : 0.099) + (isBaldDome ? -0.002 : 0.003);
+  const rz = (isFemale ? 0.092 : 0.096) + (isBaldDome ? -0.002 : 0.003);
+
+  const phiSegs = 9;
+  const thetaSegs = 14;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const phiMaxLimit = (theta: number): number => {
+    const absT = Math.abs(theta);
+    // Higher hairline over forehead (+X, theta≈0), curving down over temples and back occiput (-X)
+    const backFrac = smoothstep(0.55, Math.PI - 0.35, absT);
+    const frontPhi = isFemale ? Math.PI * 0.44 : Math.PI * 0.38;
+    const napePhi = isFemale ? Math.PI * 0.74 : Math.PI * 0.68;
+    // Slight temple drop on female so cap meets open temple border with zero gap
+    const templeDrop = isFemale ? Math.exp(-((absT - 1.1) ** 2) / 0.25) * 0.14 : 0;
+    return frontPhi + (napePhi - frontPhi) * backFrac + templeDrop;
+  };
+
+  const cols = thetaSegs + 1;
+  for (let iy = 0; iy <= phiSegs; iy += 1) {
+    const v = iy / phiSegs;
+    for (let ix = 0; ix <= thetaSegs; ix += 1) {
+      const u = ix / thetaSegs;
+      const theta = -Math.PI + u * Math.PI * 2;
+      const maxPhi = phiMaxLimit(theta);
+      const phi = 0.02 + v * (maxPhi - 0.02);
+      const sinP = Math.sin(phi);
+      const cosP = Math.cos(phi);
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      // Slight inward bevel on bottom rim so hairline sits flush on skin with zero floating lip
+      const rimTuck = v > 0.88 ? 1 - ((v - 0.88) / 0.12) * 0.035 : 1;
+      const x = cx + sinP * cosT * rx * rimTuck;
+      const y = cy + cosP * ry;
+      const z = sinP * sinT * rz * rimTuck;
+      positions.push(x, y, z);
+      uvs.push(u, 1 - v);
+    }
+  }
+
+  for (let iy = 0; iy < phiSegs; iy += 1) {
+    for (let ix = 0; ix < thetaSegs; ix += 1) {
+      const a = iy * cols + ix;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Builds slim glasses frames (rims + bridge + nose pads + ear temples) and matching lenses.
  */
 export function buildGlassesGeometries(

@@ -176,5 +176,13 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | D9 | UI/UX Editorial, Ergonomia Desktop e Mobile-First | 7.4 | **7.9** | `+0.5` | — | Retratos de busto 3D estilo *The Sims* no HUD/Nova Vida/Diálogos com atualização reativa; `15/15` botões mobile `>= 44px`. |
 | D10 | Áudio, Soundscape e Game Feel | 6.6 | **6.6** | `0.0` | — | Escopo M6. |
 | D11 | Performance, Otimização de Assets, Streaming e Estabilidade | 7.4 | **8.0** | `+0.6` | — | Menos draw calls em Iso (`260` desktop / `157` mobile) e 3P (`201`) mesmo com 100% dos NPCs skinados e animados; `USE_SKINNING` pré-aquecido; `0` console errors/warnings. |
-| D12 | Arquitetura, Pureza do Core, Testes e Higiene | 8.2 | **8.7** | `+0.5` | — (`KS-H` **PASS**) | `packages/core` intocado (`0` mudanças); `46/46` suítes web (`290` testes) + `55/55` core verdes; teste real nos GLBs empacotados; `ASSET_LICENSES.md` e `INVARIANTS.md` atualizados. |
+| D12 | Arquitetura, Pureza do Core, Testes e Higiene | 8.2 | **8.7** | `+0.5` | — (`KS-H` **PASS**) | `packages/core` intocado (`0` mudanças); `46/46` suítes web (`292` testes) + `55/55` core verdes; teste real nos GLBs empacotados; `ASSET_LICENSES.md` e `INVARIANTS.md` atualizados. |
+
+- **Polimento Rodada 2 (M1B — 4× P1 + 1× P2 resolvidos e verificados ao vivo em `<StrictMode>`):**
+  - `P1-1` (`portraitStudio3d.ts`): mantida ação `idle` ativa durante `renderer.render()` (movendo `stopAllAction`/`uncacheRoot` para o `finally`), eliminando 100% do T-pose nos retratos 3D.
+  - `P1-2` (`characterGeometry.ts`, `characterAssets.ts`, `characterBuilder3d.ts`, `portraitStudio3d.ts`): barba/cavanhaque/bigode (`beard`/`stubble`/`mustache`) esculpidos diretamente sobre os vértices medidos da mandíbula/queixo Quaternius (zero clipping em retratos e 3P).
+  - `P1-3` (`characterAnimator3d.ts`, `characterBuilder3d.ts`): solver em espaço de personagem para `UpperArmR`/`LowerArmR`/`HandR` + flexão de dedos ao segurar guarda-chuva (cotovelo flexionado para frente/cima com pegada no cabo e haste vertical, eliminando o desvio lateral de 90°).
+  - `P1-4` (`portraitRenderer.ts`, `portraitStudio3d.ts`): rastreamento por instância (`subscribedStudio`) com invalidação de cache, re-inscrição pós-`disposeSharedPortraitStudio3D()` em React `<StrictMode>` e descarte dos clones de `preloadCharacterAssets()`.
+  - `P2` (`buzz` / `bald` feminino): `CharacterHair` oculto para `buzz` com calota craniana ajustada (`buildQuaterniusBuzzCapGeometry`), fechando o crânio sem furos em `buzz` e `bald`.
+
 
