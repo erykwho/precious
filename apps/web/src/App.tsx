@@ -844,8 +844,8 @@ export function App() {
           publishSnapshot(nextSnap);
           const renderer = rendererRef.current;
           if (renderer) {
-            const effectiveMode = renderer.syncSnapshotState(nextSnap);
-            setCameraMode(effectiveMode);
+            renderer.syncSnapshotState(nextSnap);
+            setCameraMode(renderer.getCameraMode());
           }
           kickLoopRef.current?.();
         };
@@ -857,14 +857,14 @@ export function App() {
           return ok;
         }
         let ok = engine.enterCar();
-        if (!ok) {
+        if (!ok || !engine.isInCar()) {
           engine.devTeleport('car');
           ok = engine.enterCar();
         }
-        if (ok) {
+        if (ok && engine.isInCar()) {
           syncAfterCarToggle();
         }
-        return ok;
+        return engine.isInCar();
       },
       setPaused: (paused) => {
         const engine = engineRef.current;
