@@ -13,6 +13,7 @@ import {
   DeathCause,
   GameSnapshot,
   Needs,
+  TrafficSliceObserver,
   VehicleControlInput,
 } from '../entities/types.js';
 import {
@@ -1558,7 +1559,7 @@ export class GameEngine {
   /**
    * Advances simulation by dtSeconds (INV-SIM-01, INV-SIM-02, INV-BIZ-12).
    */
-  public step(dtSeconds: number): void {
+  public step(dtSeconds: number, onTrafficSlice?: TrafficSliceObserver): void {
     if (
       this.s.status === 'dead' ||
       this.s.speed === 0 ||
@@ -1653,6 +1654,9 @@ export class GameEngine {
         pedestrians: activeNpcPositions,
         residents: this.s.npcManager.getPopulationCensus(this.s.world).residents,
       });
+      if (onTrafficSlice) {
+        onTrafficSlice(this.s.trafficManager.getSliceTelemetry(), npcDt, this.s.speed, s);
+      }
 
       this.s.npcManager.step(
         this.s.world,

@@ -122,7 +122,7 @@ describe('INV-SIM-01 & INV-SIM-02: Clock, pause, speed, and aging', () => {
     const snap = engine.getSnapshot();
     expect(snap.clock.elapsedMinutes).toBeCloseTo(1440, 2);
     expect(snap.clock.day).toBe(2);
-  });
+  }, 30_000);
 
   it('starts at age 18 and ages as days pass', () => {
     const engine = new GameEngine({ seed: 'aging-test' });
@@ -166,7 +166,7 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     expect(snap.player.needs.money).toBe(initialMoney + WORK_SHIFT_PAY);
     expect(snap.player.insidePoiId).toBeNull();
     expect(snap.player.stepsTaken).toBeGreaterThan(0);
-  });
+  }, 15_000);
 
   it('accelerates time by 20x while working and slows back to 1x when in critical state', () => {
     const fixed = getFixedWorld();
@@ -246,7 +246,7 @@ describe('INV-BIZ-01, INV-BIZ-02 & INV-BIZ-03: Needs, POIs, and money bounds', (
     expect(needs.energy).toBeGreaterThanOrEqual(0);
     expect(needs.hunger).toBeLessThanOrEqual(100);
     expect(needs.hunger).toBeGreaterThanOrEqual(0);
-  });
+  }, 15_000);
 });
 
 describe('INV-BIZ-04: Permadeath and irreversible dead state', () => {

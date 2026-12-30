@@ -238,6 +238,7 @@ export function boardCarNow(s: EngineMutableState): void {
   s.vehicleInput = createNeutralVehicleInput();
   s.car.inCar = true;
   s.car.controlMode = 'autopilot';
+  s.car.steerInputRamp = 0;
   s.headlightsManualOverride = false;
   s.car.headlightsOn = isDuskOrNight(s);
   s.car.hornTimer = 0;
@@ -287,6 +288,7 @@ export function exitCar(s: EngineMutableState): boolean {
   s.car.lateralVelocity = 0;
   s.car.angularVelocity = 0;
   s.car.steeringAngle = 0;
+  s.car.steerInputRamp = 0;
   s.car.pitch = 0;
   s.car.roll = 0;
   s.car.brakeLightsOn = false;
@@ -631,6 +633,7 @@ export function advanceVehicleMovement(
         pushY: imp.pushY,
         damage: imp.damage,
         zone: imp.zone,
+        world: s.world,
       });
     }
   }

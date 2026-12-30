@@ -189,9 +189,9 @@ describe('Epoch 15 PR 15A — shader regression fix, smoke clear, light paint gl
     expect(streetSrc).toContain('back.receiveShadow = true;');
   });
 
-  it('keeps v3.37.0 changelog entry intact while APP_VERSION advances to 3.43.0', () => {
-    expect(APP_VERSION).toBe('3.43.0');
-    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.43.0');
+  it('keeps v3.37.0 changelog entry intact while APP_VERSION advances to 3.44.0', () => {
+    expect(APP_VERSION).toBe('3.44.0');
+    expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.44.0');
     const e15Entry = CHANGELOG_ENTRIES.find((e) => e.version === '3.37.0');
     expect(e15Entry?.date).toBe('24/12/2026');
     const text = `${e15Entry?.title ?? ''} ${(e15Entry?.highlights ?? []).join(' ')}`;

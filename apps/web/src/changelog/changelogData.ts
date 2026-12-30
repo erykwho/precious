@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.43.0';
+export const APP_VERSION = '3.44.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.44.0',
+    date: '26/12/2026',
+    title: 'Tráfego com Cinemática Ackermann, Controlador de Cruzamentos, Cadência por Horário e Direção Progressiva',
+    highlights: [
+      'Cinemática veicular 2D Ackermann e Pure-Pursuit no tráfego urbano: eliminação definitiva de carros deslizando de lado parados ou em caranguejo, curvas naturais com esterçamento real das rodas dianteiras, separação estritamente longitudinal e guarda proativa de meio-fio que mantém todos os modelos sobre o asfalto.',
+      'Controlador de cruzamentos, cedência nas faixas de pedestres e ultrapassagens verificadas: reserva determinística de prioridade sem travamentos perpendiculares, frenagem ordenada atrás das linhas de retenção quando há pedestre atravessando, ultrapassagens seguras pela contramão livre e setas âmbar visíveis tanto em LOD0 quanto em LOD1.',
+      'Cadência urbana de tráfego por horário do dia: maior movimento nos horários de pico da manhã e do fim de tarde, circulação comercial ao longo do dia e madrugadas mais calmas com maior presença de táxis, com validação de pegada real para caminhões e vans já no surgimento.',
+      'Direção manual progressiva e sensível à velocidade no teclado e no toque: curva não linear para micro-correções suaves em toques rápidos, atenuação progressiva do esterçamento em rodovias para eliminar guinadas ariscas, contra-esterço ágil, auto-centralização natural e colisões rígidas sem travar o trânsito ao redor.',
+    ],
+  },
   {
     version: '3.43.0',
     date: '26/12/2026',

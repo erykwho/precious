@@ -1036,12 +1036,13 @@ def _t2_f11_04(ctx: RunContext):
         row = page.locator(".settings-row", has_text="Combustível Infinito")
         if row.count() == 0:
             return "FAIL", "Infinite fuel toggle missing from Dev Panel.", {}, []
-        btn = row.first.locator("button")
-        before_txt = btn.first.inner_text()
-        robust_click(btn.first)
+        nested_btn = row.first.locator("button")
+        target = nested_btn.first if nested_btn.count() > 0 else row.first
+        before_txt = target.inner_text()
+        robust_click(target)
         wait_raf(page, 1)
-        after_txt = btn.first.inner_text()
-        robust_click(btn.first)  # restore
+        after_txt = target.inner_text()
+        robust_click(target)  # restore
         if before_txt == after_txt:
             return "FAIL", f"Infinite fuel toggle did not change ({before_txt}).", {}, []
         return "PASS", f"Infinite fuel toggled cleanly ({before_txt} -> {after_txt}).", {}, []

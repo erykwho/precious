@@ -110,6 +110,71 @@ export function wrapVehicleAngle(rad: number): number {
   return wrapped <= -Math.PI ? Math.PI : wrapped;
 }
 
+/**
+ * GTA-grade speed-sensitive steering attenuation for manual control:
+ * preserves full parking lock at 0 km/h and nimble urban cornering while
+ * capping highway yaw rates smoothly (~75–90 deg/s) instead of twitchy 211 deg/s snaps.
+ */
+export function computeMaxManualSteerRad(
+  speed: number,
+  maxSteerRad = VEHICLE_MAX_STEER_RAD,
+): number {
+  const absV = Number.isFinite(speed) ? Math.abs(speed) : 0;
+  const baseMax = Number.isFinite(maxSteerRad) && maxSteerRad > 0 ? maxSteerRad : VEHICLE_MAX_STEER_RAD;
+  return baseMax / (1 + 0.045 * absV + 0.022 * absV * absV);
+}
+
+/**
+ * Non-linear steering shaping curve for digital WASD and mobile touch inputs:
+ * gentle micro-corrections on brief taps (80-150ms), full authority on sustained holds.
+ */
+export function shapeProgressiveSteer(ramp: number): number {
+  if (!Number.isFinite(ramp)) {
+    return 0;
+  }
+  const clamped = clamp(ramp, -1, 1);
+  const absR = Math.abs(clamped);
+  return Math.sign(clamped) * (0.42 * absR + 0.58 * Math.pow(absR, 1.9));
+}
+
+/**
+ * Deterministic progressive steering ramp integrator shared across Desktop WASD and Mobile touch:
+ * - gentle start for micro-corrections
+ * - snappy counter-steer boost when reversing steering direction
+ * - speed-assisted caster self-centering when released
+ */
+export function stepProgressiveSteerRamp(
+  currentRamp: number,
+  rawSteer: number,
+  speed: number,
+  dt: number,
+  condMult = 1,
+): number {
+  const cur = Number.isFinite(currentRamp) ? clamp(currentRamp, -1, 1) : 0;
+  if (!Number.isFinite(dt) || dt <= 0) {
+    return cur;
+  }
+  const raw = Number.isFinite(rawSteer) ? clamp(rawSteer, -1, 1) : 0;
+  const absSpeed = Number.isFinite(speed) ? Math.abs(speed) : 0;
+  const safeCond = Number.isFinite(condMult) ? Math.max(0.2, condMult) : 1;
+
+  if (Math.abs(raw) >= 0.05) {
+    const isCounterSteer = Math.sign(raw) !== Math.sign(cur) && Math.abs(cur) > 0.05;
+    const rate = isCounterSteer
+      ? 6.2 * safeCond
+      : ((2.4 + 2.4 * Math.abs(cur)) / (1 + absSpeed * 0.065)) * safeCond;
+    const step = clamp(raw - cur, -rate * dt, rate * dt);
+    return clamp(cur + step, -1, 1);
+  }
+
+  const returnRate = (7.0 + absSpeed * 0.45) * safeCond;
+  const decay = returnRate * dt;
+  if (Math.abs(cur) <= decay) {
+    return 0;
+  }
+  return cur - Math.sign(cur) * decay;
+}
+
 export function tileKindToVehicleSurface(kind: TileKind): VehicleSurface {
   if (kind === 'road' || kind === 'bridge') return 'road';
   if (kind === 'sidewalk') return 'sidewalk';
@@ -258,6 +323,7 @@ export function createDefaultCarState(
     wheelSpinPhase: 0,
     surface,
     controlMode: 'autopilot',
+    steerInputRamp: 0,
     headlightsOn: false,
     hornTimer: 0,
     seatbeltFastened: false,
@@ -349,6 +415,10 @@ export function stepVehiclePhysics(
   let prevGear = Number.isFinite(car.gearIndex) ? car.gearIndex! : 0;
   let engineTemp = Number.isFinite(car.engineTemp) ? car.engineTemp! : 82;
   let roadWetness = Number.isFinite(car.roadWetness) ? car.roadWetness! : 0;
+  let steerRamp =
+    car.controlMode === 'manual' && Number.isFinite(car.steerInputRamp)
+      ? clamp(car.steerInputRamp!, -1, 1)
+      : 0;
   let lastThrottle = 0;
   let lastBrake = 0;
   let lastEngineLoad = 0;
@@ -423,29 +493,64 @@ export function stepVehiclePhysics(
     const flatDragMult = 1 + flatCount * 0.18;
     const flatSpeedMult = Math.max(0.55, 1 - flatCount * 0.12);
 
-    // 1. Steering angle with speed-sensitive damping (manual mode), alignment/flat-tire pull & self-centering
-    const speedFactor =
-      car.controlMode === 'manual' ? 1 / (1 + Math.abs(car.speed) * 0.065) : 1.0;
+    // 1. Steering angle with GTA-grade progressive speed-sensitive ramp (manual) or direct pure-pursuit (autopilot)
     const totalPull = alignPull + flatTirePull;
-    const targetSteer = clamp(
-      input.steer * VEHICLE_MAX_STEER_RAD * speedFactor +
-        totalPull * (Math.abs(car.speed) > 0.4 ? 1 : 0),
-      -VEHICLE_MAX_STEER_RAD,
-      VEHICLE_MAX_STEER_RAD,
-    );
-    if (Math.abs(input.steer) < 0.05 && Math.abs(totalPull) < 0.01) {
-      const maxReturn = VEHICLE_STEER_RETURN_RATE * cond.steerResponseMult * h;
-      if (Math.abs(car.steeringAngle) <= maxReturn) {
-        car.steeringAngle = 0;
+    if (car.controlMode === 'manual') {
+      const prevRamp = steerRamp;
+      steerRamp = stepProgressiveSteerRamp(
+        steerRamp,
+        input.steer,
+        car.speed,
+        h,
+        cond.steerResponseMult,
+      );
+      const isCounterSteering =
+        Math.abs(input.steer) >= 0.05 &&
+        Math.sign(input.steer) !== Math.sign(prevRamp) &&
+        Math.abs(prevRamp) > 0.05;
+      const maxManualSteer = computeMaxManualSteerRad(car.speed, VEHICLE_MAX_STEER_RAD);
+      const shapedSteer = shapeProgressiveSteer(steerRamp);
+      const targetSteer = clamp(
+        shapedSteer * maxManualSteer + totalPull * (Math.abs(car.speed) > 0.4 ? 1 : 0),
+        -VEHICLE_MAX_STEER_RAD,
+        VEHICLE_MAX_STEER_RAD,
+      );
+      if (Math.abs(input.steer) < 0.05 && Math.abs(steerRamp) < 0.01 && Math.abs(totalPull) < 0.01) {
+        const maxReturn =
+          (VEHICLE_STEER_RETURN_RATE + Math.abs(car.speed) * 0.35) * cond.steerResponseMult * h;
+        if (Math.abs(car.steeringAngle) <= maxReturn) {
+          car.steeringAngle = 0;
+        } else {
+          car.steeringAngle -= Math.sign(car.steeringAngle) * maxReturn;
+        }
       } else {
-        car.steeringAngle -= Math.sign(car.steeringAngle) * maxReturn;
+        const steerDelta = targetSteer - car.steeringAngle;
+        const counterBoost = isCounterSteering ? 1.35 : 1.0;
+        const maxStep = tierSteerRate * counterBoost * cond.steerResponseMult * h;
+        car.steeringAngle += clamp(steerDelta, -maxStep, maxStep);
       }
     } else {
-      const steerDelta = targetSteer - car.steeringAngle;
-      const maxStep = tierSteerRate * cond.steerResponseMult * h;
-      car.steeringAngle += clamp(steerDelta, -maxStep, maxStep);
+      steerRamp = 0;
+      const targetSteer = clamp(
+        input.steer * VEHICLE_MAX_STEER_RAD + totalPull * (Math.abs(car.speed) > 0.4 ? 1 : 0),
+        -VEHICLE_MAX_STEER_RAD,
+        VEHICLE_MAX_STEER_RAD,
+      );
+      if (Math.abs(input.steer) < 0.05 && Math.abs(totalPull) < 0.01) {
+        const maxReturn = VEHICLE_STEER_RETURN_RATE * cond.steerResponseMult * h;
+        if (Math.abs(car.steeringAngle) <= maxReturn) {
+          car.steeringAngle = 0;
+        } else {
+          car.steeringAngle -= Math.sign(car.steeringAngle) * maxReturn;
+        }
+      } else {
+        const steerDelta = targetSteer - car.steeringAngle;
+        const maxStep = tierSteerRate * cond.steerResponseMult * h;
+        car.steeringAngle += clamp(steerDelta, -maxStep, maxStep);
+      }
     }
     car.steeringAngle = clamp(car.steeringAngle, -VEHICLE_MAX_STEER_RAD, VEHICLE_MAX_STEER_RAD);
+    car.steerInputRamp = steerRamp;
 
     // 2. Longitudinal acceleration, braking & reverse gear (with crisp gear-shift torque dip)
     if (shiftingTimer > 0) {
@@ -545,7 +650,9 @@ export function stepVehiclePhysics(
     const targetOmega = (car.speed / tierWheelbase) * Math.tan(car.steeringAngle);
     let spinVel = Number.isFinite(car.yawSpinVelocity) ? car.yawSpinVelocity! : 0;
     let ackermannOmega = (car.angularVelocity || 0) - spinVel;
-    const omegaAlpha = 1 - Math.exp(-14 * h);
+    const yawResponseRate =
+      car.controlMode === 'manual' ? 9.5 + 3.5 * clamp(tierGripMult, 0.8, 1.3) : 14;
+    const omegaAlpha = 1 - Math.exp(-yawResponseRate * h);
     ackermannOmega += (targetOmega - ackermannOmega) * omegaAlpha;
     if (Math.abs(ackermannOmega) < 0.001 && Math.abs(car.speed) < 0.02) {
       ackermannOmega = 0;

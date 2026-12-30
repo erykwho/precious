@@ -8,6 +8,7 @@ import {
   type GameSpeed,
   type LifeSummary,
   type TileKind,
+  type TrafficSliceObserver,
   deriveCarGearLabel,
 } from '@precious/core';
 import { playWorldInteractionSound } from '../audio/interactionAudio';
@@ -313,6 +314,14 @@ export function useGameLoop(params: UseGameLoopParams): void {
 
       const KEYBOARD_YAW_SPEED = (95 * Math.PI) / 180;
       const KEYBOARD_PITCH_SPEED = (55 * Math.PI) / 180;
+      const onTrafficSlice: TrafficSliceObserver = (
+        vehicles,
+        sliceSimDt,
+        speedScale,
+        sliceIndex,
+      ) => {
+        renderer.recordTrafficSlice(vehicles, sliceSimDt, speedScale, sliceIndex);
+      };
 
       const loop = (now: number) => {
         if (cancelled) return;
@@ -393,6 +402,9 @@ export function useGameLoop(params: UseGameLoopParams): void {
           }
 
           const engineChanged = cachedSnapEngineRef.current !== currentEngine;
+          if (engineChanged) {
+            renderer.resetQaTelemetry();
+          }
           const canStepSim = !menuOpenRef.current && !transitionInProgressRef.current;
           const simActive =
             canStepSim &&
@@ -404,7 +416,7 @@ export function useGameLoop(params: UseGameLoopParams): void {
 
           const simT0 = performance.now();
           if (canStepSim && (simActive || didInputMove)) {
-            currentEngine.step(dt);
+            currentEngine.step(dt, onTrafficSlice);
           }
           const simStepMs = performance.now() - simT0;
 

@@ -207,11 +207,22 @@ export function devSetTimeOfDay(s: EngineMutableState, hour: number, minute = 0)
   };
   s.player.appearance = computeAgedAppearance(s.basePlayerAppearance, s.clock.ageYears);
   syncCarHeadlightsAuto(s);
+  const fractionalHour = s.clock.hour + s.clock.minute / 60;
   s.npcManager.syncNearbyResidents(
     s.world,
     s.player.tileX,
     s.player.tileY,
-    s.clock.hour + s.clock.minute / 60,
+    fractionalHour,
+  );
+  s.trafficManager.syncTimeOfDayDensity(
+    s.world,
+    s.npcManager.getPopulationCensus(s.world).residents,
+    s.player.x,
+    s.player.y,
+    s.car.x,
+    s.car.y,
+    fractionalHour,
+    s.weather,
   );
   pushLog(s, `[DEV] Horário ajustado para ${formatClockTime(s.clock)} (Dia ${s.clock.day}).`);
   return true;
@@ -234,11 +245,22 @@ export function devAdvanceHour(
   s.weather = stepWeather(s.world.seed, s.weather, s.clock.elapsedMinutes);
   s.player.appearance = computeAgedAppearance(s.basePlayerAppearance, s.clock.ageYears);
   syncCarHeadlightsAuto(s);
+  const fractionalHour = s.clock.hour + s.clock.minute / 60;
   s.npcManager.syncNearbyResidents(
     s.world,
     s.player.tileX,
     s.player.tileY,
-    s.clock.hour + s.clock.minute / 60,
+    fractionalHour,
+  );
+  s.trafficManager.syncTimeOfDayDensity(
+    s.world,
+    s.npcManager.getPopulationCensus(s.world).residents,
+    s.player.x,
+    s.player.y,
+    s.car.x,
+    s.car.y,
+    fractionalHour,
+    s.weather,
   );
   checkPermadeath();
   const label = Number.isInteger(safeHours) ? `${safeHours}h` : `${safeHours.toFixed(1)}h`;

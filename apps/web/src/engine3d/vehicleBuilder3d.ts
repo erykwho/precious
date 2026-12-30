@@ -45,6 +45,8 @@ export interface VehicleRig3D {
   taillightMeshes: THREE.Mesh[];
   turnSignalLeftMeshes: THREE.Mesh[];
   turnSignalRightMeshes: THREE.Mesh[];
+  lod1TurnLeftMesh?: THREE.Mesh;
+  lod1TurnRightMesh?: THREE.Mesh;
   driverGroup: THREE.Group;
   driverAppearanceKey: string;
   roofMesh: THREE.Object3D;
@@ -107,7 +109,12 @@ function buildLod1Group(
   proto: ReturnType<VehicleAssetLibrary3D['getPrototype']>,
   bodyPaintMat: THREE.Material,
   assets: VehicleAssetLibrary3D,
-): THREE.Group {
+  includeTurnSignals = false,
+): {
+  group: THREE.Group;
+  turnLeftMesh?: THREE.Mesh;
+  turnRightMesh?: THREE.Mesh;
+} {
   const lod1Group = new THREE.Group();
   lod1Group.name = 'VehicleLOD1';
 
@@ -136,7 +143,25 @@ function buildLod1Group(
     cargoMesh.receiveShadow = true;
     lod1Group.add(cargoMesh);
   }
-  return lod1Group;
+
+  let turnLeftMesh: THREE.Mesh | undefined;
+  let turnRightMesh: THREE.Mesh | undefined;
+  if (includeTurnSignals) {
+    if (proto.lod1.turnSignalLeft) {
+      turnLeftMesh = new THREE.Mesh(proto.lod1.turnSignalLeft, assets.sharedTurnSignalOnMat);
+      turnLeftMesh.name = 'VehicleLOD1TurnLeft';
+      turnLeftMesh.visible = false;
+      lod1Group.add(turnLeftMesh);
+    }
+    if (proto.lod1.turnSignalRight) {
+      turnRightMesh = new THREE.Mesh(proto.lod1.turnSignalRight, assets.sharedTurnSignalOnMat);
+      turnRightMesh.name = 'VehicleLOD1TurnRight';
+      turnRightMesh.visible = false;
+      lod1Group.add(turnRightMesh);
+    }
+  }
+
+  return { group: lod1Group, turnLeftMesh, turnRightMesh };
 }
 
 /**
@@ -166,7 +191,7 @@ export function createVehicleRig3D(
 
   if (options?.staticParked) {
     const sharedPaint = assets.getSharedBodyPaintMat(colorHex, spec.bodyStyle);
-    const lod1Group = buildLod1Group(proto, sharedPaint, assets);
+    const { group: lod1Group } = buildLod1Group(proto, sharedPaint, assets, false);
     lod0Group.visible = false;
     lod1Group.visible = true;
     root.add(lod1Group);
@@ -621,8 +646,12 @@ export function createVehicleRig3D(
   headlightBeamGroup.add(headlightBeamLeft, headlightBeamRight, headlightPoolMesh);
   lod0Group.add(headlightBeamGroup);
 
-  // Cached merged LOD1 proxy sharing this rig's bodyPaintMat (swapped in-place for >32m traffic & mirror pass!)
-  const lod1Group = buildLod1Group(proto, bodyPaintMat, assets);
+  // Cached merged LOD1 proxy sharing this rig's bodyPaintMat + optional amber turn signals (0 extra calls when off!)
+  const {
+    group: lod1Group,
+    turnLeftMesh: lod1TurnLeftMesh,
+    turnRightMesh: lod1TurnRightMesh,
+  } = buildLod1Group(proto, bodyPaintMat, assets, true);
   lod1Group.visible = false;
   root.add(lod1Group);
 
@@ -662,6 +691,8 @@ export function createVehicleRig3D(
     taillightMeshes: [tlLeftMesh, tlRightMesh],
     turnSignalLeftMeshes: [tsFrontLeftMesh, tsRearLeftMesh],
     turnSignalRightMeshes: [tsFrontRightMesh, tsRearRightMesh],
+    lod1TurnLeftMesh,
+    lod1TurnRightMesh,
     driverGroup,
     driverAppearanceKey: '',
     roofMesh: roofGroup,
@@ -1129,6 +1160,12 @@ export function updateVehicleRig3D(
   } else if (rig.turnSignalRightMat.userData?.shared !== true) {
     rig.turnSignalRightMat.emissiveIntensity = rightBlink ? 2.4 : 0.08;
     rig.turnSignalRightMat.color.setHex(rightBlink ? 0xfbbf24 : 0x78350f);
+  }
+  if (rig.lod1TurnLeftMesh) {
+    rig.lod1TurnLeftMesh.visible = leftBlink;
+  }
+  if (rig.lod1TurnRightMesh) {
+    rig.lod1TurnRightMesh.visible = rightBlink;
   }
 
   for (const m of rig.reverseMats) {

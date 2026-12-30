@@ -7,6 +7,8 @@ export interface VehicleLod1Geos {
   dark: THREE.BufferGeometry;
   chrome: THREE.BufferGeometry;
   lights: THREE.BufferGeometry;
+  turnSignalLeft?: THREE.BufferGeometry;
+  turnSignalRight?: THREE.BufferGeometry;
   cargo?: THREE.BufferGeometry;
 }
 
@@ -361,6 +363,19 @@ export function buildVehicleLod1Proxy(
   const lowLightsMerged = mergeColoredLights(lightParts);
   for (const lp of lightParts) lp.geo.dispose();
 
+  // Merged LOD1 amber turn-signal corner lenses (left = -Z, right = +Z; attached only on dynamic vehicles, hidden when off)
+  const frontTsY = spec.noseY - 0.14;
+  const rearTsY = isTruck ? rBumpY + 0.04 : tailY + 0.02;
+  const tsSideZ = halfW - 0.11;
+  const turnSignalLeft = mergeNormalized([
+    makeBoxAt(0.14, 0.12, 0.14, halfL - 0.01, frontTsY, -tsSideZ),
+    makeBoxAt(0.14, 0.13, 0.14, -halfL + 0.01, rearTsY, -tsSideZ),
+  ]);
+  const turnSignalRight = mergeNormalized([
+    makeBoxAt(0.14, 0.12, 0.14, halfL - 0.01, frontTsY, tsSideZ),
+    makeBoxAt(0.14, 0.13, 0.14, -halfL + 0.01, rearTsY, tsSideZ),
+  ]);
+
   // Exact match to LOD0 delivery_truck corrugated cargo box (3.82 x 2.18 x (w-0.04) at x=-0.92, y=1.81)
   let cargoLow: THREE.BufferGeometry | undefined;
   if (isTruck) {
@@ -375,6 +390,8 @@ export function buildVehicleLod1Proxy(
     dark: mergeNormalized(darkParts),
     chrome: mergeNormalized(chromeParts),
     lights: lowLightsMerged,
+    turnSignalLeft,
+    turnSignalRight,
     ...(cargoLow ? { cargo: cargoLow } : {}),
   };
 }

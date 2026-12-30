@@ -3,9 +3,11 @@ import {
   Chunk,
   CollisionFeedbackEvent,
   GameSnapshot,
+  GameSpeed,
   ParkedVehicleKind,
   PlayerPosture,
   TileKind,
+  TrafficSliceTelemetrySample,
   VehicleTierId,
   getFixedWorld,
 } from '@precious/core';
@@ -839,6 +841,22 @@ export class ThreeWorldRenderer {
     if (res.shadowDirty) {
       this.shadowState.shadowForceDirty = true;
     }
+  }
+
+  public recordTrafficSlice(
+    vehicles: ReadonlyArray<TrafficSliceTelemetrySample>,
+    sliceSimDt: number,
+    speedScale: GameSpeed,
+    sliceIndex: number,
+  ): void {
+    if (this.menuShowcaseMode) {
+      return;
+    }
+    this.qaTracker.recordTrafficSlice(vehicles, sliceSimDt, speedScale, sliceIndex);
+  }
+
+  public resetQaTelemetry(): void {
+    this.qaTracker.reset();
   }
 
   public render(snapshot: GameSnapshot, chunks: Chunk[], rawDt: number): void {

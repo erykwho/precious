@@ -28,7 +28,6 @@ import {
   resolveVehicleDynamicVehicleCollision,
   stepVehiclePhysics,
 } from '../src/index.js';
-import { computeEffectiveLaneOffset } from '../src/traffic/trafficManager.js';
 
 describe('City Population Scaling (200–500 per city)', () => {
   it('builds a deterministic census with 260/420/300 residents and unique names/IDs', () => {
@@ -680,36 +679,21 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
     }
   });
 
-  it('converges turnArcActive/turnBlendTimer monotonically to zero lag at 1x (60fps) and avoids post-blend snap excess at 20x (dt=0.25s)', () => {
-    interface InspectableTrafficVehicle {
-      id: string;
-      splineIndex: number;
-      direction: 1 | -1;
-      s: number;
-      x: number;
-      y: number;
-      speed: number;
-      turnArcActive: boolean;
-      turnBlendTimer: number;
-      blendOffsetX: number;
-      blendOffsetY: number;
-    }
-
+  it('maintains Ackermann pure-pursuit turn convergence with zero crabbing and zero snap jumps at 1x (60fps) and 20x (dt=0.25s)', () => {
     const world = new WorldMap('lag-check-seed');
     const fixed = world.getFixedWorldData();
     const census = buildCityPopulationCensus(hashSeed('lag-check-seed'), fixed.buildings);
     const clearWeather = { kind: 'clear' as const, intensity: 0, nextChangeMinute: 99999 };
-    const network = getRoadLaneNetwork();
 
-    // 1. 1x (dt = 1/60s): Bezier turn arcs settle cleanly onto the destination lane with zero residual lag
+    // 1. 1x (dt = 1/60s): Ackermann kinematics stays aligned to heading with zero sideways drift when stopped
     const tm60 = new TrafficManager('p2-1x_60fps-Porto Sol North-0');
     tm60.seedInitialTraffic(world, census.residents, 200, 25, 280, 280, 12, clearWeather);
     const dt60 = 1 / 60;
-    const streaks = new Map<string, number>();
-    const wasBlending = new Map<string, boolean>();
-    let maxStreak = 0;
-    let settledTurns = 0;
-    let maxSettledLag = 0;
+    let prev60 = new Map(tm60.getSnapshots().map((v) => [v.id, v]));
+    let maxStepJump60 = 0;
+    let maxLateralRatio60 = 0;
+    let stoppedSidewaysCount60 = 0;
+    let movingObs60 = 0;
 
     for (let k = 0; k < 1200; k += 1) {
       tm60.step(world, dt60, {
@@ -726,44 +710,38 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
         pedestrians: [],
         residents: census.residents,
       });
-      const internalVehicles = (tm60 as unknown as { vehicles: ReadonlyArray<InspectableTrafficVehicle> }).vehicles;
-      for (const v of internalVehicles) {
-        const sp = network[v.splineIndex]!;
-        const sample = evaluateRoadSplineAtS(sp, v.s);
-        const fx = sample.tx * v.direction;
-        const fy = sample.ty * v.direction;
-        const rx = -fy;
-        const ry = fx;
-        const effOff = computeEffectiveLaneOffset(sp.roadClass, sample.curvature);
-        const targetX = Math.max(1.0, Math.min(286.0, sample.x + rx * effOff));
-        const targetY = Math.max(1.0, Math.min(286.0, sample.y + ry * effOff));
-        const lagTiles = Math.hypot(targetX - v.x, targetY - v.y);
-
-        if (v.turnArcActive || v.turnBlendTimer > 0) {
-          const nextStreak = (streaks.get(v.id) ?? 0) + 1;
-          streaks.set(v.id, nextStreak);
-          if (nextStreak > maxStreak) {
-            maxStreak = nextStreak;
-          }
-          wasBlending.set(v.id, true);
-        } else {
-          if (wasBlending.get(v.id)) {
-            settledTurns += 1;
-            if (lagTiles > maxSettledLag) {
-              maxSettledLag = lagTiles;
+      const next60 = new Map<string, ReturnType<TrafficManager['getSnapshots']>[number]>();
+      for (const v of tm60.getSnapshots()) {
+        const p = prev60.get(v.id);
+        if (p) {
+          const dx = v.x - p.x;
+          const dy = v.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxStepJump60) maxStepJump60 = dist;
+          const dH = Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading));
+          const midH = p.heading + 0.5 * dH;
+          const deltaLatMid = Math.abs(-Math.sin(midH) * dx + Math.cos(midH) * dy);
+          if (v.speed < 0.05) {
+            if (deltaLatMid > 0.005 || Math.abs(v.lateralSpeed) > 0.01) {
+              stoppedSidewaysCount60 += 1;
             }
-            wasBlending.set(v.id, false);
+          } else if (dist > 0.005) {
+            movingObs60 += 1;
+            const ratio = Math.max(deltaLatMid / dist, Math.abs(v.lateralSpeed) / Math.max(v.speed, 0.1));
+            if (ratio > maxLateralRatio60) maxLateralRatio60 = ratio;
           }
-          streaks.set(v.id, 0);
         }
+        next60.set(v.id, v);
       }
+      prev60 = next60;
     }
 
-    expect(settledTurns).toBeGreaterThan(0);
-    expect(maxStreak).toBeLessThanOrEqual(Math.ceil(1.8 / dt60) + 2);
-    expect(maxSettledLag).toBeLessThan(1e-4);
+    expect(movingObs60).toBeGreaterThan(200);
+    expect(stoppedSidewaysCount60).toBe(0);
+    expect(maxLateralRatio60).toBeLessThanOrEqual(0.15);
+    expect(maxStepJump60).toBeLessThanOrEqual(1.5);
 
-    // 2. 20x (dt = 0.25s): zero artificial blend lag and no post-blend snap excess > v.speed * dt + 0.5 tiles
+    // 2. 20x (dt = 0.25s): sub-stepped Ackermann stays smooth across all 3 cities with zero snap excess
     const dt20x = 0.25;
     const locations: ReadonlyArray<{ name: string; x: number; y: number }> = [
       { name: 'Porto Sol North', x: 200, y: 25 },
@@ -772,15 +750,13 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
       { name: 'Serra Verde', x: 146, y: 240 },
     ];
     let observed20xTurns = 0;
-    let maxPostBlendExcess = 0;
+    let maxPostStepExcess = 0;
+    let maxLateralRatio20x = 0;
 
     for (const loc of locations) {
       const tm20x = new TrafficManager(`p2-20x-${loc.name}-0`);
       tm20x.seedInitialTraffic(world, census.residents, loc.x, loc.y, 280, 280, 12, clearWeather);
-      let prevState = new Map<
-        string,
-        { x: number; y: number; splineIndex: number; direction: 1 | -1; turnedPrev: boolean }
-      >();
+      let prevState = new Map(tm20x.getSnapshots().map((v) => [v.id, v]));
 
       for (let k = 0; k < 240; k += 1) {
         tm20x.step(world, dt20x, {
@@ -797,44 +773,37 @@ describe('NPC-Driven Traffic & Dynamic Vehicle Collision', () => {
           pedestrians: [],
           residents: census.residents,
         });
-        const internalVehicles = (tm20x as unknown as { vehicles: ReadonlyArray<InspectableTrafficVehicle> }).vehicles;
-        const nextState = new Map<
-          string,
-          { x: number; y: number; splineIndex: number; direction: 1 | -1; turnedPrev: boolean }
-        >();
-
-        for (const v of internalVehicles) {
-          // At dt = 0.25s >= TRAFFIC_TURN_BLEND_SECONDS, blendOffset must always settle cleanly
-          expect(v.turnBlendTimer).toBe(0);
-          expect(v.blendOffsetX).toBe(0);
-          expect(v.blendOffsetY).toBe(0);
-
+        const nextState = new Map<string, ReturnType<TrafficManager['getSnapshots']>[number]>();
+        for (const v of tm20x.getSnapshots()) {
           const prev = prevState.get(v.id);
-          const turnedNow = prev !== undefined && (prev.splineIndex !== v.splineIndex || prev.direction !== v.direction);
-          if (turnedNow) {
-            observed20xTurns += 1;
-          }
-          if (prev && prev.turnedPrev && !turnedNow) {
-            const jump = Math.hypot(v.x - prev.x, v.y - prev.y);
-            const excess = jump - v.speed * dt20x;
-            if (excess > maxPostBlendExcess) {
-              maxPostBlendExcess = excess;
+          if (prev) {
+            const dx = v.x - prev.x;
+            const dy = v.y - prev.y;
+            const dist = Math.hypot(dx, dy);
+            const dH = Math.atan2(Math.sin(v.heading - prev.heading), Math.cos(v.heading - prev.heading));
+            if (Math.abs(dH) > 0.25) {
+              observed20xTurns += 1;
+            }
+            const excess = dist - Math.max(v.speed, prev.speed) * dt20x;
+            if (excess > maxPostStepExcess) {
+              maxPostStepExcess = excess;
+            }
+            if (v.speed > 0.05 && dist > 0.005) {
+              const midH = prev.heading + 0.5 * dH;
+              const deltaLatMid = Math.abs(-Math.sin(midH) * dx + Math.cos(midH) * dy);
+              const ratio = deltaLatMid / dist;
+              if (ratio > maxLateralRatio20x) maxLateralRatio20x = ratio;
             }
           }
-          nextState.set(v.id, {
-            x: v.x,
-            y: v.y,
-            splineIndex: v.splineIndex,
-            direction: v.direction,
-            turnedPrev: turnedNow,
-          });
+          nextState.set(v.id, v);
         }
         prevState = nextState;
       }
     }
 
     expect(observed20xTurns).toBeGreaterThan(0);
-    expect(maxPostBlendExcess).toBeLessThanOrEqual(0.5);
+    expect(maxPostStepExcess).toBeLessThanOrEqual(0.5);
+    expect(maxLateralRatio20x).toBeLessThanOrEqual(0.15);
   });
 });
 
