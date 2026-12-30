@@ -418,6 +418,25 @@ export interface TrafficVehicleSnapshot {
   skidIntensity?: number;
 }
 
+export interface TrafficSliceTelemetrySample {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly heading: number;
+  readonly speed: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly lateralSpeed: number;
+  readonly stuckSeconds: number;
+}
+
+export type TrafficSliceObserver = (
+  vehicles: ReadonlyArray<TrafficSliceTelemetrySample>,
+  sliceSimDt: number,
+  speedScale: GameSpeed,
+  sliceIndex: number,
+) => void;
+
 export interface GameSnapshot {
   seed: string;
   status: LifeStatus;

@@ -374,8 +374,30 @@ export function planSafeOvertakeOffset(params: {
         if (Math.abs(oLat - candidate) >= curveLatAllowance) {
           continue;
         }
-        const closingLimit = Math.max(0, forward) + 11.5 + Math.abs(other.speed) * 1.25;
-        if (oFwd > -1.0 && oFwd < closingLimit) {
+        const otherHalfLen = oDims.axleOffset + oDims.radius;
+        const estPassDist = passExitFwd + 1.0;
+        const estPassTimeSec = estPassDist / 2.8;
+        const oncomingSpeed = Math.max(2.8, Math.abs(other.speed));
+        const movingClosingLimit = Math.min(
+          28.0,
+          Math.max(
+            Math.max(0, forward) + 14.5 + Math.abs(other.speed) * 1.6,
+            estPassDist + estPassTimeSec * oncomingSpeed,
+          ),
+        );
+        // Stationary/yielding oncoming cars are not closing at cruise speed; ensure full pass + merge clearance before them
+        const stoppedLimit = Math.max(
+          Math.max(0, forward) + 5.0,
+          passExitFwd + selfHalfLen + otherHalfLen + 1.0,
+        );
+        const closingLimit =
+          Math.abs(other.speed) < 0.25
+            ? stoppedLimit
+            : other.brakeLightsOn && Math.abs(other.speed) < 2.4
+              ? stoppedLimit + Math.abs(other.speed) * 0.55
+              : movingClosingLimit;
+        const minOncomingFwd = Math.abs(other.speed) > 1.0 ? 0.5 : -1.0;
+        if (oFwd > minOncomingFwd && oFwd < closingLimit) {
           blocked = true;
           break;
         }
@@ -389,7 +411,14 @@ export function planSafeOvertakeOffset(params: {
         if (dObsX * dObsX + dObsY * dObsY < 0.35 * 0.35) {
           continue;
         }
-        if (oFwd > -4.0 && oFwd < Math.max(0, forward) + 9.0) {
+        const oHalfLen = oDims.axleOffset + oDims.radius;
+        const rearOverlapLimit = -(selfHalfLen + oHalfLen + 0.25);
+        const otherFwdSpeed = oVx * fx + oVy * fy;
+        // Only block on a trailing same-direction vehicle strictly behind our rear bumper if it is
+        // actively closing/overtaking from behind — never block on a stopped/queued follower behind us!
+        const minTrailingFwd =
+          otherFwdSpeed > Math.max(0.6, Math.abs(v.speed) + 0.4) ? -4.5 : rearOverlapLimit;
+        if (oFwd > minTrailingFwd && oFwd < Math.max(0, forward) + 9.0) {
           blocked = true;
           break;
         }

@@ -1,6 +1,7 @@
 import type {
   CarState,
   TrafficDriverAppearance,
+  TrafficSliceTelemetrySample,
   TrafficVehicleSnapshot,
 } from '../entities/types.js';
 import type { ResidentRecord } from '../npcs/population.js';
@@ -275,6 +276,7 @@ type IntersectionManeuver = 'straight' | 'right' | 'left';
 interface IntersectionReservation {
   vehicleId: string;
   numericId: number;
+  splineIndex: number;
   axis: 'ew' | 'ns';
   dirSign: 1 | -1;
   maneuver: IntersectionManeuver;
@@ -444,8 +446,8 @@ const _arcEndSampleScratch: RoadLaneSample = {
   s: 0,
   curvature: 0,
 };
-const _obbCandDeltas = new Float64Array(4);
-const _obbCandSpeeds = new Float64Array(4);
+const _obbCandDeltas = new Float64Array(6);
+const _obbCandSpeeds = new Float64Array(5);
 const _curbCandOffs = new Float64Array(4);
 
 export function buildValidatedTurnArc(
@@ -508,23 +510,42 @@ export function buildValidatedTurnArc(
     }
   }
 
+  const isLongVehicle = vehicleKind === 'delivery_truck' || vehicleKind === 'van';
   const isRightTurn = rayCross > 0.2 && Number.isFinite(rayP1X);
   if (isRightTurn) {
-    // For right turns, prioritize tight right-lane ray intersection so the Bezier arc never bulges into the oncoming lane
-    pushCand(rayP1X, rayP1Y);
-    pushCand(
-      clamp(rayP1X * 0.65 + chordMidX * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
-      clamp(rayP1Y * 0.65 + chordMidY * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
-    );
-    pushCand(
-      clamp(clampedCenterX * 0.45 + rayP1X * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
-      clamp(clampedCenterY * 0.45 + rayP1Y * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
-    );
-    pushCand(clampedCenterX, clampedCenterY);
-    pushCand(
-      clamp(clampedCenterX * 0.72 + chordMidX * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
-      clamp(clampedCenterY * 0.72 + chordMidY * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
-    );
+    if (isLongVehicle) {
+      // Wide/long trucks & vans sweep wide through intersection center around 90-deg corners to prevent inner-flank pinch
+      pushCand(clampedCenterX, clampedCenterY);
+      pushCand(
+        clamp(clampedCenterX * 0.72 + chordMidX * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(clampedCenterY * 0.72 + chordMidY * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+      pushCand(
+        clamp(clampedCenterX * 0.45 + rayP1X * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(clampedCenterY * 0.45 + rayP1Y * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+      pushCand(rayP1X, rayP1Y);
+      pushCand(
+        clamp(rayP1X * 0.65 + chordMidX * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(rayP1Y * 0.65 + chordMidY * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+    } else {
+      // For right turns, prioritize tight right-lane ray intersection so the Bezier arc never bulges into the oncoming lane
+      pushCand(rayP1X, rayP1Y);
+      pushCand(
+        clamp(rayP1X * 0.65 + chordMidX * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(rayP1Y * 0.65 + chordMidY * 0.35, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+      pushCand(
+        clamp(clampedCenterX * 0.45 + rayP1X * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(clampedCenterY * 0.45 + rayP1Y * 0.55, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+      pushCand(clampedCenterX, clampedCenterY);
+      pushCand(
+        clamp(clampedCenterX * 0.72 + chordMidX * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+        clamp(clampedCenterY * 0.72 + chordMidY * 0.28, 1.0, WORLD_SIZE_TILES - 2.0),
+      );
+    }
   } else {
     // For left & straight turns, anchor through the asphalt intersection center so wide trucks stay clear of inner sidewalk corners
     pushCand(clampedCenterX, clampedCenterY);
@@ -619,11 +640,12 @@ export function buildValidatedTurnArc(
             score += 1;
           }
           if (vehicleKind) {
+            const marginLatPad = vehicleKind === 'delivery_truck' ? 0.45 : 0.24;
             const rmx = Math.round(
-              bx + fx * (sF * (obbHalfFwd + 0.16)) + nx * (sL * (obbHalfLat + 0.24)),
+              bx + fx * (sF * (obbHalfFwd + 0.16)) + nx * (sL * (obbHalfLat + marginLatPad)),
             );
             const rmy = Math.round(
-              by + fy * (sF * (obbHalfFwd + 0.16)) + ny * (sL * (obbHalfLat + 0.24)),
+              by + fy * (sF * (obbHalfFwd + 0.16)) + ny * (sL * (obbHalfLat + marginLatPad)),
             );
             if (rmx >= 0 && rmy >= 0 && rmx < mapW && rmy < mapH && mask[rmy * mapW + rmx] === 1) {
               marginScore += 1;
@@ -637,9 +659,15 @@ export function buildValidatedTurnArc(
       bestMarginScore = marginScore;
       bestP1X = cpX;
       bestP1Y = cpY;
-      // For right turns, accept rayP1 immediately once full road OBB + strong curb margin passes
+      // For compact right turns, accept rayP1 immediately once full road OBB + strong curb margin passes
       // so wide oncoming-lane center candidates never override a clean right-lane arc.
-      if (isRightTurn && c === 0 && score === totalChecks && (!vehicleKind || marginScore >= maxMarginScore - 4)) {
+      if (
+        isRightTurn &&
+        !isLongVehicle &&
+        c === 0 &&
+        score === totalChecks &&
+        (!vehicleKind || marginScore >= maxMarginScore - 4)
+      ) {
         break;
       }
       if (score === totalChecks && (!vehicleKind || marginScore === maxMarginScore)) {
@@ -677,9 +705,11 @@ function reservationsConflict(a: IntersectionReservation, b: IntersectionReserva
   if (a.vehicleId === b.vehicleId) {
     return false;
   }
-  // Opposing straight-through traffic on the same axis passes safely in right-hand lanes
-  if (a.maneuver === 'straight' && b.maneuver === 'straight' && a.axis === b.axis) {
-    return false;
+  // Opposing straight-through traffic on the same axis, or same-spline same-direction platoon across 45-deg curves
+  if (a.maneuver === 'straight' && b.maneuver === 'straight') {
+    if (a.axis === b.axis || (a.splineIndex === b.splineIndex && a.dirSign === b.dirSign)) {
+      return false;
+    }
   }
   return true;
 }
@@ -1048,6 +1078,17 @@ export class TrafficManager {
     vy: number;
     speed: number;
   }> = [];
+  private readonly sliceTelemetryScratch: Array<{
+    id: string;
+    x: number;
+    y: number;
+    heading: number;
+    speed: number;
+    vx: number;
+    vy: number;
+    lateralSpeed: number;
+    stuckSeconds: number;
+  }> = [];
   private readonly dynamicCollidersScratch: DynamicVehicleCollider[] = [];
   private readonly proxyCarScratch: CarState = createDefaultCarState(0, 0, 0, true, 'road');
   private trafficLights: ReadonlyArray<StreetProp> | null = null;
@@ -1330,10 +1371,15 @@ export class TrafficManager {
             break;
           }
         }
+        const pastCenter =
+          v && !v.turnArcActive
+            ? (v.x - res.centerX) * Math.cos(v.heading) + (v.y - res.centerY) * Math.sin(v.heading)
+            : 0;
         const remove =
           !v ||
           v.isCrashed ||
           (v.accidentTimer ?? 0) > 0 ||
+          pastCenter > 2.4 ||
           (v.x - res.centerX) * (v.x - res.centerX) + (v.y - res.centerY) * (v.y - res.centerY) >
             maxDistSq ||
           (this.simElapsedSec - res.acquiredAtSec > TRAFFIC_RESERVATION_STALE_SECONDS &&
@@ -1374,17 +1420,35 @@ export class TrafficManager {
     maneuver: IntersectionManeuver,
   ): boolean {
     let list = this.intersectionReservations.get(interId);
+    let existingIdx = -1;
     if (list) {
       for (let i = 0; i < list.length; i += 1) {
         if (list[i]!.vehicleId === v.id) {
+          existingIdx = i;
+          break;
+        }
+      }
+      if (existingIdx >= 0) {
+        const existing = list[existingIdx]!;
+        if (
+          existing.maneuver === maneuver ||
+          maneuver === 'straight' ||
+          existing.maneuver !== 'straight'
+        ) {
+          existing.maneuver = maneuver;
+          existing.axis = axis;
+          existing.dirSign = dirSign;
+          existing.splineIndex = v.splineIndex;
           return true;
         }
+        // Upgrading maneuver from 'straight' -> 'left' | 'right' MUST re-validate conflicts below!
       }
     }
 
     const candidate: IntersectionReservation = {
       vehicleId: v.id,
       numericId: v.numericId,
+      splineIndex: v.splineIndex,
       axis,
       dirSign,
       maneuver,
@@ -1393,10 +1457,50 @@ export class TrafficManager {
       centerY,
     };
 
+    const failUpgradeRelease = (): false => {
+      if (existingIdx >= 0 && list) {
+        const dSqToCenter = (v.x - centerX) * (v.x - centerX) + (v.y - centerY) * (v.y - centerY);
+        if (dSqToCenter > 4.0 * 4.0) {
+          list.splice(existingIdx, 1);
+          if (list.length === 0) {
+            this.intersectionReservations.delete(interId);
+          }
+          if (v.reservedIntersectionId === interId) {
+            v.reservedIntersectionId = null;
+          }
+        }
+      }
+      return false;
+    };
+
     if (list) {
-      for (let i = 0; i < list.length; i += 1) {
-        if (reservationsConflict(candidate, list[i]!)) {
-          return false;
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const otherRes = list[i]!;
+        if (otherRes.vehicleId === v.id) {
+          continue;
+        }
+        // Defensive eviction: never allow a rear car in the exact same lane to lock out a front car
+        if (otherRes.splineIndex === v.splineIndex && otherRes.dirSign === v.direction) {
+          let holder: InternalTrafficVehicle | null = null;
+          for (let j = 0; j < this.vehicles.length; j += 1) {
+            if (this.vehicles[j]!.id === otherRes.vehicleId) {
+              holder = this.vehicles[j]!;
+              break;
+            }
+          }
+          if (holder && (holder.s - v.s) * v.direction < -0.5) {
+            list.splice(i, 1);
+            if (existingIdx > i) {
+              existingIdx -= 1;
+            }
+            if (holder.reservedIntersectionId === interId) {
+              holder.reservedIntersectionId = null;
+            }
+            continue;
+          }
+        }
+        if (reservationsConflict(candidate, otherRes)) {
+          return failUpgradeRelease();
         }
       }
     }
@@ -1432,7 +1536,7 @@ export class TrafficManager {
           continue;
         }
       }
-      return false;
+      return failUpgradeRelease();
     }
 
     // Deterministic priority check against other waiting vehicles at the same intersection
@@ -1460,8 +1564,14 @@ export class TrafficManager {
           Math.abs(other.intersectionWaitSec - v.intersectionWaitSec) <= 0.15 &&
           other.numericId < v.numericId);
       if (otherHigherPriority) {
-        return false;
+        return failUpgradeRelease();
       }
+    }
+
+    if (existingIdx >= 0 && list) {
+      list[existingIdx] = candidate;
+      v.reservedIntersectionId = interId;
+      return true;
     }
 
     if (!list) {
@@ -1471,6 +1581,31 @@ export class TrafficManager {
     list.push(candidate);
     v.reservedIntersectionId = interId;
     return true;
+  }
+
+  private hasIntersectionBetween(
+    intersections: ReadonlyArray<IndexedIntersection>,
+    vx: number,
+    vy: number,
+    fx: number,
+    fy: number,
+    rx: number,
+    ry: number,
+    forward: number,
+  ): boolean {
+    for (let idx = 0; idx < intersections.length; idx += 1) {
+      const inter = intersections[idx]!;
+      const dx = inter.x - vx;
+      const dy = inter.y - vy;
+      const interFwd = dx * fx + dy * fy;
+      if (interFwd > -2.2 && interFwd < forward + 1.0) {
+        const interLat = Math.abs(dx * rx + dy * ry);
+        if (interLat < 4.5) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private applyRoadSafePush(
@@ -1844,29 +1979,53 @@ export class TrafficManager {
     const stopLines = this.nearbyStopLines;
     const crosswalks = this.nearbyCrosswalks;
     const parkedList = this.nearbyParked;
-    // Precompute occupied crosswalks ONCE per step (O(crosswalks x peds) instead of O(cars x crosswalks x peds))
+    const drivableMask = this.ensureTileMasks(world);
+    const mapW = this.mapW;
+    const mapH = this.mapH;
+    // Precompute occupied crosswalks ONCE per step (strictly pedestrians physically on drivable road tiles)
     const occupiedCrosswalks = this.occupiedCrosswalks;
     occupiedCrosswalks.length = 0;
     if (ctx.pedestrians.length > 0 || !ctx.playerInCar) {
       for (let cwIdx = 0; cwIdx < crosswalks.length; cwIdx += 1) {
         const zone = crosswalks[cwIdx]!;
-        const halfAlong = zone.lengthTiles * 0.5 + 0.75;
-        const halfAcross = zone.widthTiles * 0.5 + 0.75;
+        const halfAlong = zone.lengthTiles * 0.5 + 0.55;
+        const halfAcross = zone.widthTiles * 0.5 + 0.15;
         let occupied = false;
         if (!ctx.playerInCar) {
-          const pdx = ctx.playerX - zone.centerX;
-          const pdy = ctx.playerY - zone.centerY;
-          if (Math.abs(pdx) <= 5.0 && Math.abs(pdy) <= 5.0) {
-            const along = Math.abs(pdx * zone.tangentX + pdy * zone.tangentY);
-            const across = Math.abs(pdx * zone.normalX + pdy * zone.normalY);
-            if (along <= halfAlong && across <= halfAcross) {
-              occupied = true;
+          const prx = Math.round(ctx.playerX);
+          const pry = Math.round(ctx.playerY);
+          if (
+            prx >= 0 &&
+            pry >= 0 &&
+            prx < mapW &&
+            pry < mapH &&
+            drivableMask[pry * mapW + prx] === 1
+          ) {
+            const pdx = ctx.playerX - zone.centerX;
+            const pdy = ctx.playerY - zone.centerY;
+            if (Math.abs(pdx) <= 5.0 && Math.abs(pdy) <= 5.0) {
+              const along = Math.abs(pdx * zone.tangentX + pdy * zone.tangentY);
+              const across = Math.abs(pdx * zone.normalX + pdy * zone.normalY);
+              if (along <= halfAlong && across <= halfAcross) {
+                occupied = true;
+              }
             }
           }
         }
         if (!occupied) {
           for (let pIdx = 0; pIdx < ctx.pedestrians.length; pIdx += 1) {
             const ped = ctx.pedestrians[pIdx]!;
+            const prx = Math.round(ped.x);
+            const pry = Math.round(ped.y);
+            if (
+              prx < 0 ||
+              pry < 0 ||
+              prx >= mapW ||
+              pry >= mapH ||
+              drivableMask[pry * mapW + prx] !== 1
+            ) {
+              continue;
+            }
             const pdx = ped.x - zone.centerX;
             const pdy = ped.y - zone.centerY;
             if (Math.abs(pdx) > 5.0 || Math.abs(pdy) > 5.0) continue;
@@ -1892,9 +2051,6 @@ export class TrafficManager {
     const twoPi = Math.PI * 2;
 
     // 1. Proximity despawn (> 60 tiles), off-screen-only deadlock cleanup (> 12s & > 26 tiles), & time-of-day density trimming
-    const drivableMask = this.ensureTileMasks(world);
-    const mapW = this.mapW;
-    const mapH = this.mapH;
     const despawnSq = TRAFFIC_DESPAWN_DIST * TRAFFIC_DESPAWN_DIST;
     const deadlockOffscreenSq = TRAFFIC_DEADLOCK_OFFSCREEN_DIST * TRAFFIC_DEADLOCK_OFFSCREEN_DIST;
     for (let i = this.vehicles.length - 1; i >= 0; i -= 1) {
@@ -2119,7 +2275,8 @@ export class TrafficManager {
       const curveCap = Math.sqrt(4.2 / Math.max(Math.abs(sample.curvature), 1e-4));
       let targetSpeed = Math.min(baseCruise * weatherSpeedMult, curveCap);
       if (v.turnArcActive) {
-        targetSpeed = Math.min(targetSpeed, 2.0);
+        const turnSpeedCap = v.kind === 'delivery_truck' || v.kind === 'van' ? 2.0 : 2.35;
+        targetSpeed = Math.min(targetSpeed, turnSpeedCap);
       } else if (v.laneMode === 'overtaking' || v.laneMode === 'returning') {
         targetSpeed = Math.min(targetSpeed, 3.6);
       }
@@ -2138,7 +2295,7 @@ export class TrafficManager {
       let wantsOvertakeSignal: 'none' | 'left' | 'right' = 'none';
 
       // 3a. Other traffic cars ahead (curve-exact opposing-lane clearance + heading-aligned turns + verified overtake)
-      const carScanLimit = scanDist + TRAFFIC_MIN_GAP_CAR + 4.5;
+      const carScanLimit = Math.max(24.5, scanDist + TRAFFIC_MIN_GAP_CAR + 4.5);
       const vLaneLat = (v.x - sample.x) * splineRx + (v.y - sample.y) * splineRy;
       for (let j = 0; j < this.vehicles.length; j += 1) {
         if (j === i) continue;
@@ -2160,15 +2317,61 @@ export class TrafficManager {
         const isOncoming = otherHeadingDot < -0.25;
 
         if (isOncoming) {
-          // If overtaking, abort cleanly back to right lane when oncoming traffic closes inside hysteresis band (< 9.5)
+          // Yield smoothly to an opposing vehicle actively overtaking around a parked obstacle so we never drive head-on into it
+          if (
+            other.laneMode === 'overtaking' &&
+            v.laneMode === 'lane' &&
+            !v.turnArcActive &&
+            forward > 0.5 &&
+            forward <= 18.0 &&
+            Math.abs(lateralSigned) < 4.5
+          ) {
+            const overtakeYieldGap = Math.max(0, forward - 9.0);
+            if (overtakeYieldGap < mustStopDist) {
+              mustStopDist = overtakeYieldGap;
+              yieldToAheadSpeed = 0;
+            }
+            continue;
+          }
+
+          // Bounded oncoming courtesy yield before curb-parked pinch points when opposing car signals left
+          if (
+            other.laneMode === 'lane' &&
+            other.turnSignal === 'left' &&
+            other.overtakeWaitSec >= 0.05 &&
+            Math.abs(other.speed) < 2.5 &&
+            v.laneMode === 'lane' &&
+            !v.turnArcActive &&
+            v.reservedIntersectionId === null &&
+            !isNearRoadIntersection(v.x, v.y, 4.5) &&
+            v.stuckSeconds < 4.5 &&
+            forward >= 13.5 &&
+            forward <= 24.0 &&
+            Math.abs(lateralSigned) < 4.5
+          ) {
+            const courtesyGap = Math.max(0, forward - 15.0);
+            if (courtesyGap < mustStopDist) {
+              mustStopDist = courtesyGap;
+              yieldToAheadSpeed = 0;
+            }
+            continue;
+          }
+
+          // Safe overtake abort: only return early if we already cleared the obstacle or barely began pulling out
           if (
             v.laneMode === 'overtaking' &&
             forward > 1.8 &&
             forward < 9.5 &&
             Math.abs(lateralSigned) < latLimit + 0.5
           ) {
-            v.laneMode = 'returning';
-            v.targetLaneShift = 0;
+            const remainingToPass = (v.overtakeEndS - v.s) * v.direction;
+            const clearedObstacleRear = remainingToPass <= 2.0;
+            const safeEarlyAbort =
+              Math.abs(currentLaneShift) < 0.55 && remainingToPass > selfFront + 4.8;
+            if (clearedObstacleRear || safeEarlyAbort) {
+              v.laneMode = 'returning';
+              v.targetLaneShift = 0;
+            }
           }
 
           // Curve-exact opposing-lane clearance: ignore opposing-lane cars safely inside their own right-hand lane
@@ -2203,6 +2406,24 @@ export class TrafficManager {
             continue;
           }
 
+          const minNoseClear = selfFront + otherDims.axleOffset + otherDims.radius;
+          // Committed overtaker clears the obstacle briskly while oncoming traffic yields
+          if (v.laneMode === 'overtaking' && hFwd > minNoseClear + 0.25) {
+            targetSpeed = Math.min(targetSpeed, 2.4);
+            continue;
+          }
+
+          // Deterministic low-turnArcT symmetry break so two turning cars never freeze nose-to-nose
+          if (v.turnArcActive && other.turnArcActive) {
+            const selfTurnPriority =
+              v.turnArcT > other.turnArcT + 0.04 ||
+              (Math.abs(v.turnArcT - other.turnArcT) <= 0.04 && v.numericId < other.numericId);
+            if (selfTurnPriority && hFwd > selfFront + otherDims.radius) {
+              targetSpeed = Math.min(targetSpeed, 1.4);
+              continue;
+            }
+          }
+
           // Returning / turn-exit / converging merge creep: if oncoming car is clear of our curving path,
           // keep rolling gently to clear the intersection / complete our right-lane merge instead of freezing nose-to-nose
           const convergingRight =
@@ -2214,10 +2435,12 @@ export class TrafficManager {
             v.turnArcT > 0.15 &&
             v.activeTurnDirection === 'left' &&
             hLat > 0.15;
-          const minNoseClear = selfFront + otherDims.axleOffset + otherDims.radius;
           if (
             convergingRight &&
             (hFwd > minNoseClear - 0.2 ||
+              (v.laneMode === 'returning' &&
+                (hFwd > minNoseClear - 0.35 ||
+                  Math.abs(hLat) >= (selfDims.radius + otherDims.radius) * 0.8)) ||
               ((hLat < -0.15 || turningLeftDiverging) && hFwd > minNoseClear - 0.55) ||
               Math.abs(hLat) >= selfDims.radius + otherDims.radius - 0.08)
           ) {
@@ -2225,6 +2448,9 @@ export class TrafficManager {
             continue;
           }
         } else {
+          if (forward > scanDist + TRAFFIC_MIN_GAP_CAR + 4.5) {
+            continue;
+          }
           const inCorridor =
             Math.abs(lateralSigned) <= latLimit || (forward < 5.0 && hFwd > 0.1 && hBlocked);
           if (!inCorridor) {
@@ -2233,8 +2459,8 @@ export class TrafficManager {
         }
 
         const standoff = this.computeStandoffGap(v.kind, other.kind);
-        const otherStationary =
-          other.isCrashed || (Math.abs(other.speed) < 0.15 && other.stoppedTimer > 7.0);
+        // Only overtake crashed/wrecked traffic vehicles — never pull into oncoming traffic to pass a red-light queue
+        const otherStationary = other.isCrashed;
         if (
           !v.turnArcActive &&
           !isOncoming &&
@@ -2245,7 +2471,18 @@ export class TrafficManager {
             (v.laneMode === 'lane' || v.laneMode === 'returning') &&
             headingSplineDot > 0.85 &&
             remainOnSpline > 10.0 &&
-            !isNearRoadIntersection(other.x, other.y, 10.0)
+            forward <= Math.min(scanDist + standoff + 4.5, 11.5) &&
+            !isNearRoadIntersection(other.x, other.y, 10.0) &&
+            !this.hasIntersectionBetween(
+              intersections,
+              v.x,
+              v.y,
+              splineFx,
+              splineFy,
+              splineRx,
+              splineRy,
+              forward,
+            )
           ) {
             const plan = planSafeOvertakeOffset({
               selfIndex: i,
@@ -2364,7 +2601,18 @@ export class TrafficManager {
           if (
             (v.laneMode === 'lane' || v.laneMode === 'returning') &&
             headingSplineDot > 0.85 &&
-            forward > 0.2
+            forward > 0.2 &&
+            forward <= Math.min(scanDist + playerWaitStandoff + 4.5, 11.5) &&
+            !this.hasIntersectionBetween(
+              intersections,
+              v.x,
+              v.y,
+              splineFx,
+              splineFy,
+              splineRx,
+              splineRy,
+              forward,
+            )
           ) {
             const plan = planSafeOvertakeOffset({
               selfIndex: i,
@@ -2394,6 +2642,7 @@ export class TrafficManager {
               v.overtakeWaitSec = 0;
             } else {
               wantsOvertakeSignal = 'left';
+              v.overtakeWaitSec += dt;
             }
           }
 
@@ -2492,7 +2741,18 @@ export class TrafficManager {
             !v.turnArcActive &&
             (v.laneMode === 'lane' || v.laneMode === 'returning') &&
             headingSplineDot > 0.85 &&
-            forward > 0.2
+            forward > 0.2 &&
+            forward <= Math.min(scanDist + pvWaitStandoff + 4.5, 11.5) &&
+            !this.hasIntersectionBetween(
+              intersections,
+              v.x,
+              v.y,
+              splineFx,
+              splineFy,
+              splineRx,
+              splineRy,
+              forward,
+            )
           ) {
             const plan = planSafeOvertakeOffset({
               selfIndex: i,
@@ -2514,15 +2774,17 @@ export class TrafficManager {
             if (plan) {
               v.laneMode = 'overtaking';
               v.targetLaneShift = plan.laneShift;
-              v.overtakeEndS = v.s + v.direction * (forward + pvHalfFwd + selfFront + 2.2);
+              v.overtakeEndS = v.s + v.direction * (forward + pvHalfFwd + selfFront + 1.6);
+              v.overtakeWaitSec = 0;
             } else {
               wantsOvertakeSignal = 'left';
+              v.overtakeWaitSec += dt;
             }
           }
 
           if (v.laneMode === 'overtaking') {
             if (forward > 0) {
-              const neededEndS = v.s + v.direction * (forward + pvHalfFwd + selfFront + 2.2);
+              const neededEndS = v.s + v.direction * (forward + pvHalfFwd + selfFront + 1.6);
               if ((neededEndS - v.overtakeEndS) * v.direction > 0) {
                 v.overtakeEndS = neededEndS;
               }
@@ -2582,10 +2844,21 @@ export class TrafficManager {
         }
       }
 
-      // 3d. Pedestrians on/near the road ahead (< 2.8 tiles)
+      // 3d. Pedestrians physically on drivable road tiles ahead (< 2.8 tiles)
       const pedScanLimit = scanDist + TRAFFIC_MIN_GAP_PEDESTRIAN;
       for (let pIdx = 0; pIdx < ctx.pedestrians.length; pIdx += 1) {
         const ped = ctx.pedestrians[pIdx]!;
+        const prx = Math.round(ped.x);
+        const pry = Math.round(ped.y);
+        if (
+          prx < 0 ||
+          pry < 0 ||
+          prx >= mapW ||
+          pry >= mapH ||
+          drivableMask[pry * mapW + prx] !== 1
+        ) {
+          continue;
+        }
         const dx = ped.x - v.x;
         const dy = ped.y - v.y;
         if (Math.abs(dx) > pedScanLimit + 2 || Math.abs(dy) > pedScanLimit + 2) {
@@ -2596,7 +2869,7 @@ export class TrafficManager {
           continue;
         }
         const lateral = Math.abs(dx * scanRx + dy * scanRy);
-        if (lateral > 1.25) {
+        if (lateral > Math.max(1.15, selfDims.radius + 0.72)) {
           continue;
         }
         const gap = forward - TRAFFIC_MIN_GAP_PEDESTRIAN;
@@ -2636,6 +2909,17 @@ export class TrafficManager {
             const odx = other.x - ax;
             const ody = other.y - ay;
             if (odx * odx + ody * ody < r * r) {
+              // Deterministic symmetry break when two turning vehicles meet inside an intersection
+              if (other.turnArcActive) {
+                const selfTurnPriority =
+                  v.turnArcT > other.turnArcT + 0.04 ||
+                  (Math.abs(v.turnArcT - other.turnArcT) <= 0.04 && v.numericId < other.numericId);
+                const noseDist = (other.x - v.x) * headingFx + (other.y - v.y) * headingFy;
+                if (selfTurnPriority && noseDist > selfFront + oDims.radius) {
+                  targetSpeed = Math.min(targetSpeed, 1.4);
+                  continue;
+                }
+              }
               // Skip same-spline opposing-lane vehicles safely in their opposite right-hand lane
               if (other.splineIndex === v.splineIndex && other.direction === -v.direction) {
                 evaluateRoadSplineInto(spline, other.s, this.lookSampleScratch);
@@ -2667,6 +2951,17 @@ export class TrafficManager {
           if (hitArc) break;
           for (let pIdx = 0; pIdx < ctx.pedestrians.length; pIdx += 1) {
             const ped = ctx.pedestrians[pIdx]!;
+            const prx = Math.round(ped.x);
+            const pry = Math.round(ped.y);
+            if (
+              prx < 0 ||
+              pry < 0 ||
+              prx >= mapW ||
+              pry >= mapH ||
+              drivableMask[pry * mapW + prx] !== 1
+            ) {
+              continue;
+            }
             const dx = ped.x - ax;
             const dy = ped.y - ay;
             if (dx * dx + dy * dy < pedRadiusSq) {
@@ -2716,7 +3011,7 @@ export class TrafficManager {
                   stoppedForRedLight = true;
                 }
                 matchedStopLine = true;
-              } else if (forward >= -9.0 && forward < 0.45) {
+              } else if (forward >= -14.0 && forward < 0.45) {
                 // Vehicle already lawfully crossed its approaching stop-line; clear the junction cleanly!
                 passedRecentStopLine = true;
               }
@@ -2725,22 +3020,37 @@ export class TrafficManager {
 
           // Fallback for legacy traffic_light props not linked to a canonical stop-line
           if (!matchedStopLine && !passedRecentStopLine && v.reservedIntersectionId === null) {
-            for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
-              const light = lights[lIdx]!;
-              const dx = light.tx - v.x;
-              const dy = light.ty - v.y;
-              if (Math.abs(dx) > lightBox || Math.abs(dy) > lightBox) {
-                continue;
+            let insideIntersectionBox = false;
+            for (let intIdx = 0; intIdx < intersections.length; intIdx += 1) {
+              const inter = intersections[intIdx]!;
+              const idxDx = inter.x - v.x;
+              const idxDy = inter.y - v.y;
+              if (
+                idxDx * idxDx + idxDy * idxDy <= 4.2 * 4.2 &&
+                idxDx * scanFx + idxDy * scanFy <= 2.2
+              ) {
+                insideIntersectionBox = true;
+                break;
               }
-              const forward = dx * scanFx + dy * scanFy;
-              if (forward >= 1.2 && forward <= lightLookahead) {
-                const lateral = Math.abs(dx * scanRx + dy * scanRy);
-                if (lateral <= 3.8) {
-                  const stopGap = Math.max(0, forward - 2.0);
-                  if (stopGap <= mustStopDist) {
-                    mustStopDist = stopGap;
-                    yieldToAheadSpeed = 0;
-                    stoppedForRedLight = true;
+            }
+            if (!insideIntersectionBox) {
+              for (let lIdx = 0; lIdx < lights.length; lIdx += 1) {
+                const light = lights[lIdx]!;
+                const dx = light.tx - v.x;
+                const dy = light.ty - v.y;
+                if (Math.abs(dx) > lightBox || Math.abs(dy) > lightBox) {
+                  continue;
+                }
+                const forward = dx * scanFx + dy * scanFy;
+                if (forward >= 1.2 && forward <= lightLookahead) {
+                  const lateral = Math.abs(dx * scanRx + dy * scanRy);
+                  if (lateral <= 3.8) {
+                    const stopGap = Math.max(0, forward - 2.0);
+                    if (stopGap <= mustStopDist) {
+                      mustStopDist = stopGap;
+                      yieldToAheadSpeed = 0;
+                      stoppedForRedLight = true;
+                    }
                   }
                 }
               }
@@ -2806,10 +3116,10 @@ export class TrafficManager {
             const toFx = this.linkSampleScratch.tx * link.toDir;
             const toFy = this.linkSampleScratch.ty * link.toDir;
             const alignDot = splineFx * toFx + splineFy * toFy;
-            if (alignDot < -0.25) continue;
             const nearEnd =
               (v.direction === 1 && spline.totalLength - link.fromS < 5.0) ||
               (v.direction === -1 && link.fromS < 5.0);
+            if (alignDot < (nearEnd ? -0.5 : -0.25)) continue;
             // Skip voluntary turns onto short dead-end stubs (< 14 tiles with zero ahead outgoing junctions)
             if (!nearEnd) {
               const targetRemain =
@@ -2847,15 +3157,19 @@ export class TrafficManager {
         }
       }
 
-      // 3g. Intersection Reservation Controller (right-of-way & anti-T-bone protection)
+      // 3g. Intersection Reservation Controller (nearest intersection + non-theft + turning mutual exclusion)
       let waitingAtIntersection = false;
-      if (!v.turnArcActive && !stoppedForRedLight && !passedRecentStopLine) {
+      if (!v.turnArcActive && !stoppedForRedLight && (!passedRecentStopLine || upcomingSignal !== 'none')) {
         const intendedManeuver: IntersectionManeuver =
           upcomingSignal === 'left'
             ? 'left'
             : upcomingSignal === 'right'
               ? 'right'
               : 'straight';
+        let bestInter: IndexedIntersection | null = null;
+        let bestFwdToCenter = Infinity;
+        let bestEntryGap = Infinity;
+        const maxEntryGap = Math.max(2.6, v.speed * 0.55 + 1.0);
         for (let intIdx = 0; intIdx < intersections.length; intIdx += 1) {
           const inter = intersections[intIdx]!;
           const idxDx = inter.x - v.x;
@@ -2864,17 +3178,48 @@ export class TrafficManager {
             continue;
           }
           const fwdToCenter = idxDx * scanFx + idxDy * scanFy;
+          if (fwdToCenter < 1.2 || fwdToCenter >= bestFwdToCenter) {
+            continue;
+          }
           const latToCenter = Math.abs(idxDx * scanRx + idxDy * scanRy);
           if (latToCenter > 3.6) {
             continue;
           }
           const entryGap = fwdToCenter - 3.6 - selfFront;
-          if (fwdToCenter >= 1.2 && entryGap <= Math.max(2.6, v.speed * 0.55 + 1.0)) {
+          if (entryGap <= maxEntryGap) {
+            bestInter = inter;
+            bestFwdToCenter = fwdToCenter;
+            bestEntryGap = entryGap;
+          }
+        }
+        if (bestInter !== null) {
+          // Never let a queued rear car steal an intersection reservation from an unreserved leader ahead in the same lane
+          let leaderBlocksReservation = false;
+          for (let lIdx = 0; lIdx < this.vehicles.length; lIdx += 1) {
+            if (lIdx === i) continue;
+            const lead = this.vehicles[lIdx]!;
+            if (lead.isCrashed || lead.splineIndex !== v.splineIndex || lead.direction !== v.direction) {
+              continue;
+            }
+            const dsLead = (lead.s - v.s) * v.direction;
+            if (dsLead > 0.5 && dsLead < bestFwdToCenter + 1.5) {
+              const safeStraightPlatoon =
+                intendedManeuver === 'straight' &&
+                lead.reservedIntersectionId === bestInter.id &&
+                lead.turnSignal === 'none' &&
+                lead.speed > 0.4;
+              if (!safeStraightPlatoon) {
+                leaderBlocksReservation = true;
+                break;
+              }
+            }
+          }
+          if (!leaderBlocksReservation) {
             const granted = this.tryAcquireIntersectionReservation(
               v,
-              inter.id,
-              inter.x,
-              inter.y,
+              bestInter.id,
+              bestInter.x,
+              bestInter.y,
               axis,
               v.direction,
               intendedManeuver,
@@ -2882,7 +3227,7 @@ export class TrafficManager {
             if (!granted) {
               waitingAtIntersection = true;
               v.intersectionWaitSec += dt;
-              const holdGap = Math.max(0, entryGap);
+              const holdGap = Math.max(0, bestEntryGap);
               if (holdGap < mustStopDist) {
                 mustStopDist = holdGap;
                 yieldToAheadSpeed = 0;
@@ -2890,7 +3235,6 @@ export class TrafficManager {
             } else {
               v.intersectionWaitSec = 0;
             }
-            break;
           }
         }
       }
@@ -2905,6 +3249,18 @@ export class TrafficManager {
           (upcomingLinkNearEnd && upcomingLinkDist < 7.5))
       ) {
         targetSpeed = Math.min(targetSpeed, 1.95 + Math.max(0, upcomingLinkDist - 1.5) * 0.45);
+      }
+
+      // If an aborted overtake came to a stop nearly back inside its own lane, settle into 'lane' so
+      // wantsOvertakeSignal ('left') & oncoming courtesy yield engage cleanly without waiting forever.
+      if (
+        v.laneMode === 'returning' &&
+        Math.abs(v.speed) < 0.15 &&
+        Math.abs(currentLaneShift) < 0.55 &&
+        wantsOvertakeSignal === 'left'
+      ) {
+        v.laneMode = 'lane';
+        v.targetLaneShift = 0;
       }
 
       // Update turnSignal: active turn > upcoming junction turn > overtaking lane-change > return merge
@@ -2923,6 +3279,9 @@ export class TrafficManager {
         v.turnSignal = Math.abs(currentLaneShift) > 0.25 ? 'right' : 'none';
       } else {
         v.turnSignal = wantsOvertakeSignal;
+      }
+      if (wantsOvertakeSignal === 'none' && v.laneMode !== 'overtaking' && v.speed > 0.3) {
+        v.overtakeWaitSec = 0;
       }
 
       // 4. IDM-lite longitudinal speed control
@@ -2963,6 +3322,7 @@ export class TrafficManager {
       let transitioned = false;
       if (
         !v.turnArcActive &&
+        v.laneMode !== 'overtaking' &&
         !waitingAtIntersection &&
         !stoppedForRedLight &&
         v.speed > 0.05 &&
@@ -2970,7 +3330,15 @@ export class TrafficManager {
         upcomingLink !== null
       ) {
         const distToLink = (upcomingLink.fromS - v.s) * v.direction;
-        const turnEntryLead = upcomingSignal === 'right' ? 2.35 : 1.85;
+        const isLongTurnVeh = v.kind === 'delivery_truck' || v.kind === 'van';
+        const turnEntryLead =
+          upcomingSignal === 'right'
+            ? isLongTurnVeh
+              ? 2.55
+              : 2.35
+            : isLongTurnVeh
+              ? 2.35
+              : 1.95;
         const enteredTurnZone =
           (distToLink <= turnEntryLead && distToLink >= -0.8) ||
           (v.direction === 1 && v.s <= upcomingLink.fromS + 0.4 && predictedNextS >= upcomingLink.fromS - 0.6) ||
@@ -2979,23 +3347,68 @@ export class TrafficManager {
           const tryCommitLink = (
             candLink: SplineJunctionLink,
             candSig: 'none' | 'left' | 'right',
+            isMandatoryEnd: boolean,
           ): boolean => {
             const targetSpline = network[candLink.toSplineIndex];
             if (!targetSpline) return false;
             evaluateRoadSplineInto(targetSpline, candLink.toS, this.linkSampleScratch);
+            const jcx = (sample.x + this.linkSampleScratch.x) * 0.5;
+            const jcy = (sample.y + this.linkSampleScratch.y) * 0.5;
+            if (candSig !== 'none') {
+              // Mutual exclusion: never commit a simultaneous turn while another vehicle is actively turning in the same box
+              for (let j = 0; j < this.vehicles.length; j += 1) {
+                if (j === i) continue;
+                const other = this.vehicles[j]!;
+                if (other.isCrashed || !other.turnArcActive || other.activeTurnDirection === 'none') {
+                  continue;
+                }
+                const odx = other.x - jcx;
+                const ody = other.y - jcy;
+                if (odx * odx + ody * ody <= 5.8 * 5.8) {
+                  return false;
+                }
+              }
+              if (
+                candLink.intersectionId &&
+                !this.tryAcquireIntersectionReservation(
+                  v,
+                  candLink.intersectionId,
+                  jcx,
+                  jcy,
+                  axis,
+                  v.direction,
+                  candSig,
+                )
+              ) {
+                return false;
+              }
+            }
             const arc = buildValidatedTurnArc(
               world,
               v.x,
               v.y,
               headingFx,
               headingFy,
-              (sample.x + this.linkSampleScratch.x) * 0.5,
-              (sample.y + this.linkSampleScratch.y) * 0.5,
+              jcx,
+              jcy,
               targetSpline,
               candLink.toS,
               candLink.toDir,
               v.kind,
             );
+            // Prevent late voluntary turn commits after overshooting the intersection center (backwards-bending Bezier)
+            if (!isMandatoryEnd && candSig !== 'none') {
+              const p1Fwd = (arc.p1x - v.x) * headingFx + (arc.p1y - v.y) * headingFy;
+              if (distToLink < 0.45 || p1Fwd < 0.25) {
+                return false;
+              }
+              if (candSig === 'right') {
+                const p2Fwd = (arc.p2x - v.x) * headingFx + (arc.p2y - v.y) * headingFy;
+                if (distToLink < 0.5 || p2Fwd < 0.75) {
+                  return false;
+                }
+              }
+            }
             const arcRoadSafe = arc.drivableScore === arc.totalChecks;
             const arcClear =
               arcRoadSafe &&
@@ -3034,7 +3447,7 @@ export class TrafficManager {
             return true;
           };
 
-          if (tryCommitLink(upcomingLink, upcomingSignal)) {
+          if (tryCommitLink(upcomingLink, upcomingSignal, upcomingLinkNearEnd)) {
             transitioned = true;
           } else if (upcomingLinkNearEnd) {
             // Try any alternate clear branch at the same T-junction before holding
@@ -3047,11 +3460,11 @@ export class TrafficManager {
               evaluateRoadSplineInto(altSpline, alt.toS, this.linkSampleScratch);
               const altFx = this.linkSampleScratch.tx * alt.toDir;
               const altFy = this.linkSampleScratch.ty * alt.toDir;
-              if (splineFx * altFx + splineFy * altFy < -0.25) continue;
+              if (splineFx * altFx + splineFy * altFy < -0.5) continue;
               const altCross = splineFx * altFy - splineFy * altFx;
               const altSig: 'none' | 'left' | 'right' =
                 altCross > 0.25 ? 'right' : altCross < -0.25 ? 'left' : 'none';
-              if (tryCommitLink(alt, altSig)) {
+              if (tryCommitLink(alt, altSig, true)) {
                 transitioned = true;
                 break;
               }
@@ -3088,7 +3501,33 @@ export class TrafficManager {
           const toFx = this.linkSampleScratch.tx * l.toDir;
           const toFy = this.linkSampleScratch.ty * l.toDir;
           const alignDot = splineFx * toFx + splineFy * toFy;
-          if (alignDot < -0.25) continue;
+          if (alignDot < -0.5) continue;
+
+          const jcx = (sample.x + this.linkSampleScratch.x) * 0.5;
+          const jcy = (sample.y + this.linkSampleScratch.y) * 0.5;
+          const endCross = splineFx * toFy - splineFy * toFx;
+          const endTurnSig: 'none' | 'left' | 'right' =
+            endCross > 0.25 ? 'right' : endCross < -0.25 ? 'left' : 'none';
+          if (endTurnSig !== 'none') {
+            let anotherTurning = false;
+            for (let j = 0; j < this.vehicles.length; j += 1) {
+              if (j === i) continue;
+              const other = this.vehicles[j]!;
+              if (other.isCrashed || !other.turnArcActive || other.activeTurnDirection === 'none') {
+                continue;
+              }
+              const odx = other.x - jcx;
+              const ody = other.y - jcy;
+              if (odx * odx + ody * ody <= 5.8 * 5.8) {
+                anotherTurning = true;
+                break;
+              }
+            }
+            if (anotherTurning) {
+              sawOccupiedLink = true;
+              continue;
+            }
+          }
 
           const arc = buildValidatedTurnArc(
             world,
@@ -3096,8 +3535,8 @@ export class TrafficManager {
             v.y,
             headingFx,
             headingFy,
-            (sample.x + this.linkSampleScratch.x) * 0.5,
-            (sample.y + this.linkSampleScratch.y) * 0.5,
+            jcx,
+            jcy,
             targetSpline,
             l.toS,
             l.toDir,
@@ -3324,12 +3763,15 @@ export class TrafficManager {
 
           if (v.turnArcActive) {
             const isRightTurn = v.activeTurnDirection === 'right';
+            const isLongVeh = v.kind === 'delivery_truck' || v.kind === 'van';
             const ld = isRightTurn
-              ? clamp(0.95 + 0.18 * v.speed, 0.95, 1.55)
+              ? isLongVeh
+                ? clamp(0.85 + 0.14 * v.speed, 0.85, 1.35)
+                : clamp(0.95 + 0.18 * v.speed, 0.95, 1.55)
               : clamp(1.15 + 0.22 * v.speed, 1.15, 2.0);
             const arcStep = (v.speed * stepH) / Math.max(0.5, v.turnArcLength);
-            v.turnArcT = Math.min(1, v.turnArcT + arcStep);
-            const rawTLook = v.turnArcT + ld / Math.max(1.0, v.turnArcLength);
+            const nextTPreview = Math.min(1, v.turnArcT + arcStep);
+            const rawTLook = nextTPreview + ld / Math.max(1.0, v.turnArcLength);
             const dxP2 = v.x - v.turnArcP2X;
             const dyP2 = v.y - v.turnArcP2Y;
             const tLook =
@@ -3371,11 +3813,12 @@ export class TrafficManager {
               targetX = clamp(this.lookSampleScratch.x + exRx * exOff, 1.0, WORLD_SIZE_TILES - 2.0);
               targetY = clamp(this.lookSampleScratch.y + exRy * exOff, 1.0, WORLD_SIZE_TILES - 2.0);
             }
-            if (!isRightTurn) {
+            if (!isRightTurn || isLongVeh) {
               const curCos = Math.cos(v.heading);
               const curSin = Math.sin(v.heading);
-              const turnProbe1X = v.x + curCos * 1.25;
-              const turnProbe1Y = v.y + curSin * 1.25;
+              const probeDist = isLongVeh ? 2.0 : 1.25;
+              const turnProbe1X = v.x + curCos * probeDist;
+              const turnProbe1Y = v.y + curSin * probeDist;
               if (
                 !isVehicleObbOnDrivableMask(
                   drivableMask,
@@ -3518,14 +3961,20 @@ export class TrafficManager {
             _obbCandDeltas[1] = clamp(cAlpha * 2.4, -TRAFFIC_MAX_STEER_RAD, TRAFFIC_MAX_STEER_RAD);
             _obbCandDeltas[2] = signC * TRAFFIC_MAX_STEER_RAD;
             _obbCandDeltas[3] = -signC * TRAFFIC_MAX_STEER_RAD;
+            _obbCandDeltas[4] = 0;
+            _obbCandDeltas[5] = -signC * 0.55;
             _obbCandSpeeds[0] = Math.min(v.speed, 2.2);
             _obbCandSpeeds[1] = Math.min(v.speed, 1.1);
             _obbCandSpeeds[2] = 0.55;
             _obbCandSpeeds[3] = 0.25;
+            const speedCandCount = v.speed < 2.0 ? 5 : 4;
+            if (speedCandCount === 5) {
+              _obbCandSpeeds[4] = 2.2;
+            }
             let foundFullSafe = false;
-            for (let si = 0; si < 4; si += 1) {
+            for (let si = 0; si < speedCandCount; si += 1) {
               const safeSpd = _obbCandSpeeds[si]!;
-              for (let di = 0; di < 4; di += 1) {
+              for (let di = 0; di < 6; di += 1) {
                 const dCand = _obbCandDeltas[di]!;
                 const omCand = clamp(
                   (safeSpd / wheelbase) * Math.tan(dCand),
@@ -3615,12 +4064,18 @@ export class TrafficManager {
             }
           }
 
+          const preSubX = v.x;
+          const preSubY = v.y;
           v.x = nextX;
           v.y = nextY;
           v.heading = nextHeading;
           lastOmega = omega;
 
           if (v.turnArcActive) {
+            const actualMoved = Math.hypot(nextX - preSubX, nextY - preSubY);
+            if (actualMoved > 1e-5) {
+              v.turnArcT = Math.min(1, v.turnArcT + actualMoved / Math.max(0.5, v.turnArcLength));
+            }
             v.s = v.turnArcStartS + (v.turnArcEndS - v.turnArcStartS) * v.turnArcT;
             const dExitX = v.x - v.turnArcP2X;
             const dExitY = v.y - v.turnArcP2Y;
@@ -4089,6 +4544,39 @@ export class TrafficManager {
       hazardLightsOn: v.hazardLightsOn,
       skidIntensity: v.skidIntensity,
     }));
+  }
+
+  public getSliceTelemetry(): ReadonlyArray<TrafficSliceTelemetrySample> {
+    const len = this.vehicles.length;
+    for (let i = 0; i < len; i += 1) {
+      const v = this.vehicles[i]!;
+      const slot = this.sliceTelemetryScratch[i];
+      if (slot) {
+        slot.id = v.id;
+        slot.x = v.x;
+        slot.y = v.y;
+        slot.heading = v.heading;
+        slot.speed = v.speed;
+        slot.vx = v.vx;
+        slot.vy = v.vy;
+        slot.lateralSpeed = v.lateralSpeed;
+        slot.stuckSeconds = v.stuckSeconds;
+      } else {
+        this.sliceTelemetryScratch.push({
+          id: v.id,
+          x: v.x,
+          y: v.y,
+          heading: v.heading,
+          speed: v.speed,
+          vx: v.vx,
+          vy: v.vy,
+          lateralSpeed: v.lateralSpeed,
+          stuckSeconds: v.stuckSeconds,
+        });
+      }
+    }
+    this.sliceTelemetryScratch.length = len;
+    return this.sliceTelemetryScratch;
   }
 
   public getAvoidanceList(): ReadonlyArray<{

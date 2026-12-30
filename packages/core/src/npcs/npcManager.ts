@@ -855,6 +855,9 @@ interface InternalNpc {
   attackCooldown: number;
   socialCue: NpcSocialCue;
   crosswalkWaitSec: number;
+  prevStepX: number;
+  prevStepY: number;
+  walkedThisStep: boolean;
 }
 
 interface DestinationPick {
@@ -1225,6 +1228,9 @@ export class NpcManager {
         attackCooldown: 0,
         socialCue: 'none',
         crosswalkWaitSec: 0,
+        prevStepX: wakeTile.tx,
+        prevStepY: wakeTile.ty,
+        walkedThisStep: false,
       });
     }
   }
@@ -1531,6 +1537,9 @@ export class NpcManager {
     buildNpcSeparationGrid(outdoorPositions, this.sepGrid, this.sepBucketPool);
 
     for (const npc of this.npcs.values()) {
+      npc.prevStepX = npc.x;
+      npc.prevStepY = npc.y;
+      npc.walkedThisStep = false;
       if (npc.activity === 'talking') {
         continue;
       }
@@ -1757,7 +1766,6 @@ export class NpcManager {
           speedMultiplier,
           outdoorPositions,
           avoidance,
-          pathBudget,
         );
         if (npc.path.length === 0) {
           npc.stuckTimerSec = 0;
@@ -1822,7 +1830,6 @@ export class NpcManager {
               1,
               outdoorPositions,
               avoidance,
-              pathBudget,
             );
             continue;
           }
@@ -1953,6 +1960,71 @@ export class NpcManager {
 
     if (effectiveDt > 0) {
       this.resolveNpcOverlaps(world);
+      const { poiIndex } = this.ensureWorldIndex(world);
+      for (const npc of this.npcs.values()) {
+        if (!npc.walkedThisStep || npc.activity !== 'walking' || npc.path.length === 0) {
+          continue;
+        }
+        const netDist = Math.hypot(npc.x - npc.prevStepX, npc.y - npc.prevStepY);
+        if (netDist < 0.02 * effectiveDt) {
+          npc.stuckTimerSec += effectiveDt;
+          // Break symmetric sidewalk crowd clumps around a shared intermediate waypoint (never while on road asphalt!)
+          const curTileNpc = world.getTile(Math.round(npc.x), Math.round(npc.y));
+          const curIsRoad = curTileNpc === 'road' || curTileNpc === 'bridge';
+          if (!curIsRoad && npc.path.length > 1 && npc.stuckTimerSec >= 0.45) {
+            const wp0 = npc.path[0]!;
+            const wp1 = npc.path[1]!;
+            const distWp0 = Math.hypot(wp0.tx - npc.x, wp0.ty - npc.y);
+            const nextTile = world.getTile(wp1.tx, wp1.ty);
+            const nextIsRoad = nextTile === 'road' || nextTile === 'bridge';
+            if (
+              distWp0 <= 0.60 &&
+              (!nextIsRoad || (Math.round(npc.x) === wp0.tx && Math.round(npc.y) === wp0.ty))
+            ) {
+              npc.path.shift();
+              npc.stuckTimerSec = 0;
+              continue;
+            }
+          }
+          if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
+            pathBudget.used += 1;
+            const finalGoal = npc.path[npc.path.length - 1]!;
+            const allowRoadEmergency =
+              npc.combatState === 'fleeing' || npc.combatState === 'fighting';
+            const canStep = (fx: number, fy: number, nx: number, ny: number) =>
+              world.canStepBetween(fx, fy, nx, ny);
+            const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
+              getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys, allowRoadEmergency);
+            let startTile: TileCoord = { tx: npc.tileX, ty: npc.tileY };
+            if (!world.isWalkable(startTile.tx, startTile.ty)) {
+              const cands: TileCoord[] = [
+                { tx: Math.floor(npc.x), ty: Math.floor(npc.y) },
+                { tx: Math.ceil(npc.x), ty: Math.floor(npc.y) },
+                { tx: Math.floor(npc.x), ty: Math.ceil(npc.y) },
+                { tx: Math.ceil(npc.x), ty: Math.ceil(npc.y) },
+              ];
+              const safeNonRoad = cands.find(
+                (c) =>
+                  world.isWalkable(c.tx, c.ty) &&
+                  !isNonCrosswalkRoadTile(world, c.tx, c.ty, poiIndex.crosswalkKeys),
+              );
+              const valid = safeNonRoad ?? cands.find((c) => world.isWalkable(c.tx, c.ty));
+              if (valid) startTile = valid;
+            }
+            const replannedRaw = findPath(
+              canStep,
+              startTile,
+              finalGoal,
+              npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
+              stepCost,
+            );
+            npc.path = replannedRaw;
+            npc.stuckTimerSec = 0;
+          }
+        } else {
+          npc.stuckTimerSec = 0;
+        }
+      }
     }
 
     this.lastStepPathfinds = pathBudget.used;
@@ -2013,8 +2085,10 @@ export class NpcManager {
     ): boolean => {
       const prevX = target.x;
       const prevY = target.y;
+      const curTile = world.getTile(Math.round(prevX), Math.round(prevY));
+      const alreadyOnRoad = curTile === 'road' || curTile === 'bridge';
       const allowCrosswalk =
-        target.activity === 'walking' && target.combatState === 'calm';
+        alreadyOnRoad && target.activity === 'walking' && target.combatState === 'calm';
       const wasForbidden = isForbiddenPedestrianTile(
         world,
         Math.round(prevX),
@@ -2314,8 +2388,8 @@ export class NpcManager {
     let lookTargetAngle: number | undefined;
     let alertFacingAngle: number | undefined;
 
-    // Fade out pedestrian separation near final destination so NPCs settle cleanly on benches/doors
-    let sepScale = isWalking ? 1 : 0;
+    // Fade out pedestrian separation near final destination and soften on crosswalk asphalt so crossing groups clear briskly
+    let sepScale = isWalking ? (curOnRoadOrBridge ? 0.35 : 1) : 0;
     if (isWalking && npc.path.length === 1) {
       const finalWp = npc.path[0]!;
       const distFinal = Math.hypot(finalWp.tx - npc.x, finalWp.ty - npc.y);
@@ -2661,7 +2735,6 @@ export class NpcManager {
     speedMultiplier: number,
     outdoorPositions: ReadonlyArray<{ id: string; x: number; y: number }>,
     avoidance: NpcAvoidanceContext | undefined,
-    pathBudget: PathfindBudget,
   ): void {
     const { poiIndex } = this.ensureWorldIndex(world);
     const curTx = Math.round(npc.x);
@@ -2669,21 +2742,25 @@ export class NpcManager {
     const curTile = world.getTile(curTx, curTy);
     const onRoadOrBridge = curTile === 'road' || curTile === 'bridge';
 
-    // Completion boost: if already mid-crosswalk and signal flipped off green, briskly finish clearing lane
+    // Brisk crosswalk clearing: pedestrians cross roadway lanes cleanly and step faster if signal flips off green
     let effectiveSpeedMult = speedMultiplier;
-    if (onRoadOrBridge && typeof avoidance?.elapsedMinutes === 'number') {
-      const curCw = poiIndex.crosswalkByTile.get(numericCoordKey(curTx, curTy));
-      if (curCw && curCw.signalAxis !== null) {
-        const vehicleAxis: TrafficLightAxis =
-          Math.abs(curCw.tangentX) >= Math.abs(curCw.tangentY) ? 'ew' : 'ns';
-        const pedWalkAxis: TrafficLightAxis = vehicleAxis === 'ew' ? 'ns' : 'ew';
-        if (getTrafficLightPhase(avoidance.elapsedMinutes, pedWalkAxis) !== 'green') {
-          effectiveSpeedMult = Math.max(effectiveSpeedMult, 1.25);
+    if (onRoadOrBridge) {
+      effectiveSpeedMult = Math.max(effectiveSpeedMult, 1.3);
+      if (typeof avoidance?.elapsedMinutes === 'number') {
+        const curCw = poiIndex.crosswalkByTile.get(numericCoordKey(curTx, curTy));
+        if (curCw && curCw.signalAxis !== null) {
+          const vehicleAxis: TrafficLightAxis =
+            Math.abs(curCw.tangentX) >= Math.abs(curCw.tangentY) ? 'ew' : 'ns';
+          const pedWalkAxis: TrafficLightAxis = vehicleAxis === 'ew' ? 'ns' : 'ew';
+          if (getTrafficLightPhase(avoidance.elapsedMinutes, pedWalkAxis) !== 'green') {
+            effectiveSpeedMult = Math.max(effectiveSpeedMult, 1.45);
+          }
         }
       }
     }
 
     const baseSpeed = NPC_WALK_TILES_PER_REAL_SECOND * effectiveSpeedMult;
+    let intendsCrosswalkEntry = false;
 
     // Curb waiting & look-before-crossing (ONLY while still on sidewalk/non-road, NEVER mid-crosswalk!)
     if (npc.combatState === 'calm' && !onRoadOrBridge && npc.path.length > 0) {
@@ -2717,6 +2794,7 @@ export class NpcManager {
         }
 
         if (targetCw) {
+          intendsCrosswalkEntry = true;
           const safety = evaluateCrosswalkCrossingSafety(
             targetCw,
             npc.x,
@@ -2855,6 +2933,7 @@ export class NpcManager {
               return { desiredVx: dvx, desiredVy: dvy, arrivalTarget: wp.arrivalTarget };
             },
         resolveCollision: (nx, ny, vx, vy) => {
+          const allowCrosswalkMove = onRoadOrBridge || intendsCrosswalkEntry;
           const out =
             npc.combatState === 'calm'
               ? resolvePedestrianCollisionWithCurbGuard(
@@ -2866,7 +2945,7 @@ export class NpcManager {
                   ny,
                   vx,
                   vy,
-                  true,
+                  allowCrosswalkMove,
                 )
               : resolvePersonWorldCollision(world, nx, ny, vx, vy);
           subPrevX = out.x;
@@ -2893,48 +2972,9 @@ export class NpcManager {
       return;
     }
 
-    // Stuck recovery if avoidance pushed NPC behind a corner (respects per-step A* budget)
-    if (npc.path.length > 0 && !isEvadingCar) {
-      if (res.distanceTraveled < 0.02 * effectiveDt) {
-        npc.stuckTimerSec += effectiveDt;
-        if (npc.stuckTimerSec > 1.5 && pathBudget.used < pathBudget.limit) {
-          pathBudget.used += 1;
-          const finalGoal = npc.path[npc.path.length - 1]!;
-          const allowRoadEmergency =
-            npc.combatState === 'fleeing' || npc.combatState === 'fighting';
-          const canStep = (fx: number, fy: number, nx: number, ny: number) =>
-            world.canStepBetween(fx, fy, nx, ny);
-          const stepCost = (fx: number, fy: number, nx: number, ny: number) =>
-            getNpcStepCost(world, fx, fy, nx, ny, poiIndex.crosswalkKeys, allowRoadEmergency);
-          let startTile: TileCoord = { tx: npc.tileX, ty: npc.tileY };
-          if (!world.isWalkable(startTile.tx, startTile.ty)) {
-            const cands: TileCoord[] = [
-              { tx: Math.floor(npc.x), ty: Math.floor(npc.y) },
-              { tx: Math.ceil(npc.x), ty: Math.floor(npc.y) },
-              { tx: Math.floor(npc.x), ty: Math.ceil(npc.y) },
-              { tx: Math.ceil(npc.x), ty: Math.ceil(npc.y) },
-            ];
-            const safeNonRoad = cands.find(
-              (c) =>
-                world.isWalkable(c.tx, c.ty) &&
-                !isNonCrosswalkRoadTile(world, c.tx, c.ty, poiIndex.crosswalkKeys),
-            );
-            const valid = safeNonRoad ?? cands.find((c) => world.isWalkable(c.tx, c.ty));
-            if (valid) startTile = valid;
-          }
-          const replannedRaw = findPath(
-            canStep,
-            startTile,
-            finalGoal,
-            npc.pendingDest?.goingHome ? HOME_PATH_MAX_EXPANDED : ACTIVITY_PATH_MAX_EXPANDED,
-            stepCost,
-          );
-          npc.path = replannedRaw;
-          npc.stuckTimerSec = 0;
-        }
-      } else {
-        npc.stuckTimerSec = 0;
-      }
+    // Defer stuck measurement until after resolveNpcOverlaps so overlap pushback cannot hide deadlocked clumps
+    if (npc.path.length > 0 && !isEvadingCar && npc.activity === 'walking') {
+      npc.walkedThisStep = true;
     }
   }
 

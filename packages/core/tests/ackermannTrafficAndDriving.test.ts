@@ -18,6 +18,7 @@ import {
   getVehicleDimensions,
   hashSeed,
   isVehicleObbOnDrivableRoad,
+  planSafeOvertakeOffset,
   shapeProgressiveSteer,
   stepProgressiveSteerRamp,
   stepVehiclePhysics,
@@ -835,4 +836,407 @@ describe('Epoch 2 M2B (F11) — GTA-Grade Progressive Speed-Sensitive Player Dri
     expect(recovered.isCrashed).toBe(false);
     expect(recovered.speed).toBeGreaterThan(1.0);
   });
+});
+
+describe('Epoch 2 M2B Round 3 — Multi-City/Multi-Seed/Multi-Hour Deadlock & Per-Slice Telemetry Regressions', () => {
+  it('allows overtake when a trailing same-direction follower is stopped behind us, while rejecting fast-closing followers', () => {
+    const world = new WorldMap('r3-trailing-follower');
+    const net = getRoadLaneNetwork();
+    const spline = net[0]!;
+    const samp = evaluateRoadSplineAtS(spline, 30);
+    const fx = samp.tx;
+    const fy = samp.ty;
+    const rx = -fy;
+    const ry = fx;
+    const laneCenterX = samp.x + rx * 1.0;
+    const laneCenterY = samp.y + ry * 1.0;
+    const heading = Math.atan2(fy, fx);
+
+    const self = {
+      kind: 'pickup' as const,
+      x: laneCenterX,
+      y: laneCenterY,
+      heading,
+      speed: 0,
+      vx: 0,
+      vy: 0,
+      brakeLightsOn: true,
+    };
+    const obsX = laneCenterX + fx * 3.5;
+    const obsY = laneCenterY + fy * 3.5;
+
+    // Stopped follower queued 3.3 tiles behind slightly offset toward opposing lane -> MUST NOT block overtake!
+    const stoppedFollower = {
+      kind: 'van' as const,
+      x: laneCenterX - fx * 3.3 - rx * 1.0,
+      y: laneCenterY - fy * 3.3 - ry * 1.0,
+      heading,
+      speed: 0,
+      vx: 0,
+      vy: 0,
+      brakeLightsOn: true,
+    };
+    const planStopped = planSafeOvertakeOffset({
+      selfIndex: 0,
+      v: self,
+      vehicles: [self, stoppedFollower],
+      laneCenterX,
+      laneCenterY,
+      obsX,
+      obsY,
+      forward: 3.5,
+      fx,
+      fy,
+      rx,
+      ry,
+      world,
+      obsKind: 'sedan',
+      parkedList: [],
+    });
+    expect(planStopped).not.toBeNull();
+
+    // Fast-closing follower actively overtaking from 3.3 tiles behind -> MUST block overtake!
+    const closingFollower = {
+      ...stoppedFollower,
+      speed: 4.0,
+      vx: fx * 4.0,
+      vy: fy * 4.0,
+      brakeLightsOn: false,
+    };
+    const planClosing = planSafeOvertakeOffset({
+      selfIndex: 0,
+      v: self,
+      vehicles: [self, closingFollower],
+      laneCenterX,
+      laneCenterY,
+      obsX,
+      obsY,
+      forward: 3.5,
+      fx,
+      fy,
+      rx,
+      ry,
+      world,
+      obsKind: 'sedan',
+      parkedList: [],
+    });
+    expect(planClosing).toBeNull();
+  });
+
+  it('never freezes road traffic for pedestrians standing safely on sidewalks while still yielding for road/crosswalk pedestrians', () => {
+    const world = new WorldMap('r3-sidewalk-vs-road-ped');
+    const fixed = world.getFixedWorldData();
+    const census = buildCityPopulationCensus(hashSeed('r3-sidewalk-vs-road-ped'), fixed.buildings);
+    const cw = getCanonicalCrosswalks().find((z) => z.id.includes('highway_west_aurora_serra'))!;
+    expect(cw).toBeDefined();
+
+    // Find a verified sidewalk tile right beside the crosswalk
+    let sidewalkPed: { x: number; y: number } | null = null;
+    for (let dist = 1.5; dist <= 4.0 && !sidewalkPed; dist += 0.25) {
+      for (const sign of [-1, 1]) {
+        const px = cw.centerX + cw.normalX * dist * sign;
+        const py = cw.centerY + cw.normalY * dist * sign;
+        if (world.getTile(Math.round(px), Math.round(py)) === 'sidewalk') {
+          sidewalkPed = { x: px, y: py };
+          break;
+        }
+      }
+    }
+    expect(sidewalkPed).not.toBeNull();
+
+    // Find an elapsedMinutes where the crosswalk's traffic axis is green
+    const vehicleAxis: 'ew' | 'ns' = Math.abs(cw.tangentX) >= Math.abs(cw.tangentY) ? 'ew' : 'ns';
+    let greenMin = 600;
+    while (getTrafficLightPhase(greenMin, vehicleAxis) !== 'green') {
+      greenMin += 0.5;
+    }
+
+    const net = getRoadLaneNetwork();
+    const westIdx = net.findIndex((s) => s.id === 'highway_west_aurora_serra');
+    expect(westIdx).toBeGreaterThanOrEqual(0);
+    const westSpline = net[westIdx]!;
+    // Find arc-length s roughly 5.5 tiles upstream of cw.center
+    let bestS = 5;
+    let bestDist = Infinity;
+    for (let s = 2; s < westSpline.totalLength - 2; s += 0.5) {
+      const samp = evaluateRoadSplineAtS(westSpline, s);
+      const d = Math.hypot(samp.x - cw.centerX, samp.y - cw.centerY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestS = s;
+      }
+    }
+    const approachS = Math.max(2, bestS - 5.5);
+
+    // 1. Pedestrian standing on sidewalk beside crosswalk -> car passes cleanly without freezing!
+    const tmSidewalk = new TrafficManager('r3-sidewalk-ped-tm');
+    const idSw = tmSidewalk.spawnVehicleOnSpline(westIdx, 1, approachS, census.residents, 12, CLEAR_WEATHER, 0, 3.5, 'taxi')!;
+    expect(idSw).toBeTruthy();
+    for (let k = 0; k < 50; k += 1) {
+      tmSidewalk.step(world, 0.05, {
+        elapsedMinutes: greenMin,
+        hour: 12,
+        weather: CLEAR_WEATHER,
+        playerX: cw.centerX,
+        playerY: cw.centerY,
+        playerInCar: true,
+        carX: 280,
+        carY: 280,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [sidewalkPed!],
+        residents: census.residents,
+      });
+    }
+    const swVeh = tmSidewalk.getSnapshots().find((v) => v.id === idSw)!;
+    expect(swVeh.speed).toBeGreaterThan(1.5);
+    expect(swVeh.stuckSeconds).toBe(0);
+
+    // 2. Pedestrian physically on road/crosswalk tile -> car yields cleanly behind stop-line!
+    const tmRoad = new TrafficManager('r3-road-ped-tm');
+    const idRd = tmRoad.spawnVehicleOnSpline(westIdx, 1, approachS, census.residents, 12, CLEAR_WEATHER, 0, 3.5, 'taxi')!;
+    expect(idRd).toBeTruthy();
+    for (let k = 0; k < 50; k += 1) {
+      tmRoad.step(world, 0.05, {
+        elapsedMinutes: greenMin,
+        hour: 12,
+        weather: CLEAR_WEATHER,
+        playerX: cw.centerX,
+        playerY: cw.centerY,
+        playerInCar: true,
+        carX: 280,
+        carY: 280,
+        carHeading: 0,
+        carSpeed: 0,
+        pedestrians: [{ x: cw.centerX, y: cw.centerY }],
+        residents: census.residents,
+      });
+    }
+    const rdVeh = tmRoad.getSnapshots().find((v) => v.id === idRd)!;
+    expect(rdVeh.speed).toBeLessThan(0.15);
+  });
+
+  const runFullEngineScenario = (params: {
+    city: 'vila_aurora' | 'porto_sol' | 'serra_verde';
+    seed: string;
+    hour: number;
+    speed: 1 | 2 | 20;
+    dt: number;
+    simSeconds?: number;
+    cleanRoad?: boolean;
+  }) => {
+    let engine = new GameEngine({ seed: params.seed, enableRandomEvents: false });
+    engine.devTeleport(params.city);
+    engine.devSetTimeOfDay(Math.floor(params.hour), Math.round((params.hour % 1) * 60));
+    if (params.cleanRoad) {
+      const saved = engine.serialize();
+      saved.carX = 5;
+      saved.carY = 10;
+      engine = GameEngine.deserialize(saved, { enableRandomEvents: false });
+      engine.devSetTimeOfDay(Math.floor(params.hour), Math.round((params.hour % 1) * 60));
+    }
+    engine.setSpeed(params.speed);
+    const fixed = engine.getSnapshot();
+    expect(fixed.seed).toBe(params.seed);
+
+    const world = new WorldMap(params.seed);
+    const cwKeys = new Set<string>();
+    for (const z of getCanonicalCrosswalks()) {
+      for (const t of z.tiles) {
+        cwKeys.add(`${t.tx},${t.ty}`);
+      }
+    }
+
+    const totalSimSec = params.simSeconds ?? 60;
+    const steps = Math.ceil(totalSimSec / (params.dt * params.speed));
+    let maxStuck = 0;
+    let stuckDespawns = 0;
+    let stoppedSideways = 0;
+    let maxLateralRatio = 0;
+    let sidewalkCorners = 0;
+    let pedOutsideCrosswalk = 0;
+    let sliceCallbackCount = 0;
+    const prevById = new Map<
+      string,
+      { x: number; y: number; heading: number; speed: number; stuck: number }
+    >();
+
+    for (let k = 0; k < steps; k += 1) {
+      engine.step(params.dt, (vehicles, sliceSimDt) => {
+        sliceCallbackCount += 1;
+        const seen = new Set<string>();
+        for (const v of vehicles) {
+          seen.add(v.id);
+          if (v.stuckSeconds > maxStuck) maxStuck = v.stuckSeconds;
+          const prev = prevById.get(v.id);
+          if (prev) {
+            const dx = v.x - prev.x;
+            const dy = v.y - prev.y;
+            const dPos = Math.hypot(dx, dy);
+            const dh = wrapVehicleAngle(v.heading - prev.heading);
+            const thetaMid = wrapVehicleAngle(prev.heading + 0.5 * dh);
+            const dLat = -Math.sin(thetaMid) * dx + Math.cos(thetaMid) * dy;
+            const fdRatio = dPos > 0.005 ? Math.abs(dLat) / dPos : 0;
+            const rawRatio = dPos > 1e-4 ? Math.abs(dLat) / dPos : 0;
+            const fdLatSpd = dLat / sliceSimDt;
+            const coreRatio = Math.abs(v.lateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
+            if (Math.abs(v.speed) > 0.1) {
+              maxLateralRatio = Math.max(maxLateralRatio, fdRatio, coreRatio);
+            }
+            const wasStopped = Math.abs(prev.speed) < 0.05;
+            const genuineBraking = !wasStopped && rawRatio <= 0.15;
+            if (
+              Math.abs(v.speed) < 0.05 &&
+              (Math.abs(v.lateralSpeed) > 0.05 ||
+                (!genuineBraking && (Math.abs(fdLatSpd) > 0.05 || Math.abs(dLat) > 0.01)))
+            ) {
+              stoppedSideways += 1;
+            }
+          }
+          prevById.set(v.id, {
+            x: v.x,
+            y: v.y,
+            heading: v.heading,
+            speed: v.speed,
+            stuck: v.stuckSeconds,
+          });
+        }
+        for (const [id, p] of prevById.entries()) {
+          if (!seen.has(id)) {
+            if (p.stuck >= TRAFFIC_DEADLOCK_SECONDS - 0.5) {
+              stuckDespawns += 1;
+            }
+            prevById.delete(id);
+          }
+        }
+      });
+
+      if (k % Math.max(1, Math.floor(steps / 15)) === 0 || k === steps - 1) {
+        const snap = engine.getSnapshot();
+        for (const v of snap.trafficVehicles) {
+          const dims = getVehicleDimensions(v.kind);
+          const halfL = Math.max(dims.axleOffset + dims.radius * 0.65, 0.85);
+          const halfW = Math.max(dims.radius, 0.42);
+          const cosH = Math.cos(v.heading);
+          const sinH = Math.sin(v.heading);
+          const pts: ReadonlyArray<[number, number]> = [
+            [v.x, v.y],
+            [v.x + cosH * halfL - sinH * halfW, v.y + sinH * halfL + cosH * halfW],
+            [v.x + cosH * halfL + sinH * halfW, v.y + sinH * halfL - cosH * halfW],
+            [v.x - cosH * halfL - sinH * halfW, v.y - sinH * halfL + cosH * halfW],
+            [v.x - cosH * halfL + sinH * halfW, v.y - sinH * halfL - cosH * halfW],
+          ];
+          for (const [px, py] of pts) {
+            if (world.getTile(Math.round(px), Math.round(py)) === 'sidewalk') {
+              sidewalkCorners += 1;
+              break;
+            }
+          }
+        }
+        for (const npc of snap.npcs) {
+          const rx = Math.round(npc.x);
+          const ry = Math.round(npc.y);
+          const tile = world.getTile(rx, ry);
+          if (tile === 'road' || tile === 'bridge') {
+            let nearCw = false;
+            for (let oy = -1; oy <= 1 && !nearCw; oy += 1) {
+              for (let ox = -1; ox <= 1; ox += 1) {
+                if (cwKeys.has(`${rx + ox},${ry + oy}`)) {
+                  nearCw = true;
+                  break;
+                }
+              }
+            }
+            if (!nearCw) pedOutsideCrosswalk += 1;
+          }
+        }
+      }
+    }
+
+    expect(sliceCallbackCount).toBeGreaterThan(0);
+    return {
+      maxStuck,
+      stuckDespawns,
+      stoppedSideways,
+      maxLateralRatio,
+      sidewalkCorners,
+      pedOutsideCrosswalk,
+      finalTraffic: engine.getSnapshot().trafficVehicles.map((v) => [v.id, v.x, v.y, v.heading, v.speed]),
+    };
+  };
+
+  it('keeps all 3 cities deadlock-free (maxStuck <= 8.0s, 0 stuck-despawns, 0 crabbing, 0 sidewalk, 0 jaywalking) across qa-traffic-1/m2b-alpha/m2b-beta with parked player car & NPC crosswalks', () => {
+    const cities: ReadonlyArray<'vila_aurora' | 'porto_sol' | 'serra_verde'> = [
+      'vila_aurora',
+      'porto_sol',
+      'serra_verde',
+    ];
+    const seeds = ['qa-traffic-1', 'm2b-alpha', 'm2b-beta'] as const;
+    for (const city of cities) {
+      for (const seed of seeds) {
+        const res = runFullEngineScenario({ city, seed, hour: 8.5, speed: 2, dt: 0.1 });
+        expect(res.maxStuck).toBeLessThanOrEqual(8.0);
+        expect(res.stuckDespawns).toBe(0);
+        expect(res.stoppedSideways).toBe(0);
+        expect(res.maxLateralRatio).toBeLessThanOrEqual(0.15);
+        expect(res.sidewalkCorners).toBe(0);
+        expect(res.pedOutsideCrosswalk).toBe(0);
+      }
+    }
+  }, 30_000);
+
+  it('keeps multi-hour (8.5/12.0/18.0) 20x SwiftShader, Vila Aurora 60fps/0.25s, m2b-c2-clean20x, and Serra Verde overtake-trap runs deadlock-free and bitwise deterministic', () => {
+    const cases: ReadonlyArray<{
+      city: 'vila_aurora' | 'porto_sol' | 'serra_verde';
+      seed: string;
+      hour: number;
+      speed: 1 | 2 | 20;
+      dt: number;
+      cleanRoad?: boolean;
+    }> = [
+      { city: 'vila_aurora', seed: 'qa-traffic-1', hour: 8.5, speed: 20, dt: 0.25 },
+      { city: 'vila_aurora', seed: 'qa-traffic-1', hour: 12.0, speed: 20, dt: 0.25 },
+      { city: 'vila_aurora', seed: 'qa-traffic-1', hour: 18.0, speed: 20, dt: 0.25 },
+      { city: 'porto_sol', seed: 'qa-traffic-1', hour: 8.5, speed: 20, dt: 0.25 },
+      { city: 'porto_sol', seed: 'qa-traffic-1', hour: 12.0, speed: 20, dt: 0.25 },
+      { city: 'porto_sol', seed: 'qa-traffic-1', hour: 18.0, speed: 20, dt: 0.25 },
+      { city: 'serra_verde', seed: 'qa-traffic-1', hour: 8.5, speed: 20, dt: 0.25 },
+      { city: 'serra_verde', seed: 'qa-traffic-1', hour: 12.0, speed: 20, dt: 0.25 },
+      { city: 'serra_verde', seed: 'qa-traffic-1', hour: 18.0, speed: 20, dt: 0.25 },
+      { city: 'vila_aurora', seed: 'm2b-c2-clean20x', hour: 8.5, speed: 20, dt: 0.25, cleanRoad: true },
+      { city: 'vila_aurora', seed: 'm2b-c2-clean20x', hour: 8.5, speed: 20, dt: 0.05, cleanRoad: true },
+      { city: 'vila_aurora', seed: 'qa-traffic-1', hour: 8.5, speed: 2, dt: 1 / 60 },
+      { city: 'serra_verde', seed: 'serra-1', hour: 18.0, speed: 1, dt: 0.25 },
+      { city: 'serra_verde', seed: 'audit-r2', hour: 18.0, speed: 1, dt: 0.25 },
+    ];
+
+    for (const c of cases) {
+      const res = runFullEngineScenario(c);
+      expect(res.maxStuck).toBeLessThanOrEqual(8.0);
+      expect(res.stuckDespawns).toBe(0);
+      expect(res.stoppedSideways).toBe(0);
+      expect(res.maxLateralRatio).toBeLessThanOrEqual(0.15);
+      expect(res.sidewalkCorners).toBe(0);
+      expect(res.pedOutsideCrosswalk).toBe(0);
+    }
+
+    // Bitwise determinism check at 20x with onTrafficSlice observer
+    const detA = runFullEngineScenario({
+      city: 'vila_aurora',
+      seed: 'qa-traffic-1',
+      hour: 8.5,
+      speed: 20,
+      dt: 0.25,
+      simSeconds: 20,
+    });
+    const detB = runFullEngineScenario({
+      city: 'vila_aurora',
+      seed: 'qa-traffic-1',
+      hour: 8.5,
+      speed: 20,
+      dt: 0.25,
+      simSeconds: 20,
+    });
+    expect(detA.finalTraffic).toEqual(detB.finalTraffic);
+  }, 30_000);
 });

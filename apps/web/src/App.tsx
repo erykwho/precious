@@ -727,6 +727,7 @@ export function App() {
       snapshotCacheDirtyRef.current = true;
       const nextSnap = hydrated.getSnapshot();
       publishSnapshot(nextSnap);
+      rendererRef.current?.resetQaTelemetry();
       rendererRef.current?.recenterOnPlayer();
       kickLoopRef.current?.();
       return true;
@@ -777,6 +778,7 @@ export function App() {
               cachedVisibleChunksRef.current = null;
               snapshotCacheDirtyRef.current = true;
               publishSnapshot(engine.getSnapshot());
+              rendererRef.current?.resetQaTelemetry();
               rendererRef.current?.recenterOnPlayer();
               kickLoopRef.current?.();
             }

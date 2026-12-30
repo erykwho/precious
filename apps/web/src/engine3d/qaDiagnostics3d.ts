@@ -3,6 +3,7 @@ import {
   type BuildingFootprint,
   type GameSnapshot,
   type TileKind,
+  type TrafficSliceTelemetrySample,
   getCanonicalCrosswalks,
   getFixedWorld,
   getVehicleDimensions,
@@ -137,13 +138,19 @@ interface TrafficKinematicsMemo {
   y: number;
   heading: number;
   prevSpeed: number;
-  /** Previous-frame speed register shifted into `prevSpeed` on the next `dt > 1e-4` tick. */
+  /** Previous-frame/slice speed register shifted into `prevSpeed` on the next `dt > 1e-4` tick. */
   currSpeed: number;
   simTimeSec: number;
   vx: number;
   vy: number;
   deltaLatMid: number;
   deltaPos: number;
+  /** True when `vx/vy/delta*` came from genuine per-slice sim telemetry (already in sim-seconds). */
+  fromSimSlice: boolean;
+  /** Latched true if any physics slice in the current rendered frame moved sideways while stopped. */
+  batchSidewaysStopped: boolean;
+  /** Latched true if any moving physics slice in the current rendered frame exceeded crabbing KS-B (>0.35). */
+  batchMovingCrabbed: boolean;
   stuckSeconds: number;
 }
 
@@ -528,18 +535,32 @@ export class QaTelemetryTracker {
   private readonly npcMemos = new Map<string, NpcKinematicsMemo>();
   private lastRoadSystemRef: BuiltRoadSystem | null = null;
   private cachedCrosswalkErrM: number | null = null;
+  private hasTrafficSlicesThisFrame = false;
 
   public reset(): void {
     this.trafficMemos.clear();
     this.npcMemos.clear();
     this.lastRoadSystemRef = null;
     this.cachedCrosswalkErrM = null;
+    this.hasTrafficSlicesThisFrame = false;
   }
 
-  public recordFrame(snapshot: GameSnapshot, simTimeSec: number): void {
-    const seenTraffic = new Set<string>();
-    for (const v of snapshot.trafficVehicles) {
-      seenTraffic.add(v.id);
+  public recordTrafficSlice(
+    vehicles: ReadonlyArray<TrafficSliceTelemetrySample>,
+    sliceSimDt: number,
+    _speedScale: number,
+    sliceIndex: number,
+  ): void {
+    if (!Number.isFinite(sliceSimDt) || sliceSimDt <= 1e-4) {
+      return;
+    }
+    this.hasTrafficSlicesThisFrame = true;
+    const isNewBatch = sliceIndex === 0;
+    const seen = new Set<string>();
+
+    for (let i = 0; i < vehicles.length; i += 1) {
+      const v = vehicles[i]!;
+      seen.add(v.id);
       const prev = this.trafficMemos.get(v.id);
       if (!prev) {
         this.trafficMemos.set(v.id, {
@@ -548,54 +569,210 @@ export class QaTelemetryTracker {
           heading: v.heading,
           prevSpeed: v.speed,
           currSpeed: v.speed,
-          simTimeSec,
+          simTimeSec: 0,
           vx: Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed,
           vy: Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed,
           deltaLatMid: 0,
           deltaPos: 0,
-          stuckSeconds: 0,
+          fromSimSlice: true,
+          batchSidewaysStopped: false,
+          batchMovingCrabbed: false,
+          stuckSeconds: v.stuckSeconds,
         });
         continue;
       }
-      const dt = simTimeSec - prev.simTimeSec;
-      if (dt < 0) {
-        prev.x = v.x;
-        prev.y = v.y;
-        prev.heading = v.heading;
-        prev.prevSpeed = v.speed;
-        prev.currSpeed = v.speed;
-        prev.simTimeSec = simTimeSec;
-        prev.vx = Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed;
-        prev.vy = Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed;
-        prev.deltaLatMid = 0;
-        prev.deltaPos = 0;
-        prev.stuckSeconds = 0;
-      } else if (dt > 1e-4) {
-        const dx = v.x - prev.x;
-        const dy = v.y - prev.y;
-        const vx = dx / dt;
-        const vy = dy / dt;
-        const dHeading = wrapVehicleAngle(v.heading - prev.heading);
-        const thetaMid = wrapVehicleAngle(prev.heading + 0.5 * dHeading);
-        const deltaLatMid = -Math.sin(thetaMid) * dx + Math.cos(thetaMid) * dy;
-        const deltaPos = Math.hypot(dx, dy);
-        const isStuck = Math.abs(v.speed) < 0.05 && deltaPos < 0.02;
-        prev.x = v.x;
-        prev.y = v.y;
-        prev.heading = v.heading;
-        prev.prevSpeed = prev.currSpeed;
-        prev.currSpeed = v.speed;
-        prev.simTimeSec = simTimeSec;
+
+      const dx = v.x - prev.x;
+      const dy = v.y - prev.y;
+      const deltaPos = Math.hypot(dx, dy);
+      const vx = dx / sliceSimDt;
+      const vy = dy / sliceSimDt;
+      const dHeading = wrapVehicleAngle(v.heading - prev.heading);
+      const thetaMid = wrapVehicleAngle(prev.heading + 0.5 * dHeading);
+      const deltaLatMid = -Math.sin(thetaMid) * dx + Math.cos(thetaMid) * dy;
+      const slicePrevSpeed = prev.currSpeed;
+      const sliceFdLatRatio = deltaPos > 0.005 ? Math.abs(deltaLatMid) / deltaPos : 0;
+      const sliceRawFdRatio = deltaPos > 1e-4 ? Math.abs(deltaLatMid) / deltaPos : 0;
+      const sliceFdLatSpeed = deltaLatMid / sliceSimDt;
+      const sliceCoreLatRatio = Math.abs(v.lateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
+      const sliceEffLatRatio = Math.max(sliceFdLatRatio, sliceCoreLatRatio);
+
+      // Strict per-slice stopped-sideways guard across ALL speeds (1x..20x, zero ratio escape hatch when already stopped)
+      const sliceWasAlreadyStopped = Math.abs(slicePrevSpeed) < 0.05;
+      const sliceIsGenuineBraking = !sliceWasAlreadyStopped && sliceRawFdRatio <= 0.15;
+      const sliceSidewaysStopped =
+        Math.abs(v.speed) < 0.05 &&
+        (Math.abs(v.lateralSpeed) > 0.05 ||
+          (!sliceIsGenuineBraking &&
+            (Math.abs(sliceFdLatSpeed) > 0.05 || Math.abs(deltaLatMid) > 0.01)));
+      const sliceMovingCrabbed = Math.abs(v.speed) > 0.1 && sliceEffLatRatio > 0.35;
+
+      const isStuck = Math.abs(v.speed) < 0.05 && deltaPos < 0.02;
+      prev.x = v.x;
+      prev.y = v.y;
+      prev.heading = v.heading;
+      prev.currSpeed = v.speed;
+      prev.stuckSeconds = isStuck ? prev.stuckSeconds + sliceSimDt : 0;
+
+      if (isNewBatch || !prev.fromSimSlice) {
+        prev.prevSpeed = slicePrevSpeed;
         prev.vx = vx;
         prev.vy = vy;
         prev.deltaLatMid = deltaLatMid;
         prev.deltaPos = deltaPos;
-        prev.stuckSeconds = isStuck ? prev.stuckSeconds + dt : 0;
+        prev.fromSimSlice = true;
+        prev.batchSidewaysStopped = sliceSidewaysStopped;
+        prev.batchMovingCrabbed = sliceMovingCrabbed;
+      } else {
+        const prevBatchFdRatio =
+          prev.deltaPos > 0.005 ? Math.abs(prev.deltaLatMid) / prev.deltaPos : 0;
+        const prevBatchLatSpeed =
+          prev.deltaPos > 1e-6 && prev.vx * prev.vx + prev.vy * prev.vy > 1e-8
+            ? Math.hypot(prev.vx, prev.vy) * (prev.deltaLatMid / prev.deltaPos)
+            : 0;
+        const prevHasAnomaly =
+          prev.batchSidewaysStopped || prev.batchMovingCrabbed || prevBatchFdRatio > 0.15;
+        const curStoppedCleanly = Math.abs(v.speed) < 0.05 && !sliceSidewaysStopped;
+
+        if (sliceSidewaysStopped && !prev.batchSidewaysStopped) {
+          prev.prevSpeed = slicePrevSpeed;
+          prev.vx = vx;
+          prev.vy = vy;
+          prev.deltaLatMid = deltaLatMid;
+          prev.deltaPos = deltaPos;
+        } else if (!prev.batchSidewaysStopped) {
+          if (curStoppedCleanly && !prevHasAnomaly) {
+            prev.prevSpeed = slicePrevSpeed;
+            prev.vx = vx;
+            prev.vy = vy;
+            prev.deltaLatMid = deltaLatMid;
+            prev.deltaPos = deltaPos;
+          } else if (
+            sliceFdLatRatio > prevBatchFdRatio ||
+            (sliceFdLatRatio === prevBatchFdRatio &&
+              Math.abs(sliceFdLatSpeed) > Math.abs(prevBatchLatSpeed))
+          ) {
+            prev.prevSpeed = slicePrevSpeed;
+            prev.vx = vx;
+            prev.vy = vy;
+            prev.deltaLatMid = deltaLatMid;
+            prev.deltaPos = deltaPos;
+          }
+        }
+        if (sliceSidewaysStopped) prev.batchSidewaysStopped = true;
+        if (sliceMovingCrabbed) prev.batchMovingCrabbed = true;
       }
     }
+
     for (const id of this.trafficMemos.keys()) {
-      if (!seenTraffic.has(id)) {
+      if (!seen.has(id)) {
         this.trafficMemos.delete(id);
+      }
+    }
+  }
+
+  public recordFrame(snapshot: GameSnapshot, simTimeSec: number): void {
+    const seenTraffic = new Set<string>();
+    if (this.hasTrafficSlicesThisFrame) {
+      for (const v of snapshot.trafficVehicles) {
+        seenTraffic.add(v.id);
+        const existing = this.trafficMemos.get(v.id);
+        if (existing) {
+          existing.simTimeSec = simTimeSec;
+        } else {
+          this.trafficMemos.set(v.id, {
+            x: v.x,
+            y: v.y,
+            heading: v.heading,
+            prevSpeed: v.speed,
+            currSpeed: v.speed,
+            simTimeSec,
+            vx: Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed,
+            vy: Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed,
+            deltaLatMid: 0,
+            deltaPos: 0,
+            fromSimSlice: false,
+            batchSidewaysStopped: false,
+            batchMovingCrabbed: false,
+            stuckSeconds: 0,
+          });
+        }
+      }
+      for (const id of this.trafficMemos.keys()) {
+        if (!seenTraffic.has(id)) {
+          this.trafficMemos.delete(id);
+        }
+      }
+      this.hasTrafficSlicesThisFrame = false;
+    } else {
+      for (const v of snapshot.trafficVehicles) {
+        seenTraffic.add(v.id);
+        const prev = this.trafficMemos.get(v.id);
+        if (!prev) {
+          this.trafficMemos.set(v.id, {
+            x: v.x,
+            y: v.y,
+            heading: v.heading,
+            prevSpeed: v.speed,
+            currSpeed: v.speed,
+            simTimeSec,
+            vx: Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed,
+            vy: Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed,
+            deltaLatMid: 0,
+            deltaPos: 0,
+            fromSimSlice: false,
+            batchSidewaysStopped: false,
+            batchMovingCrabbed: false,
+            stuckSeconds: 0,
+          });
+          continue;
+        }
+        const dt = simTimeSec - prev.simTimeSec;
+        if (dt < 0) {
+          prev.x = v.x;
+          prev.y = v.y;
+          prev.heading = v.heading;
+          prev.prevSpeed = v.speed;
+          prev.currSpeed = v.speed;
+          prev.simTimeSec = simTimeSec;
+          prev.vx = Number.isFinite(v.vx) ? v.vx : Math.cos(v.heading) * v.speed;
+          prev.vy = Number.isFinite(v.vy) ? v.vy : Math.sin(v.heading) * v.speed;
+          prev.deltaLatMid = 0;
+          prev.deltaPos = 0;
+          prev.fromSimSlice = false;
+          prev.batchSidewaysStopped = false;
+          prev.batchMovingCrabbed = false;
+          prev.stuckSeconds = 0;
+        } else if (dt > 1e-4) {
+          const dx = v.x - prev.x;
+          const dy = v.y - prev.y;
+          const vx = dx / dt;
+          const vy = dy / dt;
+          const dHeading = wrapVehicleAngle(v.heading - prev.heading);
+          const thetaMid = wrapVehicleAngle(prev.heading + 0.5 * dHeading);
+          const deltaLatMid = -Math.sin(thetaMid) * dx + Math.cos(thetaMid) * dy;
+          const deltaPos = Math.hypot(dx, dy);
+          const isStuck = Math.abs(v.speed) < 0.05 && deltaPos < 0.02;
+          prev.x = v.x;
+          prev.y = v.y;
+          prev.heading = v.heading;
+          prev.prevSpeed = prev.currSpeed;
+          prev.currSpeed = v.speed;
+          prev.simTimeSec = simTimeSec;
+          prev.vx = vx;
+          prev.vy = vy;
+          prev.deltaLatMid = deltaLatMid;
+          prev.deltaPos = deltaPos;
+          prev.fromSimSlice = false;
+          prev.batchSidewaysStopped = false;
+          prev.batchMovingCrabbed = false;
+          prev.stuckSeconds = isStuck ? prev.stuckSeconds + dt : 0;
+        }
+      }
+      for (const id of this.trafficMemos.keys()) {
+        if (!seenTraffic.has(id)) {
+          this.trafficMemos.delete(id);
+        }
       }
     }
 
@@ -801,15 +978,16 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
       Number.isFinite(v.vx) &&
       typeof v.vy === 'number' &&
       Number.isFinite(v.vy);
+    const velScale = memo?.fromSimSlice ? 1 : speedScale;
     const vx = hasCoreVel
       ? v.vx
       : memo
-        ? memo.vx / speedScale
+        ? memo.vx / velScale
         : Math.cos(v.heading) * v.speed;
     const vy = hasCoreVel
       ? v.vy
       : memo
-        ? memo.vy / speedScale
+        ? memo.vy / velScale
         : Math.sin(v.heading) * v.speed;
     const coreLateralSpeed =
       typeof v.lateralSpeed === 'number' && Number.isFinite(v.lateralSpeed)
@@ -821,7 +999,7 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const rawFdLateralRatio = deltaPos > 1e-4 ? Math.abs(deltaLatMid) / deltaPos : 0;
     const fdLateralSpeed =
       memo && memo.deltaPos > 1e-6 && memo.vx * memo.vx + memo.vy * memo.vy > 1e-8
-        ? (Math.hypot(memo.vx, memo.vy) / speedScale) * (deltaLatMid / memo.deltaPos)
+        ? (Math.hypot(memo.vx, memo.vy) / velScale) * (deltaLatMid / memo.deltaPos)
         : 0;
     const coreLateralRatio = Math.abs(coreLateralSpeed) / Math.max(Math.abs(v.speed), 0.1);
     const lateralRatio = Math.max(fdLateralRatio, coreLateralRatio);
@@ -830,16 +1008,17 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const prevSpeed = memo ? memo.prevSpeed : v.speed;
     const wasStoppedAt1x = speedScale === 1 && Math.abs(prevSpeed) < 0.05;
     // Strict stopped-crabbing guard:
-    // - At 1x speed when already stopped on the previous frame (|prevSpeed| < 0.05), ZERO ratio escape hatch:
-    //   any lateral speed > 0.05 or midpoint lateral displacement > 0.01 triggers movingSidewaysWhileStopped.
-    // - Only genuine forward braking-to-stop transitions (speedScale > 1 or |prevSpeed| >= 0.05) with tight
-    //   Ackermann curve alignment (rawFdLateralRatio <= 0.15) are exempted from finite-difference false positives.
+    // - When fed per-slice telemetry (`memo.fromSimSlice`), every single slice enforces zero ratio escape hatch
+    //   when already stopped across ALL speeds (1x..20x) and latches any mid-frame violation in `batchSidewaysStopped`.
+    // - Legacy frame-only fallback preserves strict 1x zero escape hatch (`speedScale === 1 && |prevSpeed| < 0.05`).
     const isGenuineBrakingToStop = !wasStoppedAt1x && rawFdLateralRatio <= 0.15;
-    const movingSidewaysWhileStopped =
-      Math.abs(v.speed) < 0.05 &&
-      (Math.abs(coreLateralSpeed) > 0.05 ||
-        (!isGenuineBrakingToStop &&
-          (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLatMid) > 0.01)));
+    const movingSidewaysWhileStopped = memo?.fromSimSlice
+      ? memo.batchSidewaysStopped ||
+        (Math.abs(v.speed) < 0.05 && Math.abs(coreLateralSpeed) > 0.05)
+      : Math.abs(v.speed) < 0.05 &&
+        (Math.abs(coreLateralSpeed) > 0.05 ||
+          (!isGenuineBrakingToStop &&
+            (Math.abs(lateralSpeed) > 0.05 || Math.abs(deltaLatMid) > 0.01)));
     const tileKind = getFixedTileAt(v.x, v.y);
 
     // Check vehicle center + 4 kind-accurate hull corners against sidewalk tiles
@@ -960,12 +1139,15 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
 
   const killSwitches: PreciousQaKillSwitches = {
     ksA_frozenNpcLimbs: frozenLod2NpcCount > 0,
-    ksB_trafficCrabbingOrSidewalk: trafficVehicles.some(
-      (v) =>
+    ksB_trafficCrabbingOrSidewalk: trafficVehicles.some((v) => {
+      const memo = tracker?.getTrafficMemo(v.id);
+      return (
         v.movingSidewaysWhileStopped ||
         v.onSidewalk ||
-        (Math.abs(v.speed) > 0.1 && v.lateralRatio > 0.35),
-    ),
+        Boolean(memo?.batchMovingCrabbed) ||
+        (Math.abs(v.speed) > 0.1 && v.lateralRatio > 0.35)
+      );
+    }),
     ksC_pedestriansJaywalking:
       onRoadOutsideCrosswalk > 0 || crosswalkAlignmentMaxErrM > 1.5,
     ksD_emptyOpenEstablishments: openCommercialEmptyCount > 0,
