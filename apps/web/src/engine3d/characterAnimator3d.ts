@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import type { NpcSocialCue, PlayerPosture, PlayerState } from '@precious/core';
+import type {
+  NpcCarriedProp,
+  NpcSocialCue,
+  PlayerPosture,
+  PlayerState,
+  RoomKind,
+} from '@precious/core';
 
 export type CharacterGait = PlayerState['gait'];
 
@@ -18,6 +24,7 @@ export type CharacterAnimState =
   | 'work_desk'
   | 'work_counter'
   | 'cook'
+  | 'browse'
   | 'open_door'
   | 'eat_drink'
   | 'carry_item'
@@ -39,6 +46,8 @@ export interface CharacterAnimatorInput {
   posture: PlayerPosture;
   activity?: string;
   activeActionKind?: string | null;
+  roomKind?: RoomKind | null;
+  carriedProp?: NpcCarriedProp;
   facingAngle: number;
   lookAngle: number;
   bodyLean: number;
@@ -127,11 +136,16 @@ function resolveBone(
  * Resolves the high-level semantic animation state from locomotion, posture, activity, and cues.
  */
 export function resolveCharacterAnimState(input: CharacterAnimatorInput): CharacterAnimState {
-  if (input.posture === 'lying') return 'lie_sleep';
+  if (input.posture === 'lying' || input.activity === 'sleeping') return 'lie_sleep';
   if (input.activity === 'driving') return 'drive';
 
   if (input.posture === 'seated') {
-    if (input.activity === 'talking' || input.activity === 'conversing_npc') {
+    if (
+      input.activity === 'talking' ||
+      input.activity === 'conversing_npc' ||
+      (input.activity === 'sitting_table' &&
+        (input.socialCue === 'nod' || input.socialCue === 'wave'))
+    ) {
       return 'sit_talk';
     }
     return 'sit';
@@ -139,18 +153,7 @@ export function resolveCharacterAnimState(input: CharacterAnimatorInput): Charac
 
   if ((input.attackSwingTimer ?? 0) > 0) return 'combat_swing';
 
-  const act = input.activity ?? '';
-  if (act === 'talking' || act === 'conversing_npc') return 'talk';
-  if (act === 'cooking') return 'cook';
-  if (act === 'working_counter' || act === 'staffing' || act === 'working') return 'work_counter';
-  if (act === 'working_desk') return 'work_desk';
-  if (act === 'opening_door') return 'open_door';
-  if (act === 'eating' || act === 'drinking') return 'eat_drink';
-
-  if (input.activeActionKind === 'work') return 'work_desk';
-  if (input.activeActionKind === 'fridge') return 'eat_drink';
-
-  // Locomotion speed & gait
+  // Active locomotion ALWAYS takes precedence over stationary standing activities (zero foot-sliding / KS-A!)
   const effectiveSpeed =
     input.speedMps > 0.05
       ? input.speedMps
@@ -163,6 +166,26 @@ export function resolveCharacterAnimState(input: CharacterAnimatorInput): Charac
   if (input.gait === 'walk' || effectiveSpeed >= 0.16) {
     return input.isFormalArchetype ? 'walk_formal' : 'walk';
   }
+
+  // Stationary standing semantic activities
+  const act = input.activity ?? '';
+  if (act === 'talking' || act === 'conversing_npc') return 'talk';
+  if (act === 'cooking') return 'cook';
+  if (act === 'working_counter' || act === 'staffing' || act === 'working') return 'work_counter';
+  if (act === 'working_desk') return 'work_desk';
+  if (act === 'browsing_shop') return 'browse';
+  if (act === 'home_routine') {
+    if (input.roomKind === 'kitchen') return 'cook';
+    if (input.roomKind === 'bathroom') return 'work_counter';
+    return 'idle';
+  }
+  if (act === 'opening_door') return 'open_door';
+  if (act === 'eating' || act === 'drinking') return 'eat_drink';
+  if (act === 'waiting_crosswalk') return 'idle';
+
+  if (input.activeActionKind === 'work') return 'work_desk';
+  if (input.activeActionKind === 'fridge') return 'eat_drink';
+
   if (
     input.gait === 'turn' ||
     (effectiveSpeed < 0.16 && Math.abs(input.angularVelocity ?? 0) > 0.45)
@@ -218,6 +241,8 @@ export function resolveClipKeyForState(
     case 'work_counter':
     case 'cook':
       return pick('work', 'pickup', 'idle');
+    case 'browse':
+      return pick('idle', 'pickup');
     case 'open_door':
     case 'eat_drink':
       return pick('pickup', 'work', 'idle');
@@ -578,6 +603,12 @@ export class CharacterAnimator3D {
       headRoll = input.hasUmbrella ? 0.07 : -0.07;
     }
 
+    // 3b. Shelf-browsing gentle inspection head scan
+    if (this.activeState === 'browse') {
+      headYaw += Math.sin(input.simTime * 0.9 + input.phaseSeed * 7.0) * 0.28;
+      headPitch += Math.sin(input.simTime * 0.55 + input.phaseSeed * 3.0) * 0.1;
+    }
+
     if (input.posture === 'lying') {
       const side = input.phaseSeed >= 0.5 ? 1 : -1;
       headYaw = side * 0.08;
@@ -592,31 +623,49 @@ export class CharacterAnimator3D {
       this.applyAdditiveEuler(this.headBone, headRoll, headYaw, -headPitch);
     }
 
-    // 4. Umbrella right-arm hold / Wave / Steering / Melee swing overlays
+    // 3c. Seated desk-work subtle alternating forearm typing cadence
+    if (
+      input.posture === 'seated' &&
+      input.activity === 'working_desk' &&
+      this.leftForeArmBone &&
+      this.rightForeArmBone
+    ) {
+      const typeWave = Math.sin(input.simTime * 6.5 + input.phaseSeed * 9.0) * 0.08;
+      this.applyAdditiveEuler(this.leftForeArmBone, typeWave, 0, 0);
+      this.applyAdditiveEuler(this.rightForeArmBone, -typeWave, 0, 0);
+    }
+
+    // 4. Umbrella / Carried Props (tray, cup, bag) / Wave / Steering overlays
     const swingAttack = (input.attackSwingTimer ?? 0) > 0;
-    const showUmbrella = Boolean(input.hasUmbrella) && input.posture === 'standing' && !swingAttack && !input.hasEquippedWeapon;
+    const showUmbrella =
+      Boolean(input.hasUmbrella) &&
+      input.posture === 'standing' &&
+      !swingAttack &&
+      !input.hasEquippedWeapon;
+    const prop = input.carriedProp ?? 'none';
+    const hasCarriedPropHold =
+      !showUmbrella &&
+      !input.hasEquippedWeapon &&
+      !swingAttack &&
+      input.posture !== 'lying' &&
+      (prop === 'tray' || prop === 'cup' || prop === 'bag');
 
     if (showUmbrella && this.rightArmBone && this.rightForeArmBone) {
       if (this.isQuaterniusRig) {
-        // Solve UpperArmR -> LowerArmR -> HandR cleanly in character space (+X fwd, +Y up, +Z right):
-        // Upper arm stays naturally close to torso, elbow flexes ~108° forward/upward, palm grips handle inward.
         this.mixerRoot.updateMatrixWorld(true);
         this.mixerRoot.getWorldQuaternion(_qRootWorld);
         const bob =
           Math.sin(input.simTime * 4.2 + input.phaseSeed * 7.0) *
           (0.014 + input.strideAmplitude * 0.022);
 
-        // UpperArmR: down, slightly forward & slightly clear of torso
         _vDir.set(0.22, -0.95, 0.21);
         _vHint.set(0.18, 0.04, 0.98);
         this.orientQuaterniusBoneInMixerSpace(this.rightArmBone, _vDir, _vHint);
 
-        // LowerArmR: clean forward + upward elbow flexion in front of right shoulder (ZERO sideways flare!)
         _vDir.set(0.89, 0.41 + bob, -0.18);
         _vHint.set(0.24, 0.04, 0.97);
         this.orientQuaterniusBoneInMixerSpace(this.rightForeArmBone, _vDir, _vHint);
 
-        // HandR: thumb (-X) up along vertical shaft, palm (-Z) facing inward left gripping handle
         if (this.rightHandBone) {
           _vDir.set(0.9, 0.34 + bob, -0.25);
           _vHint.set(0.28, 0.04, 0.96);
@@ -630,10 +679,51 @@ export class CharacterAnimator3D {
       if (cue === 'wave' && this.leftArmBone && this.leftForeArmBone) {
         if (this.isQuaterniusRig) {
           this.applyAdditiveEuler(this.leftArmBone, -0.35, 0, 1.9);
-          this.applyAdditiveEuler(this.leftForeArmBone, 0, 0, 0.35 + Math.sin(input.simTime * 11.5) * 0.32);
+          this.applyAdditiveEuler(
+            this.leftForeArmBone,
+            0,
+            0,
+            0.35 + Math.sin(input.simTime * 11.5) * 0.32,
+          );
         } else {
           this.leftArmBone.rotation.set(0.38, 0, 2.55);
           this.leftForeArmBone.rotation.set(0.28 + Math.sin(input.simTime * 11.5) * 0.34, 0, 0.35);
+        }
+      }
+    } else if (hasCarriedPropHold && this.rightArmBone && this.rightForeArmBone) {
+      if (prop === 'tray' && input.posture === 'standing') {
+        if (this.isQuaterniusRig) {
+          this.mixerRoot.updateMatrixWorld(true);
+          this.mixerRoot.getWorldQuaternion(_qRootWorld);
+          _vDir.set(0.18, -0.96, 0.18);
+          _vHint.set(0.18, 0.04, 0.98);
+          this.orientQuaterniusBoneInMixerSpace(this.rightArmBone, _vDir, _vHint);
+          _vDir.set(0.96, 0.12, -0.22);
+          _vHint.set(0.22, 0.04, 0.97);
+          this.orientQuaterniusBoneInMixerSpace(this.rightForeArmBone, _vDir, _vHint);
+          this.applyRightHandGripCurl(false);
+        } else {
+          this.applyAdditiveEuler(this.rightForeArmBone, 0, 0, 0.9);
+        }
+      } else if (prop === 'cup') {
+        const sip =
+          input.posture === 'seated'
+            ? Math.max(0, Math.sin(input.simTime * 0.85 + input.phaseSeed * 5.0) - 0.65) * 0.45
+            : 0;
+        if (this.isQuaterniusRig) {
+          this.mixerRoot.updateMatrixWorld(true);
+          this.mixerRoot.getWorldQuaternion(_qRootWorld);
+          _vDir.set(0.92, 0.16 + sip, -0.28);
+          _vHint.set(0.25, 0.04, 0.96);
+          this.orientQuaterniusBoneInMixerSpace(this.rightForeArmBone, _vDir, _vHint);
+          this.applyRightHandGripCurl(true);
+        } else {
+          this.applyAdditiveEuler(this.rightForeArmBone, 0, 0, 0.85 + sip);
+        }
+      } else if (prop === 'bag' && input.posture === 'standing') {
+        this.applyAdditiveEuler(this.rightArmBone, 0, 0, -0.08);
+        if (this.isQuaterniusRig) {
+          this.applyRightHandGripCurl(true);
         }
       }
     } else {
@@ -643,7 +733,12 @@ export class CharacterAnimator3D {
       if (cue === 'wave' && !swingAttack && this.rightArmBone && this.rightForeArmBone) {
         if (this.isQuaterniusRig) {
           this.applyAdditiveEuler(this.rightArmBone, -0.35, 0, -1.9);
-          this.applyAdditiveEuler(this.rightForeArmBone, 0, 0, -0.35 + Math.sin(input.simTime * 11.5) * 0.32);
+          this.applyAdditiveEuler(
+            this.rightForeArmBone,
+            0,
+            0,
+            -0.35 + Math.sin(input.simTime * 11.5) * 0.32,
+          );
         } else {
           this.rightArmBone.rotation.set(-0.36, 0, 2.58);
           this.rightForeArmBone.rotation.set(-0.26 + Math.sin(input.simTime * 11.5) * 0.34, 0, 0.32);

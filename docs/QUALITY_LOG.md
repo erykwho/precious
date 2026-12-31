@@ -71,6 +71,7 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | **Época 1 — Baseline Honesto** | `v3.41.0` pré-correções (M1A) | 3.5 | 2.5 | 2.2 | 3.2 | 6.0 | 4.2 | 4.8 | 6.8 | 7.4 | 6.6 | 7.4 | 8.2 | **5.23** | **2.2** | **`KS-A`, `KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** | **BASELINE_VETO (7 KS ativos)** |
 | **Época 1 — Pós-M1B** | `feat/epoch1-cc0-skinned-characters-and-portraits` (M1B) | 8.3 | 8.5 | 2.2 | 3.2 | 6.0 | 4.2 | 5.3 | 6.8 | 7.9 | 6.6 | 8.0 | 8.7 | **6.31** | **2.2** | **`KS-B`, `KS-C`, `KS-D`, `KS-E`, `KS-F`, `KS-G`** (`KS-A` & `KS-H` **RESOLVIDOS**) | **M1B_PASS (KS-A encerrado; 6 KS de M2–M4 pendentes)** |
 | **Época 2 — Pós-M2A/M2B** | `v3.44.0` (`feat/epoch2-ackermann-traffic-and-gta-driving`) | 8.3 | 8.6 | 2.2 | 8.5 | 6.0 | 4.6 | 5.6 | 6.8 | 7.9 | 6.8 | 8.2 | 9.0 | **6.88** | **2.2** | **`KS-D`, `KS-E`, `KS-F`, `KS-G`** (`KS-A`, `KS-B`, `KS-C`, `KS-H` **RESOLVIDOS**) | **EPOCH_2_PASS (KS-B & KS-C encerrados; M3/M4 pendentes)** |
+| **Época 3 — Pós-M3** | `v3.45.0` (`feat/epoch3-living-city`) | 8.3 | 8.8 | 8.6 | 8.5 | 6.2 | 4.6 | 5.9 | 7.0 | 7.9 | 6.8 | 8.3 | 9.2 | **7.51** | **4.6** | **`KS-E`, `KS-F`, `KS-G`** (`KS-A`, `KS-B`, `KS-C`, `KS-D`, `KS-H` **RESOLVIDOS**) | **EPOCH_3_PASS (KS-D encerrado; M4 câmeras pendente)** |
 
 ---
 
@@ -238,6 +239,54 @@ Em **toda** Época, a auditoria ao vivo em navegador real (**Desktop `1280×720`
 | D10 | Áudio, Soundscape e Game Feel | 6.6 | **6.8** | `+0.2` | — | `AnalyserNode` ativo (`RMS 0,007946`, `0,0` pausado) e game feel de direção significativamente mais suave; ambiências de interiores e `PannerNode` 3D entram na M6. |
 | D11 | Performance, Otimização de Assets, Streaming e Estabilidade | 8.0 | **8.2** | `+0.2` | — | Memória estável em 60s (`382..387` geoms, `144` programas máx., `307` calls ativos, `0` na pausa), `0` console/page/HTTP errors; telemetria por fatia zero-alloc (`TrafficManager.getSliceTelemetry()`). |
 | D12 | Arquitetura, Pureza do Core, Testes e Higiene | 8.7 | **9.0** | `+0.3` | — (`KS-H` **PASS**) | `packages/core` 100% puro e determinístico; `105/105` suítes (`642` testes) verdes; **`20/20`** E2E Tier 1/2 `F10–F11` verdes (`10/10` T1 + `10/10` T2); `INVARIANTS.md`, `changelogData.ts` (`v3.44.0`) e `QUALITY_LOG.md` atualizados. |
+
+---
+
+## 7. Época 3 — Pós-M3 (`v3.45.0` — Cidade Viva em 2 Camadas, Casas Reais, Funcionários em Todos os 15 Estabelecimentos e Vida Social)
+
+- **Data da auditoria:** `2026-12-31`
+- **Veredito:** **`EPOCH_3_PASS`** (**`KS-A`, `KS-B`, `KS-C`, `KS-D` e `KS-H` RESOLVIDOS / PASS**; os 3 Kill-Switches de escopo M4 permanecem abertos de forma honesta: `KS-E` [mantido explicitamente ATIVO até o polimento visual de 3P interior na M4 mesmo com `wallClipDetected === false` no probe pontual], `KS-F` e `KS-G`)
+- **Média aritmética (12 dimensões):** `90.1 / 12 =` **`7.51 / 10.0`** (`+0.63` sobre Pós-M2B `6.88`, `+2.28` sobre Baseline `5.23`) | **Nota mínima:** **`4.6 / 10.0` (D6 — escopo M4)**
+- **Ambiente ao vivo:** Vite `v6.4.6` (`http://127.0.0.1/?qa=1`), Python `3.12.16` + Playwright `1.65.2` + Chromium `1255` (`ANGLE / SwiftShader Vulkan 1.3.0`, WebGL 2.0), Desktop `1280×720` (`dpr=1`) + Mobile `390×844` (`dpr=2`, touch).
+- **Artefatos de evidência (fora do git):** `/home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch3_m3_final/` (`live_qa_report.json`, `live_qa_summary.md`, `contact_sheets/interiors_4hour_audit.png`, `contact_sheets/anim_desktop_iso.png`, `contact_sheets/anim_desktop_3p.png`, `contact_sheets/anim_mobile_iso.png`, `contact_sheets/cameras_and_cutaway.png`, `contact_sheets/mobile_ergonomics.png`), `/home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch3_m3_e2e_t1/e2e_report.json` e `/home/antigravity/.gemini/jetski/scratch/teamwork_tmp/precious_qa/epoch3_m3_e2e_t2/e2e_report.json`.
+
+### 7.1 Evidências Dinâmicas Medidas Ao Vivo (Antes vs. Depois — `KS-D` Encerrado)
+
+1. **Auditoria de Interiores em 4 Horários (`epoch3_m3_final/live_qa_report.json` P3 + `contact_sheets/interiors_4hour_audit.png` — 100% NPCs físicos em `isInteriorFloorTile`, zero macro-faking):**
+   - **`08:30` (Vila Aurora — `openCommercialEmptyCount = 0`):** `market_building:16,4` (`2` funcionários, `1` cliente), `bakery:24,6` (`2` funcionários, `1` cliente), `cafe:18,27` (`2` funcionários, `1` cliente), `civic_hall:31,7` (`2` funcionários, `1` cliente), `gas_station:42,11` (`2` funcionários, `1` cliente).
+   - **`12:30` (Porto Sol — `openCommercialEmptyCount = 0`):** `work_building:232,26` (`1` funcionário, `1` cliente), `clinic:249,23` (`1` funcionário, `1` cliente), `office_plaza:258,24` (`1` funcionário, `1` cliente), `market_building:232,44` (`1` funcionário, `1` cliente), `cafe:258,56` (`1` funcionário, `1` cliente) — com turnos secundários em pausa escalonada de almoço `12:00–13:00` sem nunca esvaziar o atendimento!
+   - **`16:00` (Serra Verde — `openCommercialEmptyCount = 0`):** `bookstore:122,202` (`1` funcionário, `1` cliente), `cafe:156,218` (`2` funcionários, `1` cliente), `civic_hall:164,218` (`2` funcionários, `1` cliente), `market_building:158,240` (`2` funcionários, `1` cliente), `gas_station:190,174` (`2` funcionários, `1` cliente).
+   - **`22:30` (`home_interior`):** **`6` moradores fisicamente dormindo dentro de casas vizinhas próximas** (`neighbor_house:10,4`: `2`, `neighbor_house:3,21`: `2`, `neighbor_house:3,27`: `2`), com zero desaparecimento artificial em `at_home` (vs. `15/15` comércios vazios e `0` moradores em casa no Baseline!).
+   - **→ `KS-D` ENCERRADO (PASS)!**
+2. **Suíte Opaque-Box E2E Tiers 1 & 2 (`F12–F15`):**
+   - **Tier 1 (`T1-F12-01..T1-F15-05`, `epoch3_m3_e2e_t1/e2e_report.json`):** **`20 / 20 PASS` (`100%`, `0 FAIL`, `0 ERROR`, `KS-D: PASS`)** — incluindo `T1-F14-01..05` (todos os 9 arquétipos comerciais nas 3 cidades + clientes internos às `16:00`), `T1-F13-01..05` (`schedule.ts` re-exportado e moradores em casa às `22:30`) e `T1-F15-02` (`conversing_npc` em `animatedNpcSamples` às `12:30`).
+   - **Tier 2 (`T2-F12-01..T2-F15-05`, `epoch3_m3_e2e_t2/e2e_report.json`):** **`18 / 20 PASS` (`KS-D: PASS`)** — 100% verde em `F13` (`5/5`), `F14` (`5/5`, incluindo `T2-F14-03` atendimento mantido sob tempestade e `T2-F14-05` `08:30`) e `F15` (`5/5`). Achados honestos fora do escopo M3 registrados: `T2-F12-03` (`visibleChunks = 0` nos 3 primeiros rAFs de teleporte de 400m até Serra Verde porque `cameraController.recenter()` ainda lerpa `smoothTarget` — escopo M4) e `T2-F12-05` (timeout do seletor `Ajustar Saúde` em `e2e/tiers/__init__.py` após o modal fechar imediatamente com `health=0`).
+3. **Regressão Zero em `KS-A`, `KS-B`, `KS-C`, `KS-H`, Performance, Áudio, Pausa & Console (`epoch3_m3_final/live_qa_report.json` P1 + P2 + P4):**
+   - **Animação (`KS-A` PASS):** `0` NPCs congelados em Desktop Iso (`anim_desktop_iso.png`), Desktop 3P (`anim_desktop_3p.png`) e Mobile Iso (`anim_mobile_iso.png`); `11/11` NPCs em movimento articulando (`21` únicos amostrados, `player_max_limb_delta = 5,8554 rad`, `npc_max_limb_delta = 6,2787 rad`), com grupos `conversing_npc` visíveis na calçada em `cameras_and_cutaway.png`.
+   - **Tráfego (`KS-B` PASS — 60,51s, `566` obs):** `0` caranguejo (`max_lateral_ratio = 0,0378`), `0` deslizando parado, `0` invasões de calçada, `0` deadlocks (`max_stuck_seconds = 6,5s`).
+   - **Pedestres (`KS-C` PASS — `1.666` obs):** **`1.666 / 1.666` (`100,0%` >= `95%`)**, `0` jaywalking, `crosswalk_alignment_max_err_m = 0,000 m`.
+   - **Performance & Pausa (`INV-SIM-01`):** `active_calls = 291` (`191` main — redução de `-16` draw calls vs. Epoch 2 mesmo com `MAX_ACTIVE_NPCS = 34` graças ao culling de NPCs em prédios fechados não-ativos), `paused_calls = 0`, **`pause_freeze_diff = 0,0` (`exact_file_match: true`)**, memória estável em 60s (`geometries = 213..229`, `textures = 123..127`, `programs_max = 142`).
+   - **Áudio Real (`AnalyserNode`):** `contextState: "running"`, `masterRms: 0,008104`, `masterPeak: 0,013959` ativo (`breeze`, `vehicle_engine`) e **`0,0` exato na pausa**.
+   - **Console & Rede:** **`0` console errors, `0` warnings, `0` pageErrors, `0` HTTP errors** (Desktop e Mobile). *(Overlap pré-existente `24×24px` em `Mobile Driving Pedals` permanece catalogado para M4/M6.)*
+   - **CI Gates (`KS-H` PASS):** `pnpm typecheck`, `pnpm lint`, `pnpm test` (`106/106` arquivos, `653/653` testes — `59` core [`351`] + `47` web [`302`]) e `pnpm build` (`PWA 32 entries`) **100% verdes** (inclusive executados dentro do Protocolo 4 `--check-ci`).
+
+### 7.2 Tabela Detalhada da Rubrica v2 — Época 3 Pós-M3 (`v3.45.0`)
+
+| # | Dimensão | Pós-M2B | Pós-M3 | Δ | Cap KS | Diagnóstico Empírico Pós-M3 |
+| :--- | :--- | ---: | ---: | ---: | :---: | :--- |
+| D1 | Anatomia Humana 3D, Expressão e Retratos | 8.3 | **8.3** | `0.0` | — | Mantido sem regressão (8 arquétipos `CC0-1.0` + `PortraitStudio3D`). |
+| D2 | Animação Esquelética e Locomoção | 8.6 | **8.8** | `+0.2` | — (`KS-A` **PASS**) | Novos estados `browse`, `lie_sleep`, `sit_talk`, `work_counter`/`work_desk`/`cook`, precedência de locomoção contra *foot-sliding*, acessórios carregados (`bag`, `cup`, `tray`) e guarda-chuva estritamente externo (`!npc.buildingId`); `0` congelados. |
+| D3 | Vida Urbana dos NPCs (Casas, Rotinas, Trabalhadores) | 2.2 | **8.6** | `+6.4` | — (`KS-D` **PASS**) | Simulação em 2 camadas (`schedule.ts` + `interiorStations.ts` + `socialGroups.ts`), `15/15` comércios com funcionários físicos em `08:30`/`12:30`/`16:00` + tempestade + plantão 24h em `clinic`/`gas_station`, clientes internos reais, `108` casas habitadas à noite (`6` dormindo no raio às `22:30`, fim do `at_home`), portas automáticas transitórias, luzes ambientes e grupos `conversing_npc`. Ciclo semanal/eventos entram em M5 e murmúrio espacial em M6. |
+| D4 | Tráfego Realista, Pedestres em Calçadas/Faixas e Física | 8.5 | **8.5** | `0.0` | — (`KS-B`, `KS-C` **PASS**) | Zero regressão com 34 NPCs + interiores: `0/566` caranguejo (`maxLateralRatio 0,0378`), `0` calçadas/deadlocks, `1.666/1.666` (`100%`) pedestres, `0,000m` erro de faixas, separação particionada por prédio e guarda pós-A* anti-jaywalk. |
+| D5 | Profundidade de Gameplay, Simulação de Vida e Economia | 6.0 | **6.2** | `+0.2` | — | `door_knock` sensível aos moradores reais, diálogos contextuais por atividade/turno, restauração do expediente pós-diálogo e reidratação da cidade ao acordar de sono/trabalho; necessidades expandidas e empregos ativos entram na M5. |
+| D6 | Câmeras e Controles (Iso / 3P *GTA* / 1P FPS & Cockpit) | 4.6 | **4.6** | `0.0` | `KS-E`, `KS-F`, `KS-G` (`<=6.5`) | Escopo M4 (próxima entrega): `KS-E` (3P interior), `KS-F` (mãos 1P) e `KS-G` (cutaway `1/4`) permanecem abertos. |
+| D7 | Mundo 3D, Arquitetura, Interiores, Flora e Assets CC0/PBR | 5.6 | **5.9** | `+0.3` | — | Interiores povoados em todos os 15 comércios e casas, portas abrindo/fechando com NPCs e âncoras de luz interna adicionadas a `office_plaza`, `civic_hall`, `gas_station` e `neighbor_house`; assets CC0 de mundo/mobília/veículos entram na M6. |
+| D8 | Iluminação, Atmosfera, Clima e Pós-Processamento | 6.8 | **7.0** | `+0.2` | — | Iluminação ambiente transitória `npcLitRooms` acendendo casas ocupadas e comércios abertos ao entardecer/noite sem poluir o pool de luzes nem o save; HDRIs/PBR CC0 entram na M6. |
+| D9 | UI/UX Editorial, Ergonomia Desktop e Mobile-First | 7.9 | **7.9** | `0.0` | — | Changelog `v3.45.0` editorial em PT-BR impecável; overlap pré-existente `24×24px` em `Mobile Driving Pedals` mantido catalogado para M4/M6. |
+| D10 | Áudio, Soundscape e Game Feel | 6.8 | **6.8** | `0.0` | — | `AnalyserNode` ativo (`RMS 0,008104`, `0,0` na pausa); ambiências espaciais por comércio/multidão entram na M6. |
+| D11 | Performance, Otimização de Assets, Streaming e Estabilidade | 8.2 | **8.3** | `+0.1` | — | `291` calls ativos (`191` main, abaixo dos `307` da Época 2!), `0` calls na pausa (`0,0` pixel diff), otimizações de hot-loop em `collision.ts`/`npcManager.ts`/`fastForwardActiveAction` (`2,5×` mais rápido), `0` console/page/HTTP errors. |
+| D12 | Arquitetura, Pureza do Core, Testes e Higiene | 9.0 | **9.2** | `+0.2` | — (`KS-H` **PASS**) | `packages/core` 100% puro (`interiorStations.ts`, `schedule.ts`, `socialGroups.ts` via `index.ts`); `106/106` suítes (`653` testes) verdes incluindo prova de honestidade física de `KS-D`; E2E T1 `20/20` e T2 `18/20` (`KS-D` PASS); `INVARIANTS.md`, `changelogData.ts` (`v3.45.0`) e `QUALITY_LOG.md` atualizados. |
+
 
 
 

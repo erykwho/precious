@@ -942,6 +942,7 @@ export function executeWorldInteraction(
     case 'door_toggle': {
       const eKey = option.id.slice('door:toggle:'.length);
       const current = s.world.getEdgeByKey(eKey);
+      s.npcAutoCloseDoors.delete(eKey);
       if (current === 'door_open') {
         s.world.setEdgeByKey(eKey, 'door_closed');
         s.openDoors.delete(eKey);
@@ -964,6 +965,7 @@ export function executeWorldInteraction(
       if (!isPlayerHomeEdge(s, eKey)) {
         return false;
       }
+      s.npcAutoCloseDoors.delete(eKey);
       const current = s.world.getEdgeByKey(eKey);
       if (current === 'door_locked') {
         s.world.setEdgeByKey(eKey, 'door_closed');
@@ -984,6 +986,43 @@ export function executeWorldInteraction(
     }
 
     case 'door_knock': {
+      const fractionalHour = s.clock.hour + s.clock.minute / 60;
+      const candidateBldg =
+        s.world.getBuildingAt(option.targetTx, option.targetTy - 1) ??
+        s.world.getBuildingAt(option.targetTx, option.targetTy);
+      if (candidateBldg && candidateBldg.kind === 'neighbor_house') {
+        const houseStatus = s.npcManager.getHouseResidentsStatus(
+          s.world,
+          candidateBldg.id,
+          fractionalHour,
+          s.clock.day,
+          s.weather,
+        );
+        const awakeRes = houseStatus.residents.find((r) => r.isHome && !r.isSleeping);
+        const sleepingRes = houseStatus.residents.find((r) => r.isHome && r.isSleeping);
+        if (awakeRes) {
+          pushLog(
+            s,
+            `Você bateu na porta. ${awakeRes.name} respondeu de dentro: "Oi! Estou ocupado por aqui agora, conversamos depois!"`,
+          );
+          return true;
+        }
+        if (sleepingRes) {
+          pushLog(
+            s,
+            `Você bateu na porta. Tudo silencioso lá dentro — ${sleepingRes.name} parece estar dormindo.`,
+          );
+          return true;
+        }
+        const residentName = houseStatus.residents[0]?.name;
+        if (residentName) {
+          pushLog(
+            s,
+            `Você bateu na porta. Ninguém atendeu — ${residentName} deve ter saído pela cidade.`,
+          );
+          return true;
+        }
+      }
       const isNight = s.clock.hour >= 22 || s.clock.hour < 6;
       const pool = isNight ? KNOCK_RESPONSES_NIGHT : KNOCK_RESPONSES_DAY;
       const h = hashCoords(
@@ -1453,6 +1492,7 @@ export function executeWorldInteraction(
         s.player.tileX,
         s.player.tileY,
         s.clock.hour + s.clock.minute / 60,
+        { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
       );
       s.trafficManager.seedInitialTraffic(
         s.world,

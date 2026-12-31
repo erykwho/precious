@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type {
   FoodItemId,
+  NpcCarriedProp,
   NpcSocialCue,
   PlayerAppearance,
   PlayerPosture,
   PlayerState,
+  RoomKind,
 } from '@precious/core';
 import {
   type AssetLoader3D,
@@ -57,6 +59,11 @@ export interface CharacterRig3D {
   rightHandSocket: THREE.Group;
   umbrella: THREE.Group;
   weaponMesh: THREE.Group;
+  carriedProps: {
+    bag: THREE.Mesh;
+    cup: THREE.Mesh;
+    tray: THREE.Mesh;
+  };
   shadowDisc: THREE.Mesh;
   appearanceKey: string;
   archetypeId: string;
@@ -96,6 +103,8 @@ export interface CharacterPoseUpdate {
   angularVelocity?: number;
   activity?: string;
   activeActionKind?: string | null;
+  roomKind?: RoomKind | null;
+  carriedProp?: NpcCarriedProp;
   ageYears?: number;
   limpFactor?: number;
   hasUmbrella?: boolean;
@@ -537,6 +546,29 @@ export function createCharacterRig3D(
   weaponMesh.userData.weaponId = null;
   rightHandSocket.add(weaponMesh);
 
+  const bagMesh = new THREE.Mesh(assets.getShoppingBagGeo(), assets.propPaperBagMat);
+  bagMesh.name = 'CarriedPropBag';
+  bagMesh.castShadow = false;
+  bagMesh.receiveShadow = true;
+  bagMesh.visible = false;
+  rightHandSocket.add(bagMesh);
+
+  const cupMesh = new THREE.Mesh(assets.getCoffeeCupGeo(), assets.propCupMat);
+  cupMesh.name = 'CarriedPropCup';
+  cupMesh.castShadow = false;
+  cupMesh.receiveShadow = true;
+  cupMesh.visible = false;
+  rightHandSocket.add(cupMesh);
+
+  const trayMesh = new THREE.Mesh(assets.getServingTrayGeo(), assets.propTrayMat);
+  trayMesh.name = 'CarriedPropTray';
+  trayMesh.castShadow = false;
+  trayMesh.receiveShadow = true;
+  trayMesh.visible = false;
+  rightHandSocket.add(trayMesh);
+
+  const carriedProps = { bag: bagMesh, cup: cupMesh, tray: trayMesh };
+
   // Skeletal AnimationMixer blend tree
   const animator = new CharacterAnimator3D({
     mixerRoot: template.scene,
@@ -561,6 +593,7 @@ export function createCharacterRig3D(
     rightHandSocket,
     umbrella,
     weaponMesh,
+    carriedProps,
     shadowDisc,
     appearanceKey,
     archetypeId,
@@ -668,6 +701,7 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     !isWeaponItemId(nextWep);
 
   // Advance AnimationMixer blend tree & procedural additive layer
+  const resolvedCarriedProp: NpcCarriedProp = pose.carriedProp ?? 'none';
   const animInput: CharacterAnimatorInput = {
     dt: paused ? 0 : rawStepDt,
     paused,
@@ -678,6 +712,8 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     posture: pose.posture,
     activity: pose.activity,
     activeActionKind: pose.activeActionKind,
+    roomKind: pose.roomKind,
+    carriedProp: showUmbrella ? 'umbrella' : resolvedCarriedProp,
     facingAngle: pose.facingAngle,
     lookAngle: pose.lookAngle,
     bodyLean: pose.bodyLean,
@@ -694,6 +730,16 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
   };
   rig.animator.update(animInput);
 
+  const stabilizePropUpright = (propObj: THREE.Object3D, tiltX = 0, tiltZ = 0): void => {
+    if (!propObj.parent) return;
+    rig.root.updateMatrixWorld(true);
+    propObj.parent.getWorldQuaternion(_qParentWorld);
+    rig.root.getWorldQuaternion(_qRootWorld);
+    _eUmbTilt.set(tiltX, 0, tiltZ, 'XYZ');
+    _qTilt.setFromEuler(_eUmbTilt);
+    propObj.quaternion.copy(_qParentWorld).invert().multiply(_qRootWorld).multiply(_qTilt);
+  };
+
   // Posture-specific root pivot placement (strictly grounded at y = 0 standing; flush on seat/mattress)
   const hScale = rig.bodyPivot.scale.y || 1;
   if (pose.posture === 'lying') {
@@ -707,6 +753,9 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     }
     rig.umbrella.visible = false;
     rig.weaponMesh.visible = false;
+    rig.carriedProps.bag.visible = false;
+    rig.carriedProps.cup.visible = false;
+    rig.carriedProps.tray.visible = false;
     return;
   }
 
@@ -718,28 +767,38 @@ export function updateCharacterRig3D(rig: CharacterRig3D, pose: CharacterPoseUpd
     const seatDeltaY = Math.max(-0.24, Math.min(0.28, seatTopY - groundY - 0.5));
     rig.bodyPivot.position.set(0, seatDeltaY, 0);
     rig.umbrella.visible = false;
+    rig.carriedProps.bag.visible = false;
+    rig.carriedProps.tray.visible = false;
+    const showCupSeated = resolvedCarriedProp === 'cup' && !isWeaponItemId(nextWep);
+    rig.carriedProps.cup.visible = showCupSeated;
+    if (showCupSeated) {
+      stabilizePropUpright(rig.carriedProps.cup);
+    }
     return;
   }
 
   rig.bodyPivot.position.set(0, 0, 0);
 
-  // Quaternion-stabilized upright umbrella on live animated HandR socket
+  // Quaternion-stabilized upright umbrella or carried prop on live animated HandR socket
   rig.umbrella.visible = showUmbrella;
-  if (showUmbrella && rig.umbrella.parent) {
-    rig.root.updateMatrixWorld(true);
-    rig.umbrella.parent.getWorldQuaternion(_qParentWorld);
-    rig.root.getWorldQuaternion(_qRootWorld);
+  const allowPropStanding = !showUmbrella && !swingAttack && !isWeaponItemId(nextWep);
+  const showBag = allowPropStanding && resolvedCarriedProp === 'bag';
+  const showCup = allowPropStanding && resolvedCarriedProp === 'cup';
+  const showTray = allowPropStanding && resolvedCarriedProp === 'tray';
+  rig.carriedProps.bag.visible = showBag;
+  rig.carriedProps.cup.visible = showCup;
+  rig.carriedProps.tray.visible = showTray;
 
+  if (showUmbrella && rig.umbrella.parent) {
     const windSwayX = Math.sin(pose.simTime * 2.4 + rig.phaseSeed * 9) * 0.02;
     const windSwayZ = Math.cos(pose.simTime * 1.8 + rig.phaseSeed * 7) * 0.018;
-    _eUmbTilt.set(-0.04 + windSwayZ, 0, -0.03 + windSwayX, 'XYZ');
-    _qTilt.setFromEuler(_eUmbTilt);
-
-    rig.umbrella.quaternion
-      .copy(_qParentWorld)
-      .invert()
-      .multiply(_qRootWorld)
-      .multiply(_qTilt);
+    stabilizePropUpright(rig.umbrella, -0.04 + windSwayZ, -0.03 + windSwayX);
+  } else if (showBag) {
+    stabilizePropUpright(rig.carriedProps.bag);
+  } else if (showCup) {
+    stabilizePropUpright(rig.carriedProps.cup);
+  } else if (showTray) {
+    stabilizePropUpright(rig.carriedProps.tray);
   }
 }
 

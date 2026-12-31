@@ -993,6 +993,9 @@ export class ThreeWorldRenderer {
     for (const k of snapshot.lockedDoors) this.lockedDoorsSet.add(k);
     this.litRoomsSet.clear();
     for (const k of snapshot.litRooms) this.litRoomsSet.add(k);
+    if (snapshot.npcLitRooms) {
+      for (const k of snapshot.npcLitRooms) this.litRoomsSet.add(k);
+    }
     this.openWindowsSet.clear();
     for (const k of snapshot.openWindows) this.openWindowsSet.add(k);
     this.closedCurtainsSet.clear();
@@ -1053,12 +1056,14 @@ export class ThreeWorldRenderer {
       : tileToWorld3D(streamFocusTx, streamFocusTy, 0);
     const focusTxHash = focus.x / TILE_WORLD_SIZE;
     const focusTyHash = focus.z / TILE_WORLD_SIZE;
+    const npcScopeBuildingId = isShowcase ? null : snapshot.player.currentBuildingId;
     let npcHash = 2166136261 | 0;
     for (let ni = 0; ni < snapshot.npcs.length; ni += 1) {
       const npc = snapshot.npcs[ni]!;
-      if (npc.activity === 'at_home') continue;
+      if ((npc.buildingId ?? null) !== npcScopeBuildingId) continue;
       if ((npc.x - focusTxHash) ** 2 + (npc.y - focusTyHash) ** 2 > 484) continue;
       npcHash = numericHashStep(npcHash, npc.x, npc.y);
+      npcHash = Math.imul(npcHash ^ npc.activity.charCodeAt(0) ^ (npc.activity.length << 5), 16777619);
     }
     let trafficHash = 2166136261 | 0;
     for (let ti = 0; ti < snapshot.trafficVehicles.length; ti += 1) {
@@ -1075,7 +1080,7 @@ export class ThreeWorldRenderer {
       ? MENU_SHOWCASE_WEATHER_INTENSITY
       : snapshot.weather.intensity;
     const isFpCar = !isShowcase && snapshot.car.inCar && effectiveMode === 'first_person';
-    const visualStateSig = `${snapshot.seed}|${renderHour}:${renderMinute}|${renderWeatherKind}:${renderWeatherIntensity.toFixed(2)}|${this.graphicsQuality}|${effectiveMode}|${this.radioPlaying ? 1 : 0}|${snapshot.player.x.toFixed(2)},${snapshot.player.y.toFixed(2)},${snapshot.player.facingAngle.toFixed(2)},${snapshot.player.posture ?? 'standing'},${snapshot.player.currentBuildingId ?? ''}|${snapshot.car.inCar ? 1 : 0},${snapshot.car.x.toFixed(2)},${snapshot.car.y.toFixed(2)},${snapshot.car.heading.toFixed(2)},${snapshot.car.headlightsOn ? 1 : 0},${Math.round(snapshot.carHealth)}|${snapshot.openDoors.length}:${snapshot.lockedDoors.length}:${snapshot.litRooms.length}:${snapshot.openWindows.length}:${snapshot.closedCurtains.length}:${snapshot.brokenProps.length}|${npcHash}|${trafficHash}`;
+    const visualStateSig = `${snapshot.seed}|${renderHour}:${renderMinute}|${renderWeatherKind}:${renderWeatherIntensity.toFixed(2)}|${this.graphicsQuality}|${effectiveMode}|${this.radioPlaying ? 1 : 0}|${snapshot.player.x.toFixed(2)},${snapshot.player.y.toFixed(2)},${snapshot.player.facingAngle.toFixed(2)},${snapshot.player.posture ?? 'standing'},${snapshot.player.currentBuildingId ?? ''}|${snapshot.car.inCar ? 1 : 0},${snapshot.car.x.toFixed(2)},${snapshot.car.y.toFixed(2)},${snapshot.car.heading.toFixed(2)},${snapshot.car.headlightsOn ? 1 : 0},${Math.round(snapshot.carHealth)}|${snapshot.openDoors.length}:${snapshot.lockedDoors.length}:${snapshot.litRooms.length}:${snapshot.npcLitRooms?.length ?? 0}:${snapshot.openWindows.length}:${snapshot.closedCurtains.length}:${snapshot.brokenProps.length}|${npcHash}|${trafficHash}`;
 
     if (
       shouldSkipPausedRender({
@@ -1292,6 +1297,7 @@ export class ThreeWorldRenderer {
       charAssets: this.charAssets,
       assetLoader: this.assetLoader,
       characterAssetGeneration: this.characterAssetGeneration,
+      activeBuildingId,
       activeNpcIdsScratch: this.activeNpcIdsScratch,
       rigSphereScratch: this.rigSphereScratch,
       frustum: this.frustum,
@@ -1344,7 +1350,7 @@ export class ThreeWorldRenderer {
       closedCurtains: this.closedCurtainsSet,
       openWindows: this.openWindowsSet,
       lightsOnFactor,
-      dt,
+      dt: animDt,
     });
     updateStreetscapeAtmosphere(
       this.allStreetscapesScratch,

@@ -135,6 +135,8 @@ export interface EngineMutableState {
   exploredTilesDirty: boolean;
   cachedExploredTiles: string[];
   openDoors: Set<string>;
+  /** Transient NPC-opened door auto-close timers (seconds remaining; NEVER persisted in save) */
+  npcAutoCloseDoors: Map<string, number>;
   lockedDoors: Set<string>;
   openWindows: Set<string>;
   closedCurtains: Set<string>;

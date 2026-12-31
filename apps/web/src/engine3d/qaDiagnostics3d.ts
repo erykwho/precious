@@ -5,10 +5,12 @@ import {
   type TileKind,
   type TrafficSliceTelemetrySample,
   getCanonicalCrosswalks,
+  getCityAtTile,
   getFixedWorld,
   getVehicleDimensions,
   isInteriorFloorTile,
   isResidentialBuildingKind,
+  isVenueOpenAtHour,
   wrapVehicleAngle,
 } from '@precious/core';
 import type { AudioSignalMetrics } from '../audio/types';
@@ -948,7 +950,7 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     const maybeSpeed =
       typeof npc?.speed === 'number' && Number.isFinite(npc.speed) && npc.speed > 0
         ? npc.speed
-        : (npc as unknown as { speedTilesPerSec?: number } | undefined)?.speedTilesPerSec;
+        : npc?.speedTilesPerSec;
     const npcSpeed = typeof maybeSpeed === 'number' ? maybeSpeed : trackedSpeed;
 
     npcSamples.push({
@@ -1070,11 +1072,25 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
   let onCrosswalk = 0;
   let onRoadOutsideCrosswalk = 0;
 
-  // Interior occupancy per building
+  // Interior occupancy per building (strictly audited against physical snapshot.npcs inside active city / bubble!)
+  const activeCityId =
+    snapshot.currentContainingCityId ??
+    getCityAtTile(Math.round(snapshot.player.x), Math.round(snapshot.player.y)).id;
+  const buildingById = new Map<string, BuildingFootprint>();
   const byBuilding: Record<string, PreciousQaBuildingOccupancy> = {};
   for (const b of fixed.buildings) {
+    buildingById.set(b.id, b);
     if (COMMERCIAL_BUILDING_KINDS.has(b.kind) || b.kind === 'player_home') {
-      byBuilding[b.id] = { kind: b.kind, workers: 0, customers: 0, residents: 0 };
+      const bCity =
+        b.cityId ??
+        getCityAtTile(
+          Math.floor((b.minTx + b.maxTx) / 2),
+          Math.floor((b.minTy + b.maxTy) / 2),
+        ).id;
+      const dist = Math.hypot(b.doorTile.tx - snapshot.player.x, b.doorTile.ty - snapshot.player.y);
+      if (b.kind === 'player_home' || bCity === activeCityId || dist <= 72) {
+        byBuilding[b.id] = { kind: b.kind, workers: 0, customers: 0, residents: 0 };
+      }
     }
   }
 
@@ -1085,13 +1101,15 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
 
     if (isInteriorFloorTile(tile)) {
       inInterior += 1;
-      const b = fixed.buildings.find((fp) => isTileInsideBuildingBounds(rtx, rty, fp));
+      const b =
+        (npc.buildingId ? buildingById.get(npc.buildingId) : undefined) ??
+        fixed.buildings.find((fp) => isTileInsideBuildingBounds(rtx, rty, fp));
       if (b) {
         if (!byBuilding[b.id]) {
           byBuilding[b.id] = { kind: b.kind, workers: 0, customers: 0, residents: 0 };
         }
         const entry = byBuilding[b.id]!;
-        const role = (npc as unknown as { roleInBuilding?: string | null }).roleInBuilding;
+        const role = npc.roleInBuilding;
         if (role === 'worker' || WORKER_ACTIVITY_NAMES.has(npc.activity)) {
           entry.workers += 1;
         } else if (role === 'resident' || isResidentialBuildingKind(b.kind)) {
@@ -1123,11 +1141,16 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
     }
   }
 
+  const hourFloat = snapshot.clock.hour + snapshot.clock.minute / 60;
   const isBusinessHours = snapshot.clock.hour >= 8 && snapshot.clock.hour < 18;
   let openCommercialEmptyCount = 0;
   if (isBusinessHours) {
     for (const entry of Object.values(byBuilding)) {
-      if (COMMERCIAL_BUILDING_KINDS.has(entry.kind) && entry.workers === 0) {
+      if (
+        COMMERCIAL_BUILDING_KINDS.has(entry.kind) &&
+        isVenueOpenAtHour(entry.kind as BuildingFootprint['kind'], hourFloat) &&
+        entry.workers === 0
+      ) {
         openCommercialEmptyCount += 1;
       }
     }

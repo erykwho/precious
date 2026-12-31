@@ -98,8 +98,10 @@ function handleCanvasTap3D(
   const tile = raycastGroundTile3D(state, camera, renderer, clientX, clientY);
   if (!tile) return;
 
-  // Check NPC proximity tap
+  // Check NPC proximity tap (strictly within matching interior/outdoor space)
+  const playerBldgId = snap.player.currentBuildingId ?? null;
   for (const npc of snap.npcs) {
+    if ((npc.buildingId ?? null) !== playerBldgId) continue;
     if (Math.hypot(tile.tx - npc.x, tile.ty - npc.y) < 0.85) {
       callbacks.onTapNpc(npc.id);
       return;

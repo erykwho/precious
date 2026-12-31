@@ -196,8 +196,17 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
             );
             expect(adjacentToBench).toBe(true);
             observedSitting.add(npc.id);
-          } else if (npc.activity === 'visiting_shop') {
-            expect(commercialDoors.has(`${npc.tileX},${npc.tileY}`)).toBe(true);
+          } else if (
+            npc.activity === 'visiting_shop' ||
+            ((npc.activity === 'browsing_shop' || npc.activity === 'sitting_table') &&
+              npc.buildingId !== null &&
+              npc.roleInBuilding === 'customer')
+          ) {
+            if (npc.activity === 'visiting_shop') {
+              expect(commercialDoors.has(`${npc.tileX},${npc.tileY}`)).toBe(true);
+            } else {
+              expect(sim.world.isInteriorTile(npc.tileX, npc.tileY)).toBe(true);
+            }
             observedShop.add(npc.id);
           } else if (npc.activity === 'plaza_social') {
             expect(sim.world.getTile(npc.tileX, npc.tileY)).toBe('park');
@@ -223,12 +232,16 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     const stormEngine = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
     expect(stormEngine.getSnapshot().npcs.length).toBeGreaterThan(0);
 
-    // Step through storm until all outdoor NPCs finish sidewalk/crosswalk detours to their homeDoorTile (finishes by tick 143)
+    // Step through storm until all outdoor NPCs finish sidewalk/crosswalk detours to indoor shelter
     stormEngine.setSpeed(2);
     for (let i = 0; i < 160; i += 1) {
       stormEngine.step(0.25);
     }
-    expect(stormEngine.getSnapshot().npcs.length).toBe(0);
+    // Zero calm NPCs left outdoors in storm while indoor workers & home residents stay visible indoors (F13/F14)
+    const stormNpcs = stormEngine.getSnapshot().npcs;
+    expect(stormNpcs.filter((n) => n.buildingId === null).length).toBe(0);
+    expect(stormNpcs.some((n) => n.buildingId !== null && n.roleInBuilding === 'worker')).toBe(true);
+    expect(stormNpcs.some((n) => n.buildingId !== null && n.roleInBuilding === 'resident')).toBe(true);
 
     // Now weather clears during daytime -> NPCs emerge outdoors again
     const clearSave: SavedLifeState = {
@@ -236,7 +249,6 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
       elapsedMinutes: 180, // 11:00 daytime
       weather: { kind: 'clear', intensity: 0, nextChangeMinute: 99999 },
     };
-    // Simulate weather transition on the same engine by loading a short-lived storm that clears
     const transitionSave: SavedLifeState = {
       ...base.serialize(),
       elapsedMinutes: 120,
@@ -244,41 +256,39 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     };
     const transEngine = GameEngine.deserialize(transitionSave, { enableRandomEvents: false });
     transEngine.setSpeed(2);
-    // Allow sidewalk + zebra-crosswalk detour (finishes by tick 143)
     for (let i = 0; i < 160; i += 1) {
       transEngine.step(0.25);
     }
-    expect(transEngine.getSnapshot().npcs.length).toBe(0);
+    expect(transEngine.getSnapshot().npcs.filter((n) => n.buildingId === null).length).toBe(0);
 
     // Verify clear save immediately has NPCs outdoors
     const clearEngine = GameEngine.deserialize(clearSave, { enableRandomEvents: false });
     clearEngine.step(0.25);
-    expect(clearEngine.getSnapshot().npcs.length).toBeGreaterThan(0);
+    expect(clearEngine.getSnapshot().npcs.filter((n) => n.buildingId === null).length).toBeGreaterThan(0);
   });
 
   it('does not interrupt an NPC in talking activity even during a storm', () => {
     const base = new GameEngine({ seed: 'talk-storm-1', enableRandomEvents: false });
-    const stormSave: SavedLifeState = {
+    const clearDaySave: SavedLifeState = {
       ...base.serialize(),
       elapsedMinutes: 120,
-      weather: { kind: 'storm', intensity: 0.95, nextChangeMinute: 99999 },
+      weather: { kind: 'clear', intensity: 0, nextChangeMinute: 99999 },
     };
-    const engine = GameEngine.deserialize(stormSave, { enableRandomEvents: false });
-    const firstNpc = engine.getSnapshot().npcs[0];
-    expect(firstNpc).toBeDefined();
+    const engine = GameEngine.deserialize(clearDaySave, { enableRandomEvents: false });
+    const firstOutdoorNpc = engine.getSnapshot().npcs.find((n) => n.buildingId === null);
+    expect(firstOutdoorNpc).toBeDefined();
 
-    // Place player adjacent to the NPC and interact
+    // Place player adjacent to the outdoor NPC and interact, then trigger storm
     const adjSave: SavedLifeState = {
       ...engine.serialize(),
-      tileX: firstNpc!.tileX,
-      tileY: firstNpc!.tileY + 1,
+      tileX: firstOutdoorNpc!.tileX,
+      tileY: firstOutdoorNpc!.tileY + 1,
     };
     const talkEngine = GameEngine.deserialize(adjSave, { enableRandomEvents: false });
-    const target = talkEngine.getSnapshot().npcs.find((n) => n.id === firstNpc!.id);
+    const target = talkEngine.getSnapshot().npcs.find((n) => n.id === firstOutdoorNpc!.id);
     expect(target).toBeDefined();
 
     talkEngine.interactWithNpc(target!.id);
-    // Step a few ticks in case player needed 1 step to reach
     for (let i = 0; i < 10 && !talkEngine.getSnapshot().activeDialogue; i += 1) {
       talkEngine.step(0.25);
     }
@@ -288,7 +298,8 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     const talkingNpc = snapDuringTalk.npcs.find((n) => n.id === target!.id);
     expect(talkingNpc?.activity).toBe('talking');
 
-    // Even if we step during storm while talking, NPC stays talking
+    // Trigger storm while talking: NPC must NEVER be interrupted
+    talkEngine.devSetWeather('storm', 0.95);
     for (let i = 0; i < 20; i += 1) {
       talkEngine.step(0.25);
     }
@@ -296,13 +307,14 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
       'talking',
     );
 
-    // After closing dialogue, NPC is free to shelter from the storm
+    // After closing dialogue, NPC is free to shelter indoors from the storm
     talkEngine.closeDialogue();
     expect(talkEngine.getSnapshot().activeDialogue).toBeNull();
-    for (let i = 0; i < 80; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       talkEngine.step(0.25);
     }
-    expect(talkEngine.getSnapshot().npcs.find((n) => n.id === target!.id)).toBeUndefined();
+    const postStormTarget = talkEngine.getSnapshot().npcs.find((n) => n.id === target!.id);
+    expect(postStormTarget === undefined || postStormTarget.buildingId !== null).toBe(true);
   });
 
   it('never leaves an NPC in sitting without seatFacing or stale activity without activityTarget in Serra Verde', () => {
@@ -363,6 +375,8 @@ describe('INV-BIZ-08 (M5): Living Street Life & Weather Shelter Reactions', () =
     for (let tick = 0; tick < 1000; tick += 1) {
       manager.step(world, 0.2, 10.5, stormWeather);
     }
-    expect(manager.getSnapshots().length).toBe(0);
+    // 100% of outdoor Serra Verde NPCs sheltered indoors; indoor workers & residents remain physically visible indoors
+    expect(manager.getOutdoorPositions(world).length).toBe(0);
+    expect(manager.getSnapshots().every((n) => n.buildingId !== null)).toBe(true);
   });
 });

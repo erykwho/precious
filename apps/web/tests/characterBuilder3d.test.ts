@@ -363,4 +363,72 @@ describe('engine3d — characterBuilder3d, umbrella rig, 1P hands & shared pool'
       assets.dispose();
     }
   });
+
+  it('toggles M3 carried props (bag, cup, tray) cleanly on rightHandSocket with shared materials and hides props/umbrella when lying', () => {
+    const assets = createCharacterAssetLibrary3D();
+    const rig = createCharacterRig3D(makeBaseAppearance(), assets, 1);
+    try {
+      expect(rig.carriedProps.bag.material).toBe(assets.propPaperBagMat);
+      expect(rig.carriedProps.cup.material).toBe(assets.propCupMat);
+      expect(rig.carriedProps.tray.material).toBe(assets.propTrayMat);
+      expect(assets.propPaperBagMat.userData.shared).toBe(true);
+      expect(assets.propCupMat.userData.shared).toBe(true);
+      expect(assets.propTrayMat.userData.shared).toBe(true);
+
+      const base = {
+        x: 6,
+        y: 6,
+        groundY: 0.17,
+        facingAngle: 0.2,
+        lookAngle: 0.2,
+        stridePhase: 0,
+        strideAmplitude: 0,
+        bodyLean: 0,
+        lateralLean: 0,
+        posture: 'standing' as const,
+        hasUmbrella: false,
+        simTime: 1.0,
+        dt: 0.05,
+      };
+
+      updateCharacterRig3D(rig, { ...base, carriedProp: 'bag', activity: 'browsing_shop' });
+      expect(rig.carriedProps.bag.visible).toBe(true);
+      expect(rig.carriedProps.cup.visible).toBe(false);
+      expect(rig.carriedProps.tray.visible).toBe(false);
+      expect(rig.umbrella.visible).toBe(false);
+
+      updateCharacterRig3D(rig, { ...base, carriedProp: 'tray', activity: 'working_counter' });
+      expect(rig.carriedProps.tray.visible).toBe(true);
+      expect(rig.carriedProps.bag.visible).toBe(false);
+      expect(rig.carriedProps.cup.visible).toBe(false);
+
+      updateCharacterRig3D(rig, {
+        ...base,
+        posture: 'seated',
+        seatTopY: 0.65,
+        carriedProp: 'cup',
+        activity: 'sitting_table',
+      });
+      expect(rig.carriedProps.cup.visible).toBe(true);
+      expect(rig.carriedProps.bag.visible).toBe(false);
+      expect(rig.carriedProps.tray.visible).toBe(false);
+      expect(rig.umbrella.visible).toBe(false);
+
+      updateCharacterRig3D(rig, {
+        ...base,
+        posture: 'lying',
+        lyingSurfaceY: 0.73,
+        hasUmbrella: true,
+        carriedProp: 'cup',
+        activity: 'sleeping',
+      });
+      expect(rig.carriedProps.bag.visible).toBe(false);
+      expect(rig.carriedProps.cup.visible).toBe(false);
+      expect(rig.carriedProps.tray.visible).toBe(false);
+      expect(rig.umbrella.visible).toBe(false);
+    } finally {
+      disposeCharacterRig3D(rig);
+      assets.dispose();
+    }
+  });
 });

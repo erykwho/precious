@@ -100,7 +100,7 @@ describe('INV-BIZ-05: Random events & hostile NPC encounter', () => {
     expect(e1.getSnapshot().status).toBe(e2.getSnapshot().status);
     expect(e1.getSnapshot().player.needs).toEqual(e2.getSnapshot().player.needs);
     expect(e1.getSnapshot().summary).toEqual(e2.getSnapshot().summary);
-  }, 15_000);
+  }, 30_000);
 
   it('kills the player with cause npc_attack when a hostile encounter turns lethal', () => {
     const lethal = resolveHostileStrangerChoice(

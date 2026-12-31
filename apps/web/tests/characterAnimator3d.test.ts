@@ -444,4 +444,97 @@ describe('characterAnimator3d & characterRetarget3d — Blend Tree, Ground-Speed
       }
     }
   });
+
+  it('resolves M3 Living City activities (sleeping, sitting_table, browsing_shop, conversing_npc, home_routine), locomotion-over-stationary precedence, and carried props with pause freeze', () => {
+    const clips = getFallbackAnimationClips();
+
+    // New M3 stationary states
+    expect(resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'sleeping' }))).toBe('lie_sleep');
+    expect(resolveCharacterAnimState(makeBaseAnimatorInput({ posture: 'seated', activity: 'sitting_table' }))).toBe('sit');
+    expect(
+      resolveCharacterAnimState(
+        makeBaseAnimatorInput({ posture: 'seated', activity: 'sitting_table', socialCue: 'nod' }),
+      ),
+    ).toBe('sit_talk');
+    expect(resolveCharacterAnimState(makeBaseAnimatorInput({ posture: 'seated', activity: 'conversing_npc' }))).toBe(
+      'sit_talk',
+    );
+    expect(resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'conversing_npc' }))).toBe('talk');
+    expect(resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'browsing_shop' }))).toBe('browse');
+    expect(resolveClipKeyForState('browse', clips)).toBe('idle');
+    expect(
+      resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'home_routine', roomKind: 'kitchen' })),
+    ).toBe('cook');
+    expect(
+      resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'home_routine', roomKind: 'bathroom' })),
+    ).toBe('work_counter');
+    expect(
+      resolveCharacterAnimState(makeBaseAnimatorInput({ activity: 'home_routine', roomKind: 'living_room' })),
+    ).toBe('idle');
+
+    // Locomotion-over-stationary precedence (prevents foot-sliding when walking to station)
+    expect(
+      resolveCharacterAnimState(
+        makeBaseAnimatorInput({ activity: 'working_counter', speedMps: 1.4, gait: 'walk' }),
+      ),
+    ).toBe('walk');
+    expect(
+      resolveCharacterAnimState(
+        makeBaseAnimatorInput({ activity: 'browsing_shop', speedMps: 1.2, gait: 'walk' }),
+      ),
+    ).toBe('walk');
+    expect(
+      resolveCharacterAnimState(
+        makeBaseAnimatorInput({ activity: 'working_desk', speedMps: 2.6, gait: 'jog' }),
+      ),
+    ).toBe('jog');
+
+    // Animator updates cleanly across carried props (bag, cup, tray) & respects pause freeze (INV-SIM-01)
+    const rig = getFallbackCharacterRig('m3_props_test');
+    const anim = new CharacterAnimator3D({
+      mixerRoot: rig.scene,
+      userDataHost: rig.scene,
+      bonesByName: rig.bonesByName,
+      clips,
+      initialClipKey: 'idle',
+    });
+    try {
+      for (const prop of ['bag', 'cup', 'tray'] as const) {
+        anim.update(
+          makeBaseAnimatorInput({
+            dt: 0.05,
+            simTime: 1.5,
+            activity: prop === 'tray' ? 'working_counter' : prop === 'bag' ? 'browsing_shop' : 'sitting_table',
+            posture: prop === 'cup' ? 'seated' : 'standing',
+            carriedProp: prop,
+          }),
+        );
+      }
+      anim.update(
+        makeBaseAnimatorInput({
+          dt: 0.05,
+          simTime: 2.0,
+          activity: 'browsing_shop',
+          carriedProp: 'bag',
+        }),
+      );
+      const frozenTime = anim.getCurrentTime();
+      const frozenHead = rig.bonesByName.Head!.quaternion.clone();
+      for (let i = 0; i < 6; i += 1) {
+        anim.update(
+          makeBaseAnimatorInput({
+            dt: 0.05,
+            paused: true,
+            simTime: 3.0 + i * 0.4,
+            activity: 'browsing_shop',
+            carriedProp: 'bag',
+          }),
+        );
+      }
+      expect(anim.getCurrentTime()).toBe(frozenTime);
+      expect(rig.bonesByName.Head!.quaternion.equals(frozenHead)).toBe(true);
+    } finally {
+      anim.dispose();
+    }
+  });
 });

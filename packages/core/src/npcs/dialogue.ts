@@ -1,6 +1,6 @@
 import type { WeatherKind } from '../weather/weatherSystem.js';
 import type { CityId } from '../world/types.js';
-import type { NpcActivity } from './npcManager.js';
+import type { NpcActivity, NpcBuildingRole } from './npcManager.js';
 import { NpcAppearance, NpcPersona, NpcProfile } from './personas.js';
 import {
   DialogueRelationshipSummary,
@@ -25,6 +25,8 @@ export interface DialogueContext {
   cityId?: CityId;
   npcActivity?: NpcActivity;
   activityTarget?: string;
+  roleInBuilding?: NpcBuildingRole | null;
+  buildingName?: string;
   relationship?: NpcRelationshipMemory;
   currentDay?: number;
   giftItemLabel?: string;
@@ -769,8 +771,21 @@ export const CITY_DIALOGUE_REMARKS: Record<CityId, ReadonlyArray<string>> = {
   ],
 };
 
+export type ContextualDialogueActivity =
+  | 'sitting'
+  | 'visiting_shop'
+  | 'plaza_social'
+  | 'working_counter'
+  | 'working_desk'
+  | 'cooking'
+  | 'sitting_table'
+  | 'browsing_shop'
+  | 'conversing_npc'
+  | 'home_routine'
+  | 'sleeping';
+
 export const ACTIVITY_DIALOGUE_REMARKS: Record<
-  'sitting' | 'visiting_shop' | 'plaza_social',
+  ContextualDialogueActivity,
   ReadonlyArray<string>
 > = {
   sitting: [
@@ -788,7 +803,53 @@ export const ACTIVITY_DIALOGUE_REMARKS: Record<
     'A praça perto de {target} é sempre o melhor lugar para espairecer.',
     'Vim dar uma volta por {target} para aproveitar o clima da praça.',
   ],
+  working_counter: [
+    'Hoje o movimento aqui em {target} está bem constante no balcão.',
+    'Bem-vindo a {target}! Se precisar de algo, estou aqui no atendimento.',
+    'O turno em {target} está rendendo bem — sempre bom receber vizinhos por aqui.',
+  ],
+  working_desk: [
+    'Estou fechando algumas tarefas aqui na mesa em {target}, mas sempre dá para trocar uma ideia.',
+    'O expediente em {target} hoje tem bastante organização e papelada.',
+    'Dei uma breve pausa aqui na minha mesa em {target} para respirar um pouco.',
+  ],
+  cooking: [
+    'Estou preparando a fornada e os pedidos aqui na cozinha de {target}.',
+    'O cheiro da cozinha em {target} hoje está ótimo — quase tudo saindo fresco.',
+    'Só um instante com o preparo por aqui em {target}, já consigo conversar.',
+  ],
+  sitting_table: [
+    'Sentei aqui nesta mesa em {target} para fazer uma pausa tranquila.',
+    'Gosto muito de passar um tempo sentado aqui em {target} acompanhando o dia.',
+    'Nada como uma mesa calma em {target} para colocar as ideias em ordem.',
+  ],
+  browsing_shop: [
+    'Estava dando uma olhada nas prateleiras de {target} procurando algumas coisas.',
+    'Sempre descubro algo útil circulando pelos corredores de {target}.',
+    'Vim escolher uns itens com calma aqui dentro de {target}.',
+  ],
+  conversing_npc: [
+    'Estávamos justamente colocando o papo em dia sobre as novidades do bairro.',
+    'Boa hora — estávamos numa conversa animada por aqui na praça.',
+    'Sempre bom encontrar vizinhos para conversar um pouco no meio do dia.',
+  ],
+  home_routine: [
+    'Estou organizando umas coisas em casa agora, aproveitando a calma.',
+    'Tirei este horário para cuidar da rotina aqui dentro de casa.',
+    'Fico bem tranquilo por aqui em casa entre os compromissos do dia.',
+  ],
+  sleeping: [
+    'Desculpe o bocejo — eu estava descansando um pouco agora há pouco.',
+    'Ainda estou meio sonolento, estava tentando tirar um cochilo tranquilo.',
+    'Acabei acordando agora, o dia foi longo por aqui.',
+  ],
 };
+
+function isContextualDialogueActivity(
+  activity: NpcActivity | undefined,
+): activity is ContextualDialogueActivity {
+  return activity !== undefined && Object.prototype.hasOwnProperty.call(ACTIVITY_DIALOGUE_REMARKS, activity);
+}
 
 function formatActivityRemark(template: string, target?: string): string {
   return template.replaceAll('{target}', target ?? 'o comércio local');
@@ -813,15 +874,12 @@ export function createDialogueSession(
 
   if (context) {
     const ctxSeed = Math.abs(seed >>> 3);
+    const targetLabel = context.buildingName ?? context.activityTarget;
     if (context.weatherKind === 'rain' || context.weatherKind === 'storm') {
       npcText = `${npcText} ${pick(WEATHER_DIALOGUE_REMARKS[context.weatherKind], ctxSeed)}`;
-    } else if (
-      context.npcActivity === 'sitting' ||
-      context.npcActivity === 'visiting_shop' ||
-      context.npcActivity === 'plaza_social'
-    ) {
+    } else if (isContextualDialogueActivity(context.npcActivity)) {
       const remark = pick(ACTIVITY_DIALOGUE_REMARKS[context.npcActivity], ctxSeed);
-      npcText = `${npcText} ${formatActivityRemark(remark, context.activityTarget)}`;
+      npcText = `${npcText} ${formatActivityRemark(remark, targetLabel)}`;
     } else if (context.weatherKind === 'overcast' && Math.abs(seed) % 3 === 0) {
       npcText = `${npcText} ${pick(WEATHER_DIALOGUE_REMARKS.overcast, ctxSeed)}`;
     }
@@ -892,12 +950,10 @@ export function advanceDialogueSession(
       npcText = `${npcText} ${pick(CITY_DIALOGUE_REMARKS[context.cityId], ctxSeed)}`;
     } else if (
       chosen.topic === 'routine' &&
-      (context.npcActivity === 'sitting' ||
-        context.npcActivity === 'visiting_shop' ||
-        context.npcActivity === 'plaza_social')
+      isContextualDialogueActivity(context.npcActivity)
     ) {
       const remark = pick(ACTIVITY_DIALOGUE_REMARKS[context.npcActivity], ctxSeed + 1);
-      npcText = `${npcText} ${formatActivityRemark(remark, context.activityTarget)}`;
+      npcText = `${npcText} ${formatActivityRemark(remark, context.buildingName ?? context.activityTarget)}`;
     }
   }
 
