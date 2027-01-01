@@ -38,7 +38,7 @@ describe('Epoch 5B–7B editorial UI, SVG icons & changelog', () => {
   it('bumps APP_VERSION to 3.45.0 with matching top ChangelogEntry entries (3.45.0, 3.44.0, and 3.43.0)', () => {
     expect(APP_VERSION).toBe('3.45.0');
     expect(CHANGELOG_ENTRIES[0]?.version).toBe('3.45.0');
-    expect(CHANGELOG_ENTRIES[0]?.date).toBe('31/12/2026');
+    expect(CHANGELOG_ENTRIES[0]?.date).toBe('01/01/2027');
     expect(CHANGELOG_ENTRIES[0]?.highlights.length).toBeGreaterThanOrEqual(4);
     expect(CHANGELOG_ENTRIES[1]?.version).toBe('3.44.0');
     expect(CHANGELOG_ENTRIES[1]?.date).toBe('26/12/2026');

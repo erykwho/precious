@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { GameEngine, type TrafficSliceTelemetrySample, getCanonicalCrosswalks, getFixedWorld } from '@precious/core';
+import {
+  GameEngine,
+  type TrafficSliceTelemetrySample,
+  getCanonicalCrosswalks,
+  getFixedWorld,
+  isInteriorFloorTile,
+} from '@precious/core';
 import { ProceduralSoundEngine } from '../src/audio/soundEngine';
 import {
   type CharacterRig3D,
@@ -351,6 +357,84 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
       0,
     );
     expect(totalResidents).toBeGreaterThan(0);
+  });
+
+  it('tallies residents cooking in neighbor_house under residents (workers === 0) and commercial workers cooking in bakery under workers (residents === 0)', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-cook-role', enableRandomEvents: false });
+    engine.devTeleport('vila_aurora');
+    engine.devSetTimeOfDay(8, 30);
+    const baseSnap = engine.getSnapshot();
+    const fixed = getFixedWorld();
+
+    const neighborHouse = fixed.buildings.find((b) => b.kind === 'neighbor_house')!;
+    const bakery = fixed.buildings.find((b) => b.kind === 'bakery')!;
+
+    const findFloorInside = (b: typeof neighborHouse): { tx: number; ty: number } => {
+      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          if (isInteriorFloorTile(engine.world.getTile(tx, ty)) && engine.world.getBuildingAt(tx, ty)?.id === b.id) {
+            return { tx, ty };
+          }
+        }
+      }
+      return { tx: Math.floor((b.minTx + b.maxTx) / 2), ty: Math.floor((b.minTy + b.maxTy) / 2) };
+    };
+
+    const houseFloor = findFloorInside(neighborHouse);
+    const bakeryFloor = findFloorInside(bakery);
+    const templateNpc = baseSnap.npcs[0]!;
+    expect(templateNpc).toBeDefined();
+
+    const syntheticSnap = {
+      ...baseSnap,
+      npcs: [
+        {
+          ...templateNpc,
+          id: 'test_res_cook',
+          x: houseFloor.tx,
+          y: houseFloor.ty,
+          tileX: houseFloor.tx,
+          tileY: houseFloor.ty,
+          buildingId: neighborHouse.id,
+          roleInBuilding: 'resident' as const,
+          activity: 'cooking' as const,
+        },
+        {
+          ...templateNpc,
+          id: 'test_bakery_cook',
+          x: bakeryFloor.tx,
+          y: bakeryFloor.ty,
+          tileX: bakeryFloor.tx,
+          tileY: bakeryFloor.ty,
+          buildingId: bakery.id,
+          roleInBuilding: 'worker' as const,
+          activity: 'cooking' as const,
+        },
+      ],
+    };
+
+    const qa = buildQaDebugSnapshot({
+      snapshot: syntheticSnap,
+      simTimeSec: 1.5,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(20, 20, 20),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+    });
+
+    expect(qa.interiors.byBuilding[neighborHouse.id]?.residents).toBe(1);
+    expect(qa.interiors.byBuilding[neighborHouse.id]?.workers).toBe(0);
+    expect(qa.interiors.byBuilding[bakery.id]?.workers).toBe(1);
+    expect(qa.interiors.byBuilding[bakery.id]?.residents).toBe(0);
+    // 4 remaining open commercial venues in Vila Aurora are genuinely unstaffed -> KS-D fires honestly!
+    expect(qa.interiors.openCommercialEmptyCount).toBe(4);
+    expect(qa.killSwitches.ksD_emptyOpenEstablishments).toBe(true);
   });
 
   it('detects 3P interior wall clip (KS-E), 1P empty-handed zombie hands (KS-F), and cutaway floating signs/awnings (KS-G)', () => {

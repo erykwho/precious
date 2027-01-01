@@ -22,7 +22,7 @@ import {
 } from '../physics/locomotion.js';
 import { createPrng, hashCoords, hashSeed } from '../rng/prng.js';
 import { FacingDirection, vectorToFacingDirection } from '../vision/visibility.js';
-import { WeatherState } from '../weather/weatherSystem.js';
+import { WeatherKind, WeatherState } from '../weather/weatherSystem.js';
 import { WorldMap } from '../world/chunkGenerator.js';
 import type { CrosswalkZone } from '../world/crosswalks.js';
 import { getCanonicalCrosswalks, getCityAtTile } from '../world/fixedWorld.js';
@@ -64,6 +64,7 @@ import {
   evaluateResidentMacroSchedule,
   isShiftActiveAtHour,
   isVenueOpenAtHour,
+  normalizeHourOfDay,
 } from './schedule.js';
 import {
   SocialConversationGroup,
@@ -1038,6 +1039,9 @@ export class NpcManager {
   private lastStepPathfinds = 0;
   private lastPlayerTx = 6;
   private lastPlayerTy = 9;
+  private lastSyncedHalfHourSlot: number | null = null;
+  private lastSyncedWeatherKind: WeatherKind | null = null;
+  private lastSyncedIsNight: boolean | null = null;
   private socialGroupCounter = 0;
   private socialScanTimerSec = 0;
   private pendingCombatHits: NpcCombatHitEvent[] = [];
@@ -1481,6 +1485,13 @@ export class NpcManager {
 
     const day = options?.day ?? 1;
     const weatherKind = options?.weather?.kind ?? 'clear';
+    const normalizedHour = normalizeHourOfDay(hour);
+    const halfHourSlot = day * 48 + Math.floor(normalizedHour * 2);
+    const isNight = normalizedHour >= 21.5 || normalizedHour < 6.5;
+    this.lastSyncedHalfHourSlot = halfHourSlot;
+    this.lastSyncedWeatherKind = weatherKind;
+    this.lastSyncedIsNight = isNight;
+
     const currentCityId = getCityAtTile(playerTx, playerTy).id;
     const spawnSq = NPC_SPAWN_RADIUS_TILES * NPC_SPAWN_RADIUS_TILES;
     const despawnSq = NPC_DESPAWN_RADIUS_TILES * NPC_DESPAWN_RADIUS_TILES;
@@ -1497,6 +1508,25 @@ export class NpcManager {
       this.socialGroups.clear();
     }
 
+    // 0b. Clear stale isCityVenueStaff protection on outgoing workers whose shift ended or venue closed
+    for (const npc of this.npcs.values()) {
+      if (!npc.isCityVenueStaff) {
+        continue;
+      }
+      const shift = macroIndex.workerShiftsByResident.get(npc.id);
+      const venue = npc.buildingId ? macroIndex.buildingsById.get(npc.buildingId) : undefined;
+      const stillOnDuty =
+        Boolean(shift) &&
+        Boolean(venue) &&
+        npc.buildingId === shift!.buildingId &&
+        npc.roleInBuilding === 'worker' &&
+        isVenueOpenAtHour(venue!.kind, normalizedHour) &&
+        isShiftActiveAtHour(shift!.startHour, shift!.endHour, normalizedHour, shift!.lunchBreak);
+      if (!stillOnDuty) {
+        npc.isCityVenueStaff = false;
+      }
+    }
+
     // 1. Hysteresis despawn: drop non-talking NPCs > 36 tiles UNLESS mandatory active-city venue staff
     for (const [id, npc] of this.npcs.entries()) {
       if (npc.activity === 'talking') {
@@ -1508,7 +1538,7 @@ export class NpcManager {
         npc.buildingId !== null
       ) {
         const venue = macroIndex.buildingsById.get(npc.buildingId);
-        if (venue && isVenueOpenAtHour(venue.kind, hour)) {
+        if (venue && isVenueOpenAtHour(venue.kind, normalizedHour)) {
           continue;
         }
       }
@@ -1533,7 +1563,7 @@ export class NpcManager {
     const activeVenues: Array<{ venue: BuildingFootprint; distSq: number }> = [];
     const seenVenueIds = new Set<string>();
     for (const venue of macroIndex.allCommercialBuildings) {
-      if (!isVenueOpenAtHour(venue.kind, hour)) {
+      if (!isVenueOpenAtHour(venue.kind, normalizedHour)) {
         continue;
       }
       const vCity =
@@ -1568,10 +1598,24 @@ export class NpcManager {
           existing.isCityVenueStaff = isMandatory;
           return true;
         }
-        return false;
+        // If this resident is already hydrated elsewhere (e.g., at home sleeping before 07:00
+        // or walking outdoors before 19:00) and is now mandatory staff for an open venue,
+        // transition them seamlessly onto their shift station unless talking or in combat.
+        if (!isMandatory || existing.activity === 'talking' || existing.combatState !== 'calm') {
+          return false;
+        }
+        occupiedTiles.delete(`${existing.tileX},${existing.tileY}`);
+        if (existing.buildingId) {
+          buildingOccupants.set(
+            existing.buildingId,
+            Math.max(0, (buildingOccupants.get(existing.buildingId) ?? 1) - 1),
+          );
+        }
+        this.detachFromSocialGroup(existing.id, false);
+        this.npcs.delete(existing.id);
       }
       if (this.npcs.size >= MAX_ACTIVE_NPCS) {
-        // If mandatory active-city staff needs a slot, evict one non-mandatory farthest outdoor/resident NPC
+        // If mandatory active-city staff needs a slot, evict one non-mandatory farthest outdoor/resident/off-duty NPC
         if (!isMandatory) {
           return false;
         }
@@ -1591,6 +1635,16 @@ export class NpcManager {
         }
         if (!evictId) {
           return false;
+        }
+        const evicted = this.npcs.get(evictId);
+        if (evicted) {
+          occupiedTiles.delete(`${evicted.tileX},${evicted.tileY}`);
+          if (evicted.buildingId) {
+            buildingOccupants.set(
+              evicted.buildingId,
+              Math.max(0, (buildingOccupants.get(evicted.buildingId) ?? 1) - 1),
+            );
+          }
         }
         this.detachFromSocialGroup(evictId, false);
         this.npcs.delete(evictId);
@@ -1630,17 +1684,22 @@ export class NpcManager {
     for (const { venue } of activeVenues) {
       const shifts = macroIndex.workerShiftsByBuilding.get(venue.id) ?? [];
       const activeShifts = shifts.filter((sh) =>
-        isShiftActiveAtHour(sh.startHour, sh.endHour, hour, sh.lunchBreak),
+        isShiftActiveAtHour(sh.startHour, sh.endHour, normalizedHour, sh.lunchBreak),
       );
       if (activeShifts.length === 0) {
         continue;
       }
-      // Prefer day_primary / night / evening
-      const primary =
-        activeShifts.find((s) => s.shift === 'day_primary') ??
-        activeShifts.find((s) => s.shift === 'night') ??
-        activeShifts[0]!;
-      ensureWorkerHydrated(primary, true);
+      // Prefer day_primary / night / evening, falling back to any other active shift if primary is busy/talking
+      const orderedShifts = [...activeShifts].sort((a, b) => {
+        const rank = (s: typeof a.shift) =>
+          s === 'day_primary' ? 0 : s === 'night' ? 1 : s === 'evening' ? 2 : 3;
+        return rank(a.shift) - rank(b.shift);
+      });
+      for (const candidateShift of orderedShifts) {
+        if (ensureWorkerHydrated(candidateShift, true)) {
+          break;
+        }
+      }
     }
 
     // Pass 1b: Add secondary workers in nearby multi-station venues (<= spawn radius)
@@ -1655,7 +1714,7 @@ export class NpcManager {
       const shifts = macroIndex.workerShiftsByBuilding.get(venue.id) ?? [];
       for (const sh of shifts) {
         if (sh.shift === 'day_primary') continue;
-        if (!isShiftActiveAtHour(sh.startHour, sh.endHour, hour, sh.lunchBreak)) continue;
+        if (!isShiftActiveAtHour(sh.startHour, sh.endHour, normalizedHour, sh.lunchBreak)) continue;
         if (this.npcs.has(sh.residentId)) continue;
         const catalog = macroIndex.catalogByBuilding.get(venue.id);
         const curOcc = buildingOccupants.get(venue.id) ?? 0;
@@ -1671,7 +1730,6 @@ export class NpcManager {
       return;
     }
 
-    const isNight = hour >= 21.5 || hour < 6.5;
     const isRainOrStorm = weatherKind === 'rain' || weatherKind === 'storm';
 
     // TIER 2: Interior Customers inside open venues in active city (up to 6 slots during open hours)
@@ -2625,8 +2683,32 @@ export class NpcManager {
     this.pendingCombatHits = [];
 
     const day = avoidance?.day ?? 1;
-    const isNight = hour >= 21.5 || hour < 6.5;
+    const normalizedHour = normalizeHourOfDay(hour);
+    const currentHalfHourSlot = day * 48 + Math.floor(normalizedHour * 2);
+    const isNight = normalizedHour >= 21.5 || normalizedHour < 6.5;
     const weatherKind = weather?.kind ?? 'clear';
+
+    // Natural clock-boundary, weather, and day/night active-bubble hydration:
+    // Strictly gated on effectiveDt > 0 (bit-exact INV-SIM-01 pause freeze) and executed BEFORE
+    // stepping active NPCs / departing outgoing shift workers so shift handovers & venue openings
+    // never produce 0-worker gaps even while the player is stationary.
+    if (
+      effectiveDt > 0 &&
+      (this.lastSyncedHalfHourSlot !== currentHalfHourSlot ||
+        this.lastSyncedWeatherKind !== weatherKind ||
+        this.lastSyncedIsNight !== isNight)
+    ) {
+      const syncTx =
+        avoidance?.playerX !== undefined && Number.isFinite(avoidance.playerX)
+          ? Math.round(avoidance.playerX)
+          : this.lastPlayerTx;
+      const syncTy =
+        avoidance?.playerY !== undefined && Number.isFinite(avoidance.playerY)
+          ? Math.round(avoidance.playerY)
+          : this.lastPlayerTy;
+      this.syncNearbyResidents(world, syncTx, syncTy, normalizedHour, { day, weather });
+    }
+
     const isRain = weatherKind === 'rain';
     const isStorm = weatherKind === 'storm';
     const isRainOrStorm = isRain || isStorm;
@@ -2891,9 +2973,16 @@ export class NpcManager {
             npc.seatFacing = undefined;
             npc.locomotion.gait = 'idle';
           }
+        } else if (!isNight && npc.buildingId === npc.homeBuildingId && npc.activity === 'sleeping') {
+          npc.activity = 'home_routine';
         }
         this.stepStationaryNpc(world, npc, effectiveDt, avoidance);
         continue;
+      }
+
+      // Wake sleeping indoor residents promptly once morning arrives (!isNight)
+      if (!isNight && npc.activity === 'sleeping' && npc.path.length === 0) {
+        npc.idleRemainingSec = Math.min(npc.idleRemainingSec, 0.5);
       }
 
       // Weather reaction: ONLY outdoor non-worker NPCs hurry into their home shelter when rain or storm hits

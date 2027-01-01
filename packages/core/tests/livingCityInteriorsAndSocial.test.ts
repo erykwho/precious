@@ -596,4 +596,269 @@ describe('Epoch 3 (M3) Living City — F12–F15 Schedules, Real Homes, Venue Wo
     const outdoor = mgr.getOutdoorPositions(w);
     expect(outdoor.length).toBe(0);
   });
+
+  it('M3-ADV-01 (Natural Morning Opening): natural step() 06:50 -> 08:40 with stationary player across ALL 3 cities keeps 0 empty open venues and preserves bit-exact pause freeze', () => {
+    const fixed = getFixedWorld();
+    const cities = ['vila_aurora', 'porto_sol', 'serra_verde'] as const;
+
+    const getEmptyOpenVenues = (engine: GameEngine, cityId: (typeof cities)[number]): string[] => {
+      const snap = engine.getSnapshot();
+      const hourFloat = snap.clock.hour + snap.clock.minute / 60;
+      const cityVenues = fixed.buildings.filter(
+        (b) =>
+          !isResidentialBuildingKind(b.kind) &&
+          (b.cityId ??
+            getCityAtTile(Math.floor((b.minTx + b.maxTx) / 2), Math.floor((b.minTy + b.maxTy) / 2))
+              .id) === cityId &&
+          isVenueOpenAtHour(b.kind, hourFloat),
+      );
+      const empty: string[] = [];
+      for (const venue of cityVenues) {
+        const workers = snap.npcs.filter(
+          (n) =>
+            n.buildingId === venue.id &&
+            n.roleInBuilding === 'worker' &&
+            isInteriorFloorTile(engine.world.getTile(Math.round(n.x), Math.round(n.y))),
+        );
+        if (workers.length === 0) {
+          empty.push(venue.id);
+        }
+      }
+      return empty;
+    };
+
+    for (const city of cities) {
+      const engine = new GameEngine({ seed: `m3-adv-morning-${city}`, enableRandomEvents: false });
+      engine.devTeleport(city);
+      engine.devSetWeather('clear', 0);
+      engine.devSetTimeOfDay(6, 50);
+      engine.setSpeed(5);
+
+      let checkedSamples = 0;
+      let emptySamples = 0;
+      // Advance naturally from 06:50 past 08:40 (~110 game minutes @ 5x = ~110s -> 550 * 0.2s)
+      for (let i = 0; i < 600; i += 1) {
+        engine.step(0.2);
+        const snap = engine.getSnapshot();
+        const hourFloat = snap.clock.hour + snap.clock.minute / 60;
+        if (i % 10 === 0 || hourFloat >= 8.66) {
+          checkedSamples += 1;
+          const empty = getEmptyOpenVenues(engine, city);
+          if (empty.length > 0) {
+            emptySamples += 1;
+          }
+          expect(empty, `${city} @ ${snap.clock.hour}:${snap.clock.minute}`).toEqual([]);
+        }
+        if (hourFloat >= 8.67) {
+          break;
+        }
+      }
+
+      const finalSnap = engine.getSnapshot();
+      expect(finalSnap.clock.hour + finalSnap.clock.minute / 60).toBeGreaterThanOrEqual(8.66);
+      expect(checkedSamples).toBeGreaterThan(20);
+      expect(emptySamples).toBe(0);
+      expect(getEmptyOpenVenues(engine, city)).toEqual([]);
+
+      // Verify bit-exact pause freeze (INV-SIM-01) after natural boundary hydration
+      engine.setSpeed(0);
+      const frozenBefore = JSON.stringify(engine.getSnapshot());
+      for (let i = 0; i < 10; i += 1) {
+        engine.step(0.2);
+      }
+      expect(JSON.stringify(engine.getSnapshot())).toBe(frozenBefore);
+    }
+  }, 20_000);
+
+  it('M3-ADV-01 (Shift Handovers 06:55->07:03 & 18:50->19:30): zero 0-worker handover gaps across all 3 cities stationary and while stationary/walking inside 24h clinic:249,23', () => {
+    const fixed = getFixedWorld();
+    const cities = ['vila_aurora', 'porto_sol', 'serra_verde'] as const;
+
+    const findEmptyOpenVenues = (engine: GameEngine, cityId: (typeof cities)[number]): string[] => {
+      const snap = engine.getSnapshot();
+      const hourFloat = snap.clock.hour + snap.clock.minute / 60;
+      const openVenues = fixed.buildings.filter(
+        (b) =>
+          !isResidentialBuildingKind(b.kind) &&
+          (b.cityId ??
+            getCityAtTile(Math.floor((b.minTx + b.maxTx) / 2), Math.floor((b.minTy + b.maxTy) / 2))
+              .id) === cityId &&
+          isVenueOpenAtHour(b.kind, hourFloat),
+      );
+      const empty: string[] = [];
+      for (const venue of openVenues) {
+        const hasWorker = snap.npcs.some(
+          (n) =>
+            n.buildingId === venue.id &&
+            n.roleInBuilding === 'worker' &&
+            isInteriorFloorTile(engine.world.getTile(Math.round(n.x), Math.round(n.y))),
+        );
+        if (!hasWorker) {
+          empty.push(venue.id);
+        }
+      }
+      return empty;
+    };
+
+    // 1. Natural 06:55 -> 07:03 handover across all 3 cities (stationary)
+    for (const city of cities) {
+      const engine = new GameEngine({ seed: `m3-adv-0700-${city}`, enableRandomEvents: false });
+      engine.devTeleport(city);
+      engine.devSetWeather('clear', 0);
+      engine.devSetTimeOfDay(6, 55);
+      engine.setSpeed(2);
+
+      let reachedAfter0703 = false;
+      for (let i = 0; i < 300; i += 1) {
+        engine.step(0.1);
+        const snap = engine.getSnapshot();
+        const empty = findEmptyOpenVenues(engine, city);
+        expect(empty, `07:00 handover ${city} @ ${snap.clock.hour}:${snap.clock.minute}`).toEqual([]);
+        if (snap.clock.hour > 7 || (snap.clock.hour === 7 && snap.clock.minute >= 3)) {
+          reachedAfter0703 = true;
+          break;
+        }
+      }
+      expect(reachedAfter0703).toBe(true);
+    }
+
+    // 2. Natural 18:50 -> 19:30 handover across all 3 cities (stationary)
+    for (const city of cities) {
+      const engine = new GameEngine({ seed: `m3-adv-1900-${city}`, enableRandomEvents: false });
+      engine.devTeleport(city);
+      engine.devSetWeather('clear', 0);
+      engine.devSetTimeOfDay(18, 50);
+      engine.setSpeed(2);
+
+      let reachedAfter1930 = false;
+      for (let i = 0; i < 700; i += 1) {
+        engine.step(0.2);
+        const snap = engine.getSnapshot();
+        const empty = findEmptyOpenVenues(engine, city);
+        expect(empty, `19:00 handover ${city} @ ${snap.clock.hour}:${snap.clock.minute}`).toEqual([]);
+        if (snap.clock.hour > 19 || (snap.clock.hour === 19 && snap.clock.minute >= 30)) {
+          reachedAfter1930 = true;
+          break;
+        }
+      }
+      expect(reachedAfter1930).toBe(true);
+    }
+
+    // 3. Inside 24h clinic:249,23 across 18:55 -> 19:25 (both stationary AND walking back and forth)
+    const clinic = fixed.buildings.find((b) => b.id === 'clinic:249,23')!;
+    const clinicCatalog = getBuildingStationCatalog(new WorldMap('m3-clinic-walk'), clinic.id)!;
+    const entryTile = clinicCatalog.entryInteriorTile;
+
+    for (const mode of ['stationary', 'walking'] as const) {
+      const engine = createEngineAt(`m3-adv-clinic-${mode}`, entryTile.tx, entryTile.ty, 18, 55);
+      engine.devSetWeather('clear', 0);
+      engine.setSpeed(2);
+
+      let emptyClinicSamples = 0;
+      let reachedAfter1925 = false;
+      let tileChanges = 0;
+      let prevTx = entryTile.tx;
+      let prevTy = entryTile.ty;
+      for (let i = 0; i < 600; i += 1) {
+        if (mode === 'walking') {
+          // Alternate left/right movement inside clinic without clicking an NPC into dialogue
+          const phase = Math.floor(i / 20) % 2;
+          engine.setPlayerMoveVector(phase === 0 ? 1 : -1, 0);
+        }
+        engine.step(0.1);
+        const snap = engine.getSnapshot();
+        if (snap.player.tileX !== prevTx || snap.player.tileY !== prevTy) {
+          tileChanges += 1;
+          prevTx = snap.player.tileX;
+          prevTy = snap.player.tileY;
+        }
+        const clinicWorkers = snap.npcs.filter(
+          (n) =>
+            n.buildingId === clinic.id &&
+            n.roleInBuilding === 'worker' &&
+            isInteriorFloorTile(engine.world.getTile(Math.round(n.x), Math.round(n.y))),
+        );
+        if (clinicWorkers.length === 0) {
+          emptyClinicSamples += 1;
+        }
+        const emptyAll = findEmptyOpenVenues(engine, 'porto_sol');
+        expect(emptyAll, `clinic ${mode} @ ${snap.clock.hour}:${snap.clock.minute}`).toEqual([]);
+        if (snap.clock.hour > 19 || (snap.clock.hour === 19 && snap.clock.minute >= 25)) {
+          reachedAfter1925 = true;
+          break;
+        }
+      }
+      if (mode === 'walking') {
+        expect(tileChanges).toBeGreaterThan(0);
+      }
+      expect(reachedAfter1925).toBe(true);
+      expect(emptyClinicSamples).toBe(0);
+    }
+  }, 20_000);
+
+  it('M3-ADV-01 (Real-Time Sleep Rehydration): speed = 20 9h bed sleep (23:30 -> 08:30 without fastForwardActiveAction) wakes sleeping neighbors and hydrates all morning open venues immediately on wake', () => {
+    const fixed = getFixedWorld();
+    const base = new GameEngine({ seed: 'm3-adv-rt-sleep', enableRandomEvents: false });
+    base.devSetTimeOfDay(23, 30);
+    base.devSetWeather('clear', 0);
+    const saved = base.serialize();
+
+    // Find a walkable tile inside player_home adjacent to the bed where bed_rest is offered
+    let engine: GameEngine | null = null;
+    for (let ty = 4; ty <= 8 && !engine; ty += 1) {
+      for (let tx = 4; tx <= 8 && !engine; tx += 1) {
+        const cand = GameEngine.deserialize(
+          { ...saved, tileX: tx, tileY: ty, playerX: tx, playerY: ty, inCar: false },
+          { enableRandomEvents: false },
+        );
+        if (cand.getSnapshot().nearbyInteractions.some((o) => o.kind === 'bed_rest')) {
+          engine = cand;
+        }
+      }
+    }
+    expect(engine).not.toBeNull();
+    engine!.setSpeed(20);
+
+    // Run 3 consecutive 3h real-time bed sleeps (23:30 -> 02:30 -> 05:30 -> 08:30) strictly via step()
+    for (let sleepCycle = 0; sleepCycle < 3; sleepCycle += 1) {
+      const bedOpt = engine!
+        .getSnapshot()
+        .nearbyInteractions.find((o) => o.kind === 'bed_rest');
+      expect(bedOpt, `bed_rest option cycle ${sleepCycle}`).toBeDefined();
+      expect(engine!.executeWorldInteraction(bedOpt!.id)).toBe(true);
+      expect(engine!.getSnapshot().player.activeAction?.kind).toBe('bed');
+
+      for (let stepIdx = 0; stepIdx < 400 && engine!.getSnapshot().player.activeAction !== null; stepIdx += 1) {
+        engine!.step(0.1);
+      }
+      expect(engine!.getSnapshot().player.activeAction).toBeNull();
+    }
+
+    // Immediately upon waking at ~08:30 (without moving a single tile!)
+    const wakeSnap = engine!.getSnapshot();
+    expect(wakeSnap.clock.day).toBe(2);
+    expect(wakeSnap.clock.hour + wakeSnap.clock.minute / 60).toBeGreaterThanOrEqual(8.4);
+
+    // 1. ZERO sleeping neighbors remaining on wake
+    const stillSleeping = wakeSnap.npcs.filter((n) => n.activity === 'sleeping');
+    expect(stillSleeping.length).toBe(0);
+
+    // 2. ALL 5 morning open commercial venues in Vila Aurora are physically staffed
+    const vaOpenVenues = fixed.buildings.filter(
+      (b) =>
+        !isResidentialBuildingKind(b.kind) &&
+        b.cityId === 'vila_aurora' &&
+        isVenueOpenAtHour(b.kind, wakeSnap.clock.hour + wakeSnap.clock.minute / 60),
+    );
+    expect(vaOpenVenues.length).toBe(5);
+    for (const venue of vaOpenVenues) {
+      const workers = wakeSnap.npcs.filter(
+        (n) =>
+          n.buildingId === venue.id &&
+          n.roleInBuilding === 'worker' &&
+          isInteriorFloorTile(engine!.world.getTile(Math.round(n.x), Math.round(n.y))),
+      );
+      expect(workers.length, `wake morning staffing for ${venue.id}`).toBeGreaterThanOrEqual(1);
+    }
+  });
 });

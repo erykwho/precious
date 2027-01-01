@@ -10,7 +10,7 @@ export const APP_VERSION = '3.45.0';
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
   {
     version: '3.45.0',
-    date: '31/12/2026',
+    date: '01/01/2027',
     title: 'Cidade Viva: Rotinas 24h, Estabelecimentos Funcionais, Moradias Habitadas e Vida Social',
     highlights: [
       'Rotinas diárias determinísticas de 24 horas para os 980 moradores nas 3 cidades: turnos de trabalho, pausas de almoço, compras, passeios em praças e retorno ao lar sem desaparecimento artificial em at_home, preservando pausa congelada e determinismo total.',

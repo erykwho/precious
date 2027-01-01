@@ -2214,6 +2214,19 @@ export class GameEngine {
       if (!this.s.car.inCar) {
         this.s.player.posture = 'standing';
       }
+      if (
+        this.fastForwardStepIndex === null &&
+        this.s.status === 'alive' &&
+        (action.kind === 'bed' || action.kind === 'home' || action.kind === 'work')
+      ) {
+        this.s.npcManager.syncNearbyResidents(
+          this.s.world,
+          this.s.player.tileX,
+          this.s.player.tileY,
+          this.s.clock.hour + this.s.clock.minute / 60,
+          { day: this.s.clock.day, weather: this.s.weather, rehydrateForTimeJump: true },
+        );
+      }
     }
   }
 

@@ -1110,10 +1110,10 @@ export function buildQaDebugSnapshot(input: QaDiagnosticsInput): PreciousQaDebug
         }
         const entry = byBuilding[b.id]!;
         const role = npc.roleInBuilding;
-        if (role === 'worker' || WORKER_ACTIVITY_NAMES.has(npc.activity)) {
-          entry.workers += 1;
-        } else if (role === 'resident' || isResidentialBuildingKind(b.kind)) {
+        if (role === 'resident' || isResidentialBuildingKind(b.kind)) {
           entry.residents += 1;
+        } else if (role === 'worker' || WORKER_ACTIVITY_NAMES.has(npc.activity)) {
+          entry.workers += 1;
         } else {
           entry.customers += 1;
         }
