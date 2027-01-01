@@ -513,6 +513,10 @@ export interface GameSnapshot {
   morningBuffChecklist?: MorningBuffChecklist;
   /** Epoch 11B transient runtime cargo-jolt feedback (NOT persisted in save) */
   lastCargoJolt?: CargoJoltEvent;
+  /** Epoch 3 transient NPC ambient lit rooms (`${buildingId}:${roomKind}`, NOT persisted in save) */
+  npcLitRooms?: string[];
+  /** Epoch 3 transient NPC active appliance prop IDs (NOT persisted in save) */
+  npcActiveAppliances?: string[];
 }
 
 export interface MorningBuffChecklist {

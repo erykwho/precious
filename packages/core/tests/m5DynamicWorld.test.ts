@@ -234,11 +234,11 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
 
       // Place car on nearest road near the NPC if possible, or test directly via nearest road to an NPC
       const fixed = engine.world.getFixedWorldData();
-      let bestNpc = outdoorNpc!;
       let bestRoad = { tx: 6, ty: 12 };
       let bestDist = Infinity;
 
       for (const npc of snap0.npcs) {
+        if (npc.buildingId !== null) continue;
         for (let dy = -4; dy <= 4; dy += 1) {
           for (let dx = -4; dx <= 4; dx += 1) {
             const rx = npc.tileX + dx;
@@ -247,7 +247,6 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
               const d = Math.hypot(rx - npc.x, ry - npc.y);
               if (d < bestDist) {
                 bestDist = d;
-                bestNpc = npc;
                 bestRoad = { tx: rx, ty: ry };
               }
             }
@@ -270,10 +269,23 @@ describe('M5: Dynamic Objects, Appliances, Vehicle Controls, Streetscape & Conte
         }),
         { enableRandomEvents: false },
       );
+      const nearbyOutdoorIds = nearCar
+        .getSnapshot()
+        .npcs.filter(
+          (n) =>
+            n.buildingId === null &&
+            n.activity !== 'at_home' &&
+            Math.hypot(n.x - bestRoad.tx, n.y - bestRoad.ty) <= 8.5,
+        )
+        .map((n) => n.id);
+      expect(nearbyOutdoorIds.length).toBeGreaterThan(0);
       nearCar.honkCarHorn();
-      const alerted = nearCar.getSnapshot().npcs.find((n) => n.id === bestNpc.id);
-      expect(alerted).toBeDefined();
-      expect((alerted!.alertTimer ?? 0)).toBeGreaterThan(0);
+      const postHornSnap = nearCar.getSnapshot();
+      for (const id of nearbyOutdoorIds) {
+        const alerted = postHornSnap.npcs.find((n) => n.id === id);
+        expect(alerted).toBeDefined();
+        expect(alerted!.alertTimer ?? 0).toBeGreaterThan(0);
+      }
     });
   });
 

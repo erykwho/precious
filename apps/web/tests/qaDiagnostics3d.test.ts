@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { GameEngine, type TrafficSliceTelemetrySample, getCanonicalCrosswalks, getFixedWorld } from '@precious/core';
+import {
+  GameEngine,
+  type TrafficSliceTelemetrySample,
+  getCanonicalCrosswalks,
+  getFixedWorld,
+  isInteriorFloorTile,
+} from '@precious/core';
 import { ProceduralSoundEngine } from '../src/audio/soundEngine';
 import {
+  type CharacterRig3D,
   createCharacterRig3D,
   createFirstPersonHandsRig,
+  disposeCharacterRig3D,
   setCharacterRigLod,
   updateCharacterRig3D,
 } from '../src/engine3d/characterBuilder3d';
+import { createCharacterAssetLibrary3D } from '../src/engine3d/characterAssets';
+import { syncActiveNpcs3D } from '../src/engine3d/entitySync3d';
 import {
   QaTelemetryTracker,
   buildQaDebugSnapshot,
@@ -266,10 +276,165 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(qa.pedestrians.crosswalkAlignmentMaxErrM).toBeCloseTo(errM, 3);
     expect(qa.pedestrians.onRoadOutsideCrosswalk).toBe(0);
     expect(qa.killSwitches.ksC_pedestriansJaywalking).toBe(false);
-    expect(qa.interiors.openCommercialEmptyCount).toBeGreaterThan(0);
-    expect(qa.killSwitches.ksD_emptyOpenEstablishments).toBe(true);
+    // Epoch 3 (M3): all 5 active-city commercial venues are physically staffed during business hours (KS-D RESOLVED!)
+    expect(qa.interiors.openCommercialEmptyCount).toBe(0);
+    expect(qa.killSwitches.ksD_emptyOpenEstablishments).toBe(false);
 
     matLib.dispose();
+  });
+
+  it('keeps KS-D strictly physical: fires honestly when open commercial venues are empty and passes across all 3 cities & 4 audit hours on live M3 engine', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-m3-honesty', enableRandomEvents: false });
+    engine.devTeleport('vila_aurora');
+    engine.devSetTimeOfDay(10, 30);
+    const liveSnap = engine.getSnapshot();
+
+    // 1. Synthetic empty-venue honesty check: stripping physical NPCs MUST trigger KS-D (zero macro-faking!)
+    const emptySnap = { ...liveSnap, npcs: [] };
+    const qaEmpty = buildQaDebugSnapshot({
+      snapshot: emptySnap,
+      simTimeSec: 1.0,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(20, 20, 20),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+    });
+    expect(qaEmpty.interiors.openCommercialEmptyCount).toBe(5);
+    expect(qaEmpty.killSwitches.ksD_emptyOpenEstablishments).toBe(true);
+
+    // 2. Live 3-city business hours audit (08:30 VA, 12:30 PS, 16:00 SV) -> KS-D = false & every active-city venue staffed
+    for (const [city, hour, minute] of [
+      ['vila_aurora', 8, 30],
+      ['porto_sol', 12, 30],
+      ['serra_verde', 16, 0],
+    ] as const) {
+      engine.devTeleport(city);
+      engine.devSetTimeOfDay(hour, minute);
+      const snap = engine.getSnapshot();
+      const qa = buildQaDebugSnapshot({
+        snapshot: snap,
+        simTimeSec: 2.0,
+        cameraMode: 'isometric',
+        cameraPosition: new THREE.Vector3(20, 20, 20),
+        cameraYawRad: 0.78,
+        cameraPitchRad: 0.61,
+        playerRig: null,
+        playerFpHands: null,
+        npcRigs: new Map(),
+        buildings: [],
+        roadSystem: null,
+        audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+      });
+      expect(qa.interiors.openCommercialEmptyCount, `${city} ${hour}:${minute}`).toBe(0);
+      expect(qa.killSwitches.ksD_emptyOpenEstablishments, `${city} ${hour}:${minute}`).toBe(false);
+    }
+
+    // 3. Nighttime 22:30 residential occupancy audit at home_outside -> physical residents > 0 indoors
+    engine.devTeleport('home_outside');
+    engine.devSetTimeOfDay(22, 30);
+    const nightQa = buildQaDebugSnapshot({
+      snapshot: engine.getSnapshot(),
+      simTimeSec: 3.0,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(12, 20, 18),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+    });
+    const totalResidents = Object.values(nightQa.interiors.byBuilding).reduce(
+      (acc, entry) => acc + entry.residents,
+      0,
+    );
+    expect(totalResidents).toBeGreaterThan(0);
+  });
+
+  it('tallies residents cooking in neighbor_house under residents (workers === 0) and commercial workers cooking in bakery under workers (residents === 0)', () => {
+    const engine = new GameEngine({ seed: 'qa-diag-cook-role', enableRandomEvents: false });
+    engine.devTeleport('vila_aurora');
+    engine.devSetTimeOfDay(8, 30);
+    const baseSnap = engine.getSnapshot();
+    const fixed = getFixedWorld();
+
+    const neighborHouse = fixed.buildings.find((b) => b.kind === 'neighbor_house')!;
+    const bakery = fixed.buildings.find((b) => b.kind === 'bakery')!;
+
+    const findFloorInside = (b: typeof neighborHouse): { tx: number; ty: number } => {
+      for (let ty = b.minTy; ty <= b.maxTy; ty += 1) {
+        for (let tx = b.minTx; tx <= b.maxTx; tx += 1) {
+          if (isInteriorFloorTile(engine.world.getTile(tx, ty)) && engine.world.getBuildingAt(tx, ty)?.id === b.id) {
+            return { tx, ty };
+          }
+        }
+      }
+      return { tx: Math.floor((b.minTx + b.maxTx) / 2), ty: Math.floor((b.minTy + b.maxTy) / 2) };
+    };
+
+    const houseFloor = findFloorInside(neighborHouse);
+    const bakeryFloor = findFloorInside(bakery);
+    const templateNpc = baseSnap.npcs[0]!;
+    expect(templateNpc).toBeDefined();
+
+    const syntheticSnap = {
+      ...baseSnap,
+      npcs: [
+        {
+          ...templateNpc,
+          id: 'test_res_cook',
+          x: houseFloor.tx,
+          y: houseFloor.ty,
+          tileX: houseFloor.tx,
+          tileY: houseFloor.ty,
+          buildingId: neighborHouse.id,
+          roleInBuilding: 'resident' as const,
+          activity: 'cooking' as const,
+        },
+        {
+          ...templateNpc,
+          id: 'test_bakery_cook',
+          x: bakeryFloor.tx,
+          y: bakeryFloor.ty,
+          tileX: bakeryFloor.tx,
+          tileY: bakeryFloor.ty,
+          buildingId: bakery.id,
+          roleInBuilding: 'worker' as const,
+          activity: 'cooking' as const,
+        },
+      ],
+    };
+
+    const qa = buildQaDebugSnapshot({
+      snapshot: syntheticSnap,
+      simTimeSec: 1.5,
+      cameraMode: 'isometric',
+      cameraPosition: new THREE.Vector3(20, 20, 20),
+      cameraYawRad: 0.78,
+      cameraPitchRad: 0.61,
+      playerRig: null,
+      playerFpHands: null,
+      npcRigs: new Map(),
+      buildings: [],
+      roadSystem: null,
+      audioSignal: { contextState: 'uninitialized', masterRms: 0, masterPeak: 0, activeLoops: [] },
+    });
+
+    expect(qa.interiors.byBuilding[neighborHouse.id]?.residents).toBe(1);
+    expect(qa.interiors.byBuilding[neighborHouse.id]?.workers).toBe(0);
+    expect(qa.interiors.byBuilding[bakery.id]?.workers).toBe(1);
+    expect(qa.interiors.byBuilding[bakery.id]?.residents).toBe(0);
+    // 4 remaining open commercial venues in Vila Aurora are genuinely unstaffed -> KS-D fires honestly!
+    expect(qa.interiors.openCommercialEmptyCount).toBe(4);
+    expect(qa.killSwitches.ksD_emptyOpenEstablishments).toBe(true);
   });
 
   it('detects 3P interior wall clip (KS-E), 1P empty-handed zombie hands (KS-F), and cutaway floating signs/awnings (KS-G)', () => {
@@ -1081,5 +1246,85 @@ describe('qaDiagnostics3d — Read-only QA Telemetry & Kill-Switch Verification'
     expect(Math.abs(qaCleanStop.traffic.vehicles[0]!.lateralSpeed)).toBeLessThanOrEqual(0.05);
     expect(qaCleanStop.traffic.vehicles[0]!.movingSidewaysWhileStopped).toBe(false);
     expect(qaCleanStop.killSwitches.ksB_trafficCrabbingOrSidewalk).toBe(false);
+  });
+
+  it('suppresses umbrellas strictly indoors (!npc.buildingId) during rain and culls NPCs inside closed non-active buildings', () => {
+    const fixed = getFixedWorld();
+    const market = fixed.buildings.find((b) => b.id === 'market_building:16,4')!;
+    const base = new GameEngine({ seed: 'm3-indoor-umbrella-test', enableRandomEvents: false });
+    base.devSetTimeOfDay(12, 30);
+    base.devSetWeather('storm', 0.95);
+    const saved = base.serialize();
+    saved.tileX = market.doorTile.tx;
+    saved.tileY = market.doorTile.ty - 1;
+    saved.playerX = market.doorTile.tx;
+    saved.playerY = market.doorTile.ty - 1;
+    const insideEngine = GameEngine.deserialize(saved, { enableRandomEvents: false });
+    const snap = insideEngine.getSnapshot();
+    expect(snap.player.currentBuildingId).toBe(market.id);
+
+    const scene = new THREE.Scene();
+    const charAssets = createCharacterAssetLibrary3D();
+    const npcRigs = new Map<string, CharacterRig3D>();
+    const npcAppearanceCache = new Map();
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 200);
+    const focusW = tileToWorld3D(snap.player.x, snap.player.y, 0);
+    cam.position.set(focusW.x + 6, 12, focusW.z + 6);
+    cam.lookAt(focusW.x, 0.9, focusW.z);
+    cam.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+    );
+
+    try {
+      const culled = syncActiveNpcs3D({
+        snapshot: snap,
+        scene,
+        npcRigs,
+        npcAppearanceCache,
+        charAssets,
+        activeBuildingId: market.id,
+        activeNpcIdsScratch: new Set<string>(),
+        rigSphereScratch: new THREE.Sphere(),
+        frustum,
+        camPos: cam.position,
+        isShowcase: false,
+        isRaining: true,
+        simTime: 2.0,
+        dt: 0.05,
+        paused: false,
+        getGroundElevation: () => ({ groundY: 0.17, seatTopY: 0.65, lyingSurfaceY: 0.73 }),
+      });
+
+      const marketWorkers = snap.npcs.filter(
+        (n) => n.buildingId === market.id && n.roleInBuilding === 'worker',
+      );
+      expect(marketWorkers.length).toBeGreaterThanOrEqual(1);
+      for (const worker of marketWorkers) {
+        const rig = npcRigs.get(worker.id);
+        expect(rig, `worker rig inside ${market.id}`).toBeDefined();
+        expect(rig!.root.visible).toBe(true);
+        // Strict outdoor-only umbrella: NEVER open umbrella indoors even during storm!
+        expect(rig!.umbrella.visible).toBe(false);
+      }
+
+      // NPCs inside closed non-active buildings are culled (0 extra GPU draw calls)
+      const otherBuildingNpcs = snap.npcs.filter(
+        (n) => n.buildingId !== null && n.buildingId !== market.id,
+      );
+      expect(otherBuildingNpcs.length).toBeGreaterThan(0);
+      expect(culled).toBeGreaterThanOrEqual(otherBuildingNpcs.length);
+      for (const other of otherBuildingNpcs) {
+        const rig = npcRigs.get(other.id);
+        if (rig) {
+          expect(rig.root.visible).toBe(false);
+        }
+      }
+    } finally {
+      for (const rig of npcRigs.values()) {
+        disposeCharacterRig3D(rig);
+      }
+      charAssets.dispose();
+    }
   });
 });

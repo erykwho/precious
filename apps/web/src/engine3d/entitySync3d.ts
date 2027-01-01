@@ -632,6 +632,7 @@ export function syncActiveNpcs3D(params: {
   charAssets: CharacterAssetLibrary3D | null;
   assetLoader?: AssetLoader3D | null;
   characterAssetGeneration?: number;
+  activeBuildingId?: string | null;
   activeNpcIdsScratch: Set<string>;
   rigSphereScratch: THREE.Sphere;
   frustum: THREE.Frustum;
@@ -657,11 +658,12 @@ export function syncActiveNpcs3D(params: {
     charAssets,
     assetLoader = null,
     characterAssetGeneration = 0,
+    isShowcase,
+    activeBuildingId = isShowcase ? null : snapshot.player.currentBuildingId,
     activeNpcIdsScratch,
     rigSphereScratch,
     frustum,
     camPos,
-    isShowcase,
     isRaining,
     simTime,
     dt = 0.016,
@@ -672,11 +674,21 @@ export function syncActiveNpcs3D(params: {
   let culledRigs = 0;
   activeNpcIdsScratch.clear();
   for (const npc of snapshot.npcs) {
-    if (npc.activity === 'at_home') continue;
-    if (isShowcase && npc.y > 9.5) {
+    const npcBldgId = npc.buildingId ?? null;
+    if (isShowcase && (npcBldgId !== null || npc.y > 9.5)) {
       const hiddenRig = npcRigs.get(npc.id);
       if (hiddenRig) {
         hiddenRig.root.visible = false;
+      }
+      culledRigs += 1;
+      continue;
+    }
+    const existingRig = npcRigs.get(npc.id);
+    // Hide NPCs inside closed non-active buildings (0 GPU draw calls & no floating rigs through glass)
+    if (npcBldgId !== null && npcBldgId !== activeBuildingId) {
+      if (existingRig) {
+        existingRig.root.visible = false;
+        activeNpcIdsScratch.add(npc.id);
       }
       culledRigs += 1;
       continue;
@@ -687,7 +699,6 @@ export function syncActiveNpcs3D(params: {
     const camDy = npcWorld.y - camPos.y;
     const camDz = npcWorld.z - camPos.z;
     const camDistSq = camDx * camDx + camDy * camDy + camDz * camDz;
-    const existingRig = npcRigs.get(npc.id);
 
     rigSphereScratch.center.set(npcWorld.x, 0.9, npcWorld.z);
     rigSphereScratch.radius = 2.0;
@@ -753,14 +764,19 @@ export function syncActiveNpcs3D(params: {
     rig.root.visible = true;
 
     const npcPosture: PlayerPosture =
-      npc.combatState === 'incapacitated'
+      npc.combatState === 'incapacitated' || npc.activity === 'sleeping'
         ? 'lying'
-        : npc.activity === 'sitting'
+        : npc.activity === 'sitting' ||
+            npc.activity === 'sitting_table' ||
+            (npc.seatFacing !== undefined &&
+              (npc.activity === 'working_desk' ||
+                npc.activity === 'home_routine' ||
+                npc.activity === 'conversing_npc'))
           ? 'seated'
           : 'standing';
     const npcElev = getGroundElevation(npc.x, npc.y, npcPosture);
 
-    // Gentle gaze turn toward nearby player/speaker (clamped so necks never twist unnaturally; frozen on pause)
+    // Gentle gaze turn toward nearby player/speaker (never hijack conversing_npc, sleeping, or crosswalk gaze!)
     let npcLookAngle = npc.lookAngle;
     const pDx = snapshot.player.x - npc.x;
     const pDy = snapshot.player.y - npc.y;
@@ -769,6 +785,8 @@ export function syncActiveNpcs3D(params: {
       npcPosture !== 'lying' &&
       npc.socialCue !== 'avoid' &&
       npc.activity !== 'waiting_crosswalk' &&
+      npc.activity !== 'conversing_npc' &&
+      npc.activity !== 'sleeping' &&
       (npc.activity === 'talking' || (pDist > 0.25 && pDist <= 6.5))
     ) {
       const toPlayer = Math.atan2(pDy, pDx);
@@ -781,6 +799,20 @@ export function syncActiveNpcs3D(params: {
         npcLookAngle = npc.facingAngle + clampedRel * blend;
       }
     }
+
+    const isNpcIndoors = npcBldgId !== null;
+    const resolvedSpeed =
+      typeof npc.speedTilesPerSec === 'number' && Number.isFinite(npc.speedTilesPerSec)
+        ? npc.speedTilesPerSec
+        : npc.speed;
+    const resolvedCarriedProp = npc.carriedProp ?? 'none';
+    const showNpcUmbrella =
+      !isNpcIndoors &&
+      npcPosture === 'standing' &&
+      npc.activity !== 'talking' &&
+      npc.activity !== 'conversing_npc' &&
+      !isUnderExteriorCanopy(npcWorld.x, npcWorld.z) &&
+      (resolvedCarriedProp === 'umbrella' || (isRaining && resolvedCarriedProp === 'none'));
 
     updateCharacterRig3D(rig, {
       x: npc.x,
@@ -795,16 +827,18 @@ export function syncActiveNpcs3D(params: {
       bodyLean: npc.bodyLean,
       lateralLean: npc.lateralLean,
       posture: npcPosture,
-      speed: npc.speed,
+      speed: resolvedSpeed,
       gait: npc.gait,
       angularVelocity: npc.angularVelocity,
       activity: npc.activity,
+      roomKind: npc.roomKind ?? null,
+      carriedProp: showNpcUmbrella
+        ? 'umbrella'
+        : isNpcIndoors && resolvedCarriedProp === 'umbrella'
+          ? 'none'
+          : resolvedCarriedProp,
       ageYears: npc.age,
-      hasUmbrella:
-        isRaining &&
-        npcPosture === 'standing' &&
-        npc.activity !== 'talking' &&
-        !isUnderExteriorCanopy(npcWorld.x, npcWorld.z),
+      hasUmbrella: showNpcUmbrella,
       socialCue: npc.socialCue,
       simTime,
       dt,

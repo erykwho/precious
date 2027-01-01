@@ -88,6 +88,8 @@ export interface PersonCollisionOptions {
   dynamicPersons?: ReadonlyArray<PersonObstacleCollider>;
   /** Prop IDs already knocked down / broken (cease blocking movement) */
   brokenPropIds?: ReadonlySet<string>;
+  /** Optional single locked-door edge key passable only by its resident NPC (without mutating WorldMap) */
+  passableLockedEdgeKey?: string;
 }
 
 export interface PersonCollisionResult {
@@ -259,7 +261,9 @@ export function resolvePersonWorldCollision(
   let normalX = 0;
   let normalY = 0;
 
-  // Step A: Proactive door_closed auto-opening before edge resolution
+  const passableLockedEdgeKey = options?.passableLockedEdgeKey;
+
+  // Step A: Proactive door_closed auto-opening (plus door_open timer refresh & resident locked-home swing)
   if (onAutoOpenDoor) {
     const baseTx = Math.round(x);
     const baseTy = Math.round(y);
@@ -270,16 +274,30 @@ export function resolvePersonWorldCollision(
           continue;
         }
         const edges = world.getTileEdges(tx, ty);
-        if (edges.north === 'door_closed') {
+        if (
+          edges.north === 'door_closed' ||
+          edges.north === 'door_open' ||
+          (edges.north === 'door_locked' && passableLockedEdgeKey !== undefined)
+        ) {
           const seg = pointToSegmentClosest(x, y, tx - 0.5, ty - 0.5, tx + 0.5, ty - 0.5);
           if (seg.distSq <= doorRadiusSq) {
-            onAutoOpenDoor(edgeKey(tx, ty, 'north'), tx, ty, 'north');
+            const northKey = edgeKey(tx, ty, 'north');
+            if (edges.north !== 'door_locked' || passableLockedEdgeKey === northKey) {
+              onAutoOpenDoor(northKey, tx, ty, 'north');
+            }
           }
         }
-        if (edges.west === 'door_closed') {
+        if (
+          edges.west === 'door_closed' ||
+          edges.west === 'door_open' ||
+          (edges.west === 'door_locked' && passableLockedEdgeKey !== undefined)
+        ) {
           const seg = pointToSegmentClosest(x, y, tx - 0.5, ty - 0.5, tx - 0.5, ty + 0.5);
           if (seg.distSq <= doorRadiusSq) {
-            onAutoOpenDoor(edgeKey(tx, ty, 'west'), tx, ty, 'west');
+            const westKey = edgeKey(tx, ty, 'west');
+            if (edges.west !== 'door_locked' || passableLockedEdgeKey === westKey) {
+              onAutoOpenDoor(westKey, tx, ty, 'west');
+            }
           }
         }
       }
@@ -415,7 +433,14 @@ export function resolvePersonWorldCollision(
           continue;
         }
         const edges = world.getTileEdges(nx, ny);
-        if (isEdgeBlockingMovement(edges.north)) {
+        if (
+          isEdgeBlockingMovement(edges.north) &&
+          !(
+            edges.north === 'door_locked' &&
+            passableLockedEdgeKey !== undefined &&
+            edgeKey(nx, ny, 'north') === passableLockedEdgeKey
+          )
+        ) {
           const seg = pointToSegmentClosest(x, y, nx - 0.5, segY, nx + 0.5, segY);
           if (seg.distSq < radiusSq) {
             let pushNx = 0;
@@ -456,7 +481,14 @@ export function resolvePersonWorldCollision(
           continue;
         }
         const edges = world.getTileEdges(nx, ny);
-        if (isEdgeBlockingMovement(edges.west)) {
+        if (
+          isEdgeBlockingMovement(edges.west) &&
+          !(
+            edges.west === 'door_locked' &&
+            passableLockedEdgeKey !== undefined &&
+            edgeKey(nx, ny, 'west') === passableLockedEdgeKey
+          )
+        ) {
           const seg = pointToSegmentClosest(x, y, segX, ny - 0.5, segX, ny + 0.5);
           if (seg.distSq < radiusSq) {
             let pushNx = 0;

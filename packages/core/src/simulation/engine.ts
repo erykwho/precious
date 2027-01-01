@@ -127,6 +127,7 @@ import {
   Poi,
   getEdgeKeyBetween,
   isEdgeBlockingMovement,
+  parseEdgeKey,
 } from '../world/types.js';
 import {
   DEV_TELEPORT_LABELS,
@@ -245,6 +246,7 @@ const EXHAUSTION_HEALTH_DECAY_PER_HOUR = 6.5;
 export class GameEngine {
   public readonly world: WorldMap;
   private readonly s: EngineMutableState;
+  private fastForwardStepIndex: number | null = null;
 
   constructor(options: CreateEngineOptions) {
     this.s = createInitialEngineState(options);
@@ -492,11 +494,19 @@ export class GameEngine {
         : null,
       summary: this.s.summary ? { ...this.s.summary } : null,
       logs: this.s.logs.map((l) => ({ ...l })),
-      openDoors: Array.from(this.s.openDoors),
+      openDoors:
+        this.s.npcAutoCloseDoors.size === 0
+          ? Array.from(this.s.openDoors)
+          : Array.from(new Set([...this.s.openDoors, ...this.s.npcAutoCloseDoors.keys()])),
       lockedDoors: Array.from(this.s.lockedDoors),
       openWindows: Array.from(this.s.openWindows),
       closedCurtains: Array.from(this.s.closedCurtains),
       litRooms: Array.from(this.s.litRooms),
+      npcLitRooms: this.s.npcManager.getAmbientLitRooms(
+        this.s.world,
+        this.s.clock.hour + this.s.clock.minute / 60,
+        this.s.weather,
+      ),
       carFuel: this.s.devInfiniteFuel ? MAX_CAR_FUEL : Math.round(this.s.carFuel),
       carHealth: Math.round(this.s.carHealth),
       carQuality: getCarQualityTier(this.s.carHealth),
@@ -512,6 +522,7 @@ export class GameEngine {
         : null,
       weather: { ...this.s.weather },
       activeAppliances: Array.from(this.s.activeAppliances),
+      npcActiveAppliances: this.s.npcManager.getAmbientActiveAppliances(this.s.world),
       worldFeedbackEvents: this.s.worldFeedbackEvents.map((e) => ({ ...e })),
       relationships: getSortedRelationships(this.s).slice(),
       hospitalDoctor: this.s.hospitalDoctor
@@ -763,7 +774,7 @@ export class GameEngine {
     }
 
     const npc = this.s.npcManager.getVisibleNpcAtTile(tileX, tileY);
-    if (npc) {
+    if (npc && (npc.buildingId ?? null) === (this.s.player.currentBuildingId ?? null)) {
       return this.interactWithNpc(npc.id);
     }
 
@@ -1133,7 +1144,19 @@ export class GameEngine {
       Math.abs(this.s.player.tileX - entry.npc.tileX) +
       Math.abs(this.s.player.tileY - entry.npc.tileY);
 
-    if (dist <= 1) {
+    const hasClearAdjacentSpeech =
+      dist === 0 ||
+      (dist === 1 &&
+        !isEdgeBlockingMovement(
+          this.s.world.getEdgeBetween(
+            this.s.player.tileX,
+            this.s.player.tileY,
+            entry.npc.tileX,
+            entry.npc.tileY,
+          ),
+        ));
+
+    if (hasClearAdjacentSpeech) {
       this.s.player.path = [];
       this.s.player.pendingPoiId = null;
       this.s.player.pendingFurnitureId = null;
@@ -1146,6 +1169,10 @@ export class GameEngine {
       (x, y) => this.s.world.isWalkable(x, y),
       { tx: this.s.player.tileX, ty: this.s.player.tileY },
       { tx: entry.npc.tileX, ty: entry.npc.tileY },
+      (adjTx, adjTy) =>
+        !isEdgeBlockingMovement(
+          this.s.world.getEdgeBetween(adjTx, adjTy, entry.npc.tileX, entry.npc.tileY),
+        ),
     );
 
     if (alreadyAdjacent) {
@@ -1227,11 +1254,16 @@ export class GameEngine {
     this.s.dialogueUsedTopics = new Set<DialogueTopic>();
     this.s.dialogueCounter += 1;
     const seed = this.s.seedHash ^ (this.s.dialogueCounter * 2654435761) ^ this.s.clock.day;
+    const npcBuilding = entry.npc.buildingId
+      ? this.s.world.getFixedWorldData().buildings.find((b) => b.id === entry.npc.buildingId)
+      : undefined;
     this.s.dialogueContext = {
       weatherKind: this.s.weather.kind,
       cityId: city.id,
       npcActivity: preTalkActivity,
       activityTarget: preTalkTarget,
+      roleInBuilding: entry.npc.roleInBuilding,
+      buildingName: npcBuilding?.name,
       relationship: rel,
       currentDay: this.s.clock.day,
       giftItemLabel: giftDef ? giftDef.name : undefined,
@@ -1636,50 +1668,119 @@ export class GameEngine {
         this.advanceMovement(sliceDt, sliceRealDt);
       }
 
+      const runBackgroundStreetPhysics =
+        this.fastForwardStepIndex === null || this.fastForwardStepIndex % 4 === 0;
       const npcDt = wasInActiveAction ? Math.min(sliceDt, MAX_PHYSICS_SLICE_DT) : sliceDt;
       const hourFloat = this.s.clock.hour + this.s.clock.minute / 60;
-      const activeNpcPositions = this.s.npcManager.getOutdoorPositions();
-      this.s.trafficManager.step(this.s.world, npcDt, {
-        elapsedMinutes: this.s.clock.elapsedMinutes,
-        hour: hourFloat,
-        weather: this.s.weather,
-        playerX: this.s.player.x,
-        playerY: this.s.player.y,
-        playerInCar: this.s.car.inCar,
-        carX: this.s.car.x,
-        carY: this.s.car.y,
-        carHeading: this.s.car.heading,
-        carSpeed: this.s.car.speed,
-        carTierId: this.s.vehicleTierId,
-        pedestrians: activeNpcPositions,
-        residents: this.s.npcManager.getPopulationCensus(this.s.world).residents,
-      });
-      if (onTrafficSlice) {
-        onTrafficSlice(this.s.trafficManager.getSliceTelemetry(), npcDt, this.s.speed, s);
-      }
-
-      this.s.npcManager.step(
-        this.s.world,
-        npcDt,
-        hourFloat,
-        this.s.weather,
-        {
+      if (runBackgroundStreetPhysics) {
+        const activeNpcPositions = this.s.npcManager.getOutdoorPositions(this.s.world);
+        this.s.trafficManager.step(this.s.world, npcDt, {
+          elapsedMinutes: this.s.clock.elapsedMinutes,
+          hour: hourFloat,
+          weather: this.s.weather,
           playerX: this.s.player.x,
           playerY: this.s.player.y,
           playerInCar: this.s.car.inCar,
           carX: this.s.car.x,
           carY: this.s.car.y,
-          carVx: this.s.car.vx,
-          carVy: this.s.car.vy,
-          carSpeed: this.s.car.speed,
           carHeading: this.s.car.heading,
-          trafficCars: this.s.trafficManager.getAvoidanceList(),
-          playerArmed: this.s.player.equippedWeaponId !== null,
-          getRelationshipTier: (personaId: string) =>
-            this.s.npcMemories.get(personaId)?.tier ?? null,
-          elapsedMinutes: this.s.clock.elapsedMinutes,
-        },
-      );
+          carSpeed: this.s.car.speed,
+          carTierId: this.s.vehicleTierId,
+          pedestrians: activeNpcPositions,
+          residents: this.s.npcManager.getPopulationCensus(this.s.world).residents,
+        });
+        if (onTrafficSlice) {
+          onTrafficSlice(this.s.trafficManager.getSliceTelemetry(), npcDt, this.s.speed, s);
+        }
+
+        const NPC_DOOR_AUTO_CLOSE_SEC = 2.6;
+        const DOOR_CLEARANCE_RADIUS = 0.72;
+        let npcDoorChangedNearPlayer = false;
+
+        this.s.npcManager.step(
+          this.s.world,
+          npcDt,
+          hourFloat,
+          this.s.weather,
+          {
+            playerX: this.s.player.x,
+            playerY: this.s.player.y,
+            playerInCar: this.s.car.inCar,
+            carX: this.s.car.x,
+            carY: this.s.car.y,
+            carVx: this.s.car.vx,
+            carVy: this.s.car.vy,
+            carSpeed: this.s.car.speed,
+            carHeading: this.s.car.heading,
+            trafficCars: this.s.trafficManager.getAvoidanceList(),
+            playerArmed: this.s.player.equippedWeaponId !== null,
+            getRelationshipTier: (personaId: string) =>
+              this.s.npcMemories.get(personaId)?.tier ?? null,
+            elapsedMinutes: this.s.clock.elapsedMinutes,
+            day: this.s.clock.day,
+            onAutoOpenDoor: (eKey, dtx, dty) => {
+              // Player-owned open doors are NEVER hijacked by NPC auto-close timers
+              if (this.s.openDoors.has(eKey)) {
+                return;
+              }
+              const curEdge = this.s.world.getEdgeByKey(eKey);
+              if (curEdge === 'door_closed') {
+                this.s.world.setEdgeByKey(eKey, 'door_open');
+                this.s.npcAutoCloseDoors.set(eKey, NPC_DOOR_AUTO_CLOSE_SEC);
+                if (Math.hypot(dtx - this.s.player.x, dty - this.s.player.y) <= 14) {
+                  npcDoorChangedNearPlayer = true;
+                }
+              } else if (curEdge === 'door_open' && this.s.npcAutoCloseDoors.has(eKey)) {
+                this.s.npcAutoCloseDoors.set(eKey, NPC_DOOR_AUTO_CLOSE_SEC);
+              } else if (curEdge === 'door_locked') {
+                // Resident entering/exiting their own locked home swings visually without unlocking WorldMap
+                this.s.npcAutoCloseDoors.set(eKey, NPC_DOOR_AUTO_CLOSE_SEC);
+              }
+            },
+          },
+        );
+
+        // Tick transient NPC auto-close door timers (frozen automatically when speed === 0)
+        if (this.s.npcAutoCloseDoors.size > 0 && npcDt > 0) {
+          for (const [eKey, remaining] of Array.from(this.s.npcAutoCloseDoors.entries())) {
+            if (this.s.openDoors.has(eKey)) {
+              this.s.npcAutoCloseDoors.delete(eKey);
+              continue;
+            }
+            const nextRem = remaining - npcDt;
+            if (nextRem > 0) {
+              this.s.npcAutoCloseDoors.set(eKey, nextRem);
+              continue;
+            }
+            const parsed = parseEdgeKey(eKey);
+            if (!parsed) {
+              this.s.npcAutoCloseDoors.delete(eKey);
+              continue;
+            }
+            const midX = parsed.side === 'north' ? parsed.tx : parsed.tx - 0.5;
+            const midY = parsed.side === 'north' ? parsed.ty - 0.5 : parsed.ty;
+            const occupied =
+              (!this.s.car.inCar &&
+                Math.hypot(this.s.player.x - midX, this.s.player.y - midY) < DOOR_CLEARANCE_RADIUS) ||
+              this.s.npcManager.isAnyNpcNear(midX, midY, DOOR_CLEARANCE_RADIUS);
+            if (occupied) {
+              this.s.npcAutoCloseDoors.set(eKey, 0.5);
+              continue;
+            }
+            if (this.s.world.getEdgeByKey(eKey) === 'door_open') {
+              this.s.world.setEdgeByKey(eKey, 'door_closed');
+              if (Math.hypot(midX - this.s.player.x, midY - this.s.player.y) <= 14) {
+                npcDoorChangedNearPlayer = true;
+              }
+            }
+            this.s.npcAutoCloseDoors.delete(eKey);
+          }
+        }
+
+        if (npcDoorChangedNearPlayer) {
+          recomputeVisibility(this.s);
+        }
+      }
 
       const npcHits = this.s.npcManager.consumeCombatHits();
       for (const hit of npcHits) {
@@ -2113,6 +2214,19 @@ export class GameEngine {
       if (!this.s.car.inCar) {
         this.s.player.posture = 'standing';
       }
+      if (
+        this.fastForwardStepIndex === null &&
+        this.s.status === 'alive' &&
+        (action.kind === 'bed' || action.kind === 'home' || action.kind === 'work')
+      ) {
+        this.s.npcManager.syncNearbyResidents(
+          this.s.world,
+          this.s.player.tileX,
+          this.s.player.tileY,
+          this.s.clock.hour + this.s.clock.minute / 60,
+          { day: this.s.clock.day, weather: this.s.weather, rehydrateForTimeJump: true },
+        );
+      }
     }
   }
 
@@ -2193,6 +2307,30 @@ export class GameEngine {
       lateralLean: this.s.player.lateralLean,
     };
 
+    const playerStationary =
+      !hasManualInput &&
+      !hasPath &&
+      this.s.player.speed < 1e-4 &&
+      this.s.playerDesiredFacingAngle === null &&
+      this.s.playerLookTargetAngle === null &&
+      !this.s.player.pendingBoardCar &&
+      this.s.player.pendingPoiId === null &&
+      this.s.player.pendingFurnitureId === null &&
+      this.s.player.pendingNpcId === null;
+
+    if (playerStationary) {
+      if (this.s.player.path.length === 0) {
+        this.s.player.vx = 0;
+        this.s.player.vy = 0;
+        this.s.player.speed = 0;
+        this.s.player.angularVelocity = 0;
+        this.s.player.bodyLean = 0;
+        this.s.player.lateralLean = 0;
+        this.s.player.strideAmplitude = 0;
+      }
+      return;
+    }
+
     const dynamicVehicles: Array<{ x: number; y: number; heading: number }> = [];
     if (!this.s.car.inCar) {
       const distToOwnCar = Math.hypot(this.s.player.x - this.s.car.x, this.s.player.y - this.s.car.y);
@@ -2210,18 +2348,23 @@ export class GameEngine {
       }
     }
 
-    const dynamicPersons: Array<{ x: number; y: number; radius?: number }> = [];
-    for (const npc of this.s.npcManager.getSnapshots()) {
-      if (npc.activity === 'at_home' || npc.activity === 'sitting') {
-        continue;
-      }
-      if (this.s.player.pendingNpcId && npc.id === this.s.player.pendingNpcId) {
-        continue;
-      }
-      if (Math.abs(npc.x - this.s.player.x) < 2.2 && Math.abs(npc.y - this.s.player.y) < 2.2) {
-        dynamicPersons.push({ x: npc.x, y: npc.y, radius: 0.24 });
-      }
-    }
+    const playerSpaceId = this.s.world.isInteriorTile(this.s.player.tileX, this.s.player.tileY)
+      ? (this.s.world.getBuildingAt(this.s.player.tileX, this.s.player.tileY)?.id ?? null)
+      : null;
+    const finalInteractionWp =
+      (this.s.player.pendingFurnitureId !== null || this.s.player.pendingPoiId !== null) &&
+      this.s.player.path.length > 0
+        ? this.s.player.path[this.s.player.path.length - 1]!
+        : null;
+
+    const dynamicPersons = this.s.npcManager.getCollidableNpcPositions(
+      this.s.player.x,
+      this.s.player.y,
+      playerSpaceId,
+      this.s.player.pendingNpcId,
+      playerSpaceId !== null ? this.s.player.path : null,
+      finalInteractionWp,
+    );
 
     const res = stepPersonLocomotion(
       {
@@ -2263,7 +2406,11 @@ export class GameEngine {
               if (this.s.world.getEdgeByKey(eKey) === 'door_closed') {
                 this.s.world.setEdgeByKey(eKey, 'door_open');
                 this.s.openDoors.add(eKey);
+                this.s.npcAutoCloseDoors.delete(eKey);
                 doorOpened = true;
+              } else if (this.s.npcAutoCloseDoors.has(eKey)) {
+                this.s.npcAutoCloseDoors.delete(eKey);
+                this.s.openDoors.add(eKey);
               }
             },
           }),
@@ -2318,6 +2465,7 @@ export class GameEngine {
           const doorKey = this.s.world.setEdgeBetween(fx, fy, tx, ty, 'door_open');
           if (doorKey) {
             this.s.openDoors.add(doorKey);
+            this.s.npcAutoCloseDoors.delete(doorKey);
             doorOpened = true;
           }
         }
@@ -2349,6 +2497,7 @@ export class GameEngine {
         this.s.player.tileX,
         this.s.player.tileY,
         this.s.clock.hour + this.s.clock.minute / 60,
+        { day: this.s.clock.day, weather: this.s.weather },
       );
     }
 
@@ -2724,6 +2873,7 @@ export class GameEngine {
           Math.max(0.001, targetMinutes / gameMinutesPerRealSecond),
         );
 
+        this.fastForwardStepIndex = i;
         this.step(stepDt);
       }
 
@@ -2735,7 +2885,20 @@ export class GameEngine {
       } else if (this.s.player.activeAction !== null && outcome === 'completed') {
         outcome = 'interrupted_timeout';
       }
+
+      // Rehydrate 2-layer Living City schedules when waking up from a multi-hour shift/sleep
+      const elapsedJump = Math.max(0, this.s.clock.elapsedMinutes - startElapsed);
+      if (this.s.status === 'alive' && elapsedJump >= 30) {
+        this.s.npcManager.syncNearbyResidents(
+          this.s.world,
+          this.s.player.tileX,
+          this.s.player.tileY,
+          this.s.clock.hour + this.s.clock.minute / 60,
+          { day: this.s.clock.day, weather: this.s.weather, rehydrateForTimeJump: true },
+        );
+      }
     } finally {
+      this.fastForwardStepIndex = null;
       this.s.speed = savedSpeed;
     }
 

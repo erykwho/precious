@@ -155,6 +155,9 @@ export class CharacterAssetLibrary3D {
   public readonly watchCaseMat: THREE.MeshStandardMaterial;
   public readonly watchDialMat: THREE.MeshStandardMaterial;
   public readonly watchStrapMat: THREE.MeshStandardMaterial;
+  public readonly propPaperBagMat: THREE.MeshStandardMaterial;
+  public readonly propCupMat: THREE.MeshStandardMaterial;
+  public readonly propTrayMat: THREE.MeshStandardMaterial;
   public readonly shadowDiscMat: THREE.MeshBasicMaterial;
   public readonly skinnedCharacterMat: THREE.MeshStandardMaterial;
   private readonly defaultPaletteTex: THREE.DataTexture;
@@ -231,6 +234,15 @@ export class CharacterAssetLibrary3D {
     this.watchStrapMat = stdMat(
       { color: 0x2b1d15, bumpScale: 0.008, roughness: 0.56, metalness: 0.04 },
       { bumpMap: this.textures.leatherBump },
+    );
+    this.propPaperBagMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xc8a378, roughness: 0.88, metalness: 0.0 }),
+    );
+    this.propCupMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: 0.42, metalness: 0.04 }),
+    );
+    this.propTrayMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x2b2d32, roughness: 0.52, metalness: 0.12 }),
     );
     const shadowParams: THREE.MeshBasicMaterialParameters = {
       color: this.textures.contactShadowTex ? 0xffffff : 0x0b101b,
@@ -837,6 +849,45 @@ export class CharacterAssetLibrary3D {
 
   public getDriverTorsoGeo(build: BodyBuild): THREE.BufferGeometry {
     return this.getOrBuildGeo(`driverTorso:${build}`, () => buildDriverTorsoGeometry(build));
+  }
+
+  public getShoppingBagGeo(): THREE.BufferGeometry {
+    return this.getOrBuildGeo('carriedProp:bag', () => {
+      const body = new THREE.BoxGeometry(0.14, 0.28, 0.24);
+      body.translate(0, -0.19, 0);
+      const handleL = new THREE.TorusGeometry(0.055, 0.008, 6, 12, Math.PI);
+      handleL.rotateY(Math.PI / 2);
+      handleL.translate(0.045, -0.05, 0);
+      const handleR = new THREE.TorusGeometry(0.055, 0.008, 6, 12, Math.PI);
+      handleR.rotateY(Math.PI / 2);
+      handleR.translate(-0.045, -0.05, 0);
+      return mergeNormalizedGeometries([body, handleL, handleR]);
+    });
+  }
+
+  public getCoffeeCupGeo(): THREE.BufferGeometry {
+    return this.getOrBuildGeo('carriedProp:cup', () => {
+      const cup = new THREE.CylinderGeometry(0.04, 0.031, 0.095, 10);
+      cup.translate(0, 0.01, 0);
+      const lid = new THREE.CylinderGeometry(0.044, 0.044, 0.014, 10);
+      lid.translate(0, 0.062, 0);
+      return mergeNormalizedGeometries([cup, lid]);
+    });
+  }
+
+  public getServingTrayGeo(): THREE.BufferGeometry {
+    return this.getOrBuildGeo('carriedProp:tray', () => {
+      const tray = new THREE.BoxGeometry(0.32, 0.018, 0.24);
+      tray.translate(0.04, 0.02, 0);
+      const cupA = new THREE.CylinderGeometry(0.032, 0.026, 0.075, 8);
+      cupA.translate(-0.03, 0.066, -0.045);
+      const cupB = new THREE.CylinderGeometry(0.032, 0.026, 0.075, 8);
+      cupB.translate(0.09, 0.066, 0.035);
+      const pastry = new THREE.SphereGeometry(0.038, 8, 6);
+      pastry.scale(1.2, 0.55, 0.9);
+      pastry.translate(0.02, 0.046, 0.045);
+      return mergeNormalizedGeometries([tray, cupA, cupB, pastry]);
+    });
   }
 
   public isDisposed(): boolean {

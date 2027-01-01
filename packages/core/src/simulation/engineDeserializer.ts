@@ -167,6 +167,7 @@ export function createInitialEngineState(options: CreateEngineOptions): EngineMu
   s.exploredTilesDirty = true;
   s.cachedExploredTiles = [];
   s.openDoors = new Set<string>();
+  s.npcAutoCloseDoors = new Map<string, number>();
   s.lockedDoors = new Set<string>();
   s.openWindows = new Set<string>();
   s.closedCurtains = new Set<string>();
@@ -257,6 +258,7 @@ export function createInitialEngineState(options: CreateEngineOptions): EngineMu
     s.player.tileX,
     s.player.tileY,
     s.clock.hour + s.clock.minute / 60,
+    { day: s.clock.day, weather: s.weather },
   );
   s.trafficManager.seedInitialTraffic(
     s.world,
@@ -278,6 +280,7 @@ export function hydrateEngineStateFromSave(
 ): void {
   s.status = saved.status === 'dead' ? 'dead' : 'alive';
   s.speed = isValidGameSpeed(saved.speed) ? saved.speed : 1;
+  s.npcAutoCloseDoors = new Map<string, number>();
   s.clock = createClock(saved.elapsedMinutes);
   s.weather = sanitizeWeatherState(saved.weather, saved.seed, s.clock.elapsedMinutes);
 
@@ -700,6 +703,7 @@ export function hydrateEngineStateFromSave(
     s.player.tileX,
     s.player.tileY,
     s.clock.hour + s.clock.minute / 60,
+    { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
   );
   s.trafficManager.seedInitialTraffic(
     s.world,

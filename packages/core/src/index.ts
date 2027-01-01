@@ -29,6 +29,7 @@ export {
 } from './world/fixedWorld.js';
 export * from './world/streetscape.js';
 export * from './world/chunkGenerator.js';
+export * from './world/interiorStations.js';
 export * from './vision/visibility.js';
 export * from './pathfinding/astar.js';
 export * from './pathfinding/carNav.js';
@@ -49,6 +50,8 @@ export * from './npcs/personas.js';
 export * from './npcs/population.js';
 export * from './npcs/relationships.js';
 export * from './npcs/dialogue.js';
+export * from './npcs/schedule.js';
+export * from './npcs/socialGroups.js';
 export * from './npcs/npcManager.js';
 export * from './traffic/trafficBypassAndClearance.js';
 export * from './traffic/trafficManager.js';

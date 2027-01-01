@@ -551,7 +551,7 @@ export function advanceVehicleMovement(
     if (s.player.path.length > 0) {
       const auto = computeAutopilotInput(s.car, s.player.path, s.world, {
         traffic: s.trafficManager.getDynamicColliders(),
-        pedestrians: s.npcManager.getOutdoorPositions(),
+        pedestrians: s.npcManager.getOutdoorPositions(s.world),
       });
       controlInput = auto.input;
     } else if (Math.abs(s.car.speed) > 0.05) {
@@ -948,6 +948,7 @@ export function advanceVehicleMovement(
       s.player.tileX,
       s.player.tileY,
       s.clock.hour + s.clock.minute / 60,
+      { day: s.clock.day, weather: s.weather },
     );
   }
 }

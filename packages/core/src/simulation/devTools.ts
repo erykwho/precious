@@ -213,6 +213,7 @@ export function devSetTimeOfDay(s: EngineMutableState, hour: number, minute = 0)
     s.player.tileX,
     s.player.tileY,
     fractionalHour,
+    { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
   );
   s.trafficManager.syncTimeOfDayDensity(
     s.world,
@@ -251,6 +252,7 @@ export function devAdvanceHour(
     s.player.tileX,
     s.player.tileY,
     fractionalHour,
+    { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
   );
   s.trafficManager.syncTimeOfDayDensity(
     s.world,
@@ -292,6 +294,13 @@ export function devSetWeather(s: EngineMutableState, kind: WeatherKind, intensit
     intensity: clampedIntensity,
     nextChangeMinute: s.clock.elapsedMinutes + MAX_WEATHER_DURATION_MINUTES,
   };
+  s.npcManager.syncNearbyResidents(
+    s.world,
+    s.player.tileX,
+    s.player.tileY,
+    s.clock.hour + s.clock.minute / 60,
+    { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
+  );
   pushLog(s, 
     `[DEV] Clima ajustado: ${WEATHER_LABELS[kind]} (${Math.round(clampedIntensity * 100)}%).`,
   );
@@ -495,6 +504,7 @@ export function devTeleport(
     s.player.tileX,
     s.player.tileY,
     s.clock.hour + s.clock.minute / 60,
+    { day: s.clock.day, weather: s.weather, rehydrateForTimeJump: true },
   );
   s.trafficManager.seedInitialTraffic(
     s.world,

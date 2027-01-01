@@ -5,9 +5,20 @@ export interface ChangelogEntry {
   highlights: ReadonlyArray<string>;
 }
 
-export const APP_VERSION = '3.44.0';
+export const APP_VERSION = '3.45.0';
 
 export const CHANGELOG_ENTRIES: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '3.45.0',
+    date: '01/01/2027',
+    title: 'Cidade Viva: Rotinas 24h, Estabelecimentos Funcionais, Moradias Habitadas e Vida Social',
+    highlights: [
+      'Rotinas diárias determinísticas de 24 horas para os 980 moradores nas 3 cidades: turnos de trabalho, pausas de almoço, compras, passeios em praças e retorno ao lar sem desaparecimento artificial em at_home, preservando pausa congelada e determinismo total.',
+      'Estabelecimentos comerciais e cívicos sempre vivos durante o expediente: todos os 15 comércios das 3 cidades contam com funcionários em balcões, mesas e cozinhas (incluindo plantão 24h na clínica e nos postos e atendimento mantido sob chuva ou tempestade), além de clientes reais circulando e sentados.',
+      'Portas que abrem e fecham automaticamente com a passagem dos NPCs, luzes internas ambientes nos cômodos ocupados e residências vizinhas realmente habitadas à noite, com respostas contextuais ao bater na porta conforme quem está acordado, dormindo ou fora de casa.',
+      'Grupos sociais emergentes e interações contextuais: encontros espontâneos de 2 a 4 moradores em praças e calçadões com revezamento de fala e acenos entre amigos, acessórios carregados na mão (sacolas, xícaras e bandejas) e diálogos coerentes com o turno ou atividade atual.',
+    ],
+  },
   {
     version: '3.44.0',
     date: '26/12/2026',

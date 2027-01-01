@@ -1199,12 +1199,16 @@ export function buildChunkBuildings3D(
     let interiorLightSpillMesh: THREE.Mesh | null = null;
     if (
       fp.kind === 'player_home' ||
+      fp.kind === 'neighbor_house' ||
       fp.kind === 'market_building' ||
       fp.kind === 'work_building' ||
+      fp.kind === 'office_plaza' ||
       fp.kind === 'cafe' ||
       fp.kind === 'clinic' ||
+      fp.kind === 'civic_hall' ||
       fp.kind === 'bakery' ||
-      fp.kind === 'bookstore'
+      fp.kind === 'bookstore' ||
+      fp.kind === 'gas_station'
     ) {
       // Position player_home anchor strictly east of kitchen dividing wall (x = 13.0m) so dot(N, L) > 0
       const lightOffsetX = fp.kind === 'player_home' ? 2.0 : 0;
